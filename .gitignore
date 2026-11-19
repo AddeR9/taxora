@@ -1,0 +1,29 @@
+# Databaskopior
+*backup*.sql
+*.dump
+*.bak
+
+# Hemliga inställningar
+.env
+.env.*
+!.env.example
+**/appsettings.json
+**/appsettings.*.json
+!**/appsettings.example.json
+secrets.json
+
+# Playwright-sessioner
+**/.auth/
+**/sessions/
+**/storageState*.json
+
+# Certifikat och privata nycklar
+*.pfx
+*.pem
+*.key
+
+# Byggfiler
+node_modules/
+dist/
+**/bin/
+**/obj/

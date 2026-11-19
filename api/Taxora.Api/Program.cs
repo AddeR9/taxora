@@ -1,0 +1,351 @@
+using Taxora.Api.Connections;
+using Taxora.Api.Agencies;
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authentication.Google;
+using Microsoft.EntityFrameworkCore;
+using Taxora.Api.Auth;
+using Taxora.Api.Data;
+using Taxora.Api.Email;
+using Microsoft.AspNetCore.DataProtection;
+
+const string LocalCookie = "TaxoraCookie";
+const string ExternalCookie = "TaxoraExternal";
+var builder = WebApplication.CreateBuilder(args);
+
+var frontendBase = (builder.Configuration["Frontend:BaseUrl"] ?? "http://localhost:5173").TrimEnd('/');
+var dbConnection = builder.Configuration.GetConnectionString("TaxoraDb")
+    ?? throw new InvalidOperationException("ConnectionStrings:TaxoraDb saknas.");
+var googleClient = builder.Configuration["Google:ClientId"];
+var googleSecret = builder.Configuration["Google:ClientSecret"];
+var googleEnabled = !string.IsNullOrWhiteSpace(googleClient) && !string.IsNullOrWhiteSpace(googleSecret);
+var resendEnabled = !string.IsNullOrWhiteSpace(builder.Configuration["Resend:ApiKey"])
+    && !string.IsNullOrWhiteSpace(builder.Configuration["Resend:From"]);
+var otpSecret = builder.Configuration["Otp:HmacSecret"];
+if (Encoding.UTF8.GetByteCount(otpSecret ?? "") < 32)
+{
+    if (!builder.Environment.IsDevelopment())
+        throw new InvalidOperationException("Otp:HmacSecret måste innehålla minst 32 byte i produktion.");
+    otpSecret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+}
+if (!resendEnabled && !builder.Environment.IsDevelopment())
+    throw new InvalidOperationException("Resend:ApiKey och Resend:From måste konfigureras i produktion.");
+
+builder.Services.AddDbContext<TaxoraDb>(options => options.UseNpgsql(dbConnection));
+builder.Services.AddSingleton(new OtpHasher(otpSecret!));
+builder.Services.AddHttpClient<ResendEmailSender>();
+builder.Services.AddHttpClient<AgencyInvitationSender>();
+if (resendEnabled)
+    builder.Services.AddScoped<ILoginEmailSender>(sp => sp.GetRequiredService<ResendEmailSender>());
+else
+    builder.Services.AddScoped<ILoginEmailSender, DevelopmentEmailSender>();
+
+builder.Services.AddAntiforgery(options =>
+{
+    options.HeaderName = "X-Taxora-CSRF";
+    options.Cookie.Name = "taxora.antiforgery";
+    options.Cookie.HttpOnly = true;
+    options.Cookie.SecurePolicy = builder.Environment.IsDevelopment()
+        ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always;
+    options.Cookie.SameSite = SameSiteMode.Lax;
+});
+
+var authentication = builder.Services.AddAuthentication(options =>
+{
+    options.DefaultAuthenticateScheme = LocalCookie;
+    options.DefaultChallengeScheme = LocalCookie;
+    options.DefaultSignInScheme = LocalCookie;
+}).AddCookie(LocalCookie, options =>
+{
+    options.Cookie.Name = "taxora.sid";
+    options.Cookie.HttpOnly = true;
+    options.Cookie.SameSite = SameSiteMode.Lax;
+    options.Cookie.SecurePolicy = builder.Environment.IsDevelopment()
+        ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always;
+    options.ExpireTimeSpan = TimeSpan.FromDays(14);
+    options.SlidingExpiration = true;
+    options.Events.OnValidatePrincipal = async context =>
+    {
+        var id = context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (!Guid.TryParse(id, out var userId))
+        {
+            context.RejectPrincipal();
+            return;
+        }
+        var db = context.HttpContext.RequestServices.GetRequiredService<TaxoraDb>();
+        if (!await db.Users.AsNoTracking().AnyAsync(x => x.Id == userId))
+            context.RejectPrincipal();
+    };
+}).AddCookie(ExternalCookie, options =>
+{
+    options.Cookie.Name = "taxora.external";
+    options.Cookie.HttpOnly = true;
+    options.Cookie.SameSite = SameSiteMode.Lax;
+    options.Cookie.SecurePolicy = builder.Environment.IsDevelopment()
+        ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always;
+    options.ExpireTimeSpan = TimeSpan.FromMinutes(5);
+});
+
+if (googleEnabled)
+{
+    authentication.AddGoogle(GoogleDefaults.AuthenticationScheme, options =>
+    {
+        options.ClientId = googleClient!;
+        options.ClientSecret = googleSecret!;
+        options.SignInScheme = ExternalCookie;
+        options.CallbackPath = "/signin-google";
+        options.SaveTokens = false;
+        options.Events.OnCreatingTicket = context =>
+        {
+            // Google UserInfo can contain either verified_email or email_verified.
+            var info = context.User;
+            var isVerified = info.ValueKind == JsonValueKind.Object &&
+                ((info.TryGetProperty("verified_email", out var v) && v.ValueKind == JsonValueKind.True) ||
+                 (info.TryGetProperty("email_verified", out var e) && e.ValueKind == JsonValueKind.True));
+            if (isVerified)
+                context.Identity?.AddClaim(new Claim("taxora:google_email_verified", "true"));
+            return Task.CompletedTask;
+        };
+    });
+}
+
+builder.Services.AddAuthorization();
+// For multi-instance hosting, persist and protect ASP.NET Data Protection keys in a shared secure store.
+var keysPath = builder.Configuration["DataProtection:KeysPath"];
+if (!string.IsNullOrWhiteSpace(keysPath))
+    builder.Services.AddDataProtection().SetApplicationName("Taxora")
+        .PersistKeysToFileSystem(new DirectoryInfo(keysPath));
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("email-start", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 10, Window = TimeSpan.FromMinutes(15), QueueLimit = 0,
+            AutoReplenishment = true
+        }));
+    options.AddPolicy("agency-invite", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 5, Window = TimeSpan.FromDays(1), QueueLimit = 0, AutoReplenishment = true
+        }));
+    options.AddPolicy("email-verify", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 30, Window = TimeSpan.FromMinutes(15), QueueLimit = 0,
+            AutoReplenishment = true
+        }));
+});
+
+var app = builder.Build();
+if (!app.Environment.IsDevelopment())
+{
+    app.UseHsts();
+    app.UseHttpsRedirection();
+}
+app.UseRouting();
+app.UseRateLimiter();
+app.UseAuthentication();
+app.UseAuthorization();
+app.UseAntiforgery();
+
+// MVP schema bootstrap. Switch to tracked EF migrations before production.
+await using (var scope = app.Services.CreateAsyncScope())
+{
+    var db = scope.ServiceProvider.GetRequiredService<TaxoraDb>();
+    await db.Database.EnsureCreatedAsync();
+}
+
+app.MapGet("/api/health", () => Results.Ok(new { status = "ok" }));
+app.MapGet("/api/auth/config", () => Results.Ok(new { googleEnabled, emailEnabled = true }));
+app.MapGet("/api/auth/csrf", (HttpContext http, IAntiforgery antiforgery) =>
+{
+    http.Response.Headers.CacheControl = "no-store";
+    var tokens = antiforgery.GetAndStoreTokens(http);
+    return Results.Ok(new { token = tokens.RequestToken });
+});
+app.MapGet("/api/auth/me", async (HttpContext http, TaxoraDb db) =>
+{
+    http.Response.Headers.CacheControl = "no-store";
+    if (!Guid.TryParse(http.User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId))
+        return Results.Ok(new { authenticated = false });
+    var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(x => x.Id == userId);
+    if (user is null) return Results.Ok(new { authenticated = false });
+    return Results.Ok(new { authenticated = true, user = new { id = user.Id, email = user.Email, googleLinked = user.GoogleSubject is not null } });
+});
+
+app.MapPost("/api/auth/email/start", async (
+    EmailStartRequest input, HttpContext http, IAntiforgery antiforgery,
+    TaxoraDb db, OtpHasher hasher, ILoginEmailSender sender, CancellationToken ct) =>
+{
+    if (!await antiforgery.IsRequestValidAsync(http))
+        return Results.BadRequest(new { message = "Sidan behöver uppdateras. Försök igen." });
+
+    var normalized = LoginSupport.NormalizeEmail(input.Email);
+    if (normalized is null)
+        return Results.BadRequest(new { message = "Ange en giltig e-postadress." });
+
+    var now = DateTimeOffset.UtcNow;
+    var recent = await db.EmailLoginCodes.Where(x => x.NormalizedEmail == normalized && x.CreatedAt > now.AddHours(-1))
+        .OrderByDescending(x => x.CreatedAt).ToListAsync(ct);
+    // Always use a generic response to avoid leaking whether an account already exists.
+    if (recent.Count >= 5 || (recent.Count > 0 && recent[0].CreatedAt > now.AddSeconds(-60)))
+        return Results.Ok(new { ok = true, message = "Om adressen kan ta emot e-post skickas en kod inom kort." });
+
+    // Only the newest challenge should remain valid.
+    foreach (var oldCode in recent.Where(x => !x.Consumed)) oldCode.Consumed = true;
+    var code = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6");
+    var challenge = new EmailLoginCode
+    {
+        NormalizedEmail = normalized,
+        CodeHash = "",
+        ExpiresAt = now.AddMinutes(10)
+    };
+    challenge.CodeHash = hasher.Hash(normalized, code, challenge.Id);
+    db.EmailLoginCodes.Add(challenge);
+    await db.SaveChangesAsync(ct);
+
+    try { await sender.SendCodeAsync(normalized, code, ct); }
+    catch (Exception ex)
+    {
+        app.Logger.LogError(ex, "Could not deliver login email");
+        db.EmailLoginCodes.Remove(challenge);
+        await db.SaveChangesAsync(ct);
+        return Results.Problem("Vi kunde inte skicka koden just nu. Försök igen senare.", statusCode: 503);
+    }
+    return Results.Ok(new { ok = true, message = "Om adressen kan ta emot e-post skickas en kod inom kort." });
+}).RequireRateLimiting("email-start");
+
+app.MapPost("/api/auth/email/verify", async (
+    EmailVerifyRequest input, HttpContext http, IAntiforgery antiforgery,
+    TaxoraDb db, OtpHasher hasher, CancellationToken ct) =>
+{
+    if (!await antiforgery.IsRequestValidAsync(http))
+        return Results.BadRequest(new { message = "Sidan behöver uppdateras. Försök igen." });
+    var normalized = LoginSupport.NormalizeEmail(input.Email);
+    if (normalized is null || input.Code is null || input.Code.Length != 6 || !input.Code.All(char.IsDigit))
+        return Results.BadRequest(new { message = "Felaktig eller utgången kod." });
+
+    var challenge = await db.EmailLoginCodes
+        .Where(x => x.NormalizedEmail == normalized && !x.Consumed)
+        .OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync(ct);
+    if (challenge is null || challenge.ExpiresAt < DateTimeOffset.UtcNow || challenge.FailedAttempts >= 5)
+        return Results.BadRequest(new { message = "Felaktig eller utgången kod. Begär en ny kod." });
+
+    if (!hasher.IsValid(challenge.CodeHash, normalized, input.Code, challenge.Id))
+    {
+        challenge.FailedAttempts++;
+        await db.SaveChangesAsync(ct);
+        return Results.BadRequest(new { message = "Felaktig eller utgången kod." });
+    }
+
+    challenge.Consumed = true;
+    var user = await db.Users.FirstOrDefaultAsync(x => x.NormalizedEmail == normalized, ct);
+    if (user is null)
+    {
+        user = new TaxoraUser { Email = input.Email.Trim(), NormalizedEmail = normalized };
+        db.Users.Add(user);
+    }
+    await db.SaveChangesAsync(ct);
+    await http.SignInAsync(LocalCookie, LoginSupport.PrincipalFor(user),
+        new AuthenticationProperties { IsPersistent = true });
+    return Results.Ok(new { authenticated = true, user = new { id = user.Id, email = user.Email, googleLinked = user.GoogleSubject is not null } });
+}).RequireRateLimiting("email-verify");
+
+app.MapPost("/api/auth/logout", async (HttpContext http, IAntiforgery antiforgery) =>
+{
+    if (!await antiforgery.IsRequestValidAsync(http))
+        return Results.BadRequest(new { message = "Sidan behöver uppdateras. Försök igen." });
+    await http.SignOutAsync(LocalCookie);
+    return Results.Ok(new { ok = true });
+});
+
+app.MapGet("/api/auth/google/start", () =>
+    googleEnabled
+        ? Results.Challenge(new AuthenticationProperties { RedirectUri = "/api/auth/google/complete" },
+            authenticationSchemes: new[] { GoogleDefaults.AuthenticationScheme })
+        : Results.Redirect($"{frontendBase}/?auth=google-unavailable"));
+
+app.MapGet("/api/auth/google/complete", async (HttpContext http, TaxoraDb db, CancellationToken ct) =>
+{
+    var external = await http.AuthenticateAsync(ExternalCookie);
+    if (!external.Succeeded || external.Principal is null)
+        return Results.Redirect($"{frontendBase}/?auth=google-failed");
+
+    var email = external.Principal.FindFirstValue(ClaimTypes.Email);
+    var normalized = LoginSupport.NormalizeEmail(email);
+    var googleSubject = external.Principal.FindFirstValue(ClaimTypes.NameIdentifier);
+    var verified = external.Principal.HasClaim("taxora:google_email_verified", "true");
+    await http.SignOutAsync(ExternalCookie);
+    if (!verified || normalized is null || string.IsNullOrEmpty(googleSubject))
+        return Results.Redirect($"{frontendBase}/?auth=google-unverified");
+
+    var user = await db.Users.FirstOrDefaultAsync(x => x.GoogleSubject == googleSubject, ct);
+    if (user is null)
+    {
+        // Do NOT automatically merge by email: it requires explicit proof/account linking.
+        if (await db.Users.AnyAsync(x => x.NormalizedEmail == normalized, ct))
+            return Results.Redirect($"{frontendBase}/?auth=google-link-required");
+        user = new TaxoraUser
+        {
+            Email = email!.Trim(),
+            NormalizedEmail = normalized,
+            GoogleSubject = googleSubject
+        };
+        db.Users.Add(user);
+        await db.SaveChangesAsync(ct);
+    }
+    await http.SignInAsync(LocalCookie, LoginSupport.PrincipalFor(user),
+        new AuthenticationProperties { IsPersistent = true });
+    return Results.Redirect($"{frontendBase}/portal");
+});
+
+
+// A user who first signed in by email can explicitly connect Google later.
+app.MapGet("/api/auth/google/link", (HttpContext http) =>
+{
+    if (!googleEnabled) return Results.Redirect($"{frontendBase}/portal?link=unavailable");
+    if (http.User.Identity?.IsAuthenticated != true)
+        return Results.Redirect($"{frontendBase}/?auth=login-required");
+    return Results.Challenge(
+        new AuthenticationProperties { RedirectUri = "/api/auth/google/link-complete" },
+        authenticationSchemes: new[] { GoogleDefaults.AuthenticationScheme });
+});
+
+app.MapGet("/api/auth/google/link-complete", async (HttpContext http, TaxoraDb db, CancellationToken ct) =>
+{
+    var external = await http.AuthenticateAsync(ExternalCookie);
+    await http.SignOutAsync(ExternalCookie);
+    if (!Guid.TryParse(http.User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId) ||
+        !external.Succeeded || external.Principal is null)
+        return Results.Redirect($"{frontendBase}/portal?link=expired");
+
+    var normalized = LoginSupport.NormalizeEmail(external.Principal.FindFirstValue(ClaimTypes.Email));
+    var googleSubject = external.Principal.FindFirstValue(ClaimTypes.NameIdentifier);
+    if (normalized is null || string.IsNullOrWhiteSpace(googleSubject) ||
+        !external.Principal.HasClaim("taxora:google_email_verified", "true"))
+        return Results.Redirect($"{frontendBase}/portal?link=unverified");
+
+    var user = await db.Users.FindAsync(new object[] { userId }, ct);
+    if (user is null || user.NormalizedEmail != normalized ||
+        await db.Users.AnyAsync(x => x.GoogleSubject == googleSubject && x.Id != userId, ct))
+        return Results.Redirect($"{frontendBase}/portal?link=email-mismatch");
+
+    user.GoogleSubject = googleSubject;
+    await db.SaveChangesAsync(ct);
+    return Results.Redirect($"{frontendBase}/portal?link=success");
+});
+
+app.MapConnectionEndpoints();
+app.MapAgencyEndpoints();
+
+app.Run();

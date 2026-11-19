@@ -1,0 +1,43 @@
+export type DirectoryAgency = { id: string; name: string; organizationNumber: string };
+export type MyAgency = { id: string; name: string; directoryStatus: 'pending_review' | 'approved'; role: string };
+export type AgencySelection = {
+  status: 'none' | 'pending_agency' | 'pending_email' | 'active';
+  linkId?: string;
+  agencyName?: string | null;
+  invitedEmail?: string | null;
+  createdAt?: string;
+};
+export type AgencyInboxItem = { id: string; customerEmail: string; status: string; agencyId: string | null; createdAt: string };
+export type AgencyClient = { userId: string; email: string; agencyId: string };
+export type AgencyClientReport = { id: string; period: string; source: string; status: string; createdAt: string };
+
+async function json<T>(res: Response): Promise<T> {
+  if (res.ok) return res.json() as Promise<T>;
+  const data = await res.json().catch(() => ({})) as { message?: string };
+  throw new Error(data.message || `Serverfel (${res.status})`);
+}
+async function get<T>(url: string): Promise<T> {
+  return json<T>(await fetch(url, { credentials: 'include', cache: 'no-store' }));
+}
+async function post<T>(url: string, body: unknown = {}): Promise<T> {
+  const { token } = await get<{ token: string }>('/api/auth/csrf');
+  return json<T>(await fetch(url, {
+    method: 'POST', credentials: 'include',
+    headers: { 'Content-Type': 'application/json', 'X-Taxora-CSRF': token },
+    body: JSON.stringify(body),
+  }));
+}
+export const agencyApi = {
+  directory: () => get<DirectoryAgency[]>('/api/agencies/directory'),
+  selection: () => get<AgencySelection>('/api/account/agency'),
+  mine: () => get<MyAgency[]>('/api/agencies/mine'),
+  inbox: () => get<AgencyInboxItem[]>('/api/agencies/inbox'),
+  clients: () => get<AgencyClient[]>('/api/agencies/clients'),
+  reports: (userId: string) => get<AgencyClientReport[]>(`/api/agencies/clients/${encodeURIComponent(userId)}/reports`),
+  create: (name: string, organizationNumber: string) => post<{ message: string }>('/api/agencies/create', { name, organizationNumber }),
+  select: (agencyId: string) => post<{ message: string }>('/api/account/agency/select', { agencyId }),
+  invite: (email: string) => post<{ message: string }>('/api/account/agency/invite-email', { email }),
+  revoke: () => post<{ message: string }>('/api/account/agency/revoke'),
+  accept: (id: string, agencyId: string) => post<{ message: string }>(`/api/agencies/requests/${encodeURIComponent(id)}/accept`, { agencyId }),
+  decline: (id: string) => post<{ message: string }>(`/api/agencies/requests/${encodeURIComponent(id)}/decline`),
+};

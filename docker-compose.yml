@@ -1,0 +1,17 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    ports:
+      - "127.0.0.1:5432:5432"
+    environment:
+      POSTGRES_DB: taxora
+      POSTGRES_USER: taxora
+      POSTGRES_PASSWORD: taxora_dev_only
+    volumes:
+      - taxora_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U taxora -d taxora"]
+      interval: 5s
+      retries: 10
+volumes:
+  taxora_pgdata:

@@ -1,0 +1,32 @@
+export type AkarnetState = {
+  status: 'not_connected' | 'pending_auth' | 'connected' | 'reauth_required';
+  connected: boolean;
+  connectionId: string | null;
+  lastExportedAt: string | null;
+  note: string | null;
+};
+export type Report = { id: string; period: string; source: string; status: string; createdAt: string };
+export type Notice = { id: string; message: string; createdAt: string; readAt: string | null };
+
+async function decode<T>(res: Response): Promise<T> {
+  if (res.ok) return await res.json() as T;
+  const data = await res.json().catch(() => ({})) as { message?: string };
+  throw new Error(data.message || `Fel vid begäran (${res.status}).`);
+}
+export async function getConnection(): Promise<AkarnetState> {
+  return decode(await fetch('/api/account/akarnet', { credentials: 'include', cache: 'no-store' }));
+}
+export async function getReports(): Promise<Report[]> {
+  return decode(await fetch('/api/account/reports', { credentials: 'include', cache: 'no-store' }));
+}
+export async function getNotices(): Promise<Notice[]> {
+  return decode(await fetch('/api/account/notifications', { credentials: 'include', cache: 'no-store' }));
+}
+export async function requestAkarnet(): Promise<{ status: string; message: string }> {
+  const csrf = await decode<{token:string}>(await fetch('/api/auth/csrf', { credentials: 'include', cache: 'no-store' }));
+  return decode(await fetch('/api/account/akarnet/request', {
+    method: 'POST', credentials: 'include',
+    headers: { 'X-Taxora-CSRF': csrf.token, 'Content-Type': 'application/json' },
+    body: '{}'
+  }));
+}
