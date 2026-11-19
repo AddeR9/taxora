@@ -27,39 +27,64 @@
 - Katalogen visar **endast manuellt godkända** byråer. Registrering i sig publicerar inte byrån och organisationsnumret är **inte verifierat**.
 - I första versionen får en Taxora-användare ha **en aktiv/pågående byråkoppling**. En byrå kan ha många kunder. Byråprofilen får initialt en administratör; flera anställda och en ansvarig ekonom per kund är framtida funktioner.
 - För produktionsdrift behövs bland annat registreringskontroll av byrå, invitationsutgång/återförsök, leveransövervakning, auditlogg, roller för byråpersonal, GDPR/DPA, notiser och behörighetstestning. Kundens e-postadress är för närvarande etiketten i byråns lista; ett framtida kundföretagsnamn/organisationsnummer bör separeras från TaxoraUser.
-- `EnsureCreated()` i prototypen **migrerar inte befintliga tabeller**; kör SQL-uppgraderingen nedan en gång. Skarp drift ska använda EF Core migrations.
+- V4 använder versionshanterade EF Core-migrationer. Migrationen för v2–v4 är additiv och kräver backup samt kontroll av rätt databas.
 - **Den låsta Taxora-designen är bevarad.** Inga förändringar i tidigare landningssida. Nya portalkomponenter använder marinblått `#0C2344`, gul `#F6C844`, ljusgrå `#F5F6F7`, vitt, utan neon eller futuristiska effekter.
 
-## Uppgradera från v3 på Windows
+## Databasmigrationer (v2/v3/v4 → versionshanterad EF Core)
 
-1. **Stoppa Visual Studio API:t** och säkerhetskopiera utvecklingsdatabasen först, exempelvis med `pg_dump`.
-2. Packa upp v4. I en PowerShell-terminal i mappen `taxora-v4-byracentral` kör:
+**Säkerhetskopiera alltid din befintliga PostgreSQL-databas först.** Migreringen
+`20261119230000_AdoptExistingTaxoraSchema` inför en EF Core-baslinje:
+den skapar saknade tabeller och index med `IF NOT EXISTS` och registreras i
+`__EFMigrationsHistory`. Den **tar inte bort befintliga användare, rapporter
+eller byråkopplingar**. Den kontrollerar däremot **inte** att en befintlig tabell
+har rätt kolumner, datatyper eller constraints. Inspektera avvikande installationer
+innan du applicerar migreringen. Kör aldrig mot fel PostgreSQL-container.
+
+1. **Stoppa Taxora-API:t i Visual Studio.**
+2. Ta backup från containern som faktiskt exponerar databasen på localhost:5432.
+   Exemplet nedan förutsätter containern från ditt tidigare v3-projekt:
 
 ```powershell
-# Starta PostgreSQL (om inte redan igång)
-docker compose up -d
-
-# Skapa bara de nya tabellerna (bevarar tidigare data)
-Get-Content sql/upgrade-v3-to-v4.sql -Raw | docker compose exec -T postgres psql -U taxora -d taxora
+docker ps --format "table {{.Names}}\t{{.Ports}}"
+docker exec taxora-v3-account-bound-postgres-1 pg_dump -U taxora -d taxora --file=/tmp/taxora-before-ef.sql
+docker cp taxora-v3-account-bound-postgres-1:/tmp/taxora-before-ef.sql .\taxora-before-ef.sql
+Get-Item .\taxora-before-ef.sql
 ```
 
-**Om v3-databasen inte har tabellerna `AkarnetConnections`, `MonthlyReports` och `ReportNotices`,** kör även `sql/upgrade-v2-to-v3.sql` från ursprungliga v3 först. Kör inte samma script blint mot skarp data.
-
-3. Öppna `api/Taxora.Api/Taxora.Api.csproj` i Visual Studio 2022 (.NET 10 SDK krävs), eller kör API:t från terminalen:
+3. Uppdatera projektet från GitHub och starta API:t i Development:
 
 ```powershell
 $env:ASPNETCORE_ENVIRONMENT="Development"
 dotnet run --project api/Taxora.Api --urls http://localhost:5080
 ```
 
-4. I en annan terminal i samma rotmapp:
+Första starten i Development kör `Database.MigrateAsync()` och uppgraderar
+den databas som `ConnectionStrings:TaxoraDb` pekar på. Befintlig
+`__EFMigrationsHistory` gör att migreringen inte körs om vid nästa start.
+**Använd inte `EnsureCreated` och kör inte de äldre SQL-skripten efter detta.**
+Skripten under `sql/` finns kvar för historik/felsökning.
+
+För produktionsmiljö körs **ingen automatisk migrering vid API-start**.
+Efter backup ska en ansvarig person granska och applicera migreringar uttryckligen,
+till exempel med följande kommando från projektets rot (efter att
+`dotnet-ef` och .NET 10 SDK har installerats):
 
 ```powershell
-npm install
-npm run dev
+dotnet ef database update --project api/Taxora.Api --startup-project api/Taxora.Api
 ```
 
-5. Öppna `http://localhost:5173/portal` och logga in. Använd samma Google-/Resend-inställningar som i v3; se `docs/auth-v2-readme.md`.
+För kommande modelländringar skapar vi nya EF-migrationer och kontrollerar
+den genererade SQL-koden innan databasen uppdateras:
+
+```powershell
+dotnet ef migrations add BeskrivandeNamn --project api/Taxora.Api --startup-project api/Taxora.Api
+```
+
+### Starta webbappen
+
+Kör `npm install` första gången och sedan `npm run dev` från projektets
+rotmapp. Öppna `http://localhost:5173/portal`, och använd samma
+Google-/Resend-inställningar som tidigare (se `docs/auth-v2-readme.md`).
 
 ### Testa med två olika användare
 
@@ -106,4 +131,4 @@ Alla POST-endpoints förutsätter anti-CSRF-token från `/api/auth/csrf`, som we
 
 ## Projektkontroll
 
-Syntaxkontroll av nya TypeScript/TSX-filer har gjorts. Full `npm install`, `npm run build` samt C#-kompilering med .NET 10, Postgres och integrationstest gick **inte** att slutföra i den tillgängliga miljön. Starta och verifiera lokalt innan vidareutveckling eller produktionsdrift.
+Syntaxkontroll av nya TypeScript/TSX-filer har gjorts. Den nya migreringen har inte körts mot en levande PostgreSQL-databas här. C#-kompilering och integrationstester ska utföras i din lokala .NET 10-/PostgreSQL-miljö före merge eller drift. Starta och verifiera lokalt innan vidareutveckling eller produktionsdrift.

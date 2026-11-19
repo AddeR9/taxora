@@ -158,11 +158,13 @@ app.UseAuthentication();
 app.UseAuthorization();
 app.UseAntiforgery();
 
-// MVP schema bootstrap. Switch to tracked EF migrations before production.
-await using (var scope = app.Services.CreateAsyncScope())
+// Apply tracked migrations automatically only in local Development.
+// Production deployments must run migrations explicitly after a database backup.
+if (app.Environment.IsDevelopment())
 {
+    await using var scope = app.Services.CreateAsyncScope();
     var db = scope.ServiceProvider.GetRequiredService<TaxoraDb>();
-    await db.Database.EnsureCreatedAsync();
+    await db.Database.MigrateAsync();
 }
 
 app.MapGet("/api/health", () => Results.Ok(new { status = "ok" }));
