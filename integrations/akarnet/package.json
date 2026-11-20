@@ -4,10 +4,13 @@
   "version": "0.1.0",
   "type": "module",
   "description": "Local, user-operated Playwright report-download pilot; not connected to Taxora API.",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "capture": "node pilot.mjs",
-    "test": "node --test"
+    "test": "node --test",
+    "auto": "node pilot.mjs --auto"
   },
   "dependencies": {
     "playwright": "1.65.1"
