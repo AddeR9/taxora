@@ -4,16 +4,34 @@
 Playwright, innan vi bygger en fleranvändarintegration och börjar lagra
 rapportmetadata i Taxoras PostgreSQL-databas.
 
-Detta är **inte** en färdig, automatisk Åkarnet-integration:
-- Du loggar in **själv** i ett separat Chrome-fönster.
-- Du väljer **själv** månad/rapport och klickar på export i Åkarnet.
-- Playwright läser den synliga rubriken **Inloggad som:** efter inloggning,\n  binder första e-postadressen **lokalt**, och fångar sedan rapportnedladdningen.\n  Om en annan e-postadress visas stoppas fortsatt hämtning.
-- Inga konton markeras som `connected`, inga data skickas till Taxora API
-  och redovisningsbyrån ser ännu inte filen.
+## Automatisk månadsexport i lokal pilot
 
-Vi vet att Åkarnet använder sidor under `https://akarnet.se/UI/`, men vi har
-ännu inte verifierat sidans HTML för rapportval och exportknappar. Därför har
-vi **inte gissat CSS-selektorer** eller försökt kringgå inloggning.
+`npm run auto` är standardvägen. Ingen månad väljs av företagaren.
+Programmet räknar ut **senast avslutade kalendermånad i svensk tid**.
+Till exempel väljer en körning den 20 november 2026 perioden
+**1 oktober 00:00 – 1 november 00:00**.
+
+När du loggat in manuellt i det nya Chrome-fönstret:
+
+1. Piloten läser den autentiserade Åkarnet-rubriken **Inloggad som:**
+   och jämför den med tidigare lokal bindning (eller skapar bindningen
+   första gången).
+2. Öppnar Åkarnets sida **Körpassrapport**.
+3. Klickar själv **Förra månaden → Sök körpass**.
+4. Avläser sidans **SAMMANSTÄLLNING** och kräver exakt rätt start- och
+   slutdatum. Om sidan visar fel period eller inga träffar stoppas exporten.
+5. Klickar **Exportera till Excel** och sparar filen i den lokala,
+   Git-ignorerade månadsmappen.
+
+**Viktigt:** Automatiken gäller rapportval/sökning/export **efter**
+kundens manuella inloggning. Denna lokala pilot är **inte** ännu en
+serverdriven månadsschemaläggare. Skarp schemaläggning, påminnelse vid
+utgången session, serverbunden kontoidentitet och databasimport byggs
+separat efter verifierad export. Programmet känner inte till innehållets
+riktighet i Excel-filen innan den granskats.
+
+Den manuella kontrollvägen `npm run capture -- 2026-10` finns kvar för
+felsökning, men är inte den avsedda kundupplevelsen.
 
 ## Starta på Windows
 
@@ -28,27 +46,23 @@ git switch feature/akarnet-playwright-pilot
 cd integrations\akarnet
 npm install
 npm test
-npm run capture -- 2026-10
+npm run auto
 ```
 
-Ersätt `2026-10` med den **månad rapporten avser**, format `ÅÅÅÅ-MM`.
+Du behöver **inte välja månad**, klicka på rapportknappar eller
+exportera själv. Logga bara in i Chrome-fönstret. Kontrollera att
+programmet bekräftar kontobindningen, väljer föregående månad och skriver
+`Sparade ...xls` i terminalen.
 
-Ett nytt Chrome-fönster öppnas (det använder **inte** din befintliga
-inloggade Chrome-profil). Logga in på Åkarnet själv. Kontrollera att
-rätt konto/företag är öppet, gå till rapporterna och välj rätt månad.
-Klicka sedan på Åkarnets vanliga export-/nedladdningsknapp. Stäng
-Chrome-fönstret för att avsluta piloten.
-
-När Åkarnet skickar en riktig filnedladdning via webbläsaren
-sparas rapporten under:
+Om du kör detta i november 2026 hittar du filerna under:
 
 ```text
-C:\Users\Rashe\repos\taxora\.local\akarnet\2026-10\
+C:\\Users\\Rashe\\repos\\taxora\\.local\\akarnet\\2026-10\\
 ```
 
 `downloads.ndjson` i samma mapp innehåller bara lokal metadata:
 filnamn, hash (SHA-256), storlek, när den hämtades och vilken
-månad **du begärde**. Det är **inte ett bevis** på att filen avser
+månad som **beräknades automatiskt**. Det är **inte ett bevis** på att filen avser
 den månaden eller det rätta företaget – kontrollera det manuellt.
 Exakt likadana filer hoppas över baserat på SHA-256.
 
@@ -94,17 +108,20 @@ behörighetskontrollerad process.
   publika ärenden.
 - Kör bara mot din egen Åkarnet-inloggning där du har behörighet.
   Respektera tjänstens användarvillkor och begränsningar.
-- Nedladdningen måste startas på en HTTPS-sida under Åkarnet och sidans\n  autentiserade e-postadress måste matcha den bundna identiteten.\n- Endast nedladdningar från Åkarnets HTTPS-sidor i utvalda
+- Nedladdningen måste startas på en HTTPS-sida under Åkarnet och sidans
+  autentiserade e-postadress måste matcha den bundna identiteten.
+- Endast nedladdningar från Åkarnets HTTPS-sidor i utvalda
   dokumentformat sparas. Nedladdade filer är ändå **inte verifierade**
   och ska inte automatiskt behandlas som bokföringsunderlag.
 
 ## Nästa steg efter den första bekräftade exporten
 
-1. Bekräfta filformat, innehåll och att vald period stämmer.
-2. Identifiera rapportval/exportknappar på den riktiga sidan och
-   automatisera just den vägen med Playwright.
-3. Bygg en serverkontrollerad import med användarkoppling, sessionshantering,
-   dokumentlager, `SyncRun`, dubblettskydd och rättigheter för byrån.
-4. Begär ny Åkarnet-inloggning när den externa sessionen löper ut.
+1. Verifiera att `npm run auto` går hela vägen till en korrekt .xls-fil
+   och att sidan visar exakt rätt månad.
+2. Granska filformat, innehåll, belopp och eventuell avvikelse mellan
+   faktisk rapportdata och förväntat bokföringsunderlag.
+3. Bygg serverkontrollerad import med organisation, schemalagda jobb,
+   skyddade sessioner, `SyncRun`, dokumentlager och behörighet för byrån.
+4. Låt en väntande hämtning återupptas efter ny Åkarnet-inloggning.
 
 **Kör inte rapportimport för flera Taxora-användare med denna lokala pilot.**
