@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { agencyApi } from './agencyApi';
 import type { DirectoryAgency, AgencySelection, MyAgency, AgencyInboxItem, AgencyClient, AgencyClientReport } from './agencyApi';
+import { usePortalLanguage } from './portalI18n';
 
 type Tab = 'driver' | 'accountant';
 
 export function AgencyHub() {
+  const { language, t } = usePortalLanguage();
   const [tab, setTab] = useState<Tab>('driver');
   const [directory, setDirectory] = useState<DirectoryAgency[]>([]);
   const [selection, setSelection] = useState<AgencySelection>({ status: 'none' });
@@ -37,106 +39,106 @@ export function AgencyHub() {
   useEffect(() => {
     let alive = true;
     // All actions are from this component's own authenticated session.
-    refresh().catch((e: unknown) => { if (alive) setError(messageOf(e)); })
+    refresh().catch((e: unknown) => { if (alive) setError(language === 'en' ? t('agency.unknownError') : messageOf(e)); })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
   }, [refresh]);
 
   const run = async (action: () => Promise<{ message: string }>, after?: () => void) => {
     setBusy(true); setNotice(''); setError('');
-    try { const result = await action(); await refresh(); setNotice(result.message); after?.(); }
-    catch (e: unknown) { setError(messageOf(e)); }
+    try { const result = await action(); await refresh(); setNotice(language === 'en' ? 'agency.actionDone' : result.message); after?.(); }
+    catch (e: unknown) { setError(language === 'en' ? t('agency.unknownError') : messageOf(e)); }
     finally { setBusy(false); }
   };
   const openReports = async (client: AgencyClient) => {
     setBusy(true); setError('');
     try { const reports = await agencyApi.reports(client.userId); setActiveClient(client.userId); setClientReports(reports); }
-    catch (e: unknown) { setError(messageOf(e)); }
+    catch (e: unknown) { setError(language === 'en' ? t('agency.unknownError') : messageOf(e)); }
     finally { setBusy(false); }
   };
 
-  return <section className="agency-hub" aria-label="Redovisningsbyrå">
+  return <section className="agency-hub" aria-label={t('agency.title')}>
     <div className="agency-heading">
-      <div><span className="portal-step">04 · REDOVISNING</span><h2>Redovisningsbyrå</h2>
-      <p>Få underlagen till rätt redovisningsekonom – utan mejl fram och tillbaka.</p></div>
+      <div><span className="portal-step">{t('agency.step')}</span><h2>{t('agency.title')}</h2>
+      <p>{t('agency.intro')}</p></div>
     </div>
-    <div className="agency-tabs" role="tablist" aria-label="Välj portalvy">
-      <button role="tab" aria-selected={tab === 'driver'} className={tab === 'driver' ? 'active' : ''} onClick={() => { setTab('driver'); setNotice(''); setError(''); }}>För taxiföretagare</button>
-      <button role="tab" aria-selected={tab === 'accountant'} className={tab === 'accountant' ? 'active' : ''} onClick={() => { setTab('accountant'); setNotice(''); setError(''); }}>För redovisningsbyråer</button>
+    <div className="agency-tabs" role="tablist" aria-label={t('agency.view')}>
+      <button role="tab" aria-selected={tab === 'driver'} className={tab === 'driver' ? 'active' : ''} onClick={() => { setTab('driver'); setNotice(''); setError(''); }}>{t('agency.driver')}</button>
+      <button role="tab" aria-selected={tab === 'accountant'} className={tab === 'accountant' ? 'active' : ''} onClick={() => { setTab('accountant'); setNotice(''); setError(''); }}>{t('agency.accountant')}</button>
     </div>
-    {notice && <div className="agency-alert" role="status">{notice}</div>}
+    {notice && <div className="agency-alert" role="status">{language === 'en' ? t('agency.actionDone') : notice}</div>}
     {error && <div className="agency-alert agency-error" role="alert">{error}</div>}
-    {loading ? <div className="agency-body"><p>Hämtar redovisningsuppgifter …</p></div> : tab === 'driver' ?
+    {loading ? <div className="agency-body"><p>{t('agency.loading')}</p></div> : tab === 'driver' ?
       <div className="agency-body">
         {selection.status === 'none' ? <>
-          <h3>Välj din redovisningsbyrå</h3>
-          <p className="portal-muted">Välj en ansluten byrå. Byrån får en förfrågan och behöver godkänna den innan något bokföringsunderlag kan delas.</p>
-          <label htmlFor="taxora-agency-select">Redovisningsbyrå</label>
+          <h3>{t('agency.choose')}</h3>
+          <p className="portal-muted">{t('agency.chooseDesc')}</p>
+          <label htmlFor="taxora-agency-select">{t('agency.title')}</label>
           <select id="taxora-agency-select" value={selectedAgency} onChange={e => setSelectedAgency(e.target.value)}>
-            <option value="">Välj redovisningsbyrå …</option>
+            <option value="">{t('agency.selectPlaceholder')}</option>
             {directory.map(agency => <option key={agency.id} value={agency.id}>{agency.name}</option>)}
           </select>
-          {directory.length === 0 && <p className="portal-muted">Inga verifierade redovisningsbyråer finns i katalogen ännu. Bjud in din ekonom nedan.</p>}
+          {directory.length === 0 && <p className="portal-muted">{t('agency.noneInDirectory')}</p>}
           <button className="agency-primary" type="button" disabled={!selectedAgency || busy}
-            onClick={() => run(() => agencyApi.select(selectedAgency))}>Skicka förfrågan</button>
-          <div className="agency-separator">Hittar du inte din redovisningsbyrå?</div>
+            onClick={() => run(() => agencyApi.select(selectedAgency))}>{t('agency.sendRequest')}</button>
+          <div className="agency-separator">{t('agency.missing')}</div>
           <button className="portal-minor-action" type="button" onClick={() => setShowInvite(v => !v)} aria-expanded={showInvite}>
-            {showInvite ? 'Dölj inbjudan' : 'Bjud in med e-postadress'}
+            {showInvite ? t('agency.hideInvite') : t('agency.inviteByEmail')}
           </button>
           {showInvite && <form className="agency-form" onSubmit={e => { e.preventDefault(); void run(() => agencyApi.invite(email), () => setEmail('')); }}>
-            <label htmlFor="taxora-accountant-email">Din redovisningsekonoms e-postadress</label>
+            <label htmlFor="taxora-accountant-email">{t('agency.accountantEmail')}</label>
             <input id="taxora-accountant-email" type="email" required placeholder="ekonom@byra.se" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} />
-            <button type="submit" className="agency-primary" disabled={busy || !email.trim()}>Skicka inbjudan</button>
+            <button type="submit" className="agency-primary" disabled={busy || !email.trim()}>{t('agency.sendInvite')}</button>
           </form>}
         </> : <div className="agency-current">
-          <span className="portal-step">NUVARANDE KOPPLING</span>
-          <h3>{selection.agencyName || selection.invitedEmail || 'Redovisningsbyrå'}</h3>
-          <p><strong>Status:</strong> {selection.status === 'active' ? 'Ansluten – byrån har åtkomst' : 'Inväntar godkännande'}</p>
+          <span className="portal-step">{t('agency.current')}</span>
+          <h3>{selection.agencyName || selection.invitedEmail || t('agency.title')}</h3>
+          <p><strong>{t('agency.status')}:</strong> {selection.status === 'active' ? t('agency.connectedStatus') : t('agency.awaitingApproval')}</p>
           <p className="portal-muted">{selection.status === 'active'
-            ? 'Din redovisningsbyrå kan se dina bokföringsrapporter i sin Taxora-portal.'
-            : 'Inga rapporter delas innan mottagaren accepterat förfrågan.'}</p>
+            ? t('agency.currentActiveDesc')
+            : t('agency.currentPendingDesc')}</p>
           <button type="button" className="portal-minor-action" disabled={busy}
-            onClick={() => { if (window.confirm('Vill du ta bort redovisningsbyråns åtkomst eller avbryta förfrågan?')) void run(agencyApi.revoke); }}>
-            {selection.status === 'active' ? 'Återkalla åtkomst' : 'Avbryt förfrågan'}
+            onClick={() => { if (window.confirm(t('agency.confirmRevoke'))) void run(agencyApi.revoke); }}>
+            {selection.status === 'active' ? t('agency.revoke') : t('agency.cancelRequest')}
           </button>
         </div>}
       </div>
     : <div className="agency-body">
-        <h3>Redovisningsportal</h3>
-        <p className="portal-muted">Ett Taxora-konto räcker. Här ser du de kunder som valt din byrå och vilka förfrågningar som väntar.</p>
+        <h3>{t('agency.portal')}</h3>
+        <p className="portal-muted">{t('agency.portalIntro')}</p>
         {agencies.length === 0 ? <form className="agency-form agency-create" onSubmit={e => { e.preventDefault(); void run(() => agencyApi.create(firmName, firmOrg)); }}>
-          <h4>Registrera din redovisningsbyrå</h4>
-          <label htmlFor="agency-firm-name">Byråns namn</label>
-          <input id="agency-firm-name" placeholder="Exempel Redovisning AB" required maxLength={160} value={firmName} onChange={e => setFirmName(e.target.value)}/>
-          <label htmlFor="agency-orgnr">Organisationsnummer</label>
+          <h4>{t('agency.register')}</h4>
+          <label htmlFor="agency-firm-name">{t('agency.firmName')}</label>
+          <input id="agency-firm-name" placeholder={language === 'sv' ? 'Exempel Redovisning AB' : 'Example Accounting Ltd'} required maxLength={160} value={firmName} onChange={e => setFirmName(e.target.value)}/>
+          <label htmlFor="agency-orgnr">{t('agency.organizationNumber')}</label>
           <input id="agency-orgnr" placeholder="556123-4567" required maxLength={24} value={firmOrg} onChange={e => setFirmOrg(e.target.value)}/>
-          <button type="submit" className="agency-primary" disabled={busy}>Skapa byråprofil</button>
-          <p className="portal-muted">Profilen kan ta emot inbjudningar direkt. Katalogvisning kräver separat granskning.</p>
+          <button type="submit" className="agency-primary" disabled={busy}>{t('agency.create')}</button>
+          <p className="portal-muted">{t('agency.registrationNote')}</p>
         </form> : <div className="agency-myfirm">
-          <strong>{agencies[0].name}</strong><span>{agencies[0].directoryStatus === 'approved' ? 'Listad byrå' : 'Väntar på kataloggranskning'}</span>
+          <strong>{agencies[0].name}</strong><span>{agencies[0].directoryStatus === 'approved' ? t('agency.listed') : t('agency.review')}</span>
         </div>}
         <div className="agency-section-divider" />
-        <h4>Förfrågningar <span className="agency-count">{inbox.length}</span></h4>
-        {inbox.length === 0 ? <p className="portal-muted">Inga nya förfrågningar.</p> :
-          <div className="agency-table-wrap"><table className="agency-table"><thead><tr><th>Kund</th><th>Typ</th><th>Åtgärd</th></tr></thead><tbody>
-            {inbox.map(req => <tr key={req.id}><td>{req.customerEmail}</td><td>{req.status === 'pending_email' ? 'E-postinbjudan' : 'Vald via katalog'}</td><td>
+        <h4>{t('agency.requests')} <span className="agency-count">{inbox.length}</span></h4>
+        {inbox.length === 0 ? <p className="portal-muted">{t('agency.noRequests')}</p> :
+          <div className="agency-table-wrap"><table className="agency-table"><thead><tr><th>{t('agency.customer')}</th><th>{t('agency.type')}</th><th>{t('agency.action')}</th></tr></thead><tbody>
+            {inbox.map(req => <tr key={req.id}><td>{req.customerEmail}</td><td>{req.status === 'pending_email' ? t('agency.emailInvite') : t('agency.directoryChoice')}</td><td>
               <div className="agency-row-actions">
-                <button type="button" className="agency-primary agency-small" disabled={busy || agencies.length === 0} onClick={() => run(() => agencyApi.accept(req.id, req.agencyId || agencies[0].id))}>Acceptera</button>
-                <button type="button" className="portal-minor-action agency-small" disabled={busy} onClick={() => run(() => agencyApi.decline(req.id))}>Avböj</button>
+                <button type="button" className="agency-primary agency-small" disabled={busy || agencies.length === 0} onClick={() => run(() => agencyApi.accept(req.id, req.agencyId || agencies[0].id))}>{t('agency.accept')}</button>
+                <button type="button" className="portal-minor-action agency-small" disabled={busy} onClick={() => run(() => agencyApi.decline(req.id))}>{t('agency.decline')}</button>
               </div>
             </td></tr>)}
           </tbody></table></div>}
-        {inbox.length > 0 && agencies.length === 0 && <p className="portal-muted">Skapa först en byråprofil för att kunna acceptera inbjudningar.</p>}
+        {inbox.length > 0 && agencies.length === 0 && <p className="portal-muted">{t('agency.createFirst')}</p>}
         <div className="agency-section-divider" />
-        <h4>Mina taxikunder <span className="agency-count">{clients.length}</span></h4>
-        {clients.length === 0 ? <p className="portal-muted">Inga anslutna kunder ännu. När en förfrågan accepteras visas kunden här.</p> :
-          <div className="agency-table-wrap"><table className="agency-table"><thead><tr><th>Kund</th><th>Rapporter</th></tr></thead><tbody>
-            {clients.map(client => <tr key={client.userId}><td>{client.email}</td><td><button className="portal-minor-action agency-small" disabled={busy} onClick={() => void openReports(client)}>Visa underlag</button></td></tr>)}
+        <h4>{t('agency.customers')} <span className="agency-count">{clients.length}</span></h4>
+        {clients.length === 0 ? <p className="portal-muted">{t('agency.noCustomers')}</p> :
+          <div className="agency-table-wrap"><table className="agency-table"><thead><tr><th>{t('agency.customer')}</th><th>Rapporter</th></tr></thead><tbody>
+            {clients.map(client => <tr key={client.userId}><td>{client.email}</td><td><button className="portal-minor-action agency-small" disabled={busy} onClick={() => void openReports(client)}>{t('agency.viewReports')}</button></td></tr>)}
           </tbody></table></div>}
         {activeClient && <div className="agency-reports">
-          <h4>Rapporter för {clients.find(x => x.userId === activeClient)?.email}</h4>
-          {clientReports.length === 0 ? <p className="portal-muted">Inga bokföringsunderlag har skapats ännu. Åkarnet-exporten är fortfarande under utveckling.</p> :
-            <div className="agency-table-wrap"><table className="agency-table"><thead><tr><th>Period</th><th>Källa</th><th>Status</th></tr></thead><tbody>
+          <h4>{t('agency.reportsFor')} {clients.find(x => x.userId === activeClient)?.email}</h4>
+          {clientReports.length === 0 ? <p className="portal-muted">{t('agency.noReports')}</p> :
+            <div className="agency-table-wrap"><table className="agency-table"><thead><tr><th>{t('agency.period')}</th><th>{t('agency.source')}</th><th>{t('agency.status')}</th></tr></thead><tbody>
             {clientReports.map(r => <tr key={r.id}><td>{r.period}</td><td>{r.source}</td><td>{r.status}</td></tr>)}
             </tbody></table></div>}
         </div>}
