@@ -40,7 +40,7 @@ export function HistoricalReportRequest({ onQueued }: { onQueued: () => Promise<
 
   return <form className="taxora-historical-request" onSubmit={event => { void queue(event); }}>
     <div className="taxora-request-heading">
-      <strong>Hämta en tidigare månad</strong>
+      <strong>Hämta Åkarnet-underlag</strong>
       <p>Välj bland de senaste 12 avslutade månaderna. En misslyckad begäran ligger kvar tills den kan hanteras.</p>
     </div>
     <div className="taxora-request-controls">
@@ -50,7 +50,7 @@ export function HistoricalReportRequest({ onQueued }: { onQueued: () => Promise<
         {months.map(month => <option value={month.value} key={month.value}>{month.label}</option>)}
       </select>
       <button className="taxora-request-button" type="submit" disabled={busy || !selected}>
-        {busy ? 'Sparar …' : 'Begär underlag'}
+        {busy ? 'Sparar …' : 'Begär Åkarnet-underlag'}
       </button>
     </div>
     {notice && <p className="taxora-request-notice" role="status">{notice}</p>}
