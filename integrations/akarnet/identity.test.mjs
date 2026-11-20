@@ -7,8 +7,8 @@ import { extractAuthenticatedEmail, matchOrCreateBinding } from './identity.mjs'
 
 test('reads only Åkarnet login banner, not report rows or email inputs', () => {
   assert.equal(extractAuthenticatedEmail(
-    'Åkarnet  Inloggad som: Företag.Example+1@EXAMPLE.SE  🇸🇪\nKörpassrapport'
-  ), 'företag.example+1@example.se');
+    'Åkarnet  Inloggad som: Foretag.Example+1@EXAMPLE.SE  🇸🇪\nKörpassrapport'
+  ), 'foretag.example+1@example.se');
   assert.equal(extractAuthenticatedEmail('E-postadress: annan@example.se'), null);
   assert.equal(extractAuthenticatedEmail('Inloggad som: a@example.se\nInloggad som: b@example.se'), null);
   assert.equal(extractAuthenticatedEmail('Inloggad som: saknar-at-tecken'), null);
