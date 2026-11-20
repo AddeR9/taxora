@@ -6,15 +6,18 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { allowedExtension, isAkarnetUrl, validPeriod } from './file-utils.mjs';
 import { extractAuthenticatedEmail, matchOrCreateBinding } from './identity.mjs';
+import { previousClosedMonth, exportPreviousMonth } from './monthly-flow.mjs';
 
 // Local proof of concept, NOT a production entitlement or identity authority.
 // Do not import an existing Chrome profile or export cookies/storageState.
-const period = process.argv[2];
+const automatic = process.argv[2] === '--auto';
+const bounds = automatic ? previousClosedMonth() : null;
+const period = automatic ? bounds.period : process.argv[2];
 if (!validPeriod(period) || process.argv.length !== 3) {
-  console.error('Användning: npm run capture -- 2026-10');
+  console.error('Användning: npm run auto  |  npm run capture -- 2026-10');
   process.exitCode = 2;
 } else {
-  await run(period);
+  await run(period, { automatic, bounds });
 }
 
 async function authenticatedEmailOn(page) {
@@ -23,7 +26,7 @@ async function authenticatedEmailOn(page) {
   return extractAuthenticatedEmail(visibleText);
 }
 
-async function run(period) {
+async function run(period, { automatic, bounds }) {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
   const base = path.join(root, '.local', 'akarnet');
   const folder = path.join(base, period);
@@ -93,10 +96,15 @@ async function run(period) {
   console.log('\nTaxora – lokal Åkarnet-pilot med kontobindning');
   console.log('1. Logga in själv i det separata Chrome-fönstret.');
   console.log('2. Kontrollera att Åkarnet visar "Inloggad som:" i överkanten.');
-  console.log('3. Välj rätt rapportmånad och klicka på export/nedladdning.');
-  console.log('4. Vänta tills terminalen visar "Sparade" innan du stänger Chrome.');
+  if (automatic) {
+    console.log('3. Taxora väljer själv föregående månad (' + period + '), söker och exporterar Excel.');
+    console.log('4. Rör inte rapportkontrollerna medan exporten pågår.');
+  } else {
+    console.log('3. Välj rapportmånad och klicka på export/nedladdning.');
+    console.log('4. Vänta tills terminalen visar "Sparade" innan du stänger Chrome.');
+  }
   console.log('Filer sparas enbart lokalt i:', folder);
-  console.log('OBS: Period och företagsinnehåll i dokumenten måste ännu granskas manuellt.\n');
+  console.log('OBS: Dokumentinnehåll och företag måste ännu granskas manuellt.\n');
 
   try {
     await page.goto('https://akarnet.se/', {
@@ -106,11 +114,45 @@ async function run(period) {
     console.warn('Kunde inte öppna Åkarnet direkt. Kontrollera startsidan i Chrome.');
   }
 
-  await new Promise(resolve => browser.once('disconnected', resolve));
-  clearInterval(monitor);
-  await identityChecks;
-  await queue;
-  console.log('Färdig. Verifiera dokumentens innehåll innan de används i bokföringen.');
+  if (automatic) {
+    try {
+      // The customer performs the real login. Start only when a fresh authenticated
+      // page displays Åkarnet's own account identity; never read login form fields.
+      console.log('Väntar på Åkarnet-inloggning ...');
+      await page.waitForFunction(() =>
+        /Inloggad\s+som\s*:\s*[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i
+          .test(document.body?.innerText ?? ''),
+      null, { timeout: 300000 });
+
+      const email = await authenticatedEmailOn(page);
+      if (!email) throw new Error('Kunde inte läsa autentiserad Åkarnet-adress.');
+      const binding = await matchOrCreateBinding(bindingFile, email);
+      if (binding === 'mismatch' || blocked) {
+        blocked = true;
+        throw new Error('Åkarnet-adressen matchar inte den bundna identiteten.');
+      }
+
+      console.log('Identiteten kontrollerad. Hämtar automatiskt:', period);
+      await exportPreviousMonth(page, bounds);
+      await queue;
+      if (blocked) throw new Error('Hämtningen stoppades av identitetskontrollen.');
+      console.log('Exportförsöket avslutat. Kontrollera att terminalen visade "Sparade".');
+    } catch (error) {
+      process.exitCode = 1;
+      console.error('Automatisk månadshämtning misslyckades:', error.message);
+    } finally {
+      clearInterval(monitor);
+      await identityChecks;
+      await queue;
+      await browser.close().catch(() => {});
+    }
+  } else {
+    await new Promise(resolve => browser.once('disconnected', resolve));
+    clearInterval(monitor);
+    await identityChecks;
+    await queue;
+    console.log('Färdig. Verifiera dokumentens innehåll innan de används i bokföringen.');
+  }
 }
 
 async function saveApprovedDownload(page, download,
