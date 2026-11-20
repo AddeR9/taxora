@@ -57,7 +57,7 @@ programmet bekräftar kontobindningen, väljer föregående månad och skriver
 Om du kör detta i november 2026 hittar du filerna under:
 
 ```text
-C:\\Users\\Rashe\\repos\\taxora\\.local\\akarnet\\2026-10\\
+C:\Users\Rashe\repos\taxora\.local\akarnet\2026-10\
 ```
 
 `downloads.ndjson` i samma mapp innehåller bara lokal metadata:
