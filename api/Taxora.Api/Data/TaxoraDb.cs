@@ -8,6 +8,7 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
     public DbSet<EmailLoginCode> EmailLoginCodes => Set<EmailLoginCode>();
     public DbSet<AkarnetConnection> AkarnetConnections => Set<AkarnetConnection>();
     public DbSet<MonthlyReport> MonthlyReports => Set<MonthlyReport>();
+    public DbSet<ReportSyncJob> ReportSyncJobs => Set<ReportSyncJob>();
     public DbSet<ReportNotice> ReportNotices => Set<ReportNotice>();
     public DbSet<AccountingAgency> AccountingAgencies => Set<AccountingAgency>();
     public DbSet<AgencyMember> AgencyMembers => Set<AgencyMember>();
@@ -51,6 +52,17 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
             entity.HasOne<TaxoraUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
             entity.Property(x => x.Status).HasMaxLength(32);
             entity.Property(x => x.Source).HasMaxLength(32);
+        });
+        modelBuilder.Entity<ReportSyncJob>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+            entity.HasIndex(x => new { x.UserId, x.Source, x.Period }).IsUnique();
+            entity.HasIndex(x => new { x.Status, x.UpdatedAt });
+            entity.HasOne<TaxoraUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+            entity.Property(x => x.Source).HasMaxLength(32);
+            entity.Property(x => x.Status).HasMaxLength(32);
+            entity.Property(x => x.RequestSource).HasMaxLength(24);
+            entity.Property(x => x.LastErrorCode).HasMaxLength(64);
         });
         modelBuilder.Entity<ReportNotice>(entity =>
         {
@@ -136,6 +148,24 @@ public sealed class MonthlyReport
     public string Source { get; set; } = "akarnet";
     public string Status { get; set; } = "pending_review";
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+// A durable request for a period; original documents remain in MonthlyReports.
+// The external connector may change Status only after checking the bound Åkarnet identity.
+public sealed class ReportSyncJob
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid UserId { get; set; }
+    public string Source { get; set; } = "akarnet";
+    public DateOnly Period { get; set; }
+    public string Status { get; set; } = "awaiting_connection";
+    public string RequestSource { get; set; } = "manual";
+    public DateTimeOffset RequestedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset? LastAttemptAt { get; set; }
+    public DateTimeOffset? CompletedAt { get; set; }
+    public int AttemptCount { get; set; }
+    public string? LastErrorCode { get; set; }
 }
 
 public sealed class ReportNotice

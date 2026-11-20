@@ -1,9 +1,12 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { HistoricalReportRequest } from './HistoricalReportRequest';
+import { getReportJobs } from './reportSyncApi';
+import type { ReportSyncJob } from './reportSyncApi';
 import type { Report } from './connectionApi';
 
 type Status = { label: string; tone: 'success' | 'warning' | 'error' | 'neutral'; completed: boolean; empty: boolean };
 
-const monthFormatter = new Intl.DateTimeFormat('sv-SE', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+const monthFormatter = new Intl.DateTimeFormat('sv-SE', { month: 'long', timeZone: 'UTC' });
 
 export function reportStatus(status?: string): Status {
   switch (status?.toLowerCase()) {
@@ -13,6 +16,12 @@ export function reportStatus(status?: string): Status {
     case 'completed':
     case 'verified':
       return { label: 'Hämtad', tone: 'success', completed: true, empty: false };
+    case 'awaiting_connection':
+      return { label: 'Anslut Åkarnet', tone: 'warning', completed: false, empty: false };
+    case 'queued':
+      return { label: 'Väntar på hämtning', tone: 'warning', completed: false, empty: false };
+    case 'running':
+      return { label: 'Hämtas', tone: 'warning', completed: false, empty: false };
     case 'reauth_required':
       return { label: 'Kräver inloggning', tone: 'warning', completed: false, empty: false };
     case 'failed':
@@ -64,6 +73,14 @@ export function MonthlyReports({ reports }: { reports: Report[] }) {
   }, [reports, currentYear]);
   const [year, setYear] = useState(currentYear);
   const [showAll, setShowAll] = useState(false);
+  const [jobs, setJobs] = useState<ReportSyncJob[]>([]);
+  const [jobError, setJobError] = useState('');
+
+  const refreshJobs = async () => {
+    try { setJobs(await getReportJobs()); setJobError(''); }
+    catch (e) { setJobError(e instanceof Error ? e.message : 'Kunde inte hämta status för beställningar.'); }
+  };
+  useEffect(() => { void refreshJobs(); }, []);
 
   const byMonth = useMemo(() => {
     const map = new Map<string, Report>();
@@ -75,6 +92,9 @@ export function MonthlyReports({ reports }: { reports: Report[] }) {
     return map;
   }, [reports]);
 
+  const jobsByMonth = useMemo(() => new Map<string, ReportSyncJob>(jobs.filter(j => j.source === 'akarnet')
+    .map(j => [j.period, j] as const)), [jobs]);
+
   const rows = useMemo(() => {
     const lastMonth = year === currentYear ? currentMonth - 1 : year < currentYear ? 12 : 0;
     return Array.from({ length: lastMonth }, (_, i) => {
@@ -82,13 +102,18 @@ export function MonthlyReports({ reports }: { reports: Report[] }) {
       const date = new Date(Date.UTC(year, number - 1, 1));
       const key = `${year}-${String(number).padStart(2, '0')}`;
       const report = byMonth.get(key);
+      const job = jobsByMonth.get(key);
+      const savedStatus = reportStatus(report?.status);
+      const status = savedStatus.completed ? savedStatus : reportStatus(job?.status || report?.status);
       return {
         key,
         label: monthFormatter.format(date).replace(/^./, ch => ch.toUpperCase()),
-        status: reportStatus(report?.status),
+        status,
+        inQueue: Boolean(job && ['queued', 'running', 'reauth_required', 'awaiting_connection', 'failed'].includes(job.status)),
+        jobStatus: job?.status ?? null,
       };
     });
-  }, [year, currentMonth, currentYear, byMonth]);
+  }, [year, currentMonth, currentYear, byMonth, jobsByMonth]);
 
   const changeYear = (next: number) => { setYear(next); setShowAll(false); };
   const visibleRows = showAll ? rows : rows.slice(0, 6);
@@ -107,6 +132,8 @@ export function MonthlyReports({ reports }: { reports: Report[] }) {
           disabled={position <= 0} className="taxora-year-arrow">›</button>
       </div>
     </div>
+    <HistoricalReportRequest onQueued={refreshJobs}/>
+    {jobError && <p className="taxora-request-error" role="alert">{jobError}</p>}
     <div className="taxora-report-table-scroll">
       <table className="taxora-report-table">
         <thead><tr>
@@ -124,7 +151,7 @@ export function MonthlyReports({ reports }: { reports: Report[] }) {
             <td>{row.status.empty ? '0' : '–'}</td>
             <td>{row.status.empty ? '0 kr' : '–'}</td>
             <td>{row.status.empty ? '0 kr' : '–'}</td>
-            <td><StatusChip status={row.status}/></td>
+            <td><StatusChip status={row.status}/>{row.inQueue && row.status.completed && <span className="taxora-refresh-pending">Ny hämtning väntar</span>}</td>
             <td>
               <div className="taxora-report-actions">
                 <button type="button" disabled title="Nedladdning aktiveras när dokumentlagret är anslutet" aria-label={`Ladda ned underlag för ${row.label} (inte tillgängligt ännu)`}><MonthIcon name="download"/></button>
@@ -134,6 +161,16 @@ export function MonthlyReports({ reports }: { reports: Report[] }) {
           </tr>)}
         </tbody>
       </table>
+    </div>
+    <div className="taxora-mobile-months" aria-label="Månadsrapporter i mobilvy">
+      {visibleRows.map(row => <article className="taxora-mobile-month" key={row.key}>
+        <div className="taxora-mobile-month-top">
+          <strong>{row.label}</strong>
+          <StatusChip status={row.status}/>
+        </div>
+        <p>{row.status.empty ? '0 körpass · Ingen aktivitet' : row.status.completed ? 'Rapport klar. Öppna underlag aktiveras när dokumentlagret finns.' : 'Rapporten har ännu inte verifierats.'}</p>
+        {row.inQueue && row.status.completed && <p className="taxora-mobile-note">Ny hämtning väntar. Det tidigare underlaget finns kvar.</p>}
+      </article>)}
     </div>
     {rows.length > 6 && <button type="button" className="taxora-show-months" onClick={() => setShowAll(value => !value)}>
       {showAll ? 'Visa färre månader' : `Visa alla månader (${rows.length})`} <span aria-hidden="true">›</span>

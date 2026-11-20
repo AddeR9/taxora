@@ -90,3 +90,38 @@
   .taxora-provider-logo{font-size:16px}
   .taxora-provider-uber,.taxora-provider-bolt{font-size:23px}
 }
+
+/* Historical request and compact mobile report rows; same approved Taxora palette. */
+.taxora-historical-request{border:1px solid #dfe5ea;background:#f9fafb;border-radius:8px;padding:16px 18px;margin-bottom:20px}
+.taxora-request-heading strong{font-size:15px;color:#0C2344}
+.taxora-request-heading p{font-size:12px;line-height:1.5;color:#627487;margin:7px 0 15px}
+.taxora-request-controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.taxora-request-label{font-size:13px;font-weight:700;color:#405168}
+.taxora-request-controls select{flex:1;min-width:155px;max-width:235px;min-height:44px;background:#fff;border:1px solid #9eacbc;border-radius:6px;font:inherit;color:#0C2344;padding:10px 11px;font-size:14px}
+.taxora-request-button{background:#0C2344;color:#fff;border:1px solid #0C2344;border-radius:6px;min-height:44px;padding:10px 16px;font:inherit;font-size:14px;font-weight:700}
+.taxora-request-button:disabled{opacity:.55;cursor:not-allowed}
+.taxora-request-notice,.taxora-request-error{margin:14px 0 0;padding:12px 14px;background:white;border-left:3px solid #F6C844;font-size:13px;color:#0C2344;line-height:1.5}
+.taxora-request-error{border-left-color:#ad4033;color:#963528}
+.taxora-request-footnote{margin:12px 0 0;color:#6b7d90;font-size:11px;line-height:1.5}
+.taxora-refresh-pending{display:block;color:#596e83;font-size:11px;margin-top:5px}
+.taxora-mobile-months{display:none}
+@media(max-width:790px){
+  .taxora-report-table-scroll{display:none}
+  .taxora-mobile-months{display:block}
+  .taxora-mobile-month{padding:18px 2px;border-top:1px solid #e0e6eb}
+  .taxora-mobile-month-top{display:flex;justify-content:space-between;align-items:center;gap:9px}
+  .taxora-mobile-month-top strong{font-size:17px;color:#0C2344}
+  .taxora-mobile-month>p{font-size:13px;line-height:1.5;color:#53677c;margin:9px 0 0}
+  .taxora-mobile-month>.taxora-mobile-note{color:#775817;font-weight:600}
+  .taxora-reports-heading{flex-wrap:wrap}
+  .taxora-request-controls{align-items:stretch}
+  .taxora-request-label{width:100%}
+  .taxora-request-controls select{max-width:none}
+  .taxora-request-button{flex:1;min-width:140px}
+}
+@media(max-width:440px){
+  .taxora-historical-request{padding:14px 12px}
+  .taxora-request-controls{flex-direction:column}
+  .taxora-request-controls select,.taxora-request-button{width:100%;max-width:none}
+  .taxora-mobile-month-top{flex-wrap:wrap}
+}
