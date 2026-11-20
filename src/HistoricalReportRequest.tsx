@@ -1,13 +1,15 @@
 import { useMemo, useState } from 'react';
 import { requestHistoricalMonth } from './reportSyncApi';
+import { usePortalLanguage } from './portalI18n';
+import type { PortalLanguage } from './portalI18n';
 
-export function selectableMonths(now: Date = new Date()): { value: string; label: string }[] {
+export function selectableMonths(now: Date = new Date(), language: PortalLanguage = 'sv'): { value: string; label: string }[] {
   const parts = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Europe/Stockholm', year: 'numeric', month: '2-digit'
   }).formatToParts(now);
   const year = Number(parts.find(part => part.type === 'year')?.value);
   const month = Number(parts.find(part => part.type === 'month')?.value);
-  const formatter = new Intl.DateTimeFormat('sv-SE', {
+  const formatter = new Intl.DateTimeFormat(language === 'sv' ? 'sv-SE' : 'en-GB', {
     month: 'long', year: 'numeric', timeZone: 'UTC'
   });
   return Array.from({ length: 12 }, (_, index) => {
@@ -19,7 +21,8 @@ export function selectableMonths(now: Date = new Date()): { value: string; label
 }
 
 export function HistoricalReportRequest({ onQueued }: { onQueued: () => Promise<void> }) {
-  const months = useMemo(() => selectableMonths(), []);
+  const { language, t } = usePortalLanguage();
+  const months = useMemo(() => selectableMonths(new Date(), language), [language]);
   const [selected, setSelected] = useState(months[0]?.value ?? '');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
@@ -31,33 +34,32 @@ export function HistoricalReportRequest({ onQueued }: { onQueued: () => Promise<
     setBusy(true); setNotice(''); setError('');
     try {
       const result = await requestHistoricalMonth(selected);
-      setNotice(result.message);
+      setNotice(result.status === 'reauth_required' ? 'history.reauth' : result.status === 'awaiting_connection' ? 'history.waiting' : result.status === 'running' ? 'history.running' : 'history.queued');
       await onQueued();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Begäran misslyckades.');
+      setError(language === 'en' ? t('history.error') : err instanceof Error ? err.message : t('history.error'));
     } finally { setBusy(false); }
   };
 
   return <form className="taxora-historical-request" onSubmit={event => { void queue(event); }}>
     <div className="taxora-request-heading">
-      <strong>Hämta Åkarnet-underlag</strong>
-      <p>Välj bland de senaste 12 avslutade månaderna. En misslyckad begäran ligger kvar tills den kan hanteras.</p>
+      <strong>{t('history.title')}</strong>
+      <p>{t('history.description')}</p>
     </div>
     <div className="taxora-request-controls">
-      <label className="taxora-request-label" htmlFor="taxora-request-month">Månad</label>
+      <label className="taxora-request-label" htmlFor="taxora-request-month">{t('history.month')}</label>
       <select id="taxora-request-month" value={selected} disabled={busy}
         onChange={event => setSelected(event.target.value)}>
         {months.map(month => <option value={month.value} key={month.value}>{month.label}</option>)}
       </select>
       <button className="taxora-request-button" type="submit" disabled={busy || !selected}>
-        {busy ? 'Sparar …' : 'Begär Åkarnet-underlag'}
+        {busy ? t('history.saving') : t('history.request')}
       </button>
     </div>
-    {notice && <p className="taxora-request-notice" role="status">{notice}</p>}
+    {notice && <p className="taxora-request-notice" role="status">{t(notice)}</p>}
     {error && <p className="taxora-request-error" role="alert">{error}</p>}
     <p className="taxora-request-footnote">
-      Begäran sparas i Taxora. Själva Åkarnet-hämtningen kräver en ansluten serverconnector;
-      ingen export påbörjas enbart av den här knappen i prototypen.
+      {t('history.note')}
     </p>
   </form>;
 }
