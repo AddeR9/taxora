@@ -1,5 +1,8 @@
 # Taxora v4 – redovisningsbyråer och kundkoppling
 
+> **Ny lokal Åkarnet-pilot:** Se [integrations/akarnet/README.md](integrations/akarnet/README.md) för att testa en verklig rapportnedladdning med Playwright. Den är separat från Taxora API och inte en färdig helautomatisk import. Den föreslagna skalbara strukturen finns i [docs/integration-architecture.md](docs/integration-architecture.md).
+
+
 **Byggt på Taxora v3-account-bound.** Alla befintliga funktioner för Google-/e-postinloggning, en Åkarnet-koppling per användare, rapportmetadata och den godkända landningssidan finns kvar. Inga tidigare filer eller tabeller ska raderas.
 
 ## Vad som fungerar i koden
