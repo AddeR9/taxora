@@ -1,5 +1,31 @@
 # Taxora v4 – redovisningsbyråer och kundkoppling
 
+## Starta Taxora med ett kommando (Windows)
+
+Hämta branchen `feature/approved-customer-dashboard` och kör från projektets rot:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\Start-Taxora.ps1
+```
+
+Skriptet öppnar två separata terminalfönster för **.NET API på port 5080**
+och **React/Vite på port 5173**, och startar PostgreSQL via Docker Compose
+**endast om port 5432 inte redan används**. Det installerar npm-beroenden
+vid behov och återanvänder befintliga processer/containers där det går.
+
+- Bara API: `powershell -ExecutionPolicy Bypass -File .\Start-Taxora.ps1 -ApiOnly`
+- Egen databas eller annan port: `powershell -ExecutionPolicy Bypass -File .\Start-Taxora.ps1 -SkipDatabase`
+- Testa API: `http://localhost:5080/api/health`
+- Öppna kundportalen: `http://localhost:5173/portal`
+
+**Ingen tabell migreras, ingen Docker-volym tas bort och inga
+inloggningshemligheter skrivs in i skriptet.** Behåll din befintliga lokala
+anslutningskonfiguration (`ConnectionStrings:TaxoraDb`) och kör eventuella
+databasuppgraderingar separat efter säkerhetskopia. Om du redan har
+PostgreSQL från en äldre Taxora-projektmapp på 5432 använder API:t den
+databas som din lokala connection string pekar ut.
+
+
 **Byggt på Taxora v3-account-bound.** Alla befintliga funktioner för Google-/e-postinloggning, en Åkarnet-koppling per användare, rapportmetadata och den godkända landningssidan finns kvar. Inga tidigare filer eller tabeller ska raderas.
 
 ## Vad som fungerar i koden
