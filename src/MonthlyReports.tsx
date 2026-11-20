@@ -3,36 +3,37 @@ import { HistoricalReportRequest } from './HistoricalReportRequest';
 import { getReportJobs } from './reportSyncApi';
 import type { ReportSyncJob } from './reportSyncApi';
 import type { Report } from './connectionApi';
+import { translatePortal, usePortalLanguage } from './portalI18n';
+import type { PortalLanguage } from './portalI18n';
 
 type Status = { label: string; tone: 'success' | 'warning' | 'error' | 'neutral'; completed: boolean; empty: boolean };
 
-const monthFormatter = new Intl.DateTimeFormat('sv-SE', { month: 'long', timeZone: 'UTC' });
-
-export function reportStatus(status?: string): Status {
+export function reportStatus(status?: string, language: PortalLanguage = 'sv'): Status {
+  const t = (key: string) => translatePortal(language, key);
   switch (status?.toLowerCase()) {
     case 'completed_empty':
     case 'no_activity':
-      return { label: 'Hämtad – ingen aktivitet', tone: 'success', completed: true, empty: true };
+      return { label: t('report.noActivity'), tone: 'success', completed: true, empty: true };
     case 'completed':
     case 'verified':
-      return { label: 'Hämtad', tone: 'success', completed: true, empty: false };
+      return { label: t('report.fetched'), tone: 'success', completed: true, empty: false };
     case 'awaiting_connection':
-      return { label: 'Anslut Åkarnet', tone: 'warning', completed: false, empty: false };
+      return { label: t('report.connect'), tone: 'warning', completed: false, empty: false };
     case 'queued':
-      return { label: 'Väntar på hämtning', tone: 'warning', completed: false, empty: false };
+      return { label: t('report.queued'), tone: 'warning', completed: false, empty: false };
     case 'running':
-      return { label: 'Hämtas', tone: 'warning', completed: false, empty: false };
+      return { label: t('report.running'), tone: 'warning', completed: false, empty: false };
     case 'reauth_required':
-      return { label: 'Kräver inloggning', tone: 'warning', completed: false, empty: false };
+      return { label: t('report.reauth'), tone: 'warning', completed: false, empty: false };
     case 'failed':
     case 'error':
-      return { label: 'Misslyckad', tone: 'error', completed: false, empty: false };
+      return { label: t('report.failed'), tone: 'error', completed: false, empty: false };
     case 'pending_review':
     case 'downloaded':
     case 'processing':
-      return { label: 'Under kontroll', tone: 'warning', completed: false, empty: false };
+      return { label: t('report.review'), tone: 'warning', completed: false, empty: false };
     default:
-      return { label: status ? 'Status okänd' : 'Inte hämtad', tone: 'neutral', completed: false, empty: false };
+      return { label: status ? t('report.unknown') : t('report.notFetched'), tone: 'neutral', completed: false, empty: false };
   }
 }
 
@@ -60,9 +61,12 @@ export function StatusChip({ status }: { status: Status }) {
 }
 
 export function MonthlyReports({ reports }: { reports: Report[] }) {
+  const { language, locale, t } = usePortalLanguage();
   const today = new Date();
-  const currentYear = today.getFullYear();
-  const currentMonth = today.getMonth() + 1;
+  const parts = new Intl.DateTimeFormat('en-GB', { year: 'numeric', month: 'numeric', timeZone: 'Europe/Stockholm' }).formatToParts(today);
+  const currentYear = Number(parts.find(p => p.type === 'year')?.value);
+  const currentMonth = Number(parts.find(p => p.type === 'month')?.value);
+  const monthFormatter = useMemo(() => new Intl.DateTimeFormat(locale, { month: 'long', timeZone: 'UTC' }), [locale]);
   const availableYears = useMemo(() => {
     const years = new Set<number>([currentYear, currentYear - 1]);
     reports.forEach(report => {
@@ -78,7 +82,7 @@ export function MonthlyReports({ reports }: { reports: Report[] }) {
 
   const refreshJobs = async () => {
     try { setJobs(await getReportJobs()); setJobError(''); }
-    catch (e) { setJobError(e instanceof Error ? e.message : 'Kunde inte hämta status för beställningar.'); }
+    catch (e) { setJobError(language === 'en' ? t('report.jobsError') : e instanceof Error ? e.message : t('report.jobsError')); }
   };
   useEffect(() => { void refreshJobs(); }, []);
 
@@ -103,8 +107,8 @@ export function MonthlyReports({ reports }: { reports: Report[] }) {
       const key = `${year}-${String(number).padStart(2, '0')}`;
       const report = byMonth.get(key);
       const job = jobsByMonth.get(key);
-      const savedStatus = reportStatus(report?.status);
-      const status = savedStatus.completed ? savedStatus : reportStatus(job?.status || report?.status);
+      const savedStatus = reportStatus(report?.status, language);
+      const status = savedStatus.completed ? savedStatus : reportStatus(job?.status || report?.status, language);
       return {
         key,
         label: monthFormatter.format(date).replace(/^./, ch => ch.toUpperCase()),
@@ -113,7 +117,7 @@ export function MonthlyReports({ reports }: { reports: Report[] }) {
         jobStatus: job?.status ?? null,
       };
     });
-  }, [year, currentMonth, currentYear, byMonth, jobsByMonth]);
+  }, [year, currentMonth, currentYear, byMonth, jobsByMonth, language, monthFormatter]);
 
   const changeYear = (next: number) => { setYear(next); setShowAll(false); };
   const visibleRows = showAll ? rows : rows.slice(0, 6);
@@ -121,14 +125,14 @@ export function MonthlyReports({ reports }: { reports: Report[] }) {
 
   return <section className="taxora-reports-card" aria-labelledby="taxora-monthly-title">
     <div className="taxora-reports-heading">
-      <h2 id="taxora-monthly-title">Månadsrapporter</h2>
-      <div className="taxora-year-picker" aria-label="Välj rapportår">
-        <button type="button" aria-label="Föregående år" onClick={() => changeYear(availableYears[position + 1])}
+      <h2 id="taxora-monthly-title">{t('report.title')}</h2>
+      <div className="taxora-year-picker" aria-label={t('report.yearLabel')}>
+        <button type="button" aria-label={t('report.previousYear')} onClick={() => changeYear(availableYears[position + 1])}
           disabled={position === availableYears.length - 1} className="taxora-year-arrow">‹</button>
-        <select value={year} aria-label="Rapportår" onChange={event => changeYear(Number(event.target.value))}>
+        <select value={year} aria-label={t('report.yearLabel')} onChange={event => changeYear(Number(event.target.value))}>
           {availableYears.map(option => <option value={option} key={option}>{option}</option>)}
         </select>
-        <button type="button" aria-label="Nästa år" onClick={() => changeYear(availableYears[position - 1])}
+        <button type="button" aria-label={t('report.nextYear')} onClick={() => changeYear(availableYears[position - 1])}
           disabled={position <= 0} className="taxora-year-arrow">›</button>
       </div>
     </div>
@@ -137,44 +141,44 @@ export function MonthlyReports({ reports }: { reports: Report[] }) {
     <div className="taxora-report-table-scroll">
       <table className="taxora-report-table">
         <thead><tr>
-          <th scope="col">Månad</th>
-          <th scope="col">Körpass</th>
-          <th scope="col">Totalt inkört</th>
-          <th scope="col">Moms (6 %)</th>
-          <th scope="col">Status</th>
-          <th scope="col">Underlag</th>
+          <th scope="col">{t('report.month')}</th>
+          <th scope="col">{t('report.shifts')}</th>
+          <th scope="col">{t('report.revenue')}</th>
+          <th scope="col">{t('report.vat')}</th>
+          <th scope="col">{t('report.status')}</th>
+          <th scope="col">{t('report.documents')}</th>
         </tr></thead>
         <tbody>
-          {visibleRows.length === 0 && <tr><td colSpan={6} className="taxora-empty-state">Inga avslutade månader för det valda året ännu.</td></tr>}
+          {visibleRows.length === 0 && <tr><td colSpan={6} className="taxora-empty-state">{t('report.noMonths')}</td></tr>}
           {visibleRows.map(row => <tr key={row.key}>
             <th scope="row">{row.label}</th>
             <td>{row.status.empty ? '0' : '–'}</td>
-            <td>{row.status.empty ? '0 kr' : '–'}</td>
-            <td>{row.status.empty ? '0 kr' : '–'}</td>
-            <td><StatusChip status={row.status}/>{row.inQueue && row.status.completed && <span className="taxora-refresh-pending">Ny hämtning väntar</span>}</td>
+            <td>{row.status.empty ? (language === 'sv' ? '0 kr' : 'SEK 0') : '–'}</td>
+            <td>{row.status.empty ? (language === 'sv' ? '0 kr' : 'SEK 0') : '–'}</td>
+            <td><StatusChip status={row.status}/>{row.inQueue && row.status.completed && <span className="taxora-refresh-pending">{t('report.refreshPending')}</span>}</td>
             <td>
               <div className="taxora-report-actions">
-                <button type="button" disabled title="Nedladdning aktiveras när dokumentlagret är anslutet" aria-label={`Ladda ned underlag för ${row.label} (inte tillgängligt ännu)`}><MonthIcon name="download"/></button>
-                <button type="button" disabled title="Förhandsgranskning är inte tillgänglig ännu" aria-label={`Visa underlag för ${row.label} (inte tillgängligt ännu)`}><MonthIcon name="eye"/></button>
+                <button type="button" disabled title={t('report.downloadUnavailable')} aria-label={`${t('report.download')} ${row.label} (${t('report.previewUnavailable')})`}><MonthIcon name="download"/></button>
+                <button type="button" disabled title={t('report.previewUnavailable')} aria-label={`${t('report.preview')} ${row.label} (${t('report.previewUnavailable')})`}><MonthIcon name="eye"/></button>
               </div>
             </td>
           </tr>)}
         </tbody>
       </table>
     </div>
-    <div className="taxora-mobile-months" aria-label="Månadsrapporter i mobilvy">
+    <div className="taxora-mobile-months" aria-label={t('report.mobileAria')}>
       {visibleRows.map(row => <article className="taxora-mobile-month" key={row.key}>
         <div className="taxora-mobile-month-top">
           <strong>{row.label}</strong>
           <StatusChip status={row.status}/>
         </div>
-        <p>{row.status.empty ? '0 körpass · Ingen aktivitet' : row.status.completed ? 'Rapport klar. Öppna underlag aktiveras när dokumentlagret finns.' : 'Rapporten har ännu inte verifierats.'}</p>
-        {row.inQueue && row.status.completed && <p className="taxora-mobile-note">Ny hämtning väntar. Det tidigare underlaget finns kvar.</p>}
+        <p>{row.status.empty ? t('report.shiftsNone') : row.status.completed ? t('report.readyNoDocument') : t('report.notVerified')}</p>
+        {row.inQueue && row.status.completed && <p className="taxora-mobile-note">{t('report.oldPreserved')}</p>}
       </article>)}
     </div>
     {rows.length > 6 && <button type="button" className="taxora-show-months" onClick={() => setShowAll(value => !value)}>
-      {showAll ? 'Visa färre månader' : `Visa alla månader (${rows.length})`} <span aria-hidden="true">›</span>
+      {showAll ? t('report.fewerMonths') : `${t('report.moreMonths')} (${rows.length})`} <span aria-hidden="true">›</span>
     </button>}
-    <p className="taxora-report-hint">Belopp och körpass visas när dessa uppgifter finns i Taxora. En tom månad räknas som hämtad först när den har verifierats.</p>
+    <p className="taxora-report-hint">{t('report.hint')}</p>
   </section>;
 }
