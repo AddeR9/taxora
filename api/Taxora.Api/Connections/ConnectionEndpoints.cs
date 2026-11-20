@@ -23,7 +23,7 @@ public static class ConnectionEndpoints
             {
                 status = connection?.Status ?? "not_connected",
                 // Never signal connected merely because a button was pressed.
-                connected = connection?.Status == "connected" && connection.ExternalAccountKey is not null,
+                connected = AkarnetConnectionValidity.IsVerified(connection),
                 connectionId = connection?.Id,
                 // The local Playwright pilot is not a Taxora API connector.
                 // Never offer a functional login button until server verification exists.
