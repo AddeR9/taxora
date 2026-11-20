@@ -111,6 +111,7 @@ const sv: Dictionary = {
   'agency.noReports':'Inga bokföringsunderlag har skapats ännu. Åkarnet-exporten är fortfarande under utveckling.',
   'agency.period':'Period','agency.source':'Källa','agency.status':'Status',
   'agency.unknownError':'Ett okänt fel uppstod.',
+  'agency.actionDone':'Begäran har behandlats.',
   'server.genericError':'Ett fel inträffade. Försök igen.',
 };
 const en: Dictionary = {
@@ -219,6 +220,7 @@ const en: Dictionary = {
   'agency.noReports':'No accounting records have been created yet. Åkarnet export is still under development.',
   'agency.period':'Period','agency.source':'Source','agency.status':'Status',
   'agency.unknownError':'An unknown error occurred.',
+  'agency.actionDone':'Your request has been processed.',
   'server.genericError':'Something went wrong. Please try again.',
 };
 
