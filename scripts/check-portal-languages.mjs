@@ -6,7 +6,7 @@ const source = readFileSync('src/portalI18n.tsx', 'utf8');
 function dictionary(name) {
   const match = source.match(new RegExp(`const ${name}: Dictionary = \\{([\\s\\S]*?)\\n\\};`));
   if (!match) throw new Error(`Missing ${name} dictionary`);
-  const keys = [...match[1].matchAll(/^\s*'([^']+)':/gm)].map(m => m[1]);
+  const keys = [...match[1].matchAll(/'([^']+)'\s*:/g)].map(m => m[1]);
   const unique = new Set(keys);
   if (unique.size !== keys.length) throw new Error(`Duplicate keys in ${name}`);
   return unique;
