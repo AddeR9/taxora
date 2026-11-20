@@ -7,7 +7,7 @@
   "engines": { "node": ">=22" },
   "scripts": {
     "capture": "node pilot.mjs",
-    "test": "node --test file-utils.test.mjs"
+    "test": "node --test *.test.mjs"
   },
   "dependencies": {
     "playwright": "1.65.1"
