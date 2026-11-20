@@ -1,5 +1,6 @@
 using Taxora.Api.Connections;
 using Taxora.Api.Reports;
+using Taxora.Api.ReportingCenters;
 using Taxora.Api.Agencies;
 using System.Security.Claims;
 using System.Security.Cryptography;
@@ -131,6 +132,13 @@ builder.Services.AddRateLimiter(options =>
         _ => new FixedWindowRateLimiterOptions
         {
             PermitLimit = 10, Window = TimeSpan.FromMinutes(15), QueueLimit = 0,
+            AutoReplenishment = true
+        }));
+    options.AddPolicy("profile-update", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 20, Window = TimeSpan.FromMinutes(15), QueueLimit = 0,
             AutoReplenishment = true
         }));
     options.AddPolicy("report-request", context => RateLimitPartition.GetFixedWindowLimiter(
@@ -356,6 +364,7 @@ app.MapGet("/api/auth/google/link-complete", async (HttpContext http, TaxoraDb d
 
 app.MapConnectionEndpoints();
 app.MapReportSyncEndpoints();
+app.MapProfileAndCenterEndpoints();
 app.MapAgencyEndpoints();
 
 app.Run();

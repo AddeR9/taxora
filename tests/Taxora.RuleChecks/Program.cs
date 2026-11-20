@@ -1,4 +1,5 @@
 using Taxora.Api.Reports;
+using Taxora.Api.ReportingCenters;
 
 static void Equal<T>(T actual, T expected, string message)
 {
@@ -29,4 +30,12 @@ foreach (var bad in new[] { "2026-00", "2026-13", "2026-10-01", "2026-1", "2026/
     if (ReportMonth.TryParse(bad, out _))
         throw new Exception($"Invalid period accepted: {bad}");
 
-Console.WriteLine("All 12-month, validation and Swedish-time checks passed.");
+Equal(ReportingCenterCatalog.Exists("akarnet"), true, "Åkarnet available in provider catalog");
+Equal(ReportingCenterCatalog.Exists("novacab"), true, "Novacab available in provider catalog");
+Equal(ReportingCenterCatalog.Exists("fake-provider"), false, "Unknown center blocked");
+Equal(ReportingCenterCatalog.All.Single(p => p.Id == "novacab").CanPrepareConnection, false,
+    "No fake Novacab connection workflow");
+Equal(ReportingCenterCatalog.All.Select(p => p.Id).Distinct().Count(),
+    ReportingCenterCatalog.All.Length, "Provider IDs unique");
+
+Console.WriteLine("12-month, Swedish-time and reporting-center catalog checks passed.");
