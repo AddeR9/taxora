@@ -5,9 +5,10 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { allowedExtension, isAkarnetUrl, validPeriod } from './file-utils.mjs';
+import { extractAuthenticatedEmail, matchOrCreateBinding } from './identity.mjs';
 
-// Local proof of concept, run by the account owner. No API/database writes.
-// In particular, do not import a Chrome profile or export cookies/storageState.
+// Local proof of concept, NOT a production entitlement or identity authority.
+// Do not import an existing Chrome profile or export cookies/storageState.
 const period = process.argv[2];
 if (!validPeriod(period) || process.argv.length !== 3) {
   console.error('Användning: npm run capture -- 2026-10');
@@ -16,15 +17,22 @@ if (!validPeriod(period) || process.argv.length !== 3) {
   await run(period);
 }
 
+async function authenticatedEmailOn(page) {
+  if (page.isClosed() || !isAkarnetUrl(page.url())) return null;
+  const visibleText = await page.evaluate(() => document.body?.innerText ?? '');
+  return extractAuthenticatedEmail(visibleText);
+}
+
 async function run(period) {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-  const folder = path.join(root, '.local', 'akarnet', period);
+  const base = path.join(root, '.local', 'akarnet');
+  const folder = path.join(base, period);
+  const bindingFile = path.join(base, 'account-binding.json');
   const manifest = path.join(folder, 'downloads.ndjson');
   await fs.mkdir(folder, { recursive: true });
 
   let browser;
   try {
-    // Launch a separate Chrome session. Never attach to the user's regular profile.
     browser = await chromium.launch({ channel: 'chrome', headless: false });
   } catch {
     console.error('Kunde inte starta Chrome. Kontrollera att Google Chrome är installerat.');
@@ -32,51 +40,105 @@ async function run(period) {
     return;
   }
 
-  let queue = Promise.resolve();
   const context = await browser.newContext({ acceptDownloads: true });
+  let queue = Promise.resolve();
+  let identityChecks = Promise.resolve();
+  let blocked = false;
+  let announced = false;
 
-  context.on('download', download => {
-    // Serialize saves and manifest writes to avoid duplicate races.
-    queue = queue
-      .then(() => saveApprovedDownload(download, { period, folder, manifest }))
-      .catch(error => console.error('Kunde inte spara rapporten:', error.message));
-  });
-
-  process.once('SIGINT', () => { void browser.close().catch(() => {}); });
+  // A Playwright download event belongs to a PAGE, not to BrowserContext.
+  // Register it on every new page before the user starts browsing.
+  const attach = page => {
+    page.on('download', download => {
+      queue = queue
+        .then(() => saveApprovedDownload(page, download, { period, folder, manifest, bindingFile,
+          isBlocked: () => blocked }))
+        .catch(error => console.error('Rapporten kunde inte sparas:', error.message));
+    });
+  };
+  context.on('page', attach);
   const page = await context.newPage();
 
-  console.log('\nTaxora – lokal Åkarnet-pilot');
-  console.log('1. Logga in själv i Chrome-fönstret som öppnas.');
-  console.log('2. Gå till Åkarnets rapporter, välj rätt månad och klicka på export/nedladdning.');
-  console.log('3. Nedladdade rapportfiler sparas enbart lokalt under:');
-  console.log(folder);
-  console.log('4. Stäng Chrome-fönstret när du är klar.');
-  console.log('OBS: Den valda månaden verifieras ännu inte automatiskt mot filens innehåll.\n');
+  // Observe the real "Inloggad som:" header once authentication succeeds.
+  // Never accept a manually entered email as an external identity.
+  const monitor = setInterval(() => {
+    identityChecks = identityChecks.then(async () => {
+      if (blocked) return;
+      for (const openPage of context.pages()) {
+        let email;
+        try { email = await authenticatedEmailOn(openPage); }
+        catch { continue; } // page may be navigating
+        if (!email) continue;
+        const result = await matchOrCreateBinding(bindingFile, email);
+        if (result === 'mismatch') {
+          blocked = true;
+          console.error('STOPP: Åkarnet visar en annan e-postadress än den först bundna.');
+          console.error('Inga fler rapporter sparas. Stäng fönstret och kontakta support vid legitimt kontobyte.');
+          return;
+        }
+        if (!announced) {
+          announced = true;
+          console.log(result === 'created'
+            ? 'Åkarnet-identiteten har bundits lokalt efter inloggning.'
+            : 'Åkarnet-identiteten matchar den befintliga lokala bindningen.');
+        }
+      }
+    }).catch(error => {
+      blocked = true;
+      console.error('Kontobindningen kunde inte verifieras. Hämtning stoppad:', error.message);
+    });
+  }, 1500);
+
+  process.once('SIGINT', () => { void browser.close().catch(() => {}); });
+  console.log('\nTaxora – lokal Åkarnet-pilot med kontobindning');
+  console.log('1. Logga in själv i det separata Chrome-fönstret.');
+  console.log('2. Kontrollera att Åkarnet visar "Inloggad som:" i överkanten.');
+  console.log('3. Välj rätt rapportmånad och klicka på export/nedladdning.');
+  console.log('4. Vänta tills terminalen visar "Sparade" innan du stänger Chrome.');
+  console.log('Filer sparas enbart lokalt i:', folder);
+  console.log('OBS: Period och företagsinnehåll i dokumenten måste ännu granskas manuellt.\n');
 
   try {
-    await page.goto('https://akarnet.se/', { waitUntil: 'domcontentloaded', timeout: 30000 });
+    await page.goto('https://akarnet.se/', {
+      waitUntil: 'domcontentloaded', timeout: 30000
+    });
   } catch {
-    console.warn('Kunde inte öppna startsidan direkt. Kontrollera adressen i Chrome-fönstret.');
+    console.warn('Kunde inte öppna Åkarnet direkt. Kontrollera startsidan i Chrome.');
   }
 
   await new Promise(resolve => browser.once('disconnected', resolve));
+  clearInterval(monitor);
+  await identityChecks;
   await queue;
-  console.log('Sessionen avslutad. Kontrollera rapporterna och perioden innan vidare behandling.');
+  console.log('Färdig. Verifiera dokumentens innehåll innan de används i bokföringen.');
 }
 
-async function saveApprovedDownload(download, { period, folder, manifest }) {
-  // Some sites use a download URL that differs from the currently visible page.
-  // Never silently capture downloads from other origins opened in the same browser.
-  const pageUrl = download.page().url();
-  if (!isAkarnetUrl(pageUrl)) {
-    console.warn('En nedladdning från en annan webbplats ignorerades.');
+async function saveApprovedDownload(page, download,
+    { period, folder, manifest, bindingFile, isBlocked }) {
+  if (isBlocked() || !isAkarnetUrl(page.url())) {
+    console.error('Nedladdningen stoppades: kontot är blockerat eller sidan är inte Åkarnet.');
+    return;
+  }
+
+  // Fail closed: the login banner must be readable on the page that initiated
+  // the export. A previously seen email in another tab is not sufficient.
+  let email;
+  try { email = await authenticatedEmailOn(page); }
+  catch { email = null; }
+  if (!email) {
+    console.error('Nedladdningen stoppades: "Inloggad som" kunde inte läsas på rapportsidan.');
+    return;
+  }
+  const match = await matchOrCreateBinding(bindingFile, email);
+  if (match === 'mismatch' || isBlocked()) {
+    console.error('Nedladdningen stoppades: Åkarnet-kontot matchar inte den bundna e-postadressen.');
     return;
   }
 
   const originalFilename = download.suggestedFilename();
   const extension = allowedExtension(originalFilename);
   if (!extension) {
-    console.warn('Nedladdningen har okänt/otillåtet filformat och sparas inte.');
+    console.warn('Nedladdningen har okänt filformat och sparas inte.');
     return;
   }
 
@@ -101,7 +163,11 @@ async function saveApprovedDownload(download, { period, folder, manifest }) {
       catch { return false; }
     });
     if (exists) {
-      console.log('Samma rapportfil finns redan i denna månads mapp. Dubblett hoppas över.');
+      console.log('Identisk rapportfil finns redan i den här månadsmappen.');
+      return;
+    }
+    if (isBlocked()) {
+      console.error('Kontot blockerades under nedladdningen. Filen sparas inte.');
       return;
     }
 
@@ -109,7 +175,8 @@ async function saveApprovedDownload(download, { period, folder, manifest }) {
     const filename = `akarnet_${period}_${stamp}_${randomUUID().slice(0, 8)}${extension}`;
     await fs.rename(temporary, path.join(folder, filename));
     saved = true;
-    const record = {
+
+    await fs.appendFile(manifest, JSON.stringify({
       source: 'akarnet',
       requestedPeriod: period,
       receivedAt: new Date().toISOString(),
@@ -117,10 +184,10 @@ async function saveApprovedDownload(download, { period, folder, manifest }) {
       originalFilename,
       bytes: info.size,
       sha256,
-      status: 'downloaded_needs_period_and_account_verification'
-    };
-    await fs.appendFile(manifest, JSON.stringify(record) + '\n', { encoding: 'utf8' });
-    console.log(`Sparade ${filename} – kontrollera period och konto manuellt.`);
+      accountBinding: 'authenticated_header_email_local_pilot',
+      status: 'downloaded_needs_period_and_company_verification'
+    }) + '\n', { encoding: 'utf8' });
+    console.log(`Sparade ${filename} – kontrollera månad och företag.`);
   } finally {
     if (!saved) await fs.rm(temporary, { force: true }).catch(() => {});
   }
