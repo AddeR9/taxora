@@ -180,3 +180,10 @@
   .taxora-language-flag{width:34px;height:38px;font-size:20px}
   .taxora-header-actions .portal-signout{font-size:12px;padding:8px 9px;min-height:38px}
 }
+
+/* Verified-login-first reporting center onboarding; leaves the locked landing UI untouched. */
+.taxora-center-auth{padding-top:9px;border-top:1px solid #e5e9ed;margin-top:16px}
+.taxora-center-connect-action{width:100%;margin-top:11px!important;min-height:44px;text-align:center}
+.taxora-center-connect-action:disabled{opacity:.62;cursor:not-allowed;background:#f5f6f7;border-color:#acb9c8;color:#53677c}
+.taxora-center-unavailable{font-size:12px!important;line-height:1.5!important;color:#53677c!important;margin:10px 0 0!important}
+.taxora-request-auth-note{margin:12px 0 0!important;border-left:3px solid #F6C844;background:#fff;padding:10px 12px;font-size:12px;line-height:1.55;color:#53677c}
