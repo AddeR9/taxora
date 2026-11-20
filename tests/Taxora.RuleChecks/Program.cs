@@ -1,5 +1,7 @@
 using Taxora.Api.Reports;
 using Taxora.Api.ReportingCenters;
+using Taxora.Api.Connections;
+using Taxora.Api.Data;
 
 static void Equal<T>(T actual, T expected, string message)
 {
@@ -35,7 +37,36 @@ Equal(ReportingCenterCatalog.Exists("novacab"), true, "Novacab available in prov
 Equal(ReportingCenterCatalog.Exists("fake-provider"), false, "Unknown center blocked");
 Equal(ReportingCenterCatalog.All.Single(p => p.Id == "novacab").CanPrepareConnection, false,
     "No fake Novacab connection workflow");
+Equal(ReportingCenterCatalog.All.Single(p => p.Id == "akarnet").CanPrepareConnection, false,
+    "Do not present a non-existent server login as available");
+
+Equal(AkarnetConnectionValidity.IsVerified(null), false, "No connection is unverified");
+var previousRequest = new AkarnetConnection
+{
+    UserId = Guid.NewGuid(), Status = "pending_auth"
+};
+Equal(AkarnetConnectionValidity.IsVerified(previousRequest), false,
+    "A saved connection request is never proof of login");
+
+var boundButNoSession = new AkarnetConnection
+{
+    UserId = Guid.NewGuid(), Status = "connected", ExternalAccountKey = "account-id"
+};
+Equal(AkarnetConnectionValidity.IsVerified(boundButNoSession), false,
+    "A bound account without server-side session is not verified");
+boundButNoSession.SessionSecretReference = "vault-ref";
+Equal(AkarnetConnectionValidity.IsVerified(boundButNoSession), false,
+    "A secure session alone is not evidence of login");
+boundButNoSession.LastAuthenticatedAt = DateTimeOffset.UtcNow;
+Equal(AkarnetConnectionValidity.IsVerified(boundButNoSession), true,
+    "All trusted server auth fields required to show connected");
+Equal(ReportSyncQueue.HasVerifiedConnection(boundButNoSession), true,
+    "The report queue uses the same verification rule");
+boundButNoSession.Status = "reauth_required";
+Equal(AkarnetConnectionValidity.IsVerified(boundButNoSession), false,
+    "Expired session never allows new fetches");
+
 Equal(ReportingCenterCatalog.All.Select(p => p.Id).Distinct().Count(),
     ReportingCenterCatalog.All.Length, "Provider IDs unique");
 
-Console.WriteLine("12-month, Swedish-time and reporting-center catalog checks passed.");
+Console.WriteLine("12-month, Swedish-time, center catalog and verified-auth checks passed.");
