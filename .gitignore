@@ -27,3 +27,6 @@ node_modules/
 dist/
 **/bin/
 **/obj/
+
+# Local dev launchers, transient downloads and sensitive report data
+.local/
