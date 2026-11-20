@@ -20,7 +20,7 @@ export function selectableMonths(now: Date = new Date(), language: PortalLanguag
   });
 }
 
-export function HistoricalReportRequest({ onQueued }: { onQueued: () => Promise<void> }) {
+export function HistoricalReportRequest({ onQueued, canRequest }: { onQueued: () => Promise<void>; canRequest: boolean }) {
   const { language, t } = usePortalLanguage();
   const months = useMemo(() => selectableMonths(new Date(), language), [language]);
   const [selected, setSelected] = useState(months[0]?.value ?? '');
@@ -30,7 +30,7 @@ export function HistoricalReportRequest({ onQueued }: { onQueued: () => Promise<
 
   const queue = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!selected || busy) return;
+    if (!selected || busy || !canRequest) return;
     setBusy(true); setNotice(''); setError('');
     try {
       const result = await requestHistoricalMonth(selected);
@@ -52,10 +52,11 @@ export function HistoricalReportRequest({ onQueued }: { onQueued: () => Promise<
         onChange={event => setSelected(event.target.value)}>
         {months.map(month => <option value={month.value} key={month.value}>{month.label}</option>)}
       </select>
-      <button className="taxora-request-button" type="submit" disabled={busy || !selected}>
+      <button className="taxora-request-button" type="submit" disabled={busy || !selected || !canRequest}>
         {busy ? t('history.saving') : t('history.request')}
       </button>
     </div>
+    {!canRequest && <p className="taxora-request-auth-note" role="note">{t("history.connectFirst")}</p>}
     {notice && <p className="taxora-request-notice" role="status">{t(notice)}</p>}
     {error && <p className="taxora-request-error" role="alert">{error}</p>}
     <p className="taxora-request-footnote">
