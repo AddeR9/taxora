@@ -223,6 +223,10 @@ const en: Dictionary = {
 };
 
 const languages: Record<PortalLanguage, Dictionary> = { sv, en };
+export function translatePortal(language: PortalLanguage, key: string): string {
+  return languages[language][key] ?? sv[key] ?? key;
+}
+
 function initialLanguage(): PortalLanguage {
   try { return window.localStorage.getItem(STORAGE_KEY) === 'en' ? 'en' : 'sv'; }
   catch { return 'sv'; }
@@ -244,7 +248,7 @@ export function PortalLanguageProvider({ children }: { children: ReactNode }) {
   }, [language]);
   const value = useMemo<ContextValue>(() => ({
     language, setLanguage,
-    t: (key: string) => languages[language][key] ?? sv[key] ?? key,
+    t: (key: string) => translatePortal(language, key),
     locale: language === 'sv' ? 'sv-SE' : 'en-GB'
   }), [language]);
   return <PortalLanguageContext.Provider value={value}>{children}</PortalLanguageContext.Provider>;
