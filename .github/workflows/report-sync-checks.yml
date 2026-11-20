@@ -5,6 +5,7 @@ on:
     branches:
       - feature/report-history-retry
       - feature/account-profile-reporting-center-hub
+      - feature/portal-language-flags
   pull_request:
     paths:
       - 'api/**'
