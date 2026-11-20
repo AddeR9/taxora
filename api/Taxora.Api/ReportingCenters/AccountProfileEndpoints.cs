@@ -17,7 +17,7 @@ public static class ReportingCenterCatalog
     public static readonly CenterProvider[] All =
     [
         new("akarnet", "Åkarnet", "Åkarnet-rapporter", true),
-        new("novacab", "Novacab", "Novacab / Cabman Data – planerad integration", false),
+        new("novacab", "Novacab", "Planerad integration", false),
     ];
 
     public static bool Exists(string? id) =>
