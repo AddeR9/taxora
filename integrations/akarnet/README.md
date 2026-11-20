@@ -7,7 +7,7 @@ rapportmetadata i Taxoras PostgreSQL-databas.
 Detta är **inte** en färdig, automatisk Åkarnet-integration:
 - Du loggar in **själv** i ett separat Chrome-fönster.
 - Du väljer **själv** månad/rapport och klickar på export i Åkarnet.
-- Playwright fångar **filnedladdningen**, sparar den och skriver lokal metadata.
+- Playwright läser den synliga rubriken **Inloggad som:** efter inloggning,\n  binder första e-postadressen **lokalt**, och fångar sedan rapportnedladdningen.\n  Om en annan e-postadress visas stoppas fortsatt hämtning.
 - Inga konton markeras som `connected`, inga data skickas till Taxora API
   och redovisningsbyrån ser ännu inte filen.
 
@@ -57,6 +57,32 @@ Om inget sparas: kontrollera att Åkarnet verkligen gör en
 inline i fliken triggar inte nödvändigtvis Playwrights `download`-event.
 Då behöver vi anpassa exportvägen efter det verkliga beteendet.
 
+## Lokal kontobindning i piloten
+
+Vid första lyckade Åkarnet-inloggningen letar piloten efter just texten
+`Inloggad som: e-postadress` på den visade Åkarnet-sidan. Den första
+identifierade adressen knyts till **en lokal testbindning** i
+`.local/akarnet/account-binding.json`. Adressen lagras **inte i klartext**
+i bindningsfilen; filen innehåller en saltad, beräknad verifierare.
+
+Vid senare start måste den inloggade adressen matcha den redan bundna.
+Om den skiljer sig stoppas nedladdningarna. Om texten saknas på den sida
+som initierar en nedladdning **sparas ingen rapport**. Det är en avsiktlig
+säkerhetsspärr: det går inte att gissa vilket konto som används.
+
+*Det här är fortfarande en lokal demo, inte ett produktionssäkert
+behörighets- eller betalningsskydd.* En lokal fil kan raderas eller
+manipuleras. För skarp Taxora behövs en serverkontrollerad koppling till
+företagets `ProviderConnection`, och identiteten måste verifieras med
+en färsk autentiserad begäran till Åkarnet innan import. Vi har ännu
+inte inspekterat sidans verkliga DOM eller provkört ett riktigt exportflöde,
+så textavläsningen kan behöva justeras.
+
+Byt inte manuellt bindningsfil för att använda piloten för andra
+Åkarnet-konton. Den här piloten är för **ett testkonto på en dator**.
+Kontobyte för en riktig Taxora-kund ska hanteras genom en separat,
+behörighetskontrollerad process.
+
 ## Säkerhet och integritet
 
 - Logga in manuellt; lägg **aldrig** Åkarnet-lösenord eller cookie-värden
@@ -68,7 +94,7 @@ Då behöver vi anpassa exportvägen efter det verkliga beteendet.
   publika ärenden.
 - Kör bara mot din egen Åkarnet-inloggning där du har behörighet.
   Respektera tjänstens användarvillkor och begränsningar.
-- Endast nedladdningar från Åkarnets HTTPS-sidor i utvalda
+- Nedladdningen måste startas på en HTTPS-sida under Åkarnet och sidans\n  autentiserade e-postadress måste matcha den bundna identiteten.\n- Endast nedladdningar från Åkarnets HTTPS-sidor i utvalda
   dokumentformat sparas. Nedladdade filer är ändå **inte verifierade**
   och ska inte automatiskt behandlas som bokföringsunderlag.
 
