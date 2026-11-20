@@ -7,7 +7,7 @@ import { logout } from './authApi';
 import { AccountProfileCard } from './AccountProfileCard';
 import { ReportingCenterCard } from './ReportingCenterCard';
 import type { AuthUser } from './authApi';
-import { getConnection, getReports, getNotices, requestAkarnet } from './connectionApi';
+import { getConnection, getReports, getNotices } from './connectionApi';
 import type { AkarnetState, Report, Notice } from './connectionApi';
 import { MonthlyReports, StatusChip, reportStatus } from './MonthlyReports';
 import { PortalLanguageProvider, PortalLanguageSwitcher, usePortalLanguage } from './portalI18n';
@@ -55,17 +55,6 @@ function PortalContent({ brand, user, onLogout }: { brand: ReactNode; user: Auth
     return () => { alive = false; };
   }, []);
 
-  const connect = async () => {
-    setPending(true); setMessage(''); setError('');
-    try {
-      const response = await requestAkarnet();
-      setMessage(language === 'en' ? (response.status === 'pending_auth' ? t('center.pendingHelp') : t('portal.connectError')) : response.message);
-      setConnection(await getConnection());
-    } catch (e: unknown) {
-      setError(language === 'en' ? t('portal.connectError') : e instanceof Error ? e.message : t('portal.connectError'));
-    } finally { setPending(false); }
-  };
-
   const signOut = async () => {
     setPending(true); setError('');
     try { await logout(); onLogout(); }
@@ -101,7 +90,7 @@ function PortalContent({ brand, user, onLogout }: { brand: ReactNode; user: Auth
       {loading ? <p className="taxora-loading">{t('portal.loading')}</p> : <>
         <div className="portal-panels taxora-summary-cards">
           <AccountProfileCard email={user.email}/>
-          <ReportingCenterCard connection={connection} pending={pending} onPrepareAkarnet={connect}/>
+          <ReportingCenterCard connection={connection}/>
           <section className="portal-panel">
             <span className="portal-step">{t('portal.reportsStep')}</span>
             <h2>{t('portal.reportsTitle')}</h2>
@@ -111,7 +100,7 @@ function PortalContent({ brand, user, onLogout }: { brand: ReactNode; user: Auth
         </div>
 
         <div className="taxora-dashboard-grid">
-          <MonthlyReports reports={reports}/>
+          <MonthlyReports reports={reports} canRequestAkarnet={connection?.connected === true}/>
           <section className="taxora-connections-card" aria-labelledby="taxora-connections-title">
             <h2 id="taxora-connections-title">{t('portal.otherSources')}</h2>
             <div className="taxora-provider-row">
