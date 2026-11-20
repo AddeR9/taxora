@@ -50,7 +50,7 @@ export async function getReportingCenters(): Promise<ReportingCenterOverview> {
 }
 
 export async function selectReportingCenter(providerId: string):
-  Promise<{ selectedProviderId: string; message: string }> {
+  Promise<{ selectedProviderId: string; connected: boolean }> {
   return parse(await fetch('/api/account/reporting-centers/select', {
     method: 'POST', credentials: 'include',
     headers: { 'Content-Type': 'application/json', 'X-Taxora-CSRF': await csrfToken() },
