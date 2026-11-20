@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.EntityFrameworkCore;
 using Taxora.Api.Data;
+using Taxora.Api.Connections;
 
 namespace Taxora.Api.ReportingCenters;
 
@@ -87,8 +88,7 @@ public static class AccountProfileEndpoints
             var providers = ReportingCenterCatalog.All.Select(provider =>
             {
                 var isAkarnet = provider.Id == "akarnet";
-                var actuallyConnected = isAkarnet && legacyAkarnet?.Status == "connected"
-                    && !string.IsNullOrWhiteSpace(legacyAkarnet.ExternalAccountKey);
+                var actuallyConnected = isAkarnet && AkarnetConnectionValidity.IsVerified(legacyAkarnet);
                 var status = isAkarnet ? legacyAkarnet?.Status ?? "not_connected" :
                     // No Novacab connector is implemented; never advertise a connected session.
                     "not_available";
