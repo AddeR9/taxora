@@ -1,5 +1,6 @@
 using System.Globalization;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using Taxora.Api.Data;
 
 namespace Taxora.Api.Reports;
@@ -87,7 +88,8 @@ public static class ReportSyncQueue
         {
             await db.SaveChangesAsync(ct);
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException
+            { SqlState: PostgresErrorCodes.UniqueViolation })
         {
             // The unique index is the final defense against concurrent requests.
             // Never claim that this request succeeded if another writer raced us.
