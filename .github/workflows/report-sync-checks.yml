@@ -1,0 +1,36 @@
+name: Historical report queue checks
+
+on:
+  push:
+    branches:
+      - feature/report-history-retry
+  pull_request:
+    paths:
+      - 'api/**'
+      - 'src/**'
+      - 'tests/Taxora.RuleChecks/**'
+      - '.github/workflows/report-sync-checks.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  api-rules:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet build api/Taxora.Api/Taxora.Api.csproj --configuration Release
+      - run: dotnet run --project tests/Taxora.RuleChecks/Taxora.RuleChecks.csproj --configuration Release
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
