@@ -12,23 +12,6 @@ import type { AkarnetState, Report, Notice } from './connectionApi';
 import { MonthlyReports, StatusChip, reportStatus } from './MonthlyReports';
 import './dashboard.css';
 
-function formattedDate(value: string | null | undefined): string | null {
-  if (!value) return null;
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? null : parsed.toLocaleDateString('sv-SE');
-}
-
-function connectionLabel(connection: AkarnetState | null): string {
-  if (connection?.connected) return 'Ansluten';
-  if (connection?.status === 'pending_auth') return 'Väntar på inloggning';
-  if (connection?.status === 'reauth_required') return 'Kräver inloggning';
-  return 'Inte ansluten';
-}
-
-function connectionTone(connection: AkarnetState | null): string {
-  return connection?.connected ? 'success' : connection?.status === 'pending_auth' || connection?.status === 'reauth_required' ? 'warning' : 'neutral';
-}
-
 function StatusPill({ tone, children }: { tone: string; children: ReactNode }) {
   return <span className={`taxora-chip taxora-chip-${tone}`}>
     <span aria-hidden="true">{tone === 'success' ? '✓' : tone === 'warning' ? '◷' : '•'}</span>
