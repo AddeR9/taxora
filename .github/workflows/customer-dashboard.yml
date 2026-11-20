@@ -8,6 +8,7 @@ on:
       - 'tsconfig.json'
       - 'vite.config.ts'
       - '.github/workflows/customer-dashboard.yml'
+      - 'Start-Taxora.ps1'
   push:
     branches:
       - 'feature/approved-customer-dashboard'
@@ -32,3 +33,17 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      - name: Check Windows PowerShell launcher syntax
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $PWD 'Start-Taxora.ps1'),
+            [ref]$tokens,
+            [ref]$errors
+          ) | Out-Null
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Error $_.ToString() }
+            exit 1
+          }
