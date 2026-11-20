@@ -125,3 +125,40 @@
   .taxora-request-controls select,.taxora-request-button{width:100%;max-width:none}
   .taxora-mobile-month-top{flex-wrap:wrap}
 }
+
+/* Account and reporting-center onboarding within the approved portal cards. */
+.taxora-profile-form{display:flex;flex-direction:column;gap:10px}
+.taxora-profile-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.taxora-profile-fields label{display:flex;flex-direction:column;gap:5px;min-width:0}
+.taxora-profile-fields label span{font-size:12px;font-weight:700;color:#475a70}
+.taxora-profile-fields input{width:100%;min-width:0;background:#fff;border:1px solid #acb9c8;border-radius:6px;min-height:39px;padding:8px 10px;font-size:14px;color:#0C2344}
+.taxora-profile-email{overflow-wrap:anywhere}
+.taxora-inline-success,.taxora-inline-error{font-size:12px!important;line-height:1.45!important;margin:10px 0 0!important;color:#236431!important}
+.taxora-inline-error{color:#9c3431!important}
+.taxora-center-options{border:0;padding:0;margin:0;min-width:0;display:grid;gap:8px}
+.taxora-center-options legend{font-size:12px;font-weight:700;color:#526477;margin-bottom:8px;padding:0}
+.taxora-center-option{display:flex;align-items:center;gap:10px;padding:10px 11px;border:1px solid #d7dde6;border-radius:7px;cursor:pointer;min-width:0}
+.taxora-center-option.is-selected{border-color:#0C2344;background:#f4f7fa}
+.taxora-center-option input{accent-color:#0C2344;flex-shrink:0;width:17px;height:17px;margin:0}
+.taxora-center-option-content{display:flex;flex-direction:column;gap:3px;flex:1;min-width:0}
+.taxora-center-option-content strong{font-size:14px;color:#0C2344}
+.taxora-center-option-content small{color:#617489;font-size:11px;line-height:1.3}
+.taxora-center-option .taxora-chip{font-size:10px;white-space:normal;text-align:center}
+.taxora-center-help,.taxora-center-footnote{font-size:12px!important;line-height:1.45!important;margin:10px 0 0!important;color:#5b7084!important}
+.taxora-center-footnote{font-size:11px!important}
+.taxora-center-card .portal-minor-action{margin-top:11px!important}
+@media(max-width:1180px){
+  .taxora-profile-fields{grid-template-columns:1fr}
+  .taxora-center-option{flex-wrap:wrap}
+  .taxora-center-option .taxora-chip{margin-left:27px}
+}
+@media(max-width:790px){
+  .taxora-profile-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .taxora-center-option{flex-wrap:nowrap}
+  .taxora-center-option .taxora-chip{margin-left:0}
+}
+@media(max-width:410px){
+  .taxora-profile-fields{grid-template-columns:1fr}
+  .taxora-center-option{flex-wrap:wrap}
+  .taxora-center-option .taxora-chip{margin-left:27px}
+}
