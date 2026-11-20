@@ -27,3 +27,9 @@ node_modules/
 dist/
 **/bin/
 **/obj/
+
+# Lokal Åkarnet-pilot: exporter, personuppgifter och körfiler
+.local/
+
+# Visual Studio användarinställningar (redan spårade filer kräver separat cleanup)
+**/.vs/
