@@ -35,4 +35,5 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
+      - run: node scripts/check-portal-languages.mjs
       - run: npm run build
