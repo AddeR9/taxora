@@ -6,7 +6,7 @@ import type { Report } from './connectionApi';
 
 type Status = { label: string; tone: 'success' | 'warning' | 'error' | 'neutral'; completed: boolean; empty: boolean };
 
-const monthFormatter = new Intl.DateTimeFormat('sv-SE', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+const monthFormatter = new Intl.DateTimeFormat('sv-SE', { month: 'long', timeZone: 'UTC' });
 
 export function reportStatus(status?: string): Status {
   switch (status?.toLowerCase()) {
@@ -92,8 +92,8 @@ export function MonthlyReports({ reports }: { reports: Report[] }) {
     return map;
   }, [reports]);
 
-  const jobsByMonth = useMemo(() => new Map(jobs.filter(j => j.source === 'akarnet')
-    .map(j => [j.period, j])), [jobs]);
+  const jobsByMonth = useMemo(() => new Map<string, ReportSyncJob>(jobs.filter(j => j.source === 'akarnet')
+    .map(j => [j.period, j] as const)), [jobs]);
 
   const rows = useMemo(() => {
     const lastMonth = year === currentYear ? currentMonth - 1 : year < currentYear ? 12 : 0;
