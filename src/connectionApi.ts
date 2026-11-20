@@ -1,6 +1,7 @@
 export type AkarnetState = {
   status: 'not_connected' | 'pending_auth' | 'connected' | 'reauth_required';
   connected: boolean;
+  canAuthenticate: boolean;
   connectionId: string | null;
   lastExportedAt: string | null;
   note: string | null;
