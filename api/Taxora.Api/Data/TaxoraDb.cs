@@ -7,6 +7,7 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
     public DbSet<TaxoraUser> Users => Set<TaxoraUser>();
     public DbSet<EmailLoginCode> EmailLoginCodes => Set<EmailLoginCode>();
     public DbSet<AkarnetConnection> AkarnetConnections => Set<AkarnetConnection>();
+    public DbSet<ReportingCenterConnection> ReportingCenterConnections => Set<ReportingCenterConnection>();
     public DbSet<MonthlyReport> MonthlyReports => Set<MonthlyReport>();
     public DbSet<ReportSyncJob> ReportSyncJobs => Set<ReportSyncJob>();
     public DbSet<ReportNotice> ReportNotices => Set<ReportNotice>();
@@ -24,6 +25,9 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
             entity.Property(x => x.Email).HasMaxLength(254);
             entity.Property(x => x.NormalizedEmail).HasMaxLength(254);
             entity.Property(x => x.GoogleSubject).HasMaxLength(255);
+            entity.Property(x => x.FirstName).HasMaxLength(80);
+            entity.Property(x => x.LastName).HasMaxLength(80);
+            entity.Property(x => x.PreferredReportingCenterId).HasMaxLength(48);
         });
         modelBuilder.Entity<EmailLoginCode>(entity =>
         {
@@ -44,6 +48,18 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
             entity.Property(x => x.ExternalAccountKey).HasMaxLength(200);
             entity.Property(x => x.SessionSecretReference).HasMaxLength(300);
             entity.Property(x => x.Status).HasMaxLength(32);
+        });
+        modelBuilder.Entity<ReportingCenterConnection>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+            // More than one provider per user; currently one account per provider.
+            entity.HasIndex(x => new { x.UserId, x.ProviderId }).IsUnique();
+            entity.HasIndex(x => new { x.ProviderId, x.ExternalAccountKey }).IsUnique();
+            entity.HasOne<TaxoraUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+            entity.Property(x => x.ProviderId).HasMaxLength(48);
+            entity.Property(x => x.Status).HasMaxLength(32);
+            entity.Property(x => x.ExternalAccountKey).HasMaxLength(200);
+            entity.Property(x => x.SessionSecretReference).HasMaxLength(300);
         });
         modelBuilder.Entity<MonthlyReport>(entity =>
         {
@@ -110,6 +126,10 @@ public sealed class TaxoraUser
     public required string Email { get; set; }
     public required string NormalizedEmail { get; set; }
     public string? GoogleSubject { get; set; }
+    public string? FirstName { get; set; }
+    public string? LastName { get; set; }
+    // UI preference, NOT proof that this source is connected or legally authorized.
+    public string? PreferredReportingCenterId { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
@@ -138,6 +158,19 @@ public sealed class AkarnetConnection
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? LastAuthenticatedAt { get; set; }
     public DateTimeOffset? LastExportedAt { get; set; }
+}
+
+// Generic future provider-connection model. The existing Åkarnet connection remains
+// canonical for Åkarnet until its server-side auth + secrets are migrated safely.
+public sealed class ReportingCenterConnection
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid UserId { get; set; }
+    public required string ProviderId { get; set; }
+    public string Status { get; set; } = "not_connected";
+    public string? ExternalAccountKey { get; set; }
+    public string? SessionSecretReference { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
 public sealed class MonthlyReport
