@@ -3,7 +3,9 @@ import type { ReactNode } from 'react';
 import { AgencyHub } from './AgencyHub';
 import { agencyApi } from './agencyApi';
 import type { AgencySelection } from './agencyApi';
-import { logout, startGoogleLink } from './authApi';
+import { logout } from './authApi';
+import { AccountProfileCard } from './AccountProfileCard';
+import { ReportingCenterCard } from './ReportingCenterCard';
 import type { AuthUser } from './authApi';
 import { getConnection, getReports, getNotices, requestAkarnet } from './connectionApi';
 import type { AkarnetState, Report, Notice } from './connectionApi';
@@ -112,21 +114,8 @@ export function Portal({ brand, user, onLogout }: { brand: ReactNode; user: Auth
       {error && <p className="portal-feedback portal-feedback-error" role="alert">{error}</p>}
       {loading ? <p className="taxora-loading">Hämtar kontouppgifter …</p> : <>
         <div className="portal-panels taxora-summary-cards">
-          <section className="portal-panel">
-            <span className="portal-step">01 · KONTO</span>
-            <h2>Ditt Taxora-konto</h2>
-            <StatusPill tone="success">Verifierat</StatusPill>
-            <p className="portal-muted">Google: {user.googleLinked ? 'Kopplat' : 'Inte kopplat'}</p>
-            {!user.googleLinked && <button className="portal-minor-action" type="button" onClick={startGoogleLink}>Koppla Google</button>}
-          </section>
-          <section className="portal-panel">
-            <span className="portal-step">02 · ÅKARNET</span>
-            <h2>Din Åkarnet-koppling</h2>
-            <StatusPill tone={connectionTone(connection)}>{connectionLabel(connection)}</StatusPill>
-            {formattedDate(connection?.lastExportedAt) && <p className="portal-muted">Senast hämtad: {formattedDate(connection?.lastExportedAt)}</p>}
-            {!connection?.connected && connection?.status !== 'pending_auth' && <button type="button" className="portal-minor-action taxora-connection-action" onClick={connect} disabled={pending}>Förbered Åkarnet-anslutning</button>}
-            {connection?.status === 'pending_auth' && <p className="portal-muted">Anslutningen väntar på autentisering. Ingen rapport hämtas ännu.</p>}
-          </section>
+          <AccountProfileCard email={user.email}/>
+          <ReportingCenterCard connection={connection} pending={pending} onPrepareAkarnet={connect}/>
           <section className="portal-panel">
             <span className="portal-step">03 · RAPPORTER</span>
             <h2>Dina bokföringsunderlag</h2>
@@ -138,14 +127,7 @@ export function Portal({ brand, user, onLogout }: { brand: ReactNode; user: Auth
         <div className="taxora-dashboard-grid">
           <MonthlyReports reports={reports}/>
           <section className="taxora-connections-card" aria-labelledby="taxora-connections-title">
-            <h2 id="taxora-connections-title">Anslutningar</h2>
-            <div className="taxora-provider-row">
-              <strong className="taxora-provider-logo taxora-provider-akarnet">åkarnet</strong>
-              <div className="taxora-provider-details"><strong>Åkarnet</strong>
-                <span>{formattedDate(connection?.lastExportedAt) ? `Senast hämtad: ${formattedDate(connection?.lastExportedAt)}` : connection?.connected ? 'Ingen hämtning registrerad ännu' : 'Inte aktiv i Taxora ännu'}</span>
-              </div>
-              <StatusPill tone={connectionTone(connection)}>{connectionLabel(connection)}</StatusPill>
-            </div>
+            <h2 id="taxora-connections-title">Andra datakällor</h2>
             <div className="taxora-provider-row">
               <strong className="taxora-provider-logo taxora-provider-uber">Uber</strong>
               <div className="taxora-provider-details"><strong>Uber</strong><span>Planerad integration</span></div>
@@ -156,7 +138,7 @@ export function Portal({ brand, user, onLogout }: { brand: ReactNode; user: Auth
               <div className="taxora-provider-details"><strong>Bolt</strong><span>Planerad integration</span></div>
               <StatusPill tone="neutral">Kommer senare</StatusPill>
             </div>
-            <p className="taxora-connections-note">En lokal Playwright-hämtning kopplas inte automatiskt till Taxora-portalen. Den här vyn visar endast API:ts status.</p>
+            <p className="taxora-connections-note">Uber och Bolt är andra typer av datakällor än redovisningscentraler. Integrationerna är planerade och inte anslutna.</p>
           </section>
         </div>
 
