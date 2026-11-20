@@ -48,14 +48,19 @@ async function run(period, { automatic, bounds }) {
   let identityChecks = Promise.resolve();
   let blocked = false;
   let announced = false;
+  let acceptedDownloads = 0;
 
   // A Playwright download event belongs to a PAGE, not to BrowserContext.
   // Register it on every new page before the user starts browsing.
   const attach = page => {
     page.on('download', download => {
       queue = queue
-        .then(() => saveApprovedDownload(page, download, { period, folder, manifest, bindingFile,
-          isBlocked: () => blocked }))
+        .then(async () => {
+          const accepted = await saveApprovedDownload(page, download, {
+            period, folder, manifest, bindingFile, isBlocked: () => blocked
+          });
+          if (accepted) acceptedDownloads++;
+        })
         .catch(error => console.error('Rapporten kunde inte sparas:', error.message));
     });
   };
@@ -136,7 +141,10 @@ async function run(period, { automatic, bounds }) {
       await exportPreviousMonth(page, bounds);
       await queue;
       if (blocked) throw new Error('Hämtningen stoppades av identitetskontrollen.');
-      console.log('Exportförsöket avslutat. Kontrollera att terminalen visade "Sparade".');
+      if (acceptedDownloads !== 1) {
+        throw new Error('Ingen godkänd Excel-rapport sparades. Kontrollera felmeddelandena ovan.');
+      }
+      console.log('Automatisk Excel-hämtning klar för:', period);
     } catch (error) {
       process.exitCode = 1;
       console.error('Automatisk månadshämtning misslyckades:', error.message);
@@ -206,7 +214,7 @@ async function saveApprovedDownload(page, download,
     });
     if (exists) {
       console.log('Identisk rapportfil finns redan i den här månadsmappen.');
-      return;
+      return true;
     }
     if (isBlocked()) {
       console.error('Kontot blockerades under nedladdningen. Filen sparas inte.');
@@ -230,6 +238,7 @@ async function saveApprovedDownload(page, download,
       status: 'downloaded_needs_period_and_company_verification'
     }) + '\n', { encoding: 'utf8' });
     console.log(`Sparade ${filename} – kontrollera månad och företag.`);
+    return true;
   } finally {
     if (!saved) await fs.rm(temporary, { force: true }).catch(() => {});
   }
