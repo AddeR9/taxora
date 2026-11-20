@@ -1,4 +1,5 @@
 using Taxora.Api.Connections;
+using Taxora.Api.Reports;
 using Taxora.Api.Agencies;
 using System.Security.Claims;
 using System.Security.Cryptography;
@@ -38,6 +39,7 @@ if (!resendEnabled && !builder.Environment.IsDevelopment())
     throw new InvalidOperationException("Resend:ApiKey och Resend:From måste konfigureras i produktion.");
 
 builder.Services.AddDbContext<TaxoraDb>(options => options.UseNpgsql(dbConnection));
+builder.Services.AddHostedService<MonthlyReportScheduler>();
 builder.Services.AddSingleton(new OtpHasher(otpSecret!));
 builder.Services.AddHttpClient<ResendEmailSender>();
 builder.Services.AddHttpClient<AgencyInvitationSender>();
@@ -129,6 +131,13 @@ builder.Services.AddRateLimiter(options =>
         _ => new FixedWindowRateLimiterOptions
         {
             PermitLimit = 10, Window = TimeSpan.FromMinutes(15), QueueLimit = 0,
+            AutoReplenishment = true
+        }));
+    options.AddPolicy("report-request", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 30, Window = TimeSpan.FromDays(1), QueueLimit = 0,
             AutoReplenishment = true
         }));
     options.AddPolicy("agency-invite", context => RateLimitPartition.GetFixedWindowLimiter(
@@ -346,6 +355,7 @@ app.MapGet("/api/auth/google/link-complete", async (HttpContext http, TaxoraDb d
 });
 
 app.MapConnectionEndpoints();
+app.MapReportSyncEndpoints();
 app.MapAgencyEndpoints();
 
 app.Run();
