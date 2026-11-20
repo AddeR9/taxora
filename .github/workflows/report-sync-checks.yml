@@ -6,6 +6,7 @@ on:
       - feature/report-history-retry
       - feature/account-profile-reporting-center-hub
       - feature/portal-language-flags
+      - feature/reporting-center-auth-flow
   pull_request:
     paths:
       - 'api/**'

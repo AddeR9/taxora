@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.EntityFrameworkCore;
 using Taxora.Api.Data;
+using Taxora.Api.Connections;
 
 namespace Taxora.Api.ReportingCenters;
 
@@ -13,10 +14,11 @@ public sealed record CenterProvider(string Id, string Name, string Description, 
 public static class ReportingCenterCatalog
 {
     // Source catalog for Taxora integrations, NOT a regulatory register.
+    // CanPrepareConnection MUST remain false until a verified per-user server auth flow exists.
     // New centers are added here and later given individual connectors.
     public static readonly CenterProvider[] All =
     [
-        new("akarnet", "Åkarnet", "Åkarnet-rapporter", true),
+        new("akarnet", "Åkarnet", "Åkarnet-rapporter", false),
         new("novacab", "Novacab", "Planerad integration", false),
     ];
 
@@ -80,16 +82,13 @@ public static class AccountProfileEndpoints
 
             var legacyAkarnet = await db.AkarnetConnections.AsNoTracking()
                 .FirstOrDefaultAsync(c => c.UserId == id.Value, ct);
-            var otherConnections = await db.ReportingCenterConnections.AsNoTracking()
-                .Where(c => c.UserId == id.Value && c.ProviderId != "akarnet").ToListAsync(ct);
+            // Åkarnet is still backed by its own legacy connection table.
+            // Do not infer that a provider has an active login from merely being selected.
             http.Response.Headers.CacheControl = "no-store";
             var providers = ReportingCenterCatalog.All.Select(provider =>
             {
-                var stored = otherConnections.FirstOrDefault(c => c.ProviderId == provider.Id);
                 var isAkarnet = provider.Id == "akarnet";
-                var actuallyConnected = isAkarnet
-                    ? legacyAkarnet?.Status == "connected" && !string.IsNullOrWhiteSpace(legacyAkarnet.ExternalAccountKey)
-                    : stored?.Status == "connected" && !string.IsNullOrWhiteSpace(stored.ExternalAccountKey);
+                var actuallyConnected = isAkarnet && AkarnetConnectionValidity.IsVerified(legacyAkarnet);
                 var status = isAkarnet ? legacyAkarnet?.Status ?? "not_connected" :
                     // No Novacab connector is implemented; never advertise a connected session.
                     "not_available";
@@ -129,9 +128,8 @@ public static class AccountProfileEndpoints
             return Results.Ok(new
             {
                 selectedProviderId = user.PreferredReportingCenterId,
-                message = input.ProviderId == "akarnet"
-                    ? "Åkarnet är valt. Anslutningen hanteras separat."
-                    : "Novacab är valt. Integrationen är ännu inte tillgänglig."
+                // Selecting a preferred source is not authentication or success.
+                connected = false
             });
         }).RequireRateLimiting("profile-update");
     }

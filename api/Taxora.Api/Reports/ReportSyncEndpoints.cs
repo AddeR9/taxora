@@ -65,6 +65,19 @@ public static class ReportSyncEndpoints
                     message = "Välj en av de senaste 12 avslutade kalendermånaderna."
                 });
             }
+            // Customers may request new months only after real server-verified login.
+            // Existing failed/queued periods remain in the database and can be
+            // resumed after the same external account is reauthenticated.
+            var connection = await db.AkarnetConnections.AsNoTracking()
+                .FirstOrDefaultAsync(c => c.UserId == userId, ct);
+            if (!ReportSyncQueue.HasVerifiedConnection(connection))
+            {
+                return Results.Conflict(new
+                {
+                    code = "source_auth_required",
+                    message = "Anslut och verifiera ditt Åkarnet-konto innan du begär en ny rapport."
+                });
+            }
             var job = await ReportSyncQueue.QueueAsync(db, userId, period, "manual", ct);
             http.Response.Headers.CacheControl = "no-store";
             return Results.Ok(new

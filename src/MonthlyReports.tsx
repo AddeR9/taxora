@@ -60,7 +60,7 @@ export function StatusChip({ status }: { status: Status }) {
   </span>;
 }
 
-export function MonthlyReports({ reports }: { reports: Report[] }) {
+export function MonthlyReports({ reports, canRequestAkarnet }: { reports: Report[]; canRequestAkarnet: boolean }) {
   const { language, locale, t } = usePortalLanguage();
   const today = new Date();
   const parts = new Intl.DateTimeFormat('en-GB', { year: 'numeric', month: 'numeric', timeZone: 'Europe/Stockholm' }).formatToParts(today);
@@ -136,7 +136,7 @@ export function MonthlyReports({ reports }: { reports: Report[] }) {
           disabled={position <= 0} className="taxora-year-arrow">›</button>
       </div>
     </div>
-    <HistoricalReportRequest onQueued={refreshJobs}/>
+    <HistoricalReportRequest onQueued={refreshJobs} canRequest={canRequestAkarnet}/>
     {jobError && <p className="taxora-request-error" role="alert">{jobError}</p>}
     <div className="taxora-report-table-scroll">
       <table className="taxora-report-table">

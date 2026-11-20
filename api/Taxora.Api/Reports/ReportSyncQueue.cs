@@ -2,6 +2,7 @@ using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Taxora.Api.Data;
+using Taxora.Api.Connections;
 
 namespace Taxora.Api.Reports;
 
@@ -39,8 +40,7 @@ public static class ReportSyncQueue
     private const string Source = "akarnet";
 
     public static bool HasVerifiedConnection(AkarnetConnection? connection) =>
-        connection is { Status: "connected", ExternalAccountKey: not null } &&
-        !string.IsNullOrWhiteSpace(connection.ExternalAccountKey);
+        AkarnetConnectionValidity.IsVerified(connection);
 
     private static string WaitingStatus(AkarnetConnection? connection) =>
         HasVerifiedConnection(connection) ? "queued" :
