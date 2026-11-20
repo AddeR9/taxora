@@ -8,6 +8,7 @@ import type { AuthUser } from './authApi';
 import { getConnection, getReports, getNotices, requestAkarnet } from './connectionApi';
 import type { AkarnetState, Report, Notice } from './connectionApi';
 import { MonthlyReports, StatusChip, reportStatus } from './MonthlyReports';
+import './dashboard.css';
 
 function formattedDate(value: string | null | undefined): string | null {
   if (!value) return null;
