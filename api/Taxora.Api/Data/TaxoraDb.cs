@@ -12,6 +12,11 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
     public DbSet<AccountingAgency> AccountingAgencies => Set<AccountingAgency>();
     public DbSet<AgencyMember> AgencyMembers => Set<AgencyMember>();
     public DbSet<AgencyClientLink> AgencyClientLinks => Set<AgencyClientLink>();
+    public DbSet<Organization> Organizations => Set<Organization>();
+    public DbSet<OrganizationMember> OrganizationMembers => Set<OrganizationMember>();
+    public DbSet<ProviderConnection> ProviderConnections => Set<ProviderConnection>();
+    public DbSet<OrganizationSubscription> OrganizationSubscriptions => Set<OrganizationSubscription>();
+    public DbSet<SubscriptionChange> SubscriptionChanges => Set<SubscriptionChange>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -43,6 +48,8 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
             entity.Property(x => x.ExternalAccountKey).HasMaxLength(200);
             entity.Property(x => x.SessionSecretReference).HasMaxLength(300);
             entity.Property(x => x.Status).HasMaxLength(32);
+            entity.HasOne<Organization>().WithMany().HasForeignKey(x => x.OrganizationId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasIndex(x => x.OrganizationId).IsUnique().HasFilter("\"OrganizationId\" IS NOT NULL");
         });
         modelBuilder.Entity<MonthlyReport>(entity =>
         {
@@ -51,6 +58,9 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
             entity.HasOne<TaxoraUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
             entity.Property(x => x.Status).HasMaxLength(32);
             entity.Property(x => x.Source).HasMaxLength(32);
+            entity.HasOne<Organization>().WithMany().HasForeignKey(x => x.OrganizationId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasIndex(x => new { x.OrganizationId, x.Period, x.Source }).IsUnique()
+                .HasFilter("\"OrganizationId\" IS NOT NULL");
         });
         modelBuilder.Entity<ReportNotice>(entity =>
         {
@@ -88,6 +98,62 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
             entity.HasOne<AccountingAgency>().WithMany().HasForeignKey(x => x.AgencyId).OnDelete(DeleteBehavior.Restrict);
             entity.Property(x => x.InvitedEmailNormalized).HasMaxLength(254);
             entity.Property(x => x.Status).HasMaxLength(32);
+            entity.HasOne<Organization>().WithMany().HasForeignKey(x => x.OrganizationId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasIndex(x => x.OrganizationId).IsUnique()
+                .HasFilter("\"OrganizationId\" IS NOT NULL AND \"Status\" IN ('pending_agency', 'pending_email', 'active')");
+        });
+        modelBuilder.Entity<Organization>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.DisplayName).HasMaxLength(160);
+            entity.Property(x => x.OrganizationNumber).HasMaxLength(24);
+            entity.Property(x => x.LegalForm).HasMaxLength(32);
+            entity.Property(x => x.ProfileStatus).HasMaxLength(32);
+            entity.HasIndex(x => x.OrganizationNumber);
+        });
+        modelBuilder.Entity<OrganizationMember>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Role).HasMaxLength(24);
+            entity.HasIndex(x => new { x.OrganizationId, x.UserId }).IsUnique();
+            entity.HasIndex(x => x.UserId);
+            entity.HasOne<Organization>().WithMany().HasForeignKey(x => x.OrganizationId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<TaxoraUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<ProviderConnection>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Provider).HasMaxLength(32);
+            entity.Property(x => x.Status).HasMaxLength(32);
+            entity.Property(x => x.IdentityType).HasMaxLength(64);
+            entity.Property(x => x.ExternalIdentityFingerprint).HasMaxLength(64);
+            entity.Property(x => x.SessionSecretReference).HasMaxLength(300);
+            entity.HasIndex(x => new { x.OrganizationId, x.Provider }).IsUnique();
+            entity.HasIndex(x => new { x.Provider, x.ExternalIdentityFingerprint }).IsUnique()
+                .HasFilter("\"ExternalIdentityFingerprint\" IS NOT NULL");
+            entity.HasOne<Organization>().WithMany().HasForeignKey(x => x.OrganizationId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<OrganizationSubscription>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.PlanCode).HasMaxLength(64);
+            entity.Property(x => x.Status).HasMaxLength(32);
+            entity.Property(x => x.BillingInterval).HasMaxLength(16);
+            entity.Property(x => x.BillingProvider).HasMaxLength(32);
+            entity.Property(x => x.ProviderCustomerReference).HasMaxLength(200);
+            entity.Property(x => x.ProviderSubscriptionReference).HasMaxLength(200);
+            entity.HasIndex(x => x.OrganizationId).IsUnique();
+            entity.HasOne<Organization>().WithMany().HasForeignKey(x => x.OrganizationId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<SubscriptionChange>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.PreviousPlanCode).HasMaxLength(64);
+            entity.Property(x => x.NewPlanCode).HasMaxLength(64);
+            entity.Property(x => x.Reason).HasMaxLength(64);
+            entity.HasIndex(x => new { x.SubscriptionId, x.ChangedAt });
+            entity.HasOne<OrganizationSubscription>().WithMany().HasForeignKey(x => x.SubscriptionId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<TaxoraUser>().WithMany().HasForeignKey(x => x.ChangedByUserId).OnDelete(DeleteBehavior.SetNull);
         });
     }
 }
@@ -118,6 +184,8 @@ public sealed class AkarnetConnection
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid UserId { get; set; }
+    // V5 transitional owner. Legacy UserId remains until all APIs use organization authorization.
+    public Guid? OrganizationId { get; set; }
     public string? ExternalAccountKey { get; set; }
     public string Status { get; set; } = "pending_auth";
     // Referens till krypterad server-side lagring; aldrig cookies i databasen som klartext.
@@ -132,6 +200,7 @@ public sealed class MonthlyReport
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid UserId { get; set; }
+    public Guid? OrganizationId { get; set; }
     public DateOnly Period { get; set; }
     public string Source { get; set; } = "akarnet";
     public string Status { get; set; } = "pending_review";
@@ -170,6 +239,7 @@ public sealed class AgencyClientLink
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid CustomerUserId { get; set; }
+    public Guid? OrganizationId { get; set; }
     public Guid? AgencyId { get; set; }
     public string? InvitedEmailNormalized { get; set; }
     public string Status { get; set; } = "pending_agency";
