@@ -1,5 +1,10 @@
 # Taxora v4 – redovisningsbyråer och kundkoppling
 
+> **Under utveckling – v5-domänmodell:** Åkerier (`Organization`), fleranvändarmedlemskap,
+> leverantörsoberoende anslutningar och `launch_free`-abonnemang har fått en
+> additiv EF-migration. Läs [v5-arkitektur och säker uppgradering](docs/v5-organization-and-billing-foundation.md).
+> Observera att användargränssnittet och behörighetskontrollerna fortfarande är v4 under övergången.
+
 **Byggt på Taxora v3-account-bound.** Alla befintliga funktioner för Google-/e-postinloggning, en Åkarnet-koppling per användare, rapportmetadata och den godkända landningssidan finns kvar. Inga tidigare filer eller tabeller ska raderas.
 
 ## Vad som fungerar i koden
