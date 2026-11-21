@@ -473,6 +473,9 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
 
         modelBuilder.Entity<AkarnetConnection>(b =>
         {
+            b.HasOne<Organization>().WithMany()
+                .HasForeignKey("OrganizationId")
+                .OnDelete(DeleteBehavior.Restrict);
             b.HasOne<TaxoraUser>().WithMany()
                 .HasForeignKey("UserId")
                 .OnDelete(DeleteBehavior.Cascade)
@@ -481,6 +484,9 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
 
         modelBuilder.Entity<MonthlyReport>(b =>
         {
+            b.HasOne<Organization>().WithMany()
+                .HasForeignKey("OrganizationId")
+                .OnDelete(DeleteBehavior.Restrict);
             b.HasOne<TaxoraUser>().WithMany()
                 .HasForeignKey("UserId")
                 .OnDelete(DeleteBehavior.Cascade)
@@ -509,6 +515,9 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
 
         modelBuilder.Entity<AgencyClientLink>(b =>
         {
+            b.HasOne<Organization>().WithMany()
+                .HasForeignKey("OrganizationId")
+                .OnDelete(DeleteBehavior.Restrict);
             b.HasOne<TaxoraUser>().WithMany()
                 .HasForeignKey("CustomerUserId")
                 .OnDelete(DeleteBehavior.Cascade)
@@ -516,6 +525,44 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
             b.HasOne<AccountingAgency>().WithMany()
                 .HasForeignKey("AgencyId")
                 .OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<OrganizationMember>(b =>
+        {
+            b.HasOne<Organization>().WithMany()
+                .HasForeignKey("OrganizationId")
+                .OnDelete(DeleteBehavior.Cascade)
+                .IsRequired();
+            b.HasOne<TaxoraUser>().WithMany()
+                .HasForeignKey("UserId")
+                .OnDelete(DeleteBehavior.Cascade)
+                .IsRequired();
+        });
+
+        modelBuilder.Entity<ProviderConnection>(b =>
+        {
+            b.HasOne<Organization>().WithMany()
+                .HasForeignKey("OrganizationId")
+                .OnDelete(DeleteBehavior.Restrict)
+                .IsRequired();
+        });
+
+        modelBuilder.Entity<OrganizationSubscription>(b =>
+        {
+            b.HasOne<Organization>().WithMany()
+                .HasForeignKey("OrganizationId")
+                .OnDelete(DeleteBehavior.Restrict)
+                .IsRequired();
+        });
+
+        modelBuilder.Entity<SubscriptionChange>(b =>
+        {
+            b.HasOne<OrganizationSubscription>().WithMany()
+                .HasForeignKey("SubscriptionId")
+                .OnDelete(DeleteBehavior.Restrict)
+                .IsRequired();
+            b.HasOne<TaxoraUser>().WithMany()
+                .HasForeignKey("ChangedByUserId")
+                .OnDelete(DeleteBehavior.SetNull);
         });
     }
 }
