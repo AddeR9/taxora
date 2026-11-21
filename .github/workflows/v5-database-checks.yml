@@ -46,6 +46,6 @@ jobs:
       - name: Install EF tooling
         run: dotnet tool install --global dotnet-ef --version 10.0.3
       - name: Check EF model matches snapshot
-        run: dotnet ef migrations has-pending-model-changes --project api/Taxora.Api/Taxora.Api.csproj --startup-project api/Taxora.Api/Taxora.Api.csproj
+        run: dotnet ef migrations has-pending-model-changes --configuration Release --no-build --project api/Taxora.Api/Taxora.Api.csproj --startup-project api/Taxora.Api/Taxora.Api.csproj
       - name: Migrate a fresh Postgres database
-        run: dotnet ef database update --project api/Taxora.Api/Taxora.Api.csproj --startup-project api/Taxora.Api/Taxora.Api.csproj
+        run: dotnet ef database update --configuration Release --no-build --project api/Taxora.Api/Taxora.Api.csproj --startup-project api/Taxora.Api/Taxora.Api.csproj
