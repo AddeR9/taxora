@@ -1,0 +1,51 @@
+name: V5 organization and migration checks
+
+on:
+  pull_request:
+    paths:
+      - 'api/Taxora.Api/**'
+      - '.github/workflows/v5-database-checks.yml'
+  push:
+    branches:
+      - 'feature/v5-organization-billing-foundation'
+    paths:
+      - 'api/Taxora.Api/**'
+      - '.github/workflows/v5-database-checks.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  dotnet-build-and-model:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: taxora
+          POSTGRES_PASSWORD: ci_only_not_production
+          POSTGRES_DB: taxora
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U taxora -d taxora"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__TaxoraDb: Host=localhost;Port=5432;Database=taxora;Username=taxora;Password=ci_only_not_production
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Restore and compile API
+        run: dotnet build api/Taxora.Api/Taxora.Api.csproj --configuration Release
+      - name: Install EF tooling
+        run: dotnet tool install --global dotnet-ef --version 10.0.3
+      - name: Check EF model matches snapshot
+        run: dotnet ef migrations has-pending-model-changes --project api/Taxora.Api/Taxora.Api.csproj --startup-project api/Taxora.Api/Taxora.Api.csproj
+      - name: Migrate a fresh Postgres database
+        run: dotnet ef database update --project api/Taxora.Api/Taxora.Api.csproj --startup-project api/Taxora.Api/Taxora.Api.csproj
