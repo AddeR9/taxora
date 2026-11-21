@@ -114,9 +114,14 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
                 b.Property<DateTimeOffset?>("LastExportedAt")
                     .HasColumnType("timestamp with time zone");
 
+                b.Property<Guid?>("OrganizationId")
+                    .HasColumnType("uuid");
+
             b.HasKey("Id");
             b.HasIndex("UserId").IsUnique();
             b.HasIndex("ExternalAccountKey").IsUnique();
+            b.HasIndex("OrganizationId").IsUnique()
+                .HasFilter("\"OrganizationId\" IS NOT NULL");
             b.ToTable("AkarnetConnections");
         });
 
@@ -145,8 +150,13 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
                 b.Property<DateTimeOffset>("CreatedAt")
                     .HasColumnType("timestamp with time zone");
 
+                b.Property<Guid?>("OrganizationId")
+                    .HasColumnType("uuid");
+
             b.HasKey("Id");
             b.HasIndex("UserId", "Period", "Source").IsUnique();
+            b.HasIndex("OrganizationId", "Period", "Source").IsUnique()
+                .HasFilter("\"OrganizationId\" IS NOT NULL");
             b.ToTable("MonthlyReports");
         });
 
@@ -258,16 +268,214 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
                 b.Property<DateTimeOffset?>("ActivatedAt")
                     .HasColumnType("timestamp with time zone");
 
+                b.Property<Guid?>("OrganizationId")
+                    .HasColumnType("uuid");
+
             b.HasKey("Id");
             b.HasIndex("CustomerUserId").IsUnique()
                 .HasFilter("\"Status\" IN ('pending_agency', 'pending_email', 'active')");
             b.HasIndex("AgencyId", "Status");
             b.HasIndex("InvitedEmailNormalized", "Status");
+            b.HasIndex("OrganizationId").IsUnique()
+                .HasFilter("\"OrganizationId\" IS NOT NULL AND \"Status\" IN ('pending_agency', 'pending_email', 'active')");
             b.ToTable("AgencyClientLinks");
+        });
+
+        modelBuilder.Entity<Organization>(b =>
+        {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uuid");
+
+                b.Property<string>("DisplayName")
+                    .IsRequired()
+                    .HasMaxLength(160)
+                    .HasColumnType("character varying(160)");
+
+                b.Property<string>("OrganizationNumber")
+                    .HasMaxLength(24)
+                    .HasColumnType("character varying(24)");
+
+                b.Property<string>("LegalForm")
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)");
+
+                b.Property<string>("ProfileStatus")
+                    .IsRequired()
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone");
+
+            b.HasKey("Id");
+            b.HasIndex("OrganizationNumber");
+            b.ToTable("Organizations");
+        });
+
+        modelBuilder.Entity<OrganizationMember>(b =>
+        {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uuid");
+
+                b.Property<Guid>("OrganizationId")
+                    .HasColumnType("uuid");
+
+                b.Property<Guid>("UserId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("Role")
+                    .IsRequired()
+                    .HasMaxLength(24)
+                    .HasColumnType("character varying(24)");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone");
+
+            b.HasKey("Id");
+            b.HasIndex("OrganizationId", "UserId").IsUnique();
+            b.HasIndex("UserId");
+            b.ToTable("OrganizationMembers");
+        });
+
+        modelBuilder.Entity<ProviderConnection>(b =>
+        {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uuid");
+
+                b.Property<Guid>("OrganizationId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("Provider")
+                    .IsRequired()
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)");
+
+                b.Property<string>("Status")
+                    .IsRequired()
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)");
+
+                b.Property<string>("IdentityType")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<string>("ExternalIdentityFingerprint")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<string>("SessionSecretReference")
+                    .HasMaxLength(300)
+                    .HasColumnType("character varying(300)");
+
+                b.Property<DateTimeOffset?>("LastAuthenticatedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<DateTimeOffset?>("LastSyncedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone");
+
+            b.HasKey("Id");
+            b.HasIndex("OrganizationId", "Provider").IsUnique();
+            b.HasIndex("Provider", "ExternalIdentityFingerprint").IsUnique()
+                .HasFilter("\"ExternalIdentityFingerprint\" IS NOT NULL");
+            b.ToTable("ProviderConnections");
+        });
+
+        modelBuilder.Entity<OrganizationSubscription>(b =>
+        {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uuid");
+
+                b.Property<Guid>("OrganizationId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("PlanCode")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<string>("Status")
+                    .IsRequired()
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)");
+
+                b.Property<string>("BillingInterval")
+                    .IsRequired()
+                    .HasMaxLength(16)
+                    .HasColumnType("character varying(16)");
+
+                b.Property<string>("BillingProvider")
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)");
+
+                b.Property<string>("ProviderCustomerReference")
+                    .HasMaxLength(200)
+                    .HasColumnType("character varying(200)");
+
+                b.Property<string>("ProviderSubscriptionReference")
+                    .HasMaxLength(200)
+                    .HasColumnType("character varying(200)");
+
+                b.Property<DateTimeOffset?>("CurrentPeriodEnd")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<DateTimeOffset>("UpdatedAt")
+                    .HasColumnType("timestamp with time zone");
+
+            b.HasKey("Id");
+            b.HasIndex("OrganizationId").IsUnique();
+            b.ToTable("OrganizationSubscriptions");
+        });
+
+        modelBuilder.Entity<SubscriptionChange>(b =>
+        {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uuid");
+
+                b.Property<Guid>("SubscriptionId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("PreviousPlanCode")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<string>("NewPlanCode")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<string>("Reason")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<Guid?>("ChangedByUserId")
+                    .HasColumnType("uuid");
+
+                b.Property<DateTimeOffset>("ChangedAt")
+                    .HasColumnType("timestamp with time zone");
+
+            b.HasKey("Id");
+            b.HasIndex("SubscriptionId", "ChangedAt");
+            b.HasIndex("ChangedByUserId");
+            b.ToTable("SubscriptionChanges");
         });
 
         modelBuilder.Entity<AkarnetConnection>(b =>
         {
+            b.HasOne<Organization>().WithMany()
+                .HasForeignKey("OrganizationId")
+                .OnDelete(DeleteBehavior.Restrict);
             b.HasOne<TaxoraUser>().WithMany()
                 .HasForeignKey("UserId")
                 .OnDelete(DeleteBehavior.Cascade)
@@ -276,6 +484,9 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
 
         modelBuilder.Entity<MonthlyReport>(b =>
         {
+            b.HasOne<Organization>().WithMany()
+                .HasForeignKey("OrganizationId")
+                .OnDelete(DeleteBehavior.Restrict);
             b.HasOne<TaxoraUser>().WithMany()
                 .HasForeignKey("UserId")
                 .OnDelete(DeleteBehavior.Cascade)
@@ -304,6 +515,9 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
 
         modelBuilder.Entity<AgencyClientLink>(b =>
         {
+            b.HasOne<Organization>().WithMany()
+                .HasForeignKey("OrganizationId")
+                .OnDelete(DeleteBehavior.Restrict);
             b.HasOne<TaxoraUser>().WithMany()
                 .HasForeignKey("CustomerUserId")
                 .OnDelete(DeleteBehavior.Cascade)
@@ -311,6 +525,44 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
             b.HasOne<AccountingAgency>().WithMany()
                 .HasForeignKey("AgencyId")
                 .OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<OrganizationMember>(b =>
+        {
+            b.HasOne<Organization>().WithMany()
+                .HasForeignKey("OrganizationId")
+                .OnDelete(DeleteBehavior.Cascade)
+                .IsRequired();
+            b.HasOne<TaxoraUser>().WithMany()
+                .HasForeignKey("UserId")
+                .OnDelete(DeleteBehavior.Cascade)
+                .IsRequired();
+        });
+
+        modelBuilder.Entity<ProviderConnection>(b =>
+        {
+            b.HasOne<Organization>().WithMany()
+                .HasForeignKey("OrganizationId")
+                .OnDelete(DeleteBehavior.Restrict)
+                .IsRequired();
+        });
+
+        modelBuilder.Entity<OrganizationSubscription>(b =>
+        {
+            b.HasOne<Organization>().WithMany()
+                .HasForeignKey("OrganizationId")
+                .OnDelete(DeleteBehavior.Restrict)
+                .IsRequired();
+        });
+
+        modelBuilder.Entity<SubscriptionChange>(b =>
+        {
+            b.HasOne<OrganizationSubscription>().WithMany()
+                .HasForeignKey("SubscriptionId")
+                .OnDelete(DeleteBehavior.Restrict)
+                .IsRequired();
+            b.HasOne<TaxoraUser>().WithMany()
+                .HasForeignKey("ChangedByUserId")
+                .OnDelete(DeleteBehavior.SetNull);
         });
     }
 }

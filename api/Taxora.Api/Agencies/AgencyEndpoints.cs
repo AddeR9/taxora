@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.EntityFrameworkCore;
 using Taxora.Api.Auth;
 using Taxora.Api.Data;
+using Taxora.Api.Organizations;
 
 namespace Taxora.Api.Agencies;
 
@@ -100,9 +101,13 @@ public static class AgencyEndpoints
                 return Results.BadRequest(new { message = "Byrån är inte tillgänglig i katalogen." });
             if (await HasCurrentLink(db, uid.Value, ct))
                 return Results.Conflict(new { message = "Du har redan en byråförfrågan. Avbryt den först för att byta." });
+            var orgId = await TaxiOrganizationProvisioning.EnsureSingleOrganizationAsync(db, uid.Value, ct);
+            if (orgId is null)
+                return Results.Conflict(new { message = "Välj vilket åkeri som ska anslutas till byrån." });
             db.AgencyClientLinks.Add(new AgencyClientLink
             {
-                CustomerUserId = uid.Value, AgencyId = input.AgencyId, Status = "pending_agency"
+                CustomerUserId = uid.Value, OrganizationId = orgId,
+                AgencyId = input.AgencyId, Status = "pending_agency"
             });
             try { await db.SaveChangesAsync(ct); }
             catch (DbUpdateException) { return Results.Conflict(new { message = "En byråförfrågan finns redan. Uppdatera sidan." }); }
@@ -124,9 +129,13 @@ public static class AgencyEndpoints
                 return Results.BadRequest(new { message = "Du kan inte bjuda in dig själv." });
             if (await HasCurrentLink(db, uid.Value, ct))
                 return Results.Conflict(new { message = "Du har redan en byråförfrågan. Avbryt den först för att byta." });
+            var orgId = await TaxiOrganizationProvisioning.EnsureSingleOrganizationAsync(db, uid.Value, ct);
+            if (orgId is null)
+                return Results.Conflict(new { message = "Välj vilket åkeri som ska anslutas till byrån." });
             db.AgencyClientLinks.Add(new AgencyClientLink
             {
-                CustomerUserId = uid.Value, InvitedEmailNormalized = normalized, Status = "pending_email"
+                CustomerUserId = uid.Value, OrganizationId = orgId,
+                InvitedEmailNormalized = normalized, Status = "pending_email"
             });
             try { await db.SaveChangesAsync(ct); }
             catch (DbUpdateException) { return Results.Conflict(new { message = "En byråförfrågan finns redan. Uppdatera sidan." }); }

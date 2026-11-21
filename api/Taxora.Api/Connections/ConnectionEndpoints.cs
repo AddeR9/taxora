@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.EntityFrameworkCore;
 using Taxora.Api.Data;
+using Taxora.Api.Organizations;
 
 namespace Taxora.Api.Connections;
 
@@ -38,10 +39,13 @@ public static class ConnectionEndpoints
                 return Results.BadRequest(new { message = "Uppdatera sidan och försök igen." });
             var userId = Me(http);
             if (userId is null) return Results.Unauthorized();
+            var orgId = await TaxiOrganizationProvisioning.EnsureSingleOrganizationAsync(db, userId.Value, ct);
+            if (orgId is null)
+                return Results.Conflict(new { message = "Välj vilket åkeri du administrerar innan du ansluter Åkarnet." });
             var conn = await db.AkarnetConnections.FirstOrDefaultAsync(x => x.UserId == userId.Value, ct);
             if (conn is null)
             {
-                conn = new AkarnetConnection { UserId = userId.Value };
+                conn = new AkarnetConnection { UserId = userId.Value, OrganizationId = orgId };
                 db.AkarnetConnections.Add(conn);
             }
             else if (conn.ExternalAccountKey is not null)
@@ -49,6 +53,7 @@ public static class ConnectionEndpoints
                 // Reconnect must authenticate SAME verified external identity. Switching is not implicit.
                 return Results.Conflict(new { message = "Kontot är redan bundet till en Åkarnet-identitet. Återanslutning får inte byta konto automatiskt." });
             }
+            conn.OrganizationId ??= orgId;
             conn.Status = "pending_auth";
             conn.UpdatedAt = DateTimeOffset.UtcNow;
             try { await db.SaveChangesAsync(ct); }
