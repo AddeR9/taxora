@@ -114,9 +114,14 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
                 b.Property<DateTimeOffset?>("LastExportedAt")
                     .HasColumnType("timestamp with time zone");
 
+                b.Property<Guid?>("OrganizationId")
+                    .HasColumnType("uuid");
+
             b.HasKey("Id");
             b.HasIndex("UserId").IsUnique();
             b.HasIndex("ExternalAccountKey").IsUnique();
+            b.HasIndex("OrganizationId").IsUnique()
+                .HasFilter("\"OrganizationId\" IS NOT NULL");
             b.ToTable("AkarnetConnections");
         });
 
@@ -145,8 +150,13 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
                 b.Property<DateTimeOffset>("CreatedAt")
                     .HasColumnType("timestamp with time zone");
 
+                b.Property<Guid?>("OrganizationId")
+                    .HasColumnType("uuid");
+
             b.HasKey("Id");
             b.HasIndex("UserId", "Period", "Source").IsUnique();
+            b.HasIndex("OrganizationId", "Period", "Source").IsUnique()
+                .HasFilter("\"OrganizationId\" IS NOT NULL");
             b.ToTable("MonthlyReports");
         });
 
@@ -258,11 +268,16 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
                 b.Property<DateTimeOffset?>("ActivatedAt")
                     .HasColumnType("timestamp with time zone");
 
+                b.Property<Guid?>("OrganizationId")
+                    .HasColumnType("uuid");
+
             b.HasKey("Id");
             b.HasIndex("CustomerUserId").IsUnique()
                 .HasFilter("\"Status\" IN ('pending_agency', 'pending_email', 'active')");
             b.HasIndex("AgencyId", "Status");
             b.HasIndex("InvitedEmailNormalized", "Status");
+            b.HasIndex("OrganizationId").IsUnique()
+                .HasFilter("\"OrganizationId\" IS NOT NULL AND \"Status\" IN ('pending_agency', 'pending_email', 'active')");
             b.ToTable("AgencyClientLinks");
         });
 
