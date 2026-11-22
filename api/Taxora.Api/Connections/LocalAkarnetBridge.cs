@@ -19,7 +19,7 @@ public sealed class LocalAkarnetBridge(
     IConfiguration config,
     IHostApplicationLifetime appLifetime,
     LocalAkarnetSessionVault sessionVault,
-    ILogger<LocalAkarnetBridge> logger)
+    ILogger<LocalAkarnetBridge> logger) : IHostedService
 {
     private int _busy;
     // All processes started by the previous API lifetime are gone after restart.
@@ -33,6 +33,35 @@ public sealed class LocalAkarnetBridge(
         FindWorker() is not null;
 
     public bool HasSavedSession(Guid orgId) => Available && sessionVault.HasSavedSession(orgId);
+
+    // Reconcile orphan jobs BEFORE the HTTP server accepts new requests.
+    // Otherwise a stale 'awaiting_login' row could disable the Hämta button
+    // indefinitely, preventing StartAsync from ever clearing the conflict.
+    public async Task StartAsync(CancellationToken cancellationToken)
+    {
+        if (!host.IsDevelopment()) return;
+        using var scope = scopes.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<TaxoraDb>();
+        var abandoned = await db.SyncRuns.Where(x =>
+            x.Provider == "akarnet" &&
+            ActiveStates.Contains(x.State) &&
+            x.CreatedAt < _bridgeStartedAtUtc).ToListAsync(cancellationToken);
+        if (abandoned.Count == 0) return;
+
+        var now = DateTimeOffset.UtcNow;
+        foreach (var run in abandoned)
+        {
+            run.State = "failed";
+            run.FailureCode = "worker_interrupted";
+            run.FinishedAt = now;
+            run.UpdatedAt = now;
+        }
+        await db.SaveChangesAsync(cancellationToken);
+        logger.LogInformation("Recovered {Count} unfinished local Åkarnet runs from a previous API process",
+            abandoned.Count);
+    }
+
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
     public async Task<Guid> StartAsync(Guid userId, Guid orgId, DateOnly? requestedPeriod, CancellationToken ct)
     {
