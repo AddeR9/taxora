@@ -30,3 +30,9 @@
 
 .agency-client-contact{display:block;color:#40546a;font-size:13px;margin-top:4px}
 .agency-request-identity .agency-client-email:first-child{margin-top:0}
+
+/* A quiet pending-request cue, not an interactive or real-time notification control. */
+.agency-inbox-heading{display:flex;align-items:center;gap:14px}
+.agency-request-bell{position:relative;display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;color:#0c2344;flex:0 0 auto}
+.agency-request-bell svg{width:23px;height:23px}
+.agency-request-bell-count{position:absolute;top:-6px;right:-9px;display:flex;justify-content:center;align-items:center;min-width:19px;height:19px;padding:0 5px;border-radius:12px;background:#f6c844;color:#0c2344;font-size:11px;line-height:1;font-weight:800;box-shadow:0 0 0 2px #fff}
