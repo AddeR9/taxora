@@ -95,3 +95,6 @@
 .taxora-report-actions a{display:inline-flex;align-items:center;justify-content:center;color:#0C2344;padding:6px;border-radius:4px}
 .taxora-report-actions a:hover{background:#f5f6f7}
 .taxora-report-actions a svg{width:20px;height:20px}
+
+/* Verified zero-activity months have no report file to download. */
+.taxora-no-report-file{display:inline-flex;align-items:center;padding:6px 2px;color:#617286;font-size:12px;white-space:nowrap}
