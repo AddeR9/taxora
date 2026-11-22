@@ -106,7 +106,7 @@ test('exact historic month bounds include leap February 2024', () => {
   assert.equal(boundsForMonth('2024-13'), null);
 });
 
-function historicalPage(fieldsPresent = true) {
+function historicalPage(fieldsPresent = true, telerik = false) {
   const clicks = [];
   const filled = new Map();
   const bounds = boundsForMonth('2024-03');
@@ -114,6 +114,7 @@ function historicalPage(fieldsPresent = true) {
   const page = {
     goto: async () => {},
     url: () => 'https://akarnet.se/UI/ReportsMenu.aspx',
+    evaluate: async () => telerik ? 'ready' : 'absent',
     getByRole: (_role, {name}) => ({
       count: async () => 1,
       isVisible: async () => true,
@@ -148,7 +149,7 @@ test('historical Excel export uses exact Tidsintervall and verifies requested pe
   const {page, clicks, filled, bounds} = historicalPage();
   const download = await exportMonth(page, bounds);
   assert.equal(download.suggestedFilename(), 'export.xls');
-  assert.deepEqual(clicks, ['Tidsintervall', 'Sök körpass', 'Exportera till Excel']);
+  assert.deepEqual(clicks, ['Tidsintervall', 'Set time interval', 'Sök körpass', 'Exportera till Excel']);
   assert.equal(filled.get(0), '2024-03-01 00:00');
   assert.equal(filled.get(1), '2024-04-01 00:00');
 });
@@ -160,6 +161,13 @@ test('historical date controls may appear after the interval is selected', async
   assert.equal(getReads(), 3);
   assert.equal(filled.get(0), '2024-03-01 00:00');
   assert.equal(filled.get(1), '2024-04-01 00:00');
+});
+
+test('Telerik dialog applies the interval before searching', async () => {
+  const { page, clicks, bounds } = historicalPage(true, true);
+  const download = await exportMonth(page, bounds);
+  assert.equal(download.suggestedFilename(), 'export.xls');
+  assert.deepEqual(clicks, ['Tidsintervall', 'Set time interval', 'Sök körpass', 'Exportera till Excel']);
 });
 
 test('historical month fails closed when date controls cannot be identified', async () => {
