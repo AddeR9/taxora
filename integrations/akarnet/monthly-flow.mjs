@@ -83,13 +83,19 @@ async function unfilteredFullMonthSearch(page) {
     const fields = [...document.querySelectorAll('input[type="text"], input[type="search"], input:not([type])')]
       .filter(visible);
     if (fields.some(input => input.value.trim())) return false;
-    const selectedRadios = [...document.querySelectorAll('input[type="radio"]')]
-      .filter(input => visible(input) && input.checked);
-    if (selectedRadios.length !== 1) return false;
-    const selected = selectedRadios[0];
-    const label = selected.labels?.[0]?.textContent?.trim() ??
-      selected.parentElement?.textContent?.trim() ?? '';
-    if (!/^Allt$/i.test(label)) return false;
+    const radios = [...document.querySelectorAll('input[type="radio"]')].filter(visible);
+    const textOf = input => [
+      ...(input.labels ?? []),
+      input.parentElement
+    ].filter(Boolean).map(node => node.textContent?.trim() ?? '');
+    // The actual report-type group must have precisely one selected radio: Allt.
+    // Other independent radio groups on the page must not invalidate the check.
+    const allRadios = radios.filter(input =>
+      textOf(input).some(value => /^Allt$/i.test(value)));
+    if (allRadios.length !== 1 || !allRadios[0].checked) return false;
+    const groupName = allRadios[0].name;
+    if (groupName && radios.filter(input => input.name === groupName && input.checked).length !== 1)
+      return false;
     if ([...document.querySelectorAll('input[type="checkbox"]')]
       .filter(visible).some(input => input.checked)) return false;
     const service = [...document.querySelectorAll('select')].find(select =>
@@ -274,7 +280,7 @@ export async function exportMonth(page, bounds) {
       // A genuinely empty period has NO file. The API stores completed_empty.
       return null;
     }
-    throw new Error('Kunde inte verifiera en ofiltrerad sökning för rätt månad. Tom period sparas inte.');
+    throw new Error('empty_month_not_verified');
   }
 
   const visible = await page.locator('body').innerText();
