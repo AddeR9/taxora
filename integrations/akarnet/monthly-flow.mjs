@@ -89,10 +89,19 @@ async function unfilteredFullMonthSearch(page, bounds) {
       const normalizedDate = input => input.value.trim().replace('T', ' ');
       const expected = [start, endExclusive].flatMap(date =>
         [date, date + ' 00:00', date + ' 00:00:00']);
-      const recognized = nonempty.every(input => isBoundaryField(input) &&
-        expected.includes(normalizedDate(input)));
+      // Legacy form shows its filter labels as input values in some browser
+      // states. Only these exact inert default hints are allowed.
+      const defaultHints = new Set([
+        'förarnummer', 'körpassnummer', 'reg.nr', 'org.nr', 'taxi nr'
+      ]);
+      const isDefaultHint = input =>
+        defaultHints.has(input.value.trim().toLocaleLowerCase('sv'));
+      const recognized = nonempty.every(input =>
+        isDefaultHint(input) ||
+        (isBoundaryField(input) && expected.includes(normalizedDate(input))));
       if (!recognized) {
-        const unknown = nonempty.some(input => !isBoundaryField(input));
+        const unknown = nonempty.some(input =>
+          !isDefaultHint(input) && !isBoundaryField(input));
         return unknown ? 'nondate_text_field_present' : 'date_field_value_unverified';
       }
     }
