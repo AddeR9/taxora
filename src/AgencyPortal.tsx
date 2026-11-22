@@ -186,7 +186,15 @@ export function AgencyPortal({ brand, user, onLogout }: {
           </section>
           <div className="agency-portal-columns">
             <section className="agency-portal-panel" aria-labelledby="inbox-heading">
-              <h2 id="inbox-heading">Förfrågningar <span className="agency-count">{inbox.length}</span></h2>
+              <h2 id="inbox-heading" className="agency-inbox-heading">Förfrågningar
+                {inbox.length > 0 && <span className="agency-request-bell" role="img" aria-label={`${inbox.length} nya förfrågningar`}>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" />
+                    <path d="M10 21h4" />
+                  </svg>
+                  <span className="agency-request-bell-count" aria-hidden="true">{inbox.length}</span>
+                </span>}
+              </h2>
               <p>Taxiföretagare som vill ansluta din redovisningsbyrå.</p>
               {inbox.length === 0 ? <p className="agency-portal-empty">Inga nya förfrågningar.</p> :
                 <div className="agency-table-wrap"><table className="agency-table">
