@@ -244,7 +244,10 @@ public sealed class LocalAkarnetBridge(
                         "all_radio_unverified", "radio_group_ambiguous",
                         "checkbox_filter_present", "service_selector_missing",
                         "service_filter_present", "nondate_text_field_present",
-                        "date_field_value_unverified"
+                        "date_field_value_unverified", "unexpected_driver_field",
+                        "unexpected_vehicle_field", "unexpected_shift_field",
+                        "unexpected_company_field", "unexpected_taxi_field",
+                        "unexpected_unidentified_field"
                     };
                     if (steps.Contains(step) && values.Contains(result))
                         logger.LogInformation("[Taxora Åkarnet Debug] {Step} {Result}", step, result);
