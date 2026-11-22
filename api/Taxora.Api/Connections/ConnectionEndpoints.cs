@@ -1,4 +1,6 @@
 using System.Security.Claims;
+using System.Net;
+using System.IO;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.EntityFrameworkCore;
 using Taxora.Api.Data;
@@ -65,6 +67,102 @@ public static class ConnectionEndpoints
             });
         });
 
+        // Local Windows bridge only: the browser and API run on the same
+        // developer computer. Production browser authentication is NOT here.
+        api.MapPost("/akarnet/start", async (
+            HttpContext http, IAntiforgery antiforgery, IWebHostEnvironment env,
+            TaxoraDb db, LocalAkarnetBridge bridge, CancellationToken ct) =>
+        {
+            if (!await antiforgery.IsRequestValidAsync(http))
+                return Results.BadRequest(new { message = "Uppdatera sidan och försök igen." });
+            if (!env.IsDevelopment() ||
+                http.Connection.RemoteIpAddress is not IPAddress remote ||
+                !IPAddress.IsLoopback(remote) ||
+                !new[] { "localhost", "127.0.0.1" }.Contains(http.Request.Host.Host))
+                return Results.NotFound();
+            var origin = http.Request.Headers.Origin.ToString();
+            if (!Uri.TryCreate(origin, UriKind.Absolute, out var parsedOrigin) ||
+                parsedOrigin.Scheme != "http" ||
+                (parsedOrigin.Host != "localhost" && parsedOrigin.Host != "127.0.0.1"))
+                return Results.Forbid();
+
+            var userId = Me(http);
+            if (userId is null) return Results.Unauthorized();
+            if (!bridge.Available)
+                return Results.Problem(
+                    detail: "Lokal Åkarnet-brygga är inte konfigurerad. Kontrollera Node, Chrome och en beständig HMAC-nyckel.",
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
+            var orgId = await TaxiOrganizationProvisioning.EnsureSingleOrganizationAsync(
+                db, userId.Value, ct);
+            if (orgId is null)
+                return Results.Conflict(new { message = "Välj vilket åkeri du administrerar." });
+            try
+            {
+                var runId = await bridge.StartAsync(userId.Value, orgId.Value, ct);
+                return Results.Accepted("/api/account/sync/activity", new {
+                    runId, status = "awaiting_login",
+                    message = "Åkarnets inloggningsfönster öppnas på datorn. Logga in där. Taxora uppdateras automatiskt efteråt."
+                });
+            }
+            catch (InvalidOperationException ex)
+            {
+                var message = ex.Message switch {
+                    "sync_already_running" => "En hämtning pågår redan för åkeriet.",
+                    "local_bridge_busy" => "Ett Åkarnet-fönster är redan öppet på den här datorn.",
+                    "not_organization_admin" => "Du behöver administratörsbehörighet för åkeriet.",
+                    _ => "Kunde inte starta Åkarnet-inloggningen. Kontrollera lokal installation."
+                };
+                return Results.Conflict(new { message });
+            }
+            catch (DbUpdateException)
+            {
+                return Results.Conflict(new { message = "En annan hämtning startade precis. Uppdatera sidan." });
+            }
+        }).RequireRateLimiting("bridge-start");
+
+        // Private download endpoint: the report belongs to an authorized taxi organization,
+        // not the login user's personal folder. Never return a raw disk path to the client.
+        api.MapGet("/reports/{reportId:guid}/file", async (
+            Guid reportId, HttpContext http, TaxoraDb db, IWebHostEnvironment env,
+            CancellationToken ct) =>
+        {
+            if (!env.IsDevelopment()) return Results.NotFound();
+            var userId = Me(http);
+            if (userId is null) return Results.Unauthorized();
+            var docs = await (
+                from document in db.SourceDocuments.AsNoTracking()
+                join report in db.MonthlyReports.AsNoTracking()
+                    on document.MonthlyReportId equals report.Id
+                join membership in db.OrganizationMembers.AsNoTracking()
+                    on document.OrganizationId equals membership.OrganizationId
+                where report.Id == reportId &&
+                      report.OrganizationId == document.OrganizationId &&
+                      membership.UserId == userId.Value &&
+                      document.ValidationStatus == "pending_review"
+                orderby document.CreatedAt descending
+                select document).Take(1).ToListAsync(ct);
+            if (docs.Count == 0) return Results.NotFound();
+            var doc = docs[0];
+            // Find actual checked-out repo, even if dotnet is started from a subdirectory.
+            DirectoryInfo? repo = new(env.ContentRootPath);
+            while (repo is not null && !Directory.Exists(
+                Path.Combine(repo.FullName, "integrations", "akarnet")))
+                repo = repo.Parent;
+            if (repo is null) return Results.NotFound();
+            var archive = Path.GetFullPath(Path.Combine(
+                repo.FullName, ".local", "akarnet", "portal-import"));
+            var file = Path.GetFullPath(Path.Combine(repo.FullName, doc.LocalStorageKey));
+            var comparison = OperatingSystem.IsWindows()
+                ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            if (!file.StartsWith(archive + Path.DirectorySeparatorChar, comparison) ||
+                !File.Exists(file)) return Results.NotFound();
+            var mime = Path.GetExtension(file).ToLowerInvariant() == ".xlsx"
+                ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                : "application/vnd.ms-excel";
+            return Results.File(File.OpenRead(file), mime,
+                fileDownloadName: doc.FileName, enableRangeProcessing: false);
+        });
+
         // Read-only, authenticated status feed. A real worker (not React) will
         // create and advance these records once the external login bridge exists.
         api.MapGet("/sync/activity", async (HttpContext http, TaxoraDb db, CancellationToken ct) =>
@@ -98,7 +196,9 @@ public static class ConnectionEndpoints
             var reports = await db.MonthlyReports.AsNoTracking()
                 .Where(x => x.UserId == userId.Value)
                 .OrderByDescending(x => x.Period)
-                .Select(x => new { x.Id, x.Period, x.Source, x.Status, x.CreatedAt })
+                .Select(x => new { x.Id, x.Period, x.Source, x.Status, x.CreatedAt,
+                    hasFile = db.SourceDocuments.Any(d => d.MonthlyReportId == x.Id &&
+                        d.OrganizationId == x.OrganizationId) })
                 .Take(24).ToListAsync(ct);
             return Results.Ok(reports);
         });
