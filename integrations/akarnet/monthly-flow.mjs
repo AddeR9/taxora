@@ -252,6 +252,7 @@ export async function exportMonth(page, bounds, trace = () => {}) {
   trace('search_started');
   await clickVisibleControl(page, 'Sök körpass');
   trace('search_clicked');
+  let verifiedEmptySearch = false;
   try {
     await page.waitForFunction(({ start, endExclusive }) => {
       const normalized = (document.body?.innerText ?? '')
@@ -304,18 +305,24 @@ export async function exportMonth(page, bounds, trace = () => {}) {
     trace('filters', filterResult === 'verified' ? 'verified' : 'unverified');
     if (filterResult !== 'verified') throw new Error('empty_search_filters_not_verified');
     trace('empty_verified');
-    return null;
+    verifiedEmptySearch = true;
   }
 
-  trace('summary_found');
-  const visible = await page.locator('body').innerText();
-  if (!summaryHasExpectedPeriod(visible, bounds)) {
-    throw new Error('Rapportperioden ändrades innan exporten. Export stoppad.');
+  if (!verifiedEmptySearch) {
+    trace('summary_found');
+    const visible = await page.locator('body').innerText();
+    if (!summaryHasExpectedPeriod(visible, bounds))
+      throw new Error('Rapportperioden ändrades innan exporten. Export stoppad.');
   }
+  // Excel is the durable evidence for an empty month. A no-results UI alone
+  // must never complete the sync; we always export and validate the actual XLS.
   // Registered before click so the download event cannot be missed.
   const downloading = page.waitForEvent('download', { timeout: 60000 });
+  trace('excel_export_started');
   await clickVisibleControl(page, 'Exportera till Excel');
-  return await downloading;
+  const file = await downloading;
+  trace('excel_export_received');
+  return file;
 }
 
 // Keep the original local pilot contract intact.
