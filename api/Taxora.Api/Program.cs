@@ -38,6 +38,7 @@ if (!resendEnabled && !builder.Environment.IsDevelopment())
     throw new InvalidOperationException("Resend:ApiKey och Resend:From måste konfigureras i produktion.");
 
 builder.Services.AddDbContext<TaxoraDb>(options => options.UseNpgsql(dbConnection));
+builder.Services.AddSingleton<LocalAkarnetBridge>();
 builder.Services.AddSingleton(new OtpHasher(otpSecret!));
 builder.Services.AddHttpClient<ResendEmailSender>();
 builder.Services.AddHttpClient<AgencyInvitationSender>();
@@ -124,6 +125,14 @@ if (!string.IsNullOrWhiteSpace(keysPath))
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("bridge-start", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.User.FindFirstValue(ClaimTypes.NameIdentifier) ??
+            context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 6, Window = TimeSpan.FromHours(1), QueueLimit = 0,
+            AutoReplenishment = true
+        }));
     options.AddPolicy("email-start", context => RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions
