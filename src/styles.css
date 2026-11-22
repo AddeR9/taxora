@@ -129,3 +129,25 @@ h1,h2,h3,p{margin-top:0}
 .agency-table-wrap{overflow-x:auto}.agency-table{border-collapse:collapse;width:100%;min-width:420px;text-align:left}.agency-table th{font-size:13px;color:#526477;background:#f5f6f7;padding:13px 14px;border-bottom:1px solid #dae0e7}.agency-table td{font-size:14px;padding:15px 14px;border-bottom:1px solid #e0e6eb;vertical-align:middle;color:#243b54}
 .agency-row-actions{display:flex;gap:9px;flex-wrap:wrap}.agency-small{font-size:13px;min-height:34px;margin:0;padding:8px 12px}.agency-reports{margin-top:24px;padding:18px;border:1px solid #dce2e8}
 @media(max-width:760px){.agency-heading{padding:22px 20px 18px}.agency-tabs{padding:0 10px}.agency-tabs button{flex:1;padding:15px 7px;font-size:13px}.agency-body{padding:23px 18px}.agency-form{padding:17px}.agency-alert{margin:0 18px 12px}}
+
+
+/* Live report-sync feedback. Scoped to the portal; the approved landing page is unchanged. */
+.portal-sync{background:#fff;border:1px solid #d7dde6;border-radius:8px;padding:24px 26px;margin:22px 0;color:#0C2344}
+.portal-sync-heading{display:flex;align-items:flex-start;gap:14px}
+.portal-sync-heading strong{display:block;font-size:17px;line-height:1.45}
+.portal-sync-heading p{color:#425467;font-size:14px;line-height:1.5;margin:4px 0 0}
+.portal-sync-spinner{width:23px;height:23px;flex:none;border:3px solid #d8e0e8;border-top-color:#0C2344;border-radius:50%;animation:portal-sync-spin .85s linear infinite}
+.portal-spinner-on-button{width:16px;height:16px;border-width:2px;display:inline-block;vertical-align:middle;margin-right:5px}
+.portal-sync-marker{display:inline-flex;align-items:center;justify-content:center;width:23px;height:23px;flex:none;border:1.5px solid #8c7440;border-radius:50%;color:#765b26;font-weight:700;font-size:14px}
+.portal-sync-marker-done{border-color:#2b7256;color:#206447}
+.portal-sync-marker-error{border-color:#ac4433;color:#9c3327}
+.portal-sync-stages{display:flex;flex-wrap:wrap;gap:14px;margin:21px 0 0;padding-top:18px;border-top:1px solid #e0e5ec}
+.portal-sync-stage{display:flex;align-items:center;gap:8px;color:#6b7786;font-size:13px}
+.portal-sync-stage span{display:inline-flex;align-items:center;justify-content:center;min-width:24px;height:24px;border:1px solid #b3bfcb;border-radius:50%;font-size:12px;font-weight:700}
+.portal-sync-stage-done{color:#236e51}.portal-sync-stage-done span{border-color:#236e51}
+.portal-sync-stage-current{font-weight:700;color:#0C2344}.portal-sync-stage-current span{background:#0C2344;color:#fff;border-color:#0C2344}
+.portal-sync-note{margin:18px 0 0;color:#536578;font-size:13px}
+.portal-sync-compact{padding:15px 19px;margin:14px 0}
+@keyframes portal-sync-spin{to{transform:rotate(360deg)}}
+@media(max-width:760px){.portal-sync{padding:18px 16px}.portal-sync-stages{flex-direction:column;gap:10px}}
+@media(prefers-reduced-motion:reduce){.portal-sync-spinner{animation:none;border-top-color:#748394}}
