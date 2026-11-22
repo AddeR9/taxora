@@ -157,7 +157,7 @@ test('historical Excel export uses exact Tidsintervall and verifies requested pe
   const {page, clicks, filled, bounds} = historicalPage();
   const download = await exportMonth(page, bounds);
   assert.equal(download.suggestedFilename(), 'export.xls');
-  assert.deepEqual(clicks, ['Tidsintervall', 'Set time interval', 'Sök körpass', 'Exportera till Excel']);
+  assert.deepEqual(clicks, ['Rensa', 'Tidsintervall', 'Set time interval', 'Sök körpass', 'Exportera till Excel']);
   assert.equal(filled.get(0), '2024-03-01 00:00');
   assert.equal(filled.get(1), '2024-04-01 00:00');
 });
@@ -175,7 +175,43 @@ test('Telerik dialog applies the interval before searching', async () => {
   const { page, clicks, bounds } = historicalPage(true, true);
   const download = await exportMonth(page, bounds);
   assert.equal(download.suggestedFilename(), 'export.xls');
-  assert.deepEqual(clicks, ['Tidsintervall', 'Set time interval', 'Sök körpass', 'Exportera till Excel']);
+  assert.deepEqual(clicks, ['Rensa', 'Tidsintervall', 'Set time interval', 'Sök körpass', 'Exportera till Excel']);
+});
+
+test('empty historical month exports Excel after verified date selection even when picker fields close', async () => {
+  const { page, clicks, bounds } = historicalPage(true, true);
+  page.waitForFunction = async () => { throw new Error('No summary for an empty month'); };
+  page.waitForResponse = async fn => {
+    const response = {
+      url: () => 'https://akarnet.se/UI/ReportsMenu.aspx',
+      ok: () => true,
+      request: () => ({ method: () => 'POST', resourceType: () => 'document' })
+    };
+    return fn(response) ? response : null;
+  };
+  page.locator = what => ({ innerText: async () => 'Inga träffar...' });
+  page.evaluate = async (_fn, dates) => dates?.start ? 'ready' : 'verified';
+  const download = await exportMonth(page, bounds);
+  assert.equal(download.suggestedFilename(), 'export.xls');
+  assert.deepEqual(clicks, [
+    'Rensa', 'Tidsintervall', 'Set time interval', 'Sök körpass', 'Exportera till Excel'
+  ]);
+});
+
+test('historical empty result is refused when report filters are active', async () => {
+  const { page, bounds } = historicalPage(true, true);
+  page.waitForFunction = async () => { throw new Error('No summary'); };
+  page.waitForResponse = async fn => {
+    const response = {
+      url: () => 'https://akarnet.se/UI/ReportsMenu.aspx',
+      ok: () => true,
+      request: () => ({ method: () => 'POST', resourceType: () => 'document' })
+    };
+    return fn(response) ? response : null;
+  };
+  page.locator = () => ({ innerText: async () => 'Inga träffar...' });
+  page.evaluate = async (_fn, dates) => dates?.start ? 'ready' : 'checkbox_filter_present';
+  await assert.rejects(() => exportMonth(page, bounds), /empty_search_filters_not_verified/);
 });
 
 test('historical month fails closed when date controls cannot be identified', async () => {
