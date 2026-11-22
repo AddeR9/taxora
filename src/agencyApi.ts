@@ -8,7 +8,7 @@ export type AgencySelection = {
   createdAt?: string;
 };
 export type AgencyInboxItem = { id: string; customerEmail: string; status: string; agencyId: string | null; createdAt: string };
-export type AgencyClient = { userId: string; email: string; agencyId: string };
+export type AgencyClient = { userId: string; email: string; agencyId: string; organizationId: string; organizationName: string };
 export type CustomerAgencyInvitation = { id: string; agencyId: string; agencyName: string; directoryStatus: string; createdAt: string };
 export type OutgoingCustomerInvitation = { id: string; agencyId: string; email: string; createdAt: string };
 export type AgencyClientReport = { id: string; period: string; source: string; status: string; createdAt: string };
