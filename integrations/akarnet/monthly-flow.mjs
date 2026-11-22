@@ -79,7 +79,7 @@ async function unfilteredFullMonthSearch(page) {
         css.visibility !== 'hidden' && css.display !== 'none';
     };
     const fields = [...document.querySelectorAll('input[type="text"], input[type="search"], input:not([type])')].filter(visible);
-    if (fields.some(input => input.value.trim())) return false;
+    if (fields.some(input => input.value.trim())) return 'text_filter_present';
     const radios = [...document.querySelectorAll('input[type="radio"]')].filter(visible);
     // ASP.NET forms often render radio captions as adjacent text nodes.
     const caption = input => {
@@ -93,12 +93,14 @@ async function unfilteredFullMonthSearch(page) {
       return '';
     };
     const all = radios.filter(input => /^Allt$/i.test(caption(input)));
-    if (all.length !== 1 || !all[0].checked) return false;
-    if (all[0].name && radios.filter(input => input.name === all[0].name && input.checked).length !== 1) return false;
-    if ([...document.querySelectorAll('input[type="checkbox"]')].filter(visible).some(input => input.checked)) return false;
+    if (all.length !== 1 || !all[0].checked) return 'all_radio_unverified';
+    if (all[0].name && radios.filter(input => input.name === all[0].name && input.checked).length !== 1) return 'radio_group_ambiguous';
+    if ([...document.querySelectorAll('input[type="checkbox"]')].filter(visible).some(input => input.checked)) return 'checkbox_filter_present';
     const service = [...document.querySelectorAll('select')].find(select =>
       visible(select) && [...select.options].some(option => /ServiceNr/i.test(option.textContent ?? '')));
-    return !!service && /ServiceNr/i.test(service.selectedOptions[0]?.textContent ?? '');
+    if (!service) return 'service_selector_missing';
+    if (!/ServiceNr/i.test(service.selectedOptions[0]?.textContent ?? '')) return 'service_filter_present';
+    return 'verified';
   });
 }
 
@@ -281,8 +283,10 @@ export async function exportMonth(page, bounds, trace = () => {}) {
             return defaultRadio && filters && noService && datesSeen.length === 2 &&
               editable.length === 2;
           }, bounds));
-    trace('filters', filtersVerified ? 'verified' : 'unverified');
-    if (!filtersVerified) throw new Error('empty_search_filters_not_verified');
+    const filterResult = filtersVerified === true ? 'verified' : filtersVerified === false ? 'unverified' : filtersVerified;
+    trace('filter_detail', filterResult);
+    trace('filters', filterResult === 'verified' ? 'verified' : 'unverified');
+    if (filterResult !== 'verified') throw new Error('empty_search_filters_not_verified');
     trace('empty_verified');
     return null;
   }
