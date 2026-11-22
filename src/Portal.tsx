@@ -205,7 +205,7 @@ export function Portal({ brand, user, onLogout }: { brand: ReactNode; user: Auth
             <div className="taxora-provider-row">
               <strong className="taxora-provider-logo taxora-provider-akarnet">åkarnet</strong>
               <div className="taxora-provider-details"><strong>Åkarnet</strong>
-                <span>{formattedDate(connection?.lastExportedAt) ? `Senast hämtad: ${formattedDate(connection?.lastExportedAt)}` : connection?.connected ? 'Ingen hämtning registrerad ännu' : 'Inte aktiv i Taxora ännu'}</span>
+                <span>{formattedDate(connection?.lastExportedAt) ? `Senast hämtad: ${formattedDate(connection?.lastExportedAt)}` : connection?.connected ? (reports.some(r => r.source === 'akarnet' && ['completed_empty', 'pending_review', 'completed'].includes(r.status)) ? 'Rapportperioder kontrollerade – se månadsöversikten' : 'Ingen rapportperiod kontrollerad ännu') : 'Inte kopplad till Taxora ännu'}</span>
               </div>
               <StatusPill tone={connectionTone(connection)}>{connectionLabel(connection)}</StatusPill>
             </div>
