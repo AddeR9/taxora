@@ -32,7 +32,17 @@ function details(run: SyncRun) {
     case 'completed_empty':
       return { title: `Inga körningar för ${month}`, detail: 'Perioden är kontrollerad och markerad som hämtad utan körningar.', busy: false };
     case 'failed':
-      return { title: `Hämtningen av ${month} misslyckades`, detail: 'Taxora kunde inte slutföra hämtningen. Försök igen när anslutningen fungerar.', busy: false };
+      return {
+        title: `Hämtningen av ${month} misslyckades`,
+        detail: run.failureCode === 'worker_timeout'
+          ? 'Hämtningen avbröts automatiskt efter åtta minuter. Du kan försöka igen.'
+          : run.failureCode === 'worker_interrupted'
+            ? 'Hämtningen avbröts när Taxora startades om. Du kan försöka igen.'
+            : run.failureCode === 'login_failed_or_timeout'
+              ? 'Inloggningen i Åkarnet slutfördes inte. Logga in på nytt och försök igen.'
+              : 'Taxora kunde inte slutföra hämtningen. Försök igen när anslutningen fungerar.',
+        busy: false
+      };
   }
 }
 
