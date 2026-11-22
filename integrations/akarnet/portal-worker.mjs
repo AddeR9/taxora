@@ -131,33 +131,29 @@ try {
   trace('post_search_identity_verified');
   await saveVerifiedSession(context); // refresh rotated cookies, if any
 
-  if (download === null) {
-    trace('empty_result_confirmed');
-    status = 'complete';
-    emit({ type: 'empty_verified' });
-    emit({ type: 'completed' });
-  } else {
-    const ext = path.extname(download.suggestedFilename()).toLowerCase();
-    if (ext !== '.xls' && ext !== '.xlsx') throw new Error('export_failed');
-    await fs.mkdir(folder, { recursive: true, mode: 0o700 });
-    const filepath = path.join(folder, `akarnet_${period}_${randomUUID()}${ext}`);
-    await download.saveAs(filepath);
-    const stat = await fs.stat(filepath);
-    if (stat.size === 0 || stat.size > 50 * 1024 * 1024)
-      throw new Error('export_failed');
-    const hash = createHash('sha256');
-    for await (const chunk of createReadStream(filepath)) hash.update(chunk);
-    emit({ type: 'downloaded', path: filepath,
-      sha256: hash.digest('hex'), bytes: stat.size });
-    status = 'complete';
-    emit({ type: 'completed' });
-  }
+  // No export means no proof, even if the web page displayed "Inga träffar".
+  if (!download) throw new Error('missing_report_file');
+  const ext = path.extname(download.suggestedFilename()).toLowerCase();
+  if (ext !== '.xls' && ext !== '.xlsx') throw new Error('export_failed');
+  await fs.mkdir(folder, { recursive: true, mode: 0o700 });
+  const filepath = path.join(folder, `akarnet_${period}_${randomUUID()}${ext}`);
+  await download.saveAs(filepath);
+  const stat = await fs.stat(filepath);
+  if (stat.size === 0 || stat.size > 50 * 1024 * 1024)
+    throw new Error('export_failed');
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(filepath)) hash.update(chunk);
+  emit({ type: 'downloaded', path: filepath,
+    sha256: hash.digest('hex'), bytes: stat.size });
+  status = 'complete';
+  emit({ type: 'completed' });
+
 } catch (error) {
   const code = ['account_mismatch','invalid_input', 'login_failed_or_timeout',
     'period_not_verified','interval_controls_not_verified',
     'empty_month_not_verified','empty_search_no_response',
     'empty_search_not_visible','empty_search_wrong_period',
-    'empty_search_filters_not_verified'].includes(error.message)
+    'empty_search_filters_not_verified','missing_report_file'].includes(error.message)
     ? error.message : status === 'awaiting_login'
       ? 'login_failed_or_timeout' : 'export_failed';
   trace('worker_error', code);
