@@ -154,7 +154,7 @@ try {
     'empty_month_not_verified','empty_search_no_response',
     'empty_search_not_visible','empty_search_wrong_period',
     'empty_search_filters_not_verified','missing_report_file',
-    'previous_month_control_failed','export_failed'].includes(error.message)
+    'previous_month_control_failed','search_filters_not_cleared','export_failed'].includes(error.message)
     ? error.message : status === 'awaiting_login'
       ? 'login_failed_or_timeout' : 'export_failed';
   trace('worker_error', code);
