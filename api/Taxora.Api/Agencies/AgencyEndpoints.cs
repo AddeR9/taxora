@@ -185,12 +185,30 @@ public static class AgencyEndpoints
             var customerIds = pending.Where(l => l.CustomerUserId.HasValue)
                 .Select(l => l.CustomerUserId!.Value).Distinct().ToArray();
             var customers = await db.Users.AsNoTracking().Where(x => customerIds.Contains(x.Id))
-                .Select(x => new { x.Id, x.Email }).ToDictionaryAsync(x => x.Id, ct);
-            return Results.Ok(pending.Select(x => new
+                .Select(x => new { x.Id, x.Email, x.FirstName, x.LastName })
+                .ToDictionaryAsync(x => x.Id, ct);
+            var organizationIds = pending.Where(x => x.OrganizationId.HasValue)
+                .Select(x => x.OrganizationId!.Value).Distinct().ToArray();
+            var organizationNames = await db.Organizations.AsNoTracking()
+                .Where(x => organizationIds.Contains(x.Id))
+                .Select(x => new { x.Id, x.DisplayName })
+                .ToDictionaryAsync(x => x.Id, x => x.DisplayName, ct);
+            return Results.Ok(pending.Select(link =>
             {
-                id = x.Id, customerEmail = x.CustomerUserId is Guid customerId
-                    ? customers.GetValueOrDefault(customerId)?.Email ?? "Okänd kund" : "Okänd kund",
-                status = x.Status, agencyId = x.AgencyId, createdAt = x.CreatedAt
+                var customer = link.CustomerUserId is Guid id
+                    ? customers.GetValueOrDefault(id) : null;
+                var organizationName = link.OrganizationId is Guid orgId
+                    ? organizationNames.GetValueOrDefault(orgId) : null;
+                return new
+                {
+                    id = link.Id,
+                    customerEmail = customer?.Email ?? "Okänd kund",
+                    companyName = organizationName == "Åkeri – komplettera företagsuppgifter"
+                        ? null : organizationName,
+                    contactName = string.Join(" ", new[] { customer?.FirstName, customer?.LastName }
+                        .Where(part => !string.IsNullOrWhiteSpace(part)).Select(part => part!.Trim())),
+                    status = link.Status, agencyId = link.AgencyId, createdAt = link.CreatedAt
+                };
             }));
         });
 
@@ -395,7 +413,7 @@ public static class AgencyEndpoints
                                     join u in db.Users.AsNoTracking() on l.CustomerUserId equals (Guid?)u.Id
                                     where m.UserId == uid && l.Status == "active" && l.OrganizationId != null
                                     orderby u.Email
-                                    select new { userId = u.Id, email = u.Email,
+                                    select new { userId = u.Id, email = u.Email, u.FirstName, u.LastName,
                                         agencyId = m.AgencyId, organizationId = l.OrganizationId })
                 .ToListAsync(ct);
             var orgIds = accessible.Where(c => c.organizationId.HasValue)
@@ -407,6 +425,8 @@ public static class AgencyEndpoints
             return Results.Ok(accessible.Select(c => new
             {
                 c.userId, c.email, c.agencyId, c.organizationId,
+                contactName = string.Join(" ", new[] { c.FirstName, c.LastName }
+                    .Where(part => !string.IsNullOrWhiteSpace(part)).Select(part => part!.Trim())),
                 organizationName = c.organizationId is Guid orgId &&
                     orgNames.TryGetValue(orgId, out var name) &&
                     name != "Åkeri – komplettera företagsuppgifter" ? name : c.email
