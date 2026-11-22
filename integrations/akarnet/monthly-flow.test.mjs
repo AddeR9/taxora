@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { runInNewContext } from 'node:vm';
 import { previousClosedMonth, summaryHasExpectedPeriod, hasNoResultsMessage,
   hasAnotherReportPeriod, exportPreviousMonth, exportMonth, boundsForMonth } from './monthly-flow.mjs';
 
@@ -85,6 +86,54 @@ test('fresh no-results POST, unfiltered, correct preset still exports Excel evid
   const download = await exportPreviousMonth(page, bounds);
   assert.equal(download.suggestedFilename(), 'Shifts.xls');
   assert.deepEqual(clicks, ['Förra månaden', 'Sök körpass', 'Exportera till Excel']);
+});
+
+// Exercise the actual browser-side filter verification with a tiny fake DOM;
+// this tests the optional ServiceNr branch, not a mocked verification result.
+function pageWithServiceSelector(selected = null) {
+  const {page, clicks} = pageWithResults();
+  let evaluations = 0;
+  const visible = { getBoundingClientRect: () => ({width: 100, height: 22}) };
+  const radio = {...visible, labels: [{textContent: 'Allt'}], checked: true, name: 'scope'};
+  const service = selected === null ? [] : [{
+    ...visible,
+    options: [{textContent: 'ServiceNr'}, {textContent: '1001'}],
+    selectedOptions: [{textContent: selected}]
+  }];
+  page.evaluate = async fn => {
+    if (++evaluations === 1) return 'cleared';
+    return runInNewContext(`(${fn.toString()})()`, {
+      document: {
+        querySelectorAll: selector => selector === 'input[type="radio"]' ? [radio] :
+          selector === 'input[type="checkbox"]' ? [] :
+          selector === 'select' ? service : []
+      },
+      getComputedStyle: () => ({visibility: 'visible', display: 'block'})
+    });
+  };
+  return {page, clicks};
+}
+
+test('header-only month can export without any ServiceNr selector', async () => {
+  const {page, clicks} = pageWithServiceSelector();
+  const bounds = previousClosedMonth(new Date('2026-11-22T08:00:00Z'));
+  const download = await exportMonth(page, bounds);
+  assert.equal(download.suggestedFilename(), 'Shifts.xls');
+  assert.deepEqual(clicks, ['Förra månaden', 'Sök körpass', 'Exportera till Excel']);
+});
+
+test('existing ServiceNr selector with specific selected car still blocks empty-month claim', async () => {
+  const {page, clicks} = pageWithServiceSelector('1001');
+  const bounds = previousClosedMonth(new Date('2026-11-22T08:00:00Z'));
+  await assert.rejects(() => exportMonth(page, bounds),
+    /empty_search_filters_not_verified/);
+  assert.deepEqual(clicks, ['Förra månaden', 'Sök körpass']);
+});
+
+test('existing ServiceNr selector on its default value still permits Excel export', async () => {
+  const {page} = pageWithServiceSelector('ServiceNr');
+  const bounds = previousClosedMonth(new Date('2026-11-22T08:00:00Z'));
+  assert.equal((await exportMonth(page, bounds)).suggestedFilename(), 'Shifts.xls');
 });
 
 test('failure to clear a search field stops before period selection', async () => {
