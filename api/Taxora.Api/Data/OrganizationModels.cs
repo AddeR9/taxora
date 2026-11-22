@@ -6,6 +6,8 @@ public sealed class Organization
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public string DisplayName { get; set; } = "Åkeri – komplettera företagsuppgifter";
+    // Selected UI source; changing it never revokes an existing provider session.
+    public string? SelectedReportingCenterId { get; set; }
     // An organisation number may be a personal identifier for a sole trader.
     public string? OrganizationNumber { get; set; }
     public string? LegalForm { get; set; } // sole_proprietorship / limited_company / other
