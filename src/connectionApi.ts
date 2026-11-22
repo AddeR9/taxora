@@ -7,6 +7,15 @@ export type AkarnetState = {
 };
 export type Report = { id: string; period: string; source: string; status: string; createdAt: string };
 export type Notice = { id: string; message: string; createdAt: string; readAt: string | null };
+export type SyncRunState = 'queued' | 'awaiting_login' | 'fetching' | 'validating' |
+  'completed' | 'completed_empty' | 'failed';
+export type SyncRun = {
+  id: string; provider: string; period: string; trigger: string;
+  state: SyncRunState; failureCode: string | null;
+  createdAt: string; updatedAt: string; finishedAt: string | null;
+};
+export type SyncActivity = { run: SyncRun | null };
+
 
 async function decode<T>(res: Response): Promise<T> {
   if (res.ok) return await res.json() as T;
@@ -18,6 +27,9 @@ export async function getConnection(): Promise<AkarnetState> {
 }
 export async function getReports(): Promise<Report[]> {
   return decode(await fetch('/api/account/reports', { credentials: 'include', cache: 'no-store' }));
+}
+export async function getSyncActivity(): Promise<SyncActivity> {
+  return decode(await fetch('/api/account/sync/activity', { credentials: 'include', cache: 'no-store' }));
 }
 export async function getNotices(): Promise<Notice[]> {
   return decode(await fetch('/api/account/notifications', { credentials: 'include', cache: 'no-store' }));
