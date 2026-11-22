@@ -53,6 +53,27 @@ Taxoras verkliga värde är att åkeriet ska behöva logga in så sällan som
 - `Inga träffar...` räknas som lyckad **tom månad** bara efter en ny
   korrekt sökning utan extra filter; ingen fiktiv fil sparas.
 
+## En månad i taget och återställning vid stopp
+
+- Endast **en** lokal Åkarnet-hämtning kan vara aktiv. Backendens `_busy`-lås
+  och databasens aktiva `SyncRun` hindrar parallella jobb.
+- Medan jobbet körs visas vilken månad som hämtas. Övriga
+  `Hämta`-knappar är inaktiva; tidigare underlag påverkas inte.
+- Innan någon periodsökning verifierar Playwright Åkarnet-inloggningen
+  genom den autentiserade sidans header-e-post. Ogiltig sparad session
+  leder till en ny manuell inloggning, inte en obehörig export.
+- Workern väntar högst fem minuter på manuell inloggning. Backend har
+  dessutom en **övergripande gräns på åtta minuter** per jobb och
+  avslutar då barnprocessen, markerar `worker_timeout` och frigör
+  låset. Ett fastnat jobb ska inte blockera hämtning i 20 minuter.
+- Vid API-omstart markeras gamla lokala jobb från föregående
+  process som `worker_interrupted`; sparade rapporter, sessionsvalv,
+  kontobindning och databasens historik behålls.
+- Om en ny start ger 409 hämtar portalen om aktiv jobbstatus i stället
+  för att försöka skapa ett till jobb.
+- Detta gäller **lokal Windows-pilot**. Flerprocess-/SaaS-drift kräver
+  ett distribuerat lås, workerövervakning och säker köhantering.
+
 ## Begränsning – test med Åkarnet krävs
 
 Vi har **inte** bekräftat de historiska datumfältens HTML i det
@@ -72,15 +93,15 @@ inte exponeras för redovisningsbyråer.
 
 ## Testa lokalt
 
-Kontrollera **backup och git status** innan branchbyte. Använd
-`feature/persistent-akarnet-sessions` som inkluderar PR #10–#12.
+Kontrollera **backup och git status** innan branchbyte. Använd den granskade pilotbranchen
+`fix/akarnet-collect-conflict-recovery` för 409-återställning och jobbtimeout.
 
 ```powershell
 cd C:\Users\Rashe\repos\taxora
 git status
 git fetch origin
-git switch feature/persistent-akarnet-sessions
-git pull origin feature/persistent-akarnet-sessions
+git switch fix/akarnet-collect-conflict-recovery
+git pull origin fix/akarnet-collect-conflict-recovery
 
 cd integrations\akarnet
 npm install
