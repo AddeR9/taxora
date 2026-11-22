@@ -98,6 +98,9 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
                 .HasFilter("\"Status\" IN ('pending_agency', 'pending_email', 'active')");
             entity.HasIndex(x => new { x.AgencyId, x.Status });
             entity.HasIndex(x => new { x.InvitedEmailNormalized, x.Status });
+            entity.HasIndex(x => x.InvitedCustomerEmailNormalized).IsUnique()
+                .HasFilter("\\"Status\\" = 'pending_customer'");
+            entity.Property(x => x.InvitedCustomerEmailNormalized).HasMaxLength(254);
             entity.HasOne<TaxoraUser>().WithMany().HasForeignKey(x => x.CustomerUserId).OnDelete(DeleteBehavior.Cascade);
             entity.HasOne<AccountingAgency>().WithMany().HasForeignKey(x => x.AgencyId).OnDelete(DeleteBehavior.Restrict);
             entity.Property(x => x.InvitedEmailNormalized).HasMaxLength(254);
@@ -274,10 +277,12 @@ public sealed class AgencyMember
 public sealed class AgencyClientLink
 {
     public Guid Id { get; set; } = Guid.NewGuid();
-    public Guid CustomerUserId { get; set; }
+    public Guid? CustomerUserId { get; set; }
     public Guid? OrganizationId { get; set; }
     public Guid? AgencyId { get; set; }
     public string? InvitedEmailNormalized { get; set; }
+    // Email requested by the accounting firm. This does not grant document access.
+    public string? InvitedCustomerEmailNormalized { get; set; }
     public string Status { get; set; } = "pending_agency";
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? ActivatedAt { get; set; }
