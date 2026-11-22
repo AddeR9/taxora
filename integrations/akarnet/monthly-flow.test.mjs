@@ -83,10 +83,10 @@ test('fresh no-results POST, unfiltered, correct preset still exports Excel evid
   const bounds = previousClosedMonth(new Date('2026-11-22T08:00:00Z'));
   const download = await exportPreviousMonth(page, bounds);
   assert.equal(download.suggestedFilename(), 'Shifts.xls');
-  assert.deepEqual(clicks, ['Förra månaden', 'Sök körpass', 'Exportera till Excel']);
+  assert.deepEqual(clicks, ['Rensa', 'Förra månaden', 'Sök körpass', 'Exportera till Excel']);
 });
 
-test('stale no-results text or extra filters cannot silently count as empty', async () => {
+test('stale no-results text or active radio, checkbox or service filters cannot count as empty', async () => {
   const bounds = previousClosedMonth(new Date('2026-11-22T08:00:00Z'));
   await assert.rejects(() => exportPreviousMonth(pageWithResults({ fresh: false }).page, bounds),
     /empty_search_no_response/);
