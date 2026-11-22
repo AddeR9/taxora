@@ -105,16 +105,20 @@ export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeri
       const date = new Date(Date.UTC(year, number - 1, 1));
       const key = `${year}-${String(number).padStart(2, '0')}`;
       const report = byMonth.get(key);
+      const collecting = activeRun?.period.startsWith(key) &&
+        ['queued', 'awaiting_login', 'fetching', 'validating'].includes(activeRun.state);
+      const calculated = !!(report && summaries[report.id] && !collecting);
       return {
         key,
         label: monthFormatter.format(date).replace(/^./, ch => ch.toUpperCase()),
-        status: reportStatus(report?.status ?? (activeRun?.period.startsWith(key) ? activeRun.state : undefined)),
+        status: calculated
+          ? { label: 'Beräknat', tone: 'success' as const, completed: true, empty: false }
+          : reportStatus(collecting ? activeRun?.state : report?.status),
         report,
-        collecting: activeRun?.period.startsWith(key) &&
-          ['queued', 'awaiting_login', 'fetching', 'validating'].includes(activeRun.state),
+        collecting,
       };
     });
-  }, [year, currentMonth, currentYear, byMonth, activeRun]);
+  }, [year, currentMonth, currentYear, byMonth, activeRun, summaries]);
 
   const changeYear = (next: number) => { setYear(next); setShowAll(false); };
   // Older years are fully visible by default so January is always reachable.
@@ -151,15 +155,16 @@ export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeri
             <td data-label="Körpass">{row.report && summaries[row.report.id] ? summaries[row.report.id].shiftCount : row.status.empty ? '0' : '–'}</td>
             <td data-label="Totalt inkört">{row.report && summaries[row.report.id] ? money(summaries[row.report.id].paidGross) : row.status.empty ? '0 kr' : '–'}</td>
             <td data-label="Moms (6 %)">{row.report && summaries[row.report.id] ? money(summaries[row.report.id].paidVat) : row.status.empty ? '0 kr' : '–'}</td>
-            <td className="taxora-mobile-status" data-label="Status"><StatusChip status={row.status}/>{row.report && summaries[row.report.id] && <span className="taxora-calculated-note">Beräknat från Excel · Bom {summaries[row.report.id].bomCount} ({money(summaries[row.report.id].bomGross)}) exkluderat</span>}</td>
+            <td className="taxora-mobile-status" data-label="Status"><StatusChip status={row.status}/></td>
             <td className="taxora-mobile-actions" data-label="Underlag">
               <div className="taxora-report-actions">
                 {row.status.empty ?
-                  <span className="taxora-no-report-file" title="Månaden är verifierat tom. Ingen Excel-fil finns.">Ingen fil</span> :
+                  <span className="taxora-no-report-file">Ingen fil</span> :
                   row.report?.hasFile ?
-                  <a href={reportDownloadUrl(row.report.id)} download aria-label={`Ladda ned underlag för ${row.label}`} title="Ladda ned Excel-underlag"><MonthIcon name="download"/></a> :
-                  <button type="button" disabled title="Ingen Excel-fil tillgänglig ännu" aria-label={`Ladda ned underlag för ${row.label} (inte tillgängligt ännu)`}><MonthIcon name="download"/></button>}
-                <button type="button" disabled title="Förhandsgranskning är inte tillgänglig ännu" aria-label={`Visa underlag för ${row.label} (inte tillgängligt ännu)`}><MonthIcon name="eye"/></button>
+                  <a className="taxora-download-month" href={reportDownloadUrl(row.report.id)}
+                    download aria-label={`Ladda ned Excel-underlag för ${row.label}`}
+                    title="Ladda ned Excel-underlag"><MonthIcon name="download"/> Ladda ned</a> :
+                  null}
                 <button type="button" className="taxora-collect-month" disabled={
                   pendingPeriod !== null || (!!activeRun && ['queued','awaiting_login','fetching','validating'].includes(activeRun.state))
                 } aria-busy={pendingPeriod === row.key}
@@ -176,6 +181,6 @@ export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeri
     {year === currentYear && rows.length > 6 && <button type="button" className="taxora-show-months" onClick={() => setShowAll(value => !value)}>
       {showAll ? 'Visa färre månader' : `Visa alla månader (${rows.length})`} <span aria-hidden="true">›</span>
     </button>}
-    <p className="taxora-report-hint">Du kan bläddra från januari {currentYear - 2} till senast avslutade månad. Belopp och körpass visas efter kontroll av originalfilens struktur och kontrollsumma. Totalt inkört avser registrerade appbetalningar, exklusive Bom. En verifierat tom månad får status Hämtad – ingen aktivitet utan Excel-fil. För äldre månader används Åkarnets Tidsintervall. Om datumkontrollerna inte kan verifieras stoppas hämtningen utan att markera månaden som klar.</p>
+    <p className="taxora-report-hint">Du kan bläddra från januari {currentYear - 2} till senast avslutade månad. Beräknat betyder att Excel-underlaget har validerats och nyckeltalen har räknats fram. Det innebär inte att bokföringen är godkänd. Totalt inkört visar registrerade appbetalningar. En verifierat tom månad får status Hämtad – ingen aktivitet utan Excel-fil. För äldre månader används Åkarnets Tidsintervall. Om datumkontrollerna inte kan verifieras stoppas hämtningen utan att markera månaden som klar.</p>
   </section>;
 }
