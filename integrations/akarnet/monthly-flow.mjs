@@ -91,18 +91,35 @@ async function unfilteredFullMonthSearch(page, bounds) {
         [date, date + ' 00:00', date + ' 00:00:00']);
       // Legacy form shows its filter labels as input values in some browser
       // states. Only these exact inert default hints are allowed.
-      const defaultHints = new Set([
-        'förarnummer', 'körpassnummer', 'reg.nr', 'org.nr', 'taxi nr'
+      const normalizeHint = text => (text ?? '')
+        .normalize('NFKC').toLocaleLowerCase('sv')
+        .replace(/[.\s:\u00a0_-]+/g, '');
+      const hints = new Set([
+        'förarnummer', 'körpassnummer', 'regnr', 'orgnr',
+        'taxinr', 'registreringsnummer'
       ]);
-      const isDefaultHint = input =>
-        defaultHints.has(input.value.trim().toLocaleLowerCase('sv'));
+      // The preset Åkarnet page displays these exact caption words inside
+      // empty inputs on some visits. Ignore caption spelling/punctuation only,
+      // never actual driver, vehicle or organization identifiers.
+      const isDefaultHint = input => hints.has(normalizeHint(input.value));
       const recognized = nonempty.every(input =>
         isDefaultHint(input) ||
         (isBoundaryField(input) && expected.includes(normalizedDate(input))));
       if (!recognized) {
-        const unknown = nonempty.some(input =>
+        // Return only a field category; never log a raw value, id or name.
+        const unknown = nonempty.find(input =>
           !isDefaultHint(input) && !isBoundaryField(input));
-        return unknown ? 'nondate_text_field_present' : 'date_field_value_unverified';
+        if (unknown) {
+          const identifier = [unknown.id, unknown.name, unknown.placeholder,
+            unknown.getAttribute('aria-label')].filter(Boolean).join(' ').toLowerCase();
+          if (/driver|förar/.test(identifier)) return 'unexpected_driver_field';
+          if (/register|regnr|reg_nr|vehicle|bil/.test(identifier)) return 'unexpected_vehicle_field';
+          if (/shift|körpass/.test(identifier)) return 'unexpected_shift_field';
+          if (/company|organisation|organization|orgnr/.test(identifier)) return 'unexpected_company_field';
+          if (/taxi/.test(identifier)) return 'unexpected_taxi_field';
+          return 'unexpected_unidentified_field';
+        }
+        return 'date_field_value_unverified';
       }
     }
     const radios = [...document.querySelectorAll('input[type="radio"]')].filter(visible);
