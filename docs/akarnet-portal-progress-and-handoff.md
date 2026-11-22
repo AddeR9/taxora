@@ -10,10 +10,11 @@ rapporthämtningen köras i bakgrunden utan en störande helskärmsladdning.
 - Ny, **serverägd** `SyncRun` med åkeri, leverantör, månad, trigger,
   tillstånd, tidsstämplar och eventuell maskinläsbar felkod. Bara en
   **aktiv** körning per (åkeri, leverantör, månad) får finnas åt gången.
-- Databasen godkänner enbart:
-  `queued → awaiting_login / fetching → validating → completed`,
-  eller `completed_empty` / `failed`. Denna PR skapar **inte**
-  någon tjänst som faktiskt flyttar tillstånd.
+- Databasen begränsar **vilka statusvärden** som får lagras:
+  `queued`, `awaiting_login`, `fetching`, `validating`,
+  `completed`, `completed_empty` och `failed`. En framtida
+  server-worker måste implementera och validera de **tillåtna övergångarna**
+  mellan dessa lägen; statusordningen är ännu inte maskinellt tvingande.
 - GET `/api/account/sync/activity` är läsbart endast av inloggad
   Taxora-användare med medlemskap i **exakt ett åkeri**. Flera åkerier
   kräver framtida explicit val. Returerna innehåller ingen extern
