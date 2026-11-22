@@ -226,7 +226,7 @@ public sealed class LocalAkarnetBridge(
                     var result = ReadString(root, "result");
                     var steps = new HashSet<string> {
                         "worker_started", "saved_session", "identity_verified",
-                        "period_selected", "filters_reset", "interval_verified", "search_started", "search_clicked",
+                        "period_selected", "filters_reset", "interval_verified", "previous_month_control", "search_started", "search_clicked",
                         "excel_export_started", "excel_export_received",
                         "summary_not_found", "post_response", "no_results_text",
                         "other_period", "filters", "filter_detail", "empty_verified", "summary_found",
@@ -245,7 +245,9 @@ public sealed class LocalAkarnetBridge(
                         "all_radio_unverified", "radio_group_ambiguous",
                         "checkbox_filter_present", "service_selector_missing",
                         "service_filter_present", "nondate_text_field_present",
-                        "date_field_value_unverified", "unexpected_driver_field",
+                        "date_field_value_unverified", "selection_started",
+                        "selection_complete", "not_found_or_ambiguous", "click_failed",
+                        "previous_month_control_failed", "unexpected_driver_field",
                         "unexpected_vehicle_field", "unexpected_shift_field",
                         "unexpected_company_field", "unexpected_taxi_field",
                         "unexpected_unidentified_field"
@@ -576,6 +578,8 @@ public sealed class LocalAkarnetBridge(
         "login_failed_or_timeout" => "login_failed_or_timeout",
         "missing_report_file" => "missing_report_file",
         "interval_controls_not_verified" => "interval_controls_not_verified",
+        "previous_month_control_failed" => "previous_month_control_failed",
+        "export_failed" => "export_failed",
         "invalid_storage_state" => "invalid_storage_state",
         "worker_interrupted" => "worker_interrupted",
         "worker_timeout" => "worker_timeout",
