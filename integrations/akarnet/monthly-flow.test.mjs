@@ -87,14 +87,20 @@ test('fresh no-results POST, unfiltered, correct preset means verified empty wit
 test('stale no-results text or extra filters cannot silently count as empty', async () => {
   const bounds = previousClosedMonth(new Date('2026-11-22T08:00:00Z'));
   await assert.rejects(() => exportPreviousMonth(pageWithResults({ fresh: false }).page, bounds),
-    /empty_month_not_verified/);
+    /empty_search_no_response/);
   await assert.rejects(() => exportPreviousMonth(pageWithResults({ filtersClear: false }).page, bounds),
-    /empty_month_not_verified/);
+    /empty_search_filters_not_verified/);
   await assert.rejects(() => exportPreviousMonth(pageWithResults({
     body: 'SAMMANSTÄLLNING 2026-09-01 00:00 - 2026-10-01 00:00 Inga träffar...'
-  }).page, bounds), /empty_month_not_verified/);
+  }).page, bounds), /empty_search_wrong_period/);
 });
 
+
+test('no-results text must appear before empty month can pass', async () => {
+  const bounds = previousClosedMonth(new Date('2026-11-22T08:00:00Z'));
+  await assert.rejects(() => exportPreviousMonth(pageWithResults({ body: 'Unexpected screen' }).page, bounds),
+    /empty_search_not_visible/);
+});
 
 test('exact historic month bounds include leap February 2024', () => {
   assert.deepEqual(boundsForMonth('2024-02'), {
