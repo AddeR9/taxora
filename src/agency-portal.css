@@ -27,3 +27,6 @@
 @media(max-width:660px){.agency-portal-stats{grid-template-columns:1fr;gap:10px}.agency-portal-stat{padding:16px 20px}.agency-portal-stat strong{font-size:28px;margin-top:3px}.agency-portal-panel{padding:20px 16px}.agency-portal-main .agency-table{min-width:380px}}
 
 .agency-client-email{display:block;color:#617287;font-size:12px;margin-top:4px}
+
+.agency-client-contact{display:block;color:#40546a;font-size:13px;margin-top:4px}
+.agency-request-identity .agency-client-email:first-child{margin-top:0}
