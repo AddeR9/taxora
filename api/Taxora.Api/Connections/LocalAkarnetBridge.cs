@@ -539,6 +539,7 @@ public sealed class LocalAkarnetBridge(
         "invalid_artifact_path" or "invalid_artifact_size" or
             "invalid_artifact_format" or "invalid_artifact_hash" => "invalid_report",
         "period_not_verified" => "period_not_verified",
+        "empty_month_not_verified" => "empty_month_not_verified",
         "login_failed_or_timeout" => "login_failed_or_timeout",
         "missing_report_file" => "missing_report_file",
         "interval_controls_not_verified" => "interval_controls_not_verified",
