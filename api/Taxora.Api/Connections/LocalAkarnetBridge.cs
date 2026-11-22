@@ -18,6 +18,7 @@ public sealed class LocalAkarnetBridge(
     IWebHostEnvironment host,
     IConfiguration config,
     IHostApplicationLifetime appLifetime,
+    LocalAkarnetSessionVault sessionVault,
     ILogger<LocalAkarnetBridge> logger)
 {
     private int _busy;
@@ -28,7 +29,9 @@ public sealed class LocalAkarnetBridge(
         Encoding.UTF8.GetByteCount(config["Akarnet:IdentityHmacKey"] ?? "") >= 32 &&
         FindWorker() is not null;
 
-    public async Task<Guid> StartAsync(Guid userId, Guid orgId, CancellationToken ct)
+    public bool HasSavedSession(Guid orgId) => Available && sessionVault.HasSavedSession(orgId);
+
+    public async Task<Guid> StartAsync(Guid userId, Guid orgId, DateOnly? requestedPeriod, CancellationToken ct)
     {
         var workerPath = FindWorker();
         if (!host.IsDevelopment() || workerPath is null)
@@ -37,6 +40,17 @@ public sealed class LocalAkarnetBridge(
         var key = config["Akarnet:IdentityHmacKey"];
         if (Encoding.UTF8.GetByteCount(key ?? "") < 32)
             throw new InvalidOperationException("missing_hmac_secret");
+
+        var lastClosed = LastClosedMonth();
+        var period = requestedPeriod ?? lastClosed;
+        if (period.Day != 1 || period > lastClosed ||
+            period.Year < lastClosed.Year - 2 && period.Year < TimeZoneInfo.ConvertTime(
+                DateTimeOffset.UtcNow, TimeZoneInfo.FindSystemTimeZoneById("Europe/Stockholm")).Year - 2)
+            throw new InvalidOperationException("invalid_period");
+        var stockholmYear = TimeZoneInfo.ConvertTime(
+            DateTimeOffset.UtcNow, TimeZoneInfo.FindSystemTimeZoneById("Europe/Stockholm")).Year;
+        if (period.Year < stockholmYear - 2)
+            throw new InvalidOperationException("invalid_period");
 
         if (Interlocked.CompareExchange(ref _busy, 1, 0) != 0)
             throw new InvalidOperationException("local_bridge_busy");
@@ -77,16 +91,16 @@ public sealed class LocalAkarnetBridge(
             else if (connection.OrganizationId is Guid another && another != orgId)
                 throw new InvalidOperationException("wrong_organization");
             connection.OrganizationId = orgId;
-            connection.Status = "pending_auth";
+            var cachedSession = sessionVault.HasSavedSession(orgId);
+            if (!cachedSession) connection.Status = "pending_auth";
             connection.UpdatedAt = DateTimeOffset.UtcNow;
 
-            var previousMonth = LastClosedMonth();
             var trigger = connection.ExternalAccountKey is null
-                ? "first_connection" : "reauthentication";
+                ? "first_connection" : cachedSession ? "manual" : "reauthentication";
             var run = new SyncRun {
                 OrganizationId = orgId,
                 Provider = "akarnet",
-                Period = previousMonth,
+                Period = period,
                 Trigger = trigger,
                 State = "queued"
             };
@@ -96,7 +110,7 @@ public sealed class LocalAkarnetBridge(
             // Work is process-bound and local. Lifetime cancellation prevents a
             // stranded child browser from surviving API shutdown.
             _ = Task.Run(() => ExecuteAsync(
-                run.Id, userId, orgId, previousMonth, workerPath, key!,
+                run.Id, userId, orgId, period, workerPath, key!,
                 appLifetime.ApplicationStopping), CancellationToken.None);
             return run.Id;
         }
@@ -141,6 +155,13 @@ public sealed class LocalAkarnetBridge(
             process.StartInfo.ArgumentList.Add(outFolder);
             if (!process.Start()) throw new InvalidOperationException("browser_start_failed");
 
+            // Only the in-process backend can decrypt the saved session. Send
+            // it over the child process stdin pipe, never via argv or logs.
+            var storageState = sessionVault.TryLoad(orgId);
+            await process.StandardInput.WriteLineAsync(
+                JsonSerializer.Serialize(new { storageState }));
+            await process.StandardInput.FlushAsync();
+
             // Drain stderr to prevent pipe backpressure, but never log output:
             // external webpages and exceptions may contain private information.
             var drainErrors = process.StandardError.ReadToEndAsync(stopping);
@@ -149,13 +170,19 @@ public sealed class LocalAkarnetBridge(
             {
                 var line = await process.StandardOutput.ReadLineAsync(stopping);
                 if (line is null) break;
-                if (line.Length > 8192) throw new InvalidOperationException("worker_protocol_error");
+                if (line.Length > 1024 * 1024) throw new InvalidOperationException("worker_protocol_error");
 
                 using var message = JsonDocument.Parse(line);
                 var root = message.RootElement;
                 var kind = ReadString(root, "type");
                 if (kind == "awaiting_login")
                 {
+                    await SetRunState(runId, "awaiting_login");
+                }
+                else if (kind == "session_expired")
+                {
+                    sessionVault.Revoke(orgId);
+                    await MarkReauthenticationRequiredAsync(orgId);
                     await SetRunState(runId, "awaiting_login");
                 }
                 else if (kind == "authenticated")
@@ -167,6 +194,12 @@ public sealed class LocalAkarnetBridge(
                     await process.StandardInput.FlushAsync();
                     if (!authorized)
                         throw new InvalidOperationException("account_mismatch");
+                }
+                else if (kind == "session_state")
+                {
+                    if (!authorized || ended)
+                        throw new InvalidOperationException("worker_protocol_error");
+                    sessionVault.Save(orgId, root.GetProperty("state"));
                 }
                 else if (kind == "fetching")
                 {
@@ -235,6 +268,20 @@ public sealed class LocalAkarnetBridge(
         }
     }
 
+    private async Task MarkReauthenticationRequiredAsync(Guid orgId)
+    {
+        using var scope = scopes.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<TaxoraDb>();
+        var connection = await db.AkarnetConnections.FirstOrDefaultAsync(
+            x => x.OrganizationId == orgId);
+        if (connection is not null)
+        {
+            connection.Status = "reauth_required";
+            connection.UpdatedAt = DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync();
+        }
+    }
+
     private async Task<bool> VerifyAndBindAsync(
         Guid orgId, Guid userId, string email, string hmacKey)
     {
@@ -278,8 +325,8 @@ public sealed class LocalAkarnetBridge(
         legacy.LastAuthenticatedAt = DateTimeOffset.UtcNow;
         legacy.UpdatedAt = DateTimeOffset.UtcNow;
         legacy.Status = "connected";
-        // No cookies retained: when this isolated Chrome session closes,
-        // another login may be needed for a future month's automatic sync.
+        // The encrypted local session vault is updated only after this
+        // authenticated identity is confirmed by the server.
         await db.SaveChangesAsync();
         return true;
     }
