@@ -232,7 +232,21 @@ export async function exportMonth(page, bounds, trace = () => {}) {
   // Rensa must run BEFORE period selection because it can clear the dates.
   await clickVisibleControl(page, 'Rensa');
   trace('filters_reset', 'clicked');
-  if (recent) await clickVisibleControl(page, 'Förra månaden');
+  if (recent) {
+    trace('previous_month_control', 'selection_started');
+    try {
+      await clickVisibleControl(page, 'Förra månaden');
+      trace('previous_month_control', 'selection_complete');
+    } catch (error) {
+      // Åkarnet control errors can include page text and URLs. Report only a
+      // fixed category, never the raw Playwright exception.
+      const reason = error instanceof Error &&
+        error.message.startsWith('Hittade inte en entydig Åkarnet-kontroll:')
+        ? 'not_found_or_ambiguous' : 'click_failed';
+      trace('previous_month_control', reason);
+      throw new Error('previous_month_control_failed');
+    }
+  }
   else {
     // selectHistoricalInterval verifies the exact requested start/end while
     // the Telerik dialog is open; the fields may be hidden after applying it.
