@@ -77,5 +77,5 @@ export async function exportPreviousMonth(page, bounds) {
   // Registered before click so the download event cannot be missed.
   const downloading = page.waitForEvent('download', { timeout: 60000 });
   await clickVisibleControl(page, 'Exportera till Excel');
-  await downloading;
+  return await downloading;
 }
