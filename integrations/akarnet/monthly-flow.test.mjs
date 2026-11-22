@@ -110,6 +110,7 @@ function historicalPage(fieldsPresent = true) {
   const clicks = [];
   const filled = new Map();
   const bounds = boundsForMonth('2024-03');
+  let reads = 0;
   const page = {
     goto: async () => {},
     url: () => 'https://akarnet.se/UI/ReportsMenu.aspx',
@@ -121,11 +122,17 @@ function historicalPage(fieldsPresent = true) {
     getByText: () => ({ count: async () => 0 }),
     waitForResponse: () => Promise.resolve(null),
     waitForFunction: async () => {},
+    waitForTimeout: async () => {},
     waitForEvent: async () => ({ suggestedFilename: () => 'export.xls' }),
     locator: what => what === 'input'
       ? {
-        evaluateAll: async () => fieldsPresent
-          ? [{index: 0, kind:'start', type:'text'}, {index: 1, kind:'end', type:'text'}] : [],
+        evaluateAll: async () => {
+          reads += 1;
+          const ready = typeof fieldsPresent === 'number'
+            ? reads >= fieldsPresent : fieldsPresent;
+          return ready
+            ? [{index: 0, kind:'start', type:'text'}, {index: 1, kind:'end', type:'text'}] : [];
+        },
         nth: index => ({
           fill: async value => filled.set(index, value),
           inputValue: async () => filled.get(index)
@@ -134,7 +141,7 @@ function historicalPage(fieldsPresent = true) {
       : { innerText: async () =>
           `SAMMANSTÄLLNING ${bounds.start} 00:00 - ${bounds.endExclusive} 00:00` }
   };
-  return { page, clicks, filled, bounds };
+  return { page, clicks, filled, bounds, getReads: () => reads };
 }
 
 test('historical Excel export uses exact Tidsintervall and verifies requested period', async () => {
@@ -142,6 +149,15 @@ test('historical Excel export uses exact Tidsintervall and verifies requested pe
   const download = await exportMonth(page, bounds);
   assert.equal(download.suggestedFilename(), 'export.xls');
   assert.deepEqual(clicks, ['Tidsintervall', 'Sök körpass', 'Exportera till Excel']);
+  assert.equal(filled.get(0), '2024-03-01 00:00');
+  assert.equal(filled.get(1), '2024-04-01 00:00');
+});
+
+test('historical date controls may appear after the interval is selected', async () => {
+  const { page, bounds, getReads, filled } = historicalPage(3);
+  const download = await exportMonth(page, bounds);
+  assert.equal(download.suggestedFilename(), 'export.xls');
+  assert.equal(getReads(), 3);
   assert.equal(filled.get(0), '2024-03-01 00:00');
   assert.equal(filled.get(1), '2024-04-01 00:00');
 });
