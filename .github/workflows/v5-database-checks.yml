@@ -71,9 +71,17 @@ jobs:
         run: dotnet ef database update 20261119230000_AdoptExistingTaxoraSchema --configuration Release --no-build --project api/Taxora.Api/Taxora.Api.csproj --startup-project api/Taxora.Api/Taxora.Api.csproj
       - name: Insert synthetic taxi and accounting-agency records
         run: docker exec -i ${{ job.services.postgres.id }} psql -U taxora -d taxora_legacy -v ON_ERROR_STOP=1 < api/Taxora.Api/TestFixtures/v5-seed-legacy.sql
-      - name: Upgrade existing V4 test records to V5
+      - name: Upgrade existing V4 test records to V5 (before restored profile cards)
+        env:
+          ConnectionStrings__TaxoraDb: Host=localhost;Port=5432;Database=taxora_legacy;Username=taxora;Password=ci_only_not_production
+        run: dotnet ef database update 20261122120000_AkarnetPortalBridgeDocuments --configuration Release --no-build --project api/Taxora.Api/Taxora.Api.csproj --startup-project api/Taxora.Api/Taxora.Api.csproj
+      - name: Simulate earlier locally-created profile columns and values
+        run: docker exec -i ${{ job.services.postgres.id }} psql -U taxora -d taxora_legacy -v ON_ERROR_STOP=1 < api/Taxora.Api/TestFixtures/profile-existing-before.sql
+      - name: Upgrade existing profile database to latest migrations
         env:
           ConnectionStrings__TaxoraDb: Host=localhost;Port=5432;Database=taxora_legacy;Username=taxora;Password=ci_only_not_production
         run: dotnet ef database update --configuration Release --no-build --project api/Taxora.Api/Taxora.Api.csproj --startup-project api/Taxora.Api/Taxora.Api.csproj
+      - name: Assert existing profile values survive the migration
+        run: docker exec -i ${{ job.services.postgres.id }} psql -U taxora -d taxora_legacy -v ON_ERROR_STOP=1 < api/Taxora.Api/TestFixtures/profile-existing-after.sql
       - name: Assert existing data, free subscription and agency links survive
         run: docker exec -i ${{ job.services.postgres.id }} psql -U taxora -d taxora_legacy -v ON_ERROR_STOP=1 < api/Taxora.Api/TestFixtures/v5-verify-backfill.sql
