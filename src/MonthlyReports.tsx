@@ -112,7 +112,7 @@ export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeri
         key,
         label: monthFormatter.format(date).replace(/^./, ch => ch.toUpperCase()),
         status: calculated
-          ? { label: 'Beräknat', tone: 'success' as const, completed: true, empty: false }
+          ? { label: 'Klart', tone: 'success' as const, completed: true, empty: false }
           : reportStatus(collecting ? activeRun?.state : report?.status),
         report,
         collecting,
@@ -181,6 +181,6 @@ export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeri
     {year === currentYear && rows.length > 6 && <button type="button" className="taxora-show-months" onClick={() => setShowAll(value => !value)}>
       {showAll ? 'Visa färre månader' : `Visa alla månader (${rows.length})`} <span aria-hidden="true">›</span>
     </button>}
-    <p className="taxora-report-hint">Du kan bläddra från januari {currentYear - 2} till senast avslutade månad. Beräknat betyder att Excel-underlaget har validerats och nyckeltalen har räknats fram. Det innebär inte att bokföringen är godkänd. Totalt inkört visar registrerade appbetalningar. En verifierat tom månad får status Hämtad – ingen aktivitet utan Excel-fil. För äldre månader används Åkarnets Tidsintervall. Om datumkontrollerna inte kan verifieras stoppas hämtningen utan att markera månaden som klar.</p>
+    <p className="taxora-report-hint">Du kan bläddra från januari {currentYear - 2} till senast avslutade månad. Klart betyder att Excel-underlaget har kontrollerats och nyckeltalen har räknats fram. Det innebär inte att bokföringen är godkänd. Totalt inkört visar registrerade appbetalningar. En verifierat tom månad får status Hämtad – ingen aktivitet utan Excel-fil. För äldre månader används Åkarnets Tidsintervall. Om datumkontrollerna inte kan verifieras stoppas hämtningen utan att markera månaden som klar.</p>
   </section>;
 }
