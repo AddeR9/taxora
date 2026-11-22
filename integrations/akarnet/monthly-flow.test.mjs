@@ -86,6 +86,30 @@ test('fresh no-results POST, unfiltered, correct preset still exports Excel evid
   assert.deepEqual(clicks, ['Rensa', 'Förra månaden', 'Sök körpass', 'Exportera till Excel']);
 });
 
+test('failed previous-month click reports exact phase without exposing browser error text', async () => {
+  const { page, clicks } = pageWithResults();
+  const original = page.getByRole;
+  page.getByRole = (role, options) => options.name === 'Förra månaden'
+    ? {
+        count: async () => 1,
+        isVisible: async () => true,
+        click: async () => { throw new Error('Sensitive external page exception'); }
+      }
+    : original(role, options);
+  const diagnostics = [];
+  const bounds = previousClosedMonth(new Date('2026-11-22T08:00:00Z'));
+  await assert.rejects(
+    () => exportMonth(page, bounds, (step, result) => diagnostics.push([step, result])),
+    /previous_month_control_failed/
+  );
+  assert.deepEqual(clicks, ['Rensa']);
+  assert.deepEqual(diagnostics.filter(([step]) => step === 'previous_month_control'), [
+    ['previous_month_control', 'selection_started'],
+    ['previous_month_control', 'click_failed']
+  ]);
+  assert.equal(JSON.stringify(diagnostics).includes('Sensitive external'), false);
+});
+
 test('stale no-results text or active radio, checkbox or service filters cannot count as empty', async () => {
   const bounds = previousClosedMonth(new Date('2026-11-22T08:00:00Z'));
   await assert.rejects(() => exportPreviousMonth(pageWithResults({ fresh: false }).page, bounds),
