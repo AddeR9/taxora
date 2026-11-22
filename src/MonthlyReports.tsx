@@ -57,7 +57,11 @@ export function StatusChip({ status }: { status: Status }) {
   </span>;
 }
 
-export function MonthlyReports({ reports, activeRun }: { reports: Report[]; activeRun?: SyncRun | null }) {
+export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeriod }: {
+  reports: Report[]; activeRun?: SyncRun | null;
+  onCollectMonth: (period: string) => Promise<void>;
+  pendingPeriod: string | null;
+}) {
   // Month boundaries follow Sweden, not the browser's current time zone.
   const currentParts = new Intl.DateTimeFormat('en-GB', {
     year: 'numeric', month: 'numeric', timeZone: 'Europe/Stockholm'
@@ -92,6 +96,8 @@ export function MonthlyReports({ reports, activeRun }: { reports: Report[]; acti
         label: monthFormatter.format(date).replace(/^./, ch => ch.toUpperCase()),
         status: reportStatus(report?.status ?? (activeRun?.period.startsWith(key) ? activeRun.state : undefined)),
         report,
+        collecting: activeRun?.period.startsWith(key) &&
+          ['queued', 'awaiting_login', 'fetching', 'validating'].includes(activeRun.state),
       };
     });
   }, [year, currentMonth, currentYear, byMonth, activeRun]);
@@ -140,6 +146,13 @@ export function MonthlyReports({ reports, activeRun }: { reports: Report[]; acti
                   <a href={reportDownloadUrl(row.report.id)} download aria-label={`Ladda ned underlag för ${row.label}`} title="Ladda ned Excel-underlag"><MonthIcon name="download"/></a> :
                   <button type="button" disabled title="Ingen Excel-fil tillgänglig ännu" aria-label={`Ladda ned underlag för ${row.label} (inte tillgängligt ännu)`}><MonthIcon name="download"/></button>}
                 <button type="button" disabled title="Förhandsgranskning är inte tillgänglig ännu" aria-label={`Visa underlag för ${row.label} (inte tillgängligt ännu)`}><MonthIcon name="eye"/></button>
+                <button type="button" className="taxora-collect-month" disabled={
+                  pendingPeriod !== null || (!!activeRun && ['queued','awaiting_login','fetching','validating'].includes(activeRun.state))
+                } aria-busy={pendingPeriod === row.key}
+                  onClick={() => { void onCollectMonth(row.key); }}
+                  title={row.report?.hasFile ? 'Hämta om denna månad' : 'Hämta denna månad från Åkarnet'}>
+                  {row.collecting || pendingPeriod === row.key ? 'Hämtas …' : row.report?.hasFile || row.status.empty ? 'Hämta om' : 'Hämta'}
+                </button>
               </div>
             </td>
           </tr>)}
@@ -149,6 +162,6 @@ export function MonthlyReports({ reports, activeRun }: { reports: Report[]; acti
     {year === currentYear && rows.length > 6 && <button type="button" className="taxora-show-months" onClick={() => setShowAll(value => !value)}>
       {showAll ? 'Visa färre månader' : `Visa alla månader (${rows.length})`} <span aria-hidden="true">›</span>
     </button>}
-    <p className="taxora-report-hint">Du kan bläddra från januari {currentYear - 2} till senast avslutade månad. Belopp och körpass visas när underlag finns. En verifierat tom månad får status Hämtad – ingen aktivitet utan Excel-fil. Hämtning av äldre månader via Åkarnets Tidsintervall utvecklas separat.</p>
+    <p className="taxora-report-hint">Du kan bläddra från januari {currentYear - 2} till senast avslutade månad. Belopp och körpass visas när underlag finns. En verifierat tom månad får status Hämtad – ingen aktivitet utan Excel-fil. För äldre månader används Åkarnets Tidsintervall. Om datumkontrollerna inte kan verifieras stoppas hämtningen utan att markera månaden som klar.</p>
   </section>;
 }
