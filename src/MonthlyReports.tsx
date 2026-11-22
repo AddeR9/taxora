@@ -134,11 +134,11 @@ export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeri
           {visibleRows.length === 0 && <tr><td colSpan={6} className="taxora-empty-state">Inga avslutade månader för det valda året ännu.</td></tr>}
           {visibleRows.map(row => <tr key={row.key}>
             <th scope="row">{row.label}</th>
-            <td>{row.status.empty ? '0' : '–'}</td>
-            <td>{row.status.empty ? '0 kr' : '–'}</td>
-            <td>{row.status.empty ? '0 kr' : '–'}</td>
-            <td><StatusChip status={row.status}/></td>
-            <td>
+            <td data-label="Körpass">{row.status.empty ? '0' : '–'}</td>
+            <td data-label="Totalt inkört">{row.status.empty ? '0 kr' : '–'}</td>
+            <td data-label="Moms (6 %)">{row.status.empty ? '0 kr' : '–'}</td>
+            <td className="taxora-mobile-status" data-label="Status"><StatusChip status={row.status}/></td>
+            <td className="taxora-mobile-actions" data-label="Underlag">
               <div className="taxora-report-actions">
                 {row.status.empty ?
                   <span className="taxora-no-report-file" title="Månaden är verifierat tom. Ingen Excel-fil finns.">Ingen fil</span> :
