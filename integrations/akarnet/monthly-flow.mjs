@@ -70,8 +70,33 @@ export function hasAnotherReportPeriod(text, bounds) {
     match[1] === bounds.start && match[2] === bounds.endExclusive);
 }
 
-// Only used after the user-visible "Rensa" reset and a fresh month selection.
-// Never infer an empty month from a DOM text field: the real empty XLS is validated in .NET.
+// Clearing the visible free-text filters does not submit the form or reset its
+// period-selection controls (unlike Åkarnet's Rensa button).
+async function clearFreeTextFilters(page) {
+  return page.evaluate(() => {
+    const visible = input => {
+      const rect = input.getBoundingClientRect();
+      const style = getComputedStyle(input);
+      return rect.width > 0 && rect.height > 0 &&
+        style.visibility !== 'hidden' && style.display !== 'none';
+    };
+    const fields = [...document.querySelectorAll(
+      'input[type="text"], input[type="search"], input:not([type])')];
+    for (const input of fields) {
+      if (!visible(input) || input.disabled || input.readOnly) continue;
+      // Telerik date/time pickers are not free-text search filters.
+      if (/TimeInterval(Start|End)|RadDateTimePicker/i.test(
+        [input.id, input.name].filter(Boolean).join(' '))) continue;
+      input.value = '';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      if (input.value !== '') return 'not_cleared';
+    }
+    return 'cleared';
+  });
+}
+
+// Verify the visible selection controls after searching. The original XLS
+// is still necessary before any empty-month status can be recorded.
 async function verifyResetSearchControls(page) {
   return page.evaluate(() => {
     const visible = element => {
@@ -228,10 +253,11 @@ export async function exportMonth(page, bounds, trace = () => {}) {
   const latest = previousClosedMonth();
   const recent = bounds.period === latest.period;
   trace('period_selected', recent ? 'previous_month' : 'historical_interval');
-  // Start every request (including historical months) from an unfiltered form.
-  // Rensa must run BEFORE period selection because it can clear the dates.
-  await clickVisibleControl(page, 'Rensa');
-  trace('filters_reset', 'clicked');
+  // Rensa caused Åkarnet to lose the Förra månaden control after clicking it.
+  // Clear the actual free-text search inputs without submitting a reset.
+  const cleared = await clearFreeTextFilters(page);
+  trace('text_filters', cleared);
+  if (cleared !== 'cleared') throw new Error('search_filters_not_cleared');
   if (recent) {
     trace('previous_month_control', 'selection_started');
     try {
