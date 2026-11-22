@@ -88,6 +88,42 @@ public static class AkarnetReportCalculator
             Money(paidGross), Money(paidNet), Money(paidVat), bomCount, Money(bomGross));
     }
 
+    /// <summary>
+    /// Accept only the known Åkarnet shift-export schema with a header row and
+    /// no populated data rows. An empty or malformed Excel file is NOT proof.
+    /// </summary>
+    public static bool IsVerifiedEmptyExport(string path, string expectedSha256)
+    {
+        using var stream = File.OpenRead(path);
+        if (stream.Length <= 0 || stream.Length > 50 * 1024 * 1024)
+            throw new InvalidDataException("Invalid report size");
+        var actualHash = Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
+        if (!string.Equals(actualHash, expectedSha256, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Report checksum mismatch");
+        stream.Position = 0;
+        using var reader = ExcelReaderFactory.CreateReader(stream);
+        if (!reader.Read()) throw new InvalidDataException("Missing header row");
+        var header = Enumerable.Range(0, reader.FieldCount)
+            .Select(i => reader.GetValue(i)?.ToString()?.Trim() ?? "").ToArray();
+        var required = new[] {
+            "Shift", "CarRegisterNumber", "Company", "ServiceNumber",
+            "Driver", "ShiftStartTime", "ShiftEndTime"
+        };
+        if (required.Any(name => !header.Contains(name, StringComparer.OrdinalIgnoreCase)))
+            throw new InvalidDataException("Unknown Åkarnet shift export schema");
+        while (reader.Read())
+        {
+            if (Enumerable.Range(0, reader.FieldCount)
+                .Any(i => reader.GetValue(i) is object value &&
+                    !string.IsNullOrWhiteSpace(value.ToString())))
+                return false;
+        }
+        // Unexpected extra worksheets mean this is not the observed single-sheet export.
+        if (reader.NextResult())
+            throw new InvalidDataException("Unexpected additional worksheet");
+        return true;
+    }
+
     public static string? VerifiedPath(IWebHostEnvironment env, SourceDocument doc)
     {
         DirectoryInfo? root = new(env.ContentRootPath);
