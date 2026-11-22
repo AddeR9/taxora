@@ -287,7 +287,7 @@ public sealed class LocalAkarnetBridge(
                     var file = ReadString(root, "path");
                     var reportedHash = ReadString(root, "sha256");
                     var reportedBytes = root.GetProperty("bytes").GetInt64();
-                    await RegisterDownloadAsync(runId, userId, orgId, period,
+                    verifiedEmpty = await RegisterDownloadAsync(runId, userId, orgId, period,
                         file, outFolder, repoRoot, reportedHash, reportedBytes);
                     downloaded = true;
                 }
@@ -414,7 +414,7 @@ public sealed class LocalAkarnetBridge(
         return true;
     }
 
-    private async Task RegisterDownloadAsync(
+    private async Task<bool> RegisterDownloadAsync(
         Guid runId, Guid userId, Guid orgId, DateOnly period,
         string filePath, string expectedFolder, string repoRoot,
         string expectedHash, long expectedBytes)
@@ -440,12 +440,22 @@ public sealed class LocalAkarnetBridge(
         if (!string.Equals(actual, expectedHash, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("invalid_artifact_hash");
 
+        bool isEmpty;
+        try { isEmpty = AkarnetReportCalculator.IsVerifiedEmptyExport(full, actual); }
+        catch (InvalidDataException) { throw new InvalidOperationException("invalid_artifact_format"); }
+        // Nonempty exports retain the existing calculation and review workflow.
+
         using var scope = scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<TaxoraDb>();
         var run = await db.SyncRuns.SingleAsync(x => x.Id == runId &&
             x.OrganizationId == orgId);
         var report = await db.MonthlyReports.SingleOrDefaultAsync(x =>
             x.OrganizationId == orgId && x.Period == period && x.Source == "akarnet");
+        // An empty re-export must not overwrite an earlier report containing transactions.
+        if (isEmpty && report is not null && await db.SourceDocuments.AnyAsync(
+            x => x.OrganizationId == orgId && x.MonthlyReportId == report.Id &&
+                x.ValidationStatus != "verified_empty"))
+            throw new InvalidOperationException("conflicting_report_data");
         if (report is null)
         {
             report = new MonthlyReport {
@@ -453,12 +463,21 @@ public sealed class LocalAkarnetBridge(
                 UserId = userId,
                 Period = period,
                 Source = "akarnet",
-                Status = "pending_review"
+                Status = isEmpty ? "completed_empty" : "pending_review"
             };
             db.MonthlyReports.Add(report);
         }
-        else report.Status = "pending_review";
+        else report.Status = isEmpty ? "completed_empty" : "pending_review";
 
+        if (isEmpty)
+        {
+            run.State = "completed_empty";
+            run.UpdatedAt = DateTimeOffset.UtcNow;
+            run.FinishedAt = run.UpdatedAt;
+            var provider = await db.ProviderConnections.SingleOrDefaultAsync(x =>
+                x.OrganizationId == orgId && x.Provider == "akarnet");
+            if (provider is not null) provider.LastSyncedAt = run.FinishedAt;
+        }
         db.SourceDocuments.Add(new SourceDocument {
             OrganizationId = orgId,
             SyncRunId = runId,
@@ -467,9 +486,10 @@ public sealed class LocalAkarnetBridge(
             LocalStorageKey = Path.GetRelativePath(repoRoot, full).Replace('\\', '/'),
             Sha256 = actual,
             ByteLength = info.Length,
-            ValidationStatus = "pending_review"
+            ValidationStatus = isEmpty ? "verified_empty" : "pending_review"
         });
         await db.SaveChangesAsync();
+        return isEmpty;
     }
 
     /// <summary>
@@ -578,6 +598,7 @@ public sealed class LocalAkarnetBridge(
         "empty_search_not_visible" => "empty_search_not_visible",
         "empty_search_wrong_period" => "empty_search_wrong_period",
         "empty_search_filters_not_verified" => "empty_search_filters_not_verified",
+        "conflicting_report_data" => "conflicting_report_data",
         "login_failed_or_timeout" => "login_failed_or_timeout",
         "missing_report_file" => "missing_report_file",
         "interval_controls_not_verified" => "interval_controls_not_verified",
