@@ -16,7 +16,8 @@ public static class ConnectionEndpoints
         static Guid? Me(HttpContext http) =>
             Guid.TryParse(http.User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
 
-        api.MapGet("/akarnet", async (HttpContext http, TaxoraDb db, CancellationToken ct) =>
+        api.MapGet("/akarnet", async (HttpContext http, TaxoraDb db,
+            LocalAkarnetBridge bridge, CancellationToken ct) =>
         {
             var userId = Me(http);
             if (userId is null) return Results.Unauthorized();
@@ -26,7 +27,10 @@ public static class ConnectionEndpoints
             {
                 status = connection?.Status ?? "not_connected",
                 // Never signal connected merely because a button was pressed.
-                connected = connection?.Status == "connected" && connection.ExternalAccountKey is not null,
+                // A verified identity is separate from a usable provider session.
+                connected = connection?.ExternalAccountKey is not null,
+                sessionSaved = connection?.OrganizationId is Guid orgId &&
+                    bridge.HasSavedSession(orgId),
                 connectionId = connection?.Id,
                 lastExportedAt = connection?.LastExportedAt,
                 note = connection?.Status == "pending_auth" ?
@@ -98,7 +102,7 @@ public static class ConnectionEndpoints
                 return Results.Conflict(new { message = "Välj vilket åkeri du administrerar." });
             try
             {
-                var runId = await bridge.StartAsync(userId.Value, orgId.Value, ct);
+                var runId = await bridge.StartAsync(userId.Value, orgId.Value, null, ct);
                 return Results.Accepted("/api/account/sync/activity", new {
                     runId, status = "awaiting_login",
                     message = "Åkarnets inloggningsfönster öppnas på datorn. Logga in där. Taxora uppdateras automatiskt efteråt."
@@ -117,6 +121,70 @@ public static class ConnectionEndpoints
             catch (DbUpdateException)
             {
                 return Results.Conflict(new { message = "En annan hämtning startade precis. Uppdatera sidan." });
+            }
+        }).RequireRateLimiting("bridge-start");
+
+        // Month-specific collection. Reuses the exact same identity-bound vault.
+        // Restricted to a loopback developer API until hosted session services exist.
+        api.MapPost("/akarnet/collect", async (
+            HttpContext http, IAntiforgery antiforgery, IWebHostEnvironment env,
+            TaxoraDb db, LocalAkarnetBridge bridge,
+            CollectAkarnetMonth body, CancellationToken ct) =>
+        {
+            if (!await antiforgery.IsRequestValidAsync(http))
+                return Results.BadRequest(new { message = "Uppdatera sidan och försök igen." });
+            if (!env.IsDevelopment() ||
+                http.Connection.RemoteIpAddress is not IPAddress remote ||
+                !IPAddress.IsLoopback(remote) ||
+                !new[] { "localhost", "127.0.0.1" }.Contains(http.Request.Host.Host))
+                return Results.NotFound();
+            var origin = http.Request.Headers.Origin.ToString();
+            if (!Uri.TryCreate(origin, UriKind.Absolute, out var parsedOrigin) ||
+                parsedOrigin.Scheme != "http" ||
+                (parsedOrigin.Host != "localhost" && parsedOrigin.Host != "127.0.0.1"))
+                return Results.Forbid();
+
+            var userId = Me(http);
+            if (userId is null) return Results.Unauthorized();
+            if (body is null || !System.Text.RegularExpressions.Regex.IsMatch(
+                body.Period ?? "", @"^20\d{2}-(0[1-9]|1[0-2])$") ||
+                !DateOnly.TryParseExact(body.Period + "-01", "yyyy-MM-dd",
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None, out var period))
+                return Results.BadRequest(new { message = "Välj en giltig avslutad månad." });
+
+            if (!bridge.Available)
+                return Results.Problem(statusCode: 503,
+                    detail: "Lokal Åkarnet-brygga eller sessionsnyckel saknas.");
+
+            var orgId = await TaxiOrganizationProvisioning.EnsureSingleOrganizationAsync(
+                db, userId.Value, ct);
+            if (orgId is null)
+                return Results.Conflict(new { message = "Välj först ditt åkeri." });
+            try
+            {
+                var runId = await bridge.StartAsync(userId.Value, orgId.Value, period, ct);
+                return Results.Accepted("/api/account/sync/activity", new {
+                    runId, period = body.Period,
+                    message = "Hämtning startad. Taxora försöker använda din sparade Åkarnet-session."
+                });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return ex.Message switch {
+                    "invalid_period" => Results.BadRequest(new {
+                        message = "Välj en avslutad månad från innevarande år eller de två föregående kalenderåren."
+                    }),
+                    "sync_already_running" or "local_bridge_busy" => Results.Conflict(new {
+                        message = "En annan rapporthämtning pågår. Försök igen när den är klar."
+                    }),
+                    "not_organization_admin" => Results.Forbid(),
+                    _ => Results.Conflict(new { message = "Kunde inte starta månadshämtningen." })
+                };
+            }
+            catch (DbUpdateException)
+            {
+                return Results.Conflict(new { message = "En hämtning har redan startats." });
             }
         }).RequireRateLimiting("bridge-start");
 
@@ -214,4 +282,5 @@ public static class ConnectionEndpoints
             return Results.Ok(notices);
         });
     }
+    public sealed record CollectAkarnetMonth(string? Period);
 }
