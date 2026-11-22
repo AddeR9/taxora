@@ -111,8 +111,8 @@ public static class ConnectionEndpoints
             catch (InvalidOperationException ex)
             {
                 var message = ex.Message switch {
-                    "sync_already_running" => "En hämtning pågår redan för åkeriet.",
-                    "local_bridge_busy" => "Ett Åkarnet-fönster är redan öppet på den här datorn.",
+                    "sync_already_running" => "En hämtning pågår redan för åkeriet. Se aktuell status i rapportöversikten.",
+                    "local_bridge_busy" => "Playwright arbetar redan med en rapport på den här datorn.",
                     "not_organization_admin" => "Du behöver administratörsbehörighet för åkeriet.",
                     _ => "Kunde inte starta Åkarnet-inloggningen. Kontrollera lokal installation."
                 };
@@ -176,7 +176,8 @@ public static class ConnectionEndpoints
                         message = "Välj en avslutad månad från innevarande år eller de två föregående kalenderåren."
                     }),
                     "sync_already_running" or "local_bridge_busy" => Results.Conflict(new {
-                        message = "En annan rapporthämtning pågår. Försök igen när den är klar."
+                        code = "sync_already_running",
+                        message = "Taxora arbetar redan med en rapport. Vänta tills statusen är klar. Ingen ny hämtning har startats."
                     }),
                     "not_organization_admin" => Results.Forbid(),
                     _ => Results.Conflict(new { message = "Kunde inte starta månadshämtningen." })
@@ -247,7 +248,12 @@ public static class ConnectionEndpoints
 
             var run = await db.SyncRuns.AsNoTracking()
                 .Where(x => x.OrganizationId == organizationIds[0] && x.Provider == "akarnet")
-                .OrderByDescending(x => x.CreatedAt)
+                // Prefer an active job over a newer completed job:
+                // there can only be one active local bridge per organization.
+                .OrderByDescending(x => x.State == "queued" ||
+                    x.State == "awaiting_login" || x.State == "fetching" ||
+                    x.State == "validating")
+                .ThenByDescending(x => x.CreatedAt)
                 .Select(x => new {
                     x.Id, x.Provider, x.Period, x.Trigger, x.State,
                     x.FailureCode, x.CreatedAt, x.UpdatedAt, x.FinishedAt

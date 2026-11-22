@@ -39,6 +39,8 @@ if (!resendEnabled && !builder.Environment.IsDevelopment())
 
 builder.Services.AddDbContext<TaxoraDb>(options => options.UseNpgsql(dbConnection));
 builder.Services.AddSingleton<LocalAkarnetBridge>();
+// Host exactly the same singleton that owns the local Playwright mutex.
+builder.Services.AddHostedService(sp => sp.GetRequiredService<LocalAkarnetBridge>());
 builder.Services.AddSingleton<LocalAkarnetSessionVault>();
 builder.Services.AddSingleton(new OtpHasher(otpSecret!));
 builder.Services.AddHttpClient<ResendEmailSender>();
@@ -131,7 +133,9 @@ builder.Services.AddRateLimiter(options =>
             context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions
         {
-            PermitLimit = 6, Window = TimeSpan.FromHours(1), QueueLimit = 0,
+            // Local MVP: repeated conflicts are handled separately by the
+            // sync lock. Don't lock a developer out for an hour while testing.
+            PermitLimit = 15, Window = TimeSpan.FromMinutes(15), QueueLimit = 0,
             AutoReplenishment = true
         }));
     options.AddPolicy("email-start", context => RateLimitPartition.GetFixedWindowLimiter(

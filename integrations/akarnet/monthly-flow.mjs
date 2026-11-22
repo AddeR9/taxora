@@ -100,9 +100,70 @@ async function unfilteredFullMonthSearch(page) {
   });
 }
 
+// Åkarnet's actual time interval dialog contains Telerik RadDateTimePicker
+// controls. Their hidden state input is NOT a user-editable date field.
+// Use the registered Telerik client API, not DOM value mutation.
+async function tryTelerikInterval(page, bounds) {
+  return page.evaluate(({ start, endExclusive }) => {
+    const pickers = { start: [], end: [] };
+    for (const input of document.querySelectorAll('input')) {
+      const match = /_RadDateTimePicker_TimeInterval(Start|End)$/.exec(input.id || '');
+      if (match) pickers[match[1].toLowerCase()].push(input.id);
+    }
+    if (pickers.start.length === 0 && pickers.end.length === 0) return 'absent';
+    if (pickers.start.length !== 1 || pickers.end.length !== 1 ||
+        typeof window.$find !== 'function') return 'pending';
+
+    const pairs = [[pickers.start[0], start], [pickers.end[0], endExclusive]];
+    const controls = pairs.map(([id]) => window.$find(id));
+    if (controls.some(control => !control ||
+        typeof control.set_selectedDate !== 'function' ||
+        typeof control.get_selectedDate !== 'function')) return 'pending';
+    // Local civil calendar time, not UTC (avoids DST offset problems).
+    const intended = pairs.map(([, iso]) => {
+      const [year, month, day] = iso.split('-').map(Number);
+      return new Date(year, month - 1, day, 0, 0, 0, 0);
+    });
+    const matches = (actual, expected) => actual instanceof Date &&
+      !Number.isNaN(actual.getTime()) &&
+      actual.getFullYear() === expected.getFullYear() &&
+      actual.getMonth() === expected.getMonth() &&
+      actual.getDate() === expected.getDate() &&
+      actual.getHours() === 0 && actual.getMinutes() === 0;
+
+    for (let i = 0; i < controls.length; i += 1) {
+      controls[i].set_selectedDate(intended[i]);
+      if (!matches(controls[i].get_selectedDate(), intended[i]))
+        return 'invalid';
+    }
+    return 'ready';
+  }, bounds);
+}
+
 async function selectHistoricalInterval(page, bounds) {
   await clickVisibleControl(page, 'Tidsintervall');
-  const fields = await page.locator('input').evaluateAll(inputs => {
+  // Wait briefly for the popup's real Telerik controls to initialize.
+  let telerikState = 'absent';
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    telerikState = await tryTelerikInterval(page, bounds);
+    if (telerikState === 'ready') {
+      await clickVisibleControl(page, 'Set time interval');
+      return;
+    }
+    if (telerikState === 'absent') break;
+    if (telerikState === 'invalid')
+      throw new Error('interval_controls_not_verified');
+    if (attempt < 7) await page.waitForTimeout(400);
+  }
+  // A partly initialized Telerik dialog must never fall back to guesses.
+  if (telerikState !== 'absent')
+    throw new Error('interval_controls_not_verified');
+  // Åkarnet can reveal historical date controls asynchronously after the
+  // Tidsintervall click. Give the real form a short settling window, but never
+  // guess which fields belong to the requested month.
+  let fields = [];
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    fields = await page.locator('input').evaluateAll(inputs => {
     return inputs.map((input, index) => {
       const rect = input.getBoundingClientRect();
       const css = getComputedStyle(input);
@@ -116,7 +177,13 @@ async function selectHistoricalInterval(page, bounds) {
       return (isStart !== isEnd) ? { index, kind: isStart ? 'start' : 'end',
         type: (input.type || '').toLowerCase() } : null;
     }).filter(Boolean);
-  });
+    });
+    const startsReady = fields.filter(field => field.kind === 'start');
+    const endsReady = fields.filter(field => field.kind === 'end');
+    if (startsReady.length === 1 && endsReady.length === 1 &&
+        startsReady[0].index !== endsReady[0].index) break;
+    if (attempt < 7) await page.waitForTimeout(400);
+  }
   const starts = fields.filter(field => field.kind === 'start');
   const ends = fields.filter(field => field.kind === 'end');
   if (starts.length !== 1 || ends.length !== 1 ||
@@ -134,6 +201,7 @@ async function selectHistoricalInterval(page, bounds) {
     if (await input.inputValue() !== value)
       throw new Error('interval_controls_not_verified');
   }
+  await clickVisibleControl(page, 'Set time interval');
 }
 
 export async function exportMonth(page, bounds) {

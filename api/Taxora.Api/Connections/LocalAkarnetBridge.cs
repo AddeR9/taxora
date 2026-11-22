@@ -19,9 +19,12 @@ public sealed class LocalAkarnetBridge(
     IConfiguration config,
     IHostApplicationLifetime appLifetime,
     LocalAkarnetSessionVault sessionVault,
-    ILogger<LocalAkarnetBridge> logger)
+    ILogger<LocalAkarnetBridge> logger) : IHostedService
 {
     private int _busy;
+    // All processes started by the previous API lifetime are gone after restart.
+    // Keep their audit rows, but allow a safe retry without waiting 15 minutes.
+    private readonly DateTimeOffset _bridgeStartedAtUtc = DateTimeOffset.UtcNow;
     private static readonly HashSet<string> ActiveStates =
         ["queued", "awaiting_login", "fetching", "validating"];
 
@@ -30,6 +33,35 @@ public sealed class LocalAkarnetBridge(
         FindWorker() is not null;
 
     public bool HasSavedSession(Guid orgId) => Available && sessionVault.HasSavedSession(orgId);
+
+    // Reconcile orphan jobs BEFORE the HTTP server accepts new requests.
+    // Otherwise a stale 'awaiting_login' row could disable the Hämta button
+    // indefinitely, preventing StartAsync from ever clearing the conflict.
+    public async Task StartAsync(CancellationToken cancellationToken)
+    {
+        if (!host.IsDevelopment()) return;
+        using var scope = scopes.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<TaxoraDb>();
+        var abandoned = await db.SyncRuns.Where(x =>
+            x.Provider == "akarnet" &&
+            ActiveStates.Contains(x.State) &&
+            x.CreatedAt < _bridgeStartedAtUtc).ToListAsync(cancellationToken);
+        if (abandoned.Count == 0) return;
+
+        var now = DateTimeOffset.UtcNow;
+        foreach (var run in abandoned)
+        {
+            run.State = "failed";
+            run.FailureCode = "worker_interrupted";
+            run.FinishedAt = now;
+            run.UpdatedAt = now;
+        }
+        await db.SaveChangesAsync(cancellationToken);
+        logger.LogInformation("Recovered {Count} unfinished local Åkarnet runs from a previous API process",
+            abandoned.Count);
+    }
+
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
     public async Task<Guid> StartAsync(Guid userId, Guid orgId, DateOnly? requestedPeriod, CancellationToken ct)
     {
@@ -60,17 +92,27 @@ public sealed class LocalAkarnetBridge(
                 x.UserId == userId && (x.Role == "owner" || x.Role == "admin"), ct))
                 throw new InvalidOperationException("not_organization_admin");
 
-            // If the API died while a local Chrome window was open, let the
-            // customer retry only after that previous work is demonstrably stale.
+            // A local bridge job cannot survive its API process being restarted.
+            // Reconcile unfinished jobs from previous lifetimes as interrupted,
+            // preserving all data, files and audit history. Use CreatedAt rather
+            // than only UpdatedAt so a fresh interrupted job doesn't block 15 min.
+            // In this single-process local MVP, the current process owns _busy.
             var oldRuns = await db.SyncRuns.Where(x => x.OrganizationId == orgId &&
                 x.Provider == "akarnet" && ActiveStates.Contains(x.State) &&
-                x.UpdatedAt < DateTimeOffset.UtcNow.AddMinutes(-15)).ToListAsync(ct);
-            foreach (var old in oldRuns)
+                x.CreatedAt < _bridgeStartedAtUtc).ToListAsync(ct);
+            if (oldRuns.Count > 0)
             {
-                old.State = "failed";
-                old.FailureCode = "worker_interrupted";
-                old.UpdatedAt = DateTimeOffset.UtcNow;
-                old.FinishedAt = old.UpdatedAt;
+                var now = DateTimeOffset.UtcNow;
+                foreach (var old in oldRuns)
+                {
+                    old.State = "failed";
+                    old.FailureCode = "worker_interrupted";
+                    old.UpdatedAt = now;
+                    old.FinishedAt = now;
+                }
+                // CRITICAL: persist reconciliation before checking for active
+                // jobs; otherwise AnyAsync reads the still-active database row.
+                await db.SaveChangesAsync(ct);
             }
 
             if (await db.SyncRuns.AnyAsync(x => x.OrganizationId == orgId &&
@@ -126,6 +168,12 @@ public sealed class LocalAkarnetBridge(
         var verifiedEmpty = false;
         var authorized = false;
         var ended = false;
+        // One local Playwright job at a time. The worker allows up to five
+        // minutes for a person to log in, so give the full job eight minutes.
+        // A timed-out worker is stopped in finally before the bridge unlocks.
+        using var jobTimeout = CancellationTokenSource.CreateLinkedTokenSource(stopping);
+        jobTimeout.CancelAfter(TimeSpan.FromMinutes(8));
+        var jobCancellation = jobTimeout.Token;
         try
         {
             var repoRoot = Directory.GetParent(
@@ -160,11 +208,11 @@ public sealed class LocalAkarnetBridge(
 
             // Drain stderr to prevent pipe backpressure, but never log output:
             // external webpages and exceptions may contain private information.
-            var drainErrors = process.StandardError.ReadToEndAsync(stopping);
+            var drainErrors = process.StandardError.ReadToEndAsync(jobCancellation);
 
-            while (!stopping.IsCancellationRequested)
+            while (!jobCancellation.IsCancellationRequested)
             {
-                var line = await process.StandardOutput.ReadLineAsync(stopping);
+                var line = await process.StandardOutput.ReadLineAsync(jobCancellation);
                 if (line is null) break;
                 if (line.Length > 1024 * 1024) throw new InvalidOperationException("worker_protocol_error");
 
@@ -235,7 +283,7 @@ public sealed class LocalAkarnetBridge(
                 }
                 else throw new InvalidOperationException("worker_protocol_error");
             }
-            await process.WaitForExitAsync(stopping);
+            await process.WaitForExitAsync(jobCancellation);
             await drainErrors;
             if (!ended || process.ExitCode != 0)
                 await FailAsync(runId, "worker_interrupted");
@@ -243,6 +291,11 @@ public sealed class LocalAkarnetBridge(
         catch (OperationCanceledException) when (stopping.IsCancellationRequested)
         {
             await FailAsync(runId, "worker_interrupted");
+        }
+        catch (OperationCanceledException) when (jobCancellation.IsCancellationRequested)
+        {
+            logger.LogWarning("Åkarnet local bridge timed out for sync {SyncRunId}", runId);
+            await FailAsync(runId, "worker_timeout");
         }
         catch (Exception ex)
         {
@@ -452,7 +505,7 @@ public sealed class LocalAkarnetBridge(
         using var scope = scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<TaxoraDb>();
         var run = await db.SyncRuns.FindAsync(runId);
-        if (run is null || run.State is "completed" or "failed") return;
+        if (run is null || run.State is "completed" or "completed_empty" or "failed") return;
         run.State = state;
         run.UpdatedAt = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync();
@@ -465,7 +518,7 @@ public sealed class LocalAkarnetBridge(
             using var scope = scopes.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<TaxoraDb>();
             var run = await db.SyncRuns.FindAsync(runId);
-            if (run is null || run.State is "completed" or "failed") return;
+            if (run is null || run.State is "completed" or "completed_empty" or "failed") return;
             run.State = "failed";
             run.FailureCode = AllowedErrorCode(code);
             run.FinishedAt = DateTimeOffset.UtcNow;
@@ -491,6 +544,7 @@ public sealed class LocalAkarnetBridge(
         "interval_controls_not_verified" => "interval_controls_not_verified",
         "invalid_storage_state" => "invalid_storage_state",
         "worker_interrupted" => "worker_interrupted",
+        "worker_timeout" => "worker_timeout",
         _ => "worker_failed"
     };
 
