@@ -228,7 +228,7 @@ test('empty historical month exports Excel after verified date selection even wh
   const download = await exportMonth(page, bounds);
   assert.equal(download.suggestedFilename(), 'export.xls');
   assert.deepEqual(clicks, [
-    'Rensa', 'Tidsintervall', 'Set time interval', 'Sök körpass', 'Exportera till Excel'
+    'Tidsintervall', 'Set time interval', 'Sök körpass', 'Exportera till Excel'
   ]);
 });
 
