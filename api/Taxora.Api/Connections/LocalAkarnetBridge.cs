@@ -219,7 +219,33 @@ public sealed class LocalAkarnetBridge(
                 using var message = JsonDocument.Parse(line);
                 var root = message.RootElement;
                 var kind = ReadString(root, "type");
-                if (kind == "awaiting_login")
+                if (kind == "diagnostic")
+                {
+                    // Strict allowlist: never log raw worker content or session data.
+                    var step = ReadString(root, "step");
+                    var result = ReadString(root, "result");
+                    var steps = new HashSet<string> {
+                        "worker_started", "saved_session", "identity_verified",
+                        "period_selected", "search_started", "search_clicked",
+                        "summary_not_found", "post_response", "no_results_text",
+                        "other_period", "filters", "empty_verified", "summary_found",
+                        "post_search_identity_verified", "empty_result_confirmed",
+                        "worker_error"
+                    };
+                    var values = new HashSet<string> {
+                        "", "previous_month", "historical_interval", "valid",
+                        "login_needed", "ok", "unverified", "present", "missing",
+                        "found", "not_found", "verified", "empty_search_no_response",
+                        "empty_search_not_visible", "empty_search_wrong_period",
+                        "empty_search_filters_not_verified", "empty_month_not_verified",
+                        "export_failed", "account_mismatch", "invalid_input",
+                        "login_failed_or_timeout", "period_not_verified",
+                        "interval_controls_not_verified"
+                    };
+                    if (steps.Contains(step) && values.Contains(result))
+                        logger.LogInformation("[Taxora Åkarnet Debug] {Step} {Result}", step, result);
+                }
+                else if (kind == "awaiting_login")
                 {
                     await SetRunState(runId, "awaiting_login");
                 }
@@ -266,8 +292,10 @@ public sealed class LocalAkarnetBridge(
                     if (!authorized || downloaded || verifiedEmpty)
                         throw new InvalidOperationException("worker_protocol_error");
                     await SetRunState(runId, "validating");
+                    logger.LogInformation("[Taxora Åkarnet Debug] empty_registration started");
                     await RegisterVerifiedEmptyMonthAsync(runId, userId, orgId, period);
                     verifiedEmpty = true;
+                    logger.LogInformation("[Taxora Åkarnet Debug] empty_registration completed");
                 }
                 else if (kind == "completed")
                 {
@@ -278,7 +306,9 @@ public sealed class LocalAkarnetBridge(
                 }
                 else if (kind == "failed")
                 {
-                    await FailAsync(runId, AllowedErrorCode(ReadString(root, "code")));
+                    var safeCode = AllowedErrorCode(ReadString(root, "code"));
+                    logger.LogWarning("[Taxora Åkarnet Debug] worker_reported_failure {Code}", safeCode);
+                    await FailAsync(runId, safeCode);
                     ended = true;
                 }
                 else throw new InvalidOperationException("worker_protocol_error");
@@ -299,8 +329,8 @@ public sealed class LocalAkarnetBridge(
         }
         catch (Exception ex)
         {
-            logger.LogWarning("Åkarnet local bridge failed for sync {SyncRunId}: {ErrorCode}",
-                runId, ex is InvalidOperationException
+            logger.LogWarning("[Taxora Åkarnet Debug] bridge_exception type={ExceptionType} code={ErrorCode}",
+                ex.GetType().Name, ex is InvalidOperationException
                     ? AllowedErrorCode(ex.Message) : "worker_failed");
             await FailAsync(runId, ex is InvalidOperationException
                 ? AllowedErrorCode(ex.Message) : "worker_failed");
