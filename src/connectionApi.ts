@@ -21,6 +21,8 @@ export type SyncActivity = { run: SyncRun | null };
 async function decode<T>(res: Response): Promise<T> {
   if (res.ok) return await res.json() as T;
   const data = await res.json().catch(() => ({})) as { message?: string };
+  if (res.status === 429)
+    throw new Error('För många startförsök på kort tid. Vänta en stund innan du försöker igen. Kontrollera först om en hämtning redan pågår.');
   throw new Error(data.message || `Fel vid begäran (${res.status}).`);
 }
 export async function getConnection(): Promise<AkarnetState> {
