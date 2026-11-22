@@ -38,7 +38,7 @@ function details(run: SyncRun) {
 
 export function SyncProgress({ run }: { run: SyncRun }) {
   const status = details(run);
-  const userStarted = run.trigger === 'first_connection' || run.trigger === 'reauthentication';
+  const userStarted = run.trigger === 'first_connection' || run.trigger === 'reauthentication' || run.trigger === 'manual';
   const compact = !userStarted;
   const stage = run.state === 'fetching' ? 1 : run.state === 'validating' ? 2 : run.state.startsWith('completed') ? 3 : 0;
 
