@@ -87,12 +87,12 @@ test('fresh no-results POST, unfiltered, correct preset means verified empty wit
 test('stale no-results text or extra filters cannot silently count as empty', async () => {
   const bounds = previousClosedMonth(new Date('2026-11-22T08:00:00Z'));
   await assert.rejects(() => exportPreviousMonth(pageWithResults({ fresh: false }).page, bounds),
-    /Tom period sparas inte/);
+    /empty_month_not_verified/);
   await assert.rejects(() => exportPreviousMonth(pageWithResults({ filtersClear: false }).page, bounds),
-    /Tom period sparas inte/);
+    /empty_month_not_verified/);
   await assert.rejects(() => exportPreviousMonth(pageWithResults({
     body: 'SAMMANSTÄLLNING 2026-09-01 00:00 - 2026-10-01 00:00 Inga träffar...'
-  }).page, bounds), /Tom period sparas inte/);
+  }).page, bounds), /empty_month_not_verified/);
 });
 
 
