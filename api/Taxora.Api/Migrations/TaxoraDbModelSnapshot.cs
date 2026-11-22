@@ -291,7 +291,7 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
             b.HasIndex("AgencyId", "Status");
             b.HasIndex("InvitedEmailNormalized", "Status");
             b.HasIndex("InvitedCustomerEmailNormalized").IsUnique()
-                .HasFilter("\\"Status\\" = 'pending_customer'");
+                .HasFilter("\"Status\" = 'pending_customer'");
             b.HasIndex("OrganizationId").IsUnique()
                 .HasFilter("\"OrganizationId\" IS NOT NULL AND \"Status\" IN ('pending_agency', 'pending_email', 'active')");
             b.ToTable("AgencyClientLinks");
