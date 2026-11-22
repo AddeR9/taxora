@@ -64,14 +64,9 @@ export function MonthlyReports({ reports, activeRun }: { reports: Report[]; acti
   }).formatToParts(new Date());
   const currentYear = Number(currentParts.find(p => p.type === 'year')?.value);
   const currentMonth = Number(currentParts.find(p => p.type === 'month')?.value);
-  const availableYears = useMemo(() => {
-    const years = new Set<number>([currentYear, currentYear - 1]);
-    reports.forEach(report => {
-      const month = reportMonth(report.period);
-      if (month) years.add(Number(month.slice(0, 4)));
-    });
-    return [...years].sort((a, b) => b - a);
-  }, [reports, currentYear]);
+  // Two complete calendar years back, PLUS the current year.
+  // In November 2026 this means Jan 2024 through Oct 2026.
+  const availableYears = [currentYear, currentYear - 1, currentYear - 2];
   const [year, setYear] = useState(currentYear);
   const [showAll, setShowAll] = useState(false);
 
@@ -102,7 +97,8 @@ export function MonthlyReports({ reports, activeRun }: { reports: Report[]; acti
   }, [year, currentMonth, currentYear, byMonth, activeRun]);
 
   const changeYear = (next: number) => { setYear(next); setShowAll(false); };
-  const visibleRows = showAll ? rows : rows.slice(0, 6);
+  // Older years are fully visible by default so January is always reachable.
+  const visibleRows = (showAll || year < currentYear) ? rows : rows.slice(0, 6);
   const position = availableYears.indexOf(year);
 
   return <section className="taxora-reports-card" aria-labelledby="taxora-monthly-title">
@@ -138,7 +134,9 @@ export function MonthlyReports({ reports, activeRun }: { reports: Report[]; acti
             <td><StatusChip status={row.status}/></td>
             <td>
               <div className="taxora-report-actions">
-                {row.report?.hasFile ?
+                {row.status.empty ?
+                  <span className="taxora-no-report-file" title="Månaden är verifierat tom. Ingen Excel-fil finns.">Ingen fil</span> :
+                  row.report?.hasFile ?
                   <a href={reportDownloadUrl(row.report.id)} download aria-label={`Ladda ned underlag för ${row.label}`} title="Ladda ned Excel-underlag"><MonthIcon name="download"/></a> :
                   <button type="button" disabled title="Ingen Excel-fil tillgänglig ännu" aria-label={`Ladda ned underlag för ${row.label} (inte tillgängligt ännu)`}><MonthIcon name="download"/></button>}
                 <button type="button" disabled title="Förhandsgranskning är inte tillgänglig ännu" aria-label={`Visa underlag för ${row.label} (inte tillgängligt ännu)`}><MonthIcon name="eye"/></button>
@@ -148,9 +146,9 @@ export function MonthlyReports({ reports, activeRun }: { reports: Report[]; acti
         </tbody>
       </table>
     </div>
-    {rows.length > 6 && <button type="button" className="taxora-show-months" onClick={() => setShowAll(value => !value)}>
+    {year === currentYear && rows.length > 6 && <button type="button" className="taxora-show-months" onClick={() => setShowAll(value => !value)}>
       {showAll ? 'Visa färre månader' : `Visa alla månader (${rows.length})`} <span aria-hidden="true">›</span>
     </button>}
-    <p className="taxora-report-hint">Belopp och körpass visas när dessa uppgifter finns i Taxora. En tom månad räknas som hämtad först när den har verifierats.</p>
+    <p className="taxora-report-hint">Du kan bläddra från januari {currentYear - 2} till senast avslutade månad. Belopp och körpass visas när underlag finns. En verifierat tom månad får status Hämtad – ingen aktivitet utan Excel-fil. Hämtning av äldre månader via Åkarnets Tidsintervall utvecklas separat.</p>
   </section>;
 }
