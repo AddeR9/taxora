@@ -505,7 +505,7 @@ public sealed class LocalAkarnetBridge(
         using var scope = scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<TaxoraDb>();
         var run = await db.SyncRuns.FindAsync(runId);
-        if (run is null || run.State is "completed" or "failed") return;
+        if (run is null || run.State is "completed" or "completed_empty" or "failed") return;
         run.State = state;
         run.UpdatedAt = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync();
@@ -518,7 +518,7 @@ public sealed class LocalAkarnetBridge(
             using var scope = scopes.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<TaxoraDb>();
             var run = await db.SyncRuns.FindAsync(runId);
-            if (run is null || run.State is "completed" or "failed") return;
+            if (run is null || run.State is "completed" or "completed_empty" or "failed") return;
             run.State = "failed";
             run.FailureCode = AllowedErrorCode(code);
             run.FinishedAt = DateTimeOffset.UtcNow;
