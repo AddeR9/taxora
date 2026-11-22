@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { runInNewContext } from 'node:vm';
 import { previousClosedMonth, summaryHasExpectedPeriod, hasNoResultsMessage,
   hasAnotherReportPeriod, exportPreviousMonth, exportMonth, boundsForMonth } from './monthly-flow.mjs';
 
@@ -49,6 +50,7 @@ test('a different summary period must never validate a zero month', () => {
 // Mock a searched report page; no network, user data, passwords, or cookies.
 function pageWithResults({ fresh = true, filtersClear = true, body = 'Inga träffar...' } = {}) {
   const clicks = [];
+  let evaluations = 0;
   const page = {
     url: () => 'https://akarnet.se/UI/ReportsMenu.aspx',
     goto: async () => {},
@@ -71,30 +73,118 @@ function pageWithResults({ fresh = true, filtersClear = true, body = 'Inga träf
       return fn(response) ? response : null;
     },
     waitForFunction: async () => { throw new Error('No summary for empty month'); },
+    waitForEvent: async () => ({ suggestedFilename: () => 'Shifts.xls' }),
     locator: () => ({innerText: async () => body}),
-    evaluate: async () => filtersClear
+    evaluate: async () => ++evaluations === 1 ? 'cleared' : filtersClear
   };
   return { page, clicks };
 }
 
-test('fresh no-results POST, unfiltered, correct preset means verified empty with no file', async () => {
+test('fresh no-results POST, unfiltered, correct preset still exports Excel evidence', async () => {
   const {page, clicks} = pageWithResults();
   const bounds = previousClosedMonth(new Date('2026-11-22T08:00:00Z'));
-  assert.equal(await exportPreviousMonth(page, bounds), null);
+  const download = await exportPreviousMonth(page, bounds);
+  assert.equal(download.suggestedFilename(), 'Shifts.xls');
+  assert.deepEqual(clicks, ['Förra månaden', 'Sök körpass', 'Exportera till Excel']);
+});
+
+// Exercise the actual browser-side filter verification with a tiny fake DOM;
+// this tests the optional ServiceNr branch, not a mocked verification result.
+function pageWithServiceSelector(selected = null) {
+  const {page, clicks} = pageWithResults();
+  let evaluations = 0;
+  const visible = { getBoundingClientRect: () => ({width: 100, height: 22}) };
+  const radio = {...visible, labels: [{textContent: 'Allt'}], checked: true, name: 'scope'};
+  const service = selected === null ? [] : [{
+    ...visible,
+    options: [{textContent: 'ServiceNr'}, {textContent: '1001'}],
+    selectedOptions: [{textContent: selected}]
+  }];
+  page.evaluate = async fn => {
+    if (++evaluations === 1) return 'cleared';
+    return runInNewContext(`(${fn.toString()})()`, {
+      document: {
+        querySelectorAll: selector => selector === 'input[type="radio"]' ? [radio] :
+          selector === 'input[type="checkbox"]' ? [] :
+          selector === 'select' ? service : []
+      },
+      getComputedStyle: () => ({visibility: 'visible', display: 'block'})
+    });
+  };
+  return {page, clicks};
+}
+
+test('header-only month can export without any ServiceNr selector', async () => {
+  const {page, clicks} = pageWithServiceSelector();
+  const bounds = previousClosedMonth(new Date('2026-11-22T08:00:00Z'));
+  const download = await exportMonth(page, bounds);
+  assert.equal(download.suggestedFilename(), 'Shifts.xls');
+  assert.deepEqual(clicks, ['Förra månaden', 'Sök körpass', 'Exportera till Excel']);
+});
+
+test('existing ServiceNr selector with specific selected car still blocks empty-month claim', async () => {
+  const {page, clicks} = pageWithServiceSelector('1001');
+  const bounds = previousClosedMonth(new Date('2026-11-22T08:00:00Z'));
+  await assert.rejects(() => exportMonth(page, bounds),
+    /empty_search_filters_not_verified/);
   assert.deepEqual(clicks, ['Förra månaden', 'Sök körpass']);
 });
 
-test('stale no-results text or extra filters cannot silently count as empty', async () => {
+test('existing ServiceNr selector on its default value still permits Excel export', async () => {
+  const {page} = pageWithServiceSelector('ServiceNr');
   const bounds = previousClosedMonth(new Date('2026-11-22T08:00:00Z'));
-  await assert.rejects(() => exportPreviousMonth(pageWithResults({ fresh: false }).page, bounds),
-    /Tom period sparas inte/);
-  await assert.rejects(() => exportPreviousMonth(pageWithResults({ filtersClear: false }).page, bounds),
-    /Tom period sparas inte/);
-  await assert.rejects(() => exportPreviousMonth(pageWithResults({
-    body: 'SAMMANSTÄLLNING 2026-09-01 00:00 - 2026-10-01 00:00 Inga träffar...'
-  }).page, bounds), /Tom period sparas inte/);
+  assert.equal((await exportMonth(page, bounds)).suggestedFilename(), 'Shifts.xls');
 });
 
+test('failure to clear a search field stops before period selection', async () => {
+  const {page, clicks} = pageWithResults();
+  page.evaluate = async () => 'not_cleared';
+  const bounds = previousClosedMonth(new Date('2026-11-22T08:00:00Z'));
+  await assert.rejects(() => exportMonth(page, bounds), /search_filters_not_cleared/);
+  assert.deepEqual(clicks, []);
+});
+
+test('failed previous-month click reports exact phase without exposing browser error text', async () => {
+  const { page, clicks } = pageWithResults();
+  const original = page.getByRole;
+  page.getByRole = (role, options) => options.name === 'Förra månaden'
+    ? {
+        count: async () => 1,
+        isVisible: async () => true,
+        click: async () => { throw new Error('Sensitive external page exception'); }
+      }
+    : original(role, options);
+  const diagnostics = [];
+  const bounds = previousClosedMonth(new Date('2026-11-22T08:00:00Z'));
+  await assert.rejects(
+    () => exportMonth(page, bounds, (step, result) => diagnostics.push([step, result])),
+    /previous_month_control_failed/
+  );
+  assert.deepEqual(clicks, []);
+  assert.deepEqual(diagnostics.filter(([step]) => step === 'previous_month_control'), [
+    ['previous_month_control', 'selection_started'],
+    ['previous_month_control', 'click_failed']
+  ]);
+  assert.equal(JSON.stringify(diagnostics).includes('Sensitive external'), false);
+});
+
+test('stale no-results text or active radio, checkbox or service filters cannot count as empty', async () => {
+  const bounds = previousClosedMonth(new Date('2026-11-22T08:00:00Z'));
+  await assert.rejects(() => exportPreviousMonth(pageWithResults({ fresh: false }).page, bounds),
+    /empty_search_no_response/);
+  await assert.rejects(() => exportPreviousMonth(pageWithResults({ filtersClear: false }).page, bounds),
+    /empty_search_filters_not_verified/);
+  await assert.rejects(() => exportPreviousMonth(pageWithResults({
+    body: 'SAMMANSTÄLLNING 2026-09-01 00:00 - 2026-10-01 00:00 Inga träffar...'
+  }).page, bounds), /empty_search_wrong_period/);
+});
+
+
+test('no-results text must appear before empty month can pass', async () => {
+  const bounds = previousClosedMonth(new Date('2026-11-22T08:00:00Z'));
+  await assert.rejects(() => exportPreviousMonth(pageWithResults({ body: 'Unexpected screen' }).page, bounds),
+    /empty_search_not_visible/);
+});
 
 test('exact historic month bounds include leap February 2024', () => {
   assert.deepEqual(boundsForMonth('2024-02'), {
@@ -114,7 +204,7 @@ function historicalPage(fieldsPresent = true, telerik = false) {
   const page = {
     goto: async () => {},
     url: () => 'https://akarnet.se/UI/ReportsMenu.aspx',
-    evaluate: async () => telerik ? 'ready' : 'absent',
+    evaluate: async (_fn, dates) => dates?.start ? (telerik ? 'ready' : 'absent') : 'cleared',
     getByRole: (_role, {name}) => ({
       count: async () => 1,
       isVisible: async () => true,
@@ -168,6 +258,44 @@ test('Telerik dialog applies the interval before searching', async () => {
   const download = await exportMonth(page, bounds);
   assert.equal(download.suggestedFilename(), 'export.xls');
   assert.deepEqual(clicks, ['Tidsintervall', 'Set time interval', 'Sök körpass', 'Exportera till Excel']);
+});
+
+test('empty historical month exports Excel after verified date selection even when picker fields close', async () => {
+  const { page, clicks, bounds } = historicalPage(true, true);
+  page.waitForFunction = async () => { throw new Error('No summary for an empty month'); };
+  page.waitForResponse = async fn => {
+    const response = {
+      url: () => 'https://akarnet.se/UI/ReportsMenu.aspx',
+      ok: () => true,
+      request: () => ({ method: () => 'POST', resourceType: () => 'document' })
+    };
+    return fn(response) ? response : null;
+  };
+  page.locator = what => ({ innerText: async () => 'Inga träffar...' });
+  let evaluations = 0;
+  page.evaluate = async (_fn, dates) => dates?.start ? 'ready' : (++evaluations === 1 ? 'cleared' : 'verified');
+  const download = await exportMonth(page, bounds);
+  assert.equal(download.suggestedFilename(), 'export.xls');
+  assert.deepEqual(clicks, [
+    'Tidsintervall', 'Set time interval', 'Sök körpass', 'Exportera till Excel'
+  ]);
+});
+
+test('historical empty result is refused when report filters are active', async () => {
+  const { page, bounds } = historicalPage(true, true);
+  page.waitForFunction = async () => { throw new Error('No summary'); };
+  page.waitForResponse = async fn => {
+    const response = {
+      url: () => 'https://akarnet.se/UI/ReportsMenu.aspx',
+      ok: () => true,
+      request: () => ({ method: () => 'POST', resourceType: () => 'document' })
+    };
+    return fn(response) ? response : null;
+  };
+  page.locator = () => ({ innerText: async () => 'Inga träffar...' });
+  let evaluations = 0;
+  page.evaluate = async (_fn, dates) => dates?.start ? 'ready' : (++evaluations === 1 ? 'cleared' : 'checkbox_filter_present');
+  await assert.rejects(() => exportMonth(page, bounds), /empty_search_filters_not_verified/);
 });
 
 test('historical month fails closed when date controls cannot be identified', async () => {

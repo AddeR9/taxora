@@ -207,7 +207,8 @@ public static class ConnectionEndpoints
                 where report.Id == reportId &&
                       report.OrganizationId == document.OrganizationId &&
                       membership.UserId == userId.Value &&
-                      document.ValidationStatus == "pending_review"
+                      (document.ValidationStatus == "pending_review" ||
+                       document.ValidationStatus == "verified_empty")
                 orderby document.CreatedAt descending
                 select document).Take(1).ToListAsync(ct);
             if (docs.Count == 0) return Results.NotFound();
@@ -230,6 +231,40 @@ public static class ConnectionEndpoints
                 : "application/vnd.ms-excel";
             return Results.File(File.OpenRead(file), mime,
                 fileDownloadName: doc.FileName, enableRangeProcessing: false);
+        });
+
+        // Calculated from the exact, SHA-verified source document; never from browser input.
+        api.MapGet("/reports/{reportId:guid}/summary", async (
+            Guid reportId, HttpContext http, TaxoraDb db,
+            IWebHostEnvironment env, CancellationToken ct) =>
+        {
+            if (!env.IsDevelopment()) return Results.NotFound();
+            var userId = Me(http);
+            if (userId is null) return Results.Unauthorized();
+            var document = await (
+                from d in db.SourceDocuments.AsNoTracking()
+                join r in db.MonthlyReports.AsNoTracking() on d.MonthlyReportId equals r.Id
+                join member in db.OrganizationMembers.AsNoTracking()
+                    on d.OrganizationId equals member.OrganizationId
+                where r.Id == reportId && member.UserId == userId.Value &&
+                    r.OrganizationId == d.OrganizationId && r.Source == "akarnet" &&
+                    d.ValidationStatus == "pending_review"
+                orderby d.CreatedAt descending
+                select d).FirstOrDefaultAsync(ct);
+            if (document is null) return Results.NotFound();
+            var path = AkarnetReportCalculator.VerifiedPath(env, document);
+            if (path is null) return Results.NotFound();
+            try
+            {
+                return Results.Ok(AkarnetReportCalculator.Calculate(path, document.Sha256));
+            }
+            catch (Exception ex) when (ex is InvalidDataException or IOException or
+                UnauthorizedAccessException or FormatException or OverflowException)
+            {
+                return Results.UnprocessableEntity(new {
+                    message = "Underlaget kunde inte beräknas säkert. Kontrollera originalfilen."
+                });
+            }
         });
 
         // Read-only, authenticated status feed. A real worker (not React) will

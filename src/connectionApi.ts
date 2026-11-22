@@ -7,6 +7,10 @@ export type AkarnetState = {
   note: string | null;
 };
 export type Report = { id: string; period: string; source: string; status: string; createdAt: string; hasFile: boolean };
+export type ReportSummary = { shiftCount: number; paidCount: number; paidGross: number; paidNet: number; paidVat: number; bomCount: number; bomGross: number };
+export async function getReportSummary(id: string): Promise<ReportSummary> {
+  return decode(await fetch(`/api/account/reports/${encodeURIComponent(id)}/summary`, { credentials: "include", cache: "no-store" }));
+}
 export type Notice = { id: string; message: string; createdAt: string; readAt: string | null };
 export type SyncRunState = 'queued' | 'awaiting_login' | 'fetching' | 'validating' |
   'completed' | 'completed_empty' | 'failed';

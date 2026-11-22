@@ -70,9 +70,34 @@ export function hasAnotherReportPeriod(text, bounds) {
     match[1] === bounds.start && match[2] === bounds.endExclusive);
 }
 
-async function unfilteredFullMonthSearch(page) {
-  // Only the observed Åkarnet report form is accepted. If a filter or
-  // unidentified value is present, do NOT claim a verified empty month.
+// Clearing the visible free-text filters does not submit the form or reset its
+// period-selection controls (unlike Åkarnet's Rensa button).
+async function clearFreeTextFilters(page) {
+  return page.evaluate(() => {
+    const visible = input => {
+      const rect = input.getBoundingClientRect();
+      const style = getComputedStyle(input);
+      return rect.width > 0 && rect.height > 0 &&
+        style.visibility !== 'hidden' && style.display !== 'none';
+    };
+    const fields = [...document.querySelectorAll(
+      'input[type="text"], input[type="search"], input:not([type])')];
+    for (const input of fields) {
+      if (!visible(input) || input.disabled || input.readOnly) continue;
+      // Telerik date/time pickers are not free-text search filters.
+      if (/TimeInterval(Start|End)|RadDateTimePicker/i.test(
+        [input.id, input.name].filter(Boolean).join(' '))) continue;
+      input.value = '';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      if (input.value !== '') return 'not_cleared';
+    }
+    return 'cleared';
+  });
+}
+
+// Verify the visible selection controls after searching. The original XLS
+// is still necessary before any empty-month status can be recorded.
+async function verifyResetSearchControls(page) {
   return page.evaluate(() => {
     const visible = element => {
       const rect = element.getBoundingClientRect();
@@ -80,23 +105,37 @@ async function unfilteredFullMonthSearch(page) {
       return rect.width > 0 && rect.height > 0 &&
         css.visibility !== 'hidden' && css.display !== 'none';
     };
-    const fields = [...document.querySelectorAll('input[type="text"], input[type="search"], input:not([type])')]
-      .filter(visible);
-    if (fields.some(input => input.value.trim())) return false;
-    const selectedRadios = [...document.querySelectorAll('input[type="radio"]')]
-      .filter(input => visible(input) && input.checked);
-    if (selectedRadios.length !== 1) return false;
-    const selected = selectedRadios[0];
-    const label = selected.labels?.[0]?.textContent?.trim() ??
-      selected.parentElement?.textContent?.trim() ?? '';
-    if (!/^Allt$/i.test(label)) return false;
+    // These are the actual filtering controls shown in Åkarnet's report page.
+    // The gray boxes contain in-field prompts, so arbitrary text input values
+    // are NOT evidence of active filters after a fresh "Rensa" click.
+    const radios = [...document.querySelectorAll('input[type="radio"]')].filter(visible);
+    const caption = input => {
+      const labels = [...(input.labels ?? [])].map(label => label.textContent?.trim() ?? '');
+      if (labels.length) return labels.join(' ').trim();
+      for (let node = input.nextSibling; node; node = node.nextSibling) {
+        if (node.nodeType === 3 && node.textContent?.trim()) return node.textContent.trim();
+        if (node.nodeType === 1 && /^(LABEL|SPAN)$/i.test(node.nodeName))
+          return node.textContent?.trim() ?? '';
+        if (node.nodeType === 1 && node.nodeName === 'INPUT') break;
+      }
+      return '';
+    };
+    const all = radios.filter(input => /^Allt$/i.test(caption(input)));
+    if (all.length !== 1 || !all[0].checked) return 'all_radio_unverified';
+    if (all[0].name && radios.filter(input =>
+        input.name === all[0].name && input.checked).length !== 1)
+      return 'radio_group_ambiguous';
     if ([...document.querySelectorAll('input[type="checkbox"]')]
-      .filter(visible).some(input => input.checked)) return false;
+        .filter(visible).some(input => input.checked))
+      return 'checkbox_filter_present';
     const service = [...document.querySelectorAll('select')].find(select =>
       visible(select) && [...select.options].some(option =>
         /ServiceNr/i.test(option.textContent ?? '')));
-    if (!service || !/ServiceNr/i.test(service.selectedOptions[0]?.textContent ?? '')) return false;
-    return true;
+    // Åkarnet may omit this optional selector entirely on empty searches.
+    // If present, a specific selected ServiceNr still means a filtered export.
+    if (service && !/ServiceNr/i.test(service.selectedOptions[0]?.textContent ?? ''))
+      return 'service_filter_present';
+    return 'verified';
   });
 }
 
@@ -204,7 +243,7 @@ async function selectHistoricalInterval(page, bounds) {
   await clickVisibleControl(page, 'Set time interval');
 }
 
-export async function exportMonth(page, bounds) {
+export async function exportMonth(page, bounds, trace = () => {}) {
   // Only operate on the URL observed in the user's real Åkarnet screenshots.
   await page.goto('https://akarnet.se/UI/ReportsMenu.aspx', {
     waitUntil: 'domcontentloaded', timeout: 30000
@@ -214,8 +253,33 @@ export async function exportMonth(page, bounds) {
   }
   const latest = previousClosedMonth();
   const recent = bounds.period === latest.period;
-  if (recent) await clickVisibleControl(page, 'Förra månaden');
-  else await selectHistoricalInterval(page, bounds);
+  trace('period_selected', recent ? 'previous_month' : 'historical_interval');
+  // Rensa caused Åkarnet to lose the Förra månaden control after clicking it.
+  // Clear the actual free-text search inputs without submitting a reset.
+  const cleared = await clearFreeTextFilters(page);
+  trace('text_filters', cleared);
+  if (cleared !== 'cleared') throw new Error('search_filters_not_cleared');
+  if (recent) {
+    trace('previous_month_control', 'selection_started');
+    try {
+      await clickVisibleControl(page, 'Förra månaden');
+      trace('previous_month_control', 'selection_complete');
+    } catch (error) {
+      // Åkarnet control errors can include page text and URLs. Report only a
+      // fixed category, never the raw Playwright exception.
+      const reason = error instanceof Error &&
+        error.message.startsWith('Hittade inte en entydig Åkarnet-kontroll:')
+        ? 'not_found_or_ambiguous' : 'click_failed';
+      trace('previous_month_control', reason);
+      throw new Error('previous_month_control_failed');
+    }
+  }
+  else {
+    // selectHistoricalInterval verifies the exact requested start/end while
+    // the Telerik dialog is open; the fields may be hidden after applying it.
+    await selectHistoricalInterval(page, bounds);
+    trace('interval_verified', 'verified');
+  }
   // A stale "Inga träffar..." might exist before searching. An empty result
   // only counts if the CURRENT search returned a fresh Åkarnet POST response.
   const searchResponse = page.waitForResponse(response => {
@@ -228,7 +292,10 @@ export async function exportMonth(page, bounds) {
     } catch { return false; }
   }, { timeout: 30000 }).catch(() => null);
 
+  trace('search_started');
   await clickVisibleControl(page, 'Sök körpass');
+  trace('search_clicked');
+  let verifiedEmptySearch = false;
   try {
     await page.waitForFunction(({ start, endExclusive }) => {
       const normalized = (document.body?.innerText ?? '')
@@ -238,53 +305,42 @@ export async function exportMonth(page, bounds) {
       );
     }, bounds, { timeout: 12000 });
   } catch {
+    trace('summary_not_found');
     const response = await searchResponse;
     const visible = await page.locator('body').innerText().catch(() => '');
-    if (response?.ok() && hasNoResultsMessage(visible) &&
-        !hasAnotherReportPeriod(visible, bounds) &&
-        (recent ? await unfilteredFullMonthSearch(page) :
-          await page.locator('input').evaluateAll((inputs, dates) => {
-            const visible = node => {
-              const rect = node.getBoundingClientRect();
-              const style = getComputedStyle(node);
-              return rect.width > 0 && rect.height > 0 &&
-                style.visibility !== 'hidden' && style.display !== 'none';
-            };
-            const checked = [...document.querySelectorAll('input[type="radio"]')]
-              .filter(node => visible(node) && node.checked);
-            const defaultRadio = checked.length === 1 &&
-              /^Allt$/i.test(checked[0].labels?.[0]?.textContent?.trim() ??
-                checked[0].parentElement?.textContent?.trim() ?? '');
-            const filters = [...document.querySelectorAll('input[type="checkbox"]')]
-              .filter(visible).every(node => !node.checked);
-            const service = [...document.querySelectorAll('select')].find(node =>
-              visible(node) && [...node.options].some(option => /ServiceNr/i.test(option.textContent ?? '')));
-            const noService = service &&
-              /ServiceNr/i.test(service.selectedOptions[0]?.textContent ?? '');
-            const editable = inputs.filter(visible)
-              .filter(node => ['text','search','date','datetime-local'].includes(node.type));
-            const datesSeen = editable.filter(node => {
-              const val = node.value.replace('T',' ');
-              return val === dates.start + ' 00:00' || val === dates.endExclusive + ' 00:00' ||
-                     val === dates.start || val === dates.endExclusive;
-            });
-            return defaultRadio && filters && noService && datesSeen.length === 2 &&
-              editable.length === 2;
-          }, bounds))) {
-      // A genuinely empty period has NO file. The API stores completed_empty.
-      return null;
-    }
-    throw new Error('Kunde inte verifiera en ofiltrerad sökning för rätt månad. Tom period sparas inte.');
+    trace('post_response', response?.ok() ? 'ok' : 'unverified');
+    if (!response?.ok()) throw new Error('empty_search_no_response');
+    trace('no_results_text', hasNoResultsMessage(visible) ? 'present' : 'missing');
+    if (!hasNoResultsMessage(visible)) throw new Error('empty_search_not_visible');
+    trace('other_period', hasAnotherReportPeriod(visible, bounds) ? 'found' : 'not_found');
+    if (hasAnotherReportPeriod(visible, bounds)) throw new Error('empty_search_wrong_period');
+    // The selected historical interval was already read back and verified
+    // before search. A Telerik modal can hide its date inputs on completion;
+    // never require two visible date fields here.
+    const filtersVerified = await verifyResetSearchControls(page);
+    const filterResult = filtersVerified === true ? 'verified' : filtersVerified === false ? 'unverified' : filtersVerified;
+    trace('filter_detail', filterResult);
+    trace('filters', filterResult === 'verified' ? 'verified' : 'unverified');
+    if (filterResult !== 'verified') throw new Error('empty_search_filters_not_verified');
+    trace('empty_verified');
+    verifiedEmptySearch = true;
   }
 
-  const visible = await page.locator('body').innerText();
-  if (!summaryHasExpectedPeriod(visible, bounds)) {
-    throw new Error('Rapportperioden ändrades innan exporten. Export stoppad.');
+  if (!verifiedEmptySearch) {
+    trace('summary_found');
+    const visible = await page.locator('body').innerText();
+    if (!summaryHasExpectedPeriod(visible, bounds))
+      throw new Error('Rapportperioden ändrades innan exporten. Export stoppad.');
   }
+  // Excel is the durable evidence for an empty month. A no-results UI alone
+  // must never complete the sync; we always export and validate the actual XLS.
   // Registered before click so the download event cannot be missed.
   const downloading = page.waitForEvent('download', { timeout: 60000 });
+  trace('excel_export_started');
   await clickVisibleControl(page, 'Exportera till Excel');
-  return await downloading;
+  const file = await downloading;
+  trace('excel_export_received');
+  return file;
 }
 
 // Keep the original local pilot contract intact.

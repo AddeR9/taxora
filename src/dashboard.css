@@ -145,3 +145,70 @@
 }
 
 .taxora-profile-fields .taxora-company-field{grid-column:1 / -1}
+
+/* Mobile month cards: preserve the desktop table and all report actions. */
+@media(max-width:600px){
+  .taxora-reports-card{min-width:0;padding:17px 13px}
+  .taxora-reports-heading{gap:8px;margin-bottom:16px}
+  .taxora-reports-heading h2{font-size:20px}
+  .taxora-report-table-scroll{overflow:visible}
+  .taxora-report-table{display:block;width:100%;min-width:0}
+  .taxora-report-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
+  .taxora-report-table tbody{display:grid;gap:10px}
+  .taxora-report-table tbody tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px 7px;border:1px solid #d7dde6;border-radius:8px;padding:13px 12px}
+  .taxora-report-table tbody th,.taxora-report-table tbody td{display:block;min-width:0;border:0;white-space:normal;padding:0;font-size:13px}
+  .taxora-report-table tbody th[scope="row"]{grid-column:1/-1;color:#0C2344;font-size:15px;padding-bottom:7px;border-bottom:1px solid #e4e9ee}
+  .taxora-report-table tbody td[data-label]::before{content:attr(data-label);display:block;font-size:11px;font-weight:600;color:#617286;margin-bottom:5px}
+  .taxora-report-table tbody td:nth-child(2),.taxora-report-table tbody td:nth-child(3),.taxora-report-table tbody td:nth-child(4){text-align:left;font-variant-numeric:tabular-nums}
+  .taxora-report-table tbody td.taxora-mobile-status,.taxora-report-table tbody td.taxora-mobile-actions{grid-column:1/-1}
+  .taxora-report-table tbody td.taxora-mobile-status{padding-top:4px}
+  .taxora-report-table tbody td.taxora-mobile-actions{padding-top:8px;border-top:1px solid #e4e9ee}
+  .taxora-report-actions{justify-content:flex-start;align-items:center;flex-wrap:wrap;gap:10px}
+  .taxora-report-actions a,.taxora-report-actions button{min-width:40px;min-height:40px;align-items:center;justify-content:center}
+  .taxora-report-actions .taxora-collect-month{min-width:90px;min-height:40px}
+  .taxora-report-table tbody tr:has(.taxora-empty-state){display:block}
+  .taxora-report-table .taxora-empty-state{padding:7px 0}
+}
+
+/* Compact desktop columns: status is a single chip, actions retain their own column. */
+@media(min-width:601px){
+  .taxora-report-table{min-width:0;width:100%}
+  .taxora-report-table th,.taxora-report-table td{padding-left:6px;padding-right:6px;font-size:12px}
+  .taxora-report-table thead th{font-size:11px}
+  .taxora-report-table td.taxora-mobile-status{white-space:nowrap}
+  .taxora-report-table td.taxora-mobile-actions{white-space:nowrap}
+  .taxora-report-actions{align-items:center;gap:6px;justify-content:flex-start}
+  .taxora-report-actions .taxora-collect-month{padding:7px 8px!important}
+}
+.taxora-download-month{display:inline-flex;align-items:center;gap:5px;
+  font-size:12px;font-weight:700;white-space:nowrap;text-decoration:none;
+  border-radius:5px;padding:6px 7px;color:#0C2344}
+.taxora-download-month:hover{background:#f5f6f7;text-decoration:underline}
+.taxora-download-month svg{width:16px;height:16px;flex-shrink:0}
+@media(max-width:600px){
+  .taxora-report-table tbody td.taxora-mobile-status{padding-top:0}
+  .taxora-report-actions{gap:12px}
+  .taxora-report-actions .taxora-download-month{min-height:40px;padding:9px 8px}
+  .taxora-report-table tbody tr{overflow:hidden}
+}
+
+/* Consistent desktop report grid; only this table is affected. */
+@media(min-width:601px){
+  .taxora-report-table{table-layout:fixed;min-width:760px}
+  .taxora-report-table th,.taxora-report-table td{vertical-align:middle;box-sizing:border-box}
+  .taxora-report-table th:nth-child(1),.taxora-report-table td:nth-child(1){width:17%}
+  .taxora-report-table th:nth-child(2),.taxora-report-table td:nth-child(2){width:9%}
+  .taxora-report-table th:nth-child(3),.taxora-report-table td:nth-child(3){width:14%}
+  .taxora-report-table th:nth-child(4),.taxora-report-table td:nth-child(4){width:13%}
+  .taxora-report-table th:nth-child(5),.taxora-report-table td:nth-child(5){width:17%}
+  .taxora-report-table th:nth-child(6),.taxora-report-table td:nth-child(6){width:30%}
+  .taxora-report-table thead th:nth-child(2),
+  .taxora-report-table thead th:nth-child(3),
+  .taxora-report-table thead th:nth-child(4){text-align:right}
+  .taxora-report-table thead th:nth-child(5),
+  .taxora-report-table tbody td:nth-child(5){text-align:center}
+  .taxora-report-table .taxora-mobile-actions{padding-left:9px}
+  .taxora-report-actions{justify-content:flex-start;gap:5px;flex-wrap:nowrap}
+  .taxora-report-actions .taxora-download-month{padding:6px 5px}
+  .taxora-report-actions .taxora-collect-month{padding:7px 7px!important}
+}

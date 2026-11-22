@@ -219,7 +219,43 @@ public sealed class LocalAkarnetBridge(
                 using var message = JsonDocument.Parse(line);
                 var root = message.RootElement;
                 var kind = ReadString(root, "type");
-                if (kind == "awaiting_login")
+                if (kind == "diagnostic")
+                {
+                    // Strict allowlist: never log raw worker content or session data.
+                    var step = ReadString(root, "step");
+                    var result = ReadString(root, "result");
+                    var steps = new HashSet<string> {
+                        "worker_started", "saved_session", "identity_verified",
+                        "period_selected", "filters_reset", "text_filters", "interval_verified", "previous_month_control", "search_started", "search_clicked",
+                        "excel_export_started", "excel_export_received",
+                        "summary_not_found", "post_response", "no_results_text",
+                        "other_period", "filters", "filter_detail", "empty_verified", "summary_found",
+                        "post_search_identity_verified", "empty_result_confirmed",
+                        "worker_error"
+                    };
+                    var values = new HashSet<string> {
+                        "", "previous_month", "historical_interval", "clicked", "cleared", "not_cleared", "valid",
+                        "login_needed", "ok", "unverified", "present", "missing",
+                        "found", "not_found", "verified", "empty_search_no_response",
+                        "empty_search_not_visible", "empty_search_wrong_period",
+                        "empty_search_filters_not_verified", "empty_month_not_verified",
+                        "export_failed", "account_mismatch", "invalid_input",
+                        "login_failed_or_timeout", "period_not_verified",
+                        "interval_controls_not_verified", "text_filter_present",
+                        "all_radio_unverified", "radio_group_ambiguous",
+                        "checkbox_filter_present", "service_selector_missing",
+                        "service_filter_present", "nondate_text_field_present",
+                        "date_field_value_unverified", "selection_started",
+                        "selection_complete", "not_found_or_ambiguous", "click_failed",
+                        "previous_month_control_failed", "unexpected_driver_field",
+                        "unexpected_vehicle_field", "unexpected_shift_field",
+                        "unexpected_company_field", "unexpected_taxi_field",
+                        "unexpected_unidentified_field"
+                    };
+                    if (steps.Contains(step) && values.Contains(result))
+                        logger.LogInformation("[Taxora Åkarnet Debug] {Step} {Result}", step, result);
+                }
+                else if (kind == "awaiting_login")
                 {
                     await SetRunState(runId, "awaiting_login");
                 }
@@ -257,28 +293,27 @@ public sealed class LocalAkarnetBridge(
                     var file = ReadString(root, "path");
                     var reportedHash = ReadString(root, "sha256");
                     var reportedBytes = root.GetProperty("bytes").GetInt64();
-                    await RegisterDownloadAsync(runId, userId, orgId, period,
+                    verifiedEmpty = await RegisterDownloadAsync(runId, userId, orgId, period,
                         file, outFolder, repoRoot, reportedHash, reportedBytes);
                     downloaded = true;
-                }
-                else if (kind == "empty_verified")
-                {
-                    if (!authorized || downloaded || verifiedEmpty)
-                        throw new InvalidOperationException("worker_protocol_error");
-                    await SetRunState(runId, "validating");
-                    await RegisterVerifiedEmptyMonthAsync(runId, userId, orgId, period);
-                    verifiedEmpty = true;
                 }
                 else if (kind == "completed")
                 {
                     if (!downloaded && !verifiedEmpty)
                         throw new InvalidOperationException("missing_report_file");
-                    if (!verifiedEmpty) await FinishSuccessAsync(runId, orgId);
+                    if (verifiedEmpty)
+                    {
+                        await FinishVerifiedEmptyAsync(runId, orgId);
+                        logger.LogInformation("[Taxora Åkarnet Debug] empty_report_finalized");
+                    }
+                    else await FinishSuccessAsync(runId, orgId);
                     ended = true;
                 }
                 else if (kind == "failed")
                 {
-                    await FailAsync(runId, AllowedErrorCode(ReadString(root, "code")));
+                    var safeCode = AllowedErrorCode(ReadString(root, "code"));
+                    logger.LogWarning("[Taxora Åkarnet Debug] worker_reported_failure {Code}", safeCode);
+                    await FailAsync(runId, safeCode);
                     ended = true;
                 }
                 else throw new InvalidOperationException("worker_protocol_error");
@@ -299,8 +334,8 @@ public sealed class LocalAkarnetBridge(
         }
         catch (Exception ex)
         {
-            logger.LogWarning("Åkarnet local bridge failed for sync {SyncRunId}: {ErrorCode}",
-                runId, ex is InvalidOperationException
+            logger.LogWarning("[Taxora Åkarnet Debug] bridge_exception type={ExceptionType} code={ErrorCode}",
+                ex.GetType().Name, ex is InvalidOperationException
                     ? AllowedErrorCode(ex.Message) : "worker_failed");
             await FailAsync(runId, ex is InvalidOperationException
                 ? AllowedErrorCode(ex.Message) : "worker_failed");
@@ -380,7 +415,7 @@ public sealed class LocalAkarnetBridge(
         return true;
     }
 
-    private async Task RegisterDownloadAsync(
+    private async Task<bool> RegisterDownloadAsync(
         Guid runId, Guid userId, Guid orgId, DateOnly period,
         string filePath, string expectedFolder, string repoRoot,
         string expectedHash, long expectedBytes)
@@ -406,12 +441,22 @@ public sealed class LocalAkarnetBridge(
         if (!string.Equals(actual, expectedHash, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("invalid_artifact_hash");
 
+        bool isEmpty;
+        try { isEmpty = AkarnetReportCalculator.IsVerifiedEmptyExport(full, actual); }
+        catch (InvalidDataException) { throw new InvalidOperationException("invalid_artifact_format"); }
+        // Nonempty exports retain the existing calculation and review workflow.
+
         using var scope = scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<TaxoraDb>();
         var run = await db.SyncRuns.SingleAsync(x => x.Id == runId &&
             x.OrganizationId == orgId);
         var report = await db.MonthlyReports.SingleOrDefaultAsync(x =>
             x.OrganizationId == orgId && x.Period == period && x.Source == "akarnet");
+        // An empty re-export must not overwrite an earlier report containing transactions.
+        if (isEmpty && report is not null && await db.SourceDocuments.AnyAsync(
+            x => x.OrganizationId == orgId && x.MonthlyReportId == report.Id &&
+                x.ValidationStatus != "verified_empty"))
+            throw new InvalidOperationException("conflicting_report_data");
         if (report is null)
         {
             report = new MonthlyReport {
@@ -423,8 +468,10 @@ public sealed class LocalAkarnetBridge(
             };
             db.MonthlyReports.Add(report);
         }
-        else report.Status = "pending_review";
+        else if (!isEmpty) report.Status = "pending_review";
 
+        // Keep the sync in "validating" until the worker signals completion.
+        // A crash after the download must not produce a successful empty month.
         db.SourceDocuments.Add(new SourceDocument {
             OrganizationId = orgId,
             SyncRunId = runId,
@@ -433,52 +480,35 @@ public sealed class LocalAkarnetBridge(
             LocalStorageKey = Path.GetRelativePath(repoRoot, full).Replace('\\', '/'),
             Sha256 = actual,
             ByteLength = info.Length,
-            ValidationStatus = "pending_review"
+            ValidationStatus = isEmpty ? "verified_empty" : "pending_review"
         });
         await db.SaveChangesAsync();
+        logger.LogInformation("[Taxora Åkarnet Debug] export_validated {Result}",
+            isEmpty ? "header_only" : "has_rows");
+        return isEmpty;
     }
 
-    /// <summary>
-    /// Only a fresh unfiltered Åkarnet report POST for the expected previous month
-    /// can confirm zero activity. Never override an earlier real report file.
-    /// </summary>
-    private async Task RegisterVerifiedEmptyMonthAsync(
-        Guid runId, Guid userId, Guid orgId, DateOnly period)
+    private async Task FinishVerifiedEmptyAsync(Guid runId, Guid orgId)
     {
         using var scope = scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<TaxoraDb>();
         var run = await db.SyncRuns.SingleAsync(x =>
-            x.Id == runId && x.OrganizationId == orgId && x.Period == period);
+            x.Id == runId && x.OrganizationId == orgId);
         if (run.State != "validating")
             throw new InvalidOperationException("worker_protocol_error");
-
-        var report = await db.MonthlyReports.SingleOrDefaultAsync(x =>
-            x.OrganizationId == orgId && x.Period == period && x.Source == "akarnet");
-
-        if (report is not null && await db.SourceDocuments.AnyAsync(
-            x => x.OrganizationId == orgId && x.MonthlyReportId == report.Id))
-            throw new InvalidOperationException("conflicting_report_data");
-
-        if (report is null)
-        {
-            report = new MonthlyReport {
-                OrganizationId = orgId,
-                UserId = userId,
-                Period = period,
-                Source = "akarnet",
-                Status = "completed_empty"
-            };
-            db.MonthlyReports.Add(report);
-        }
-        else report.Status = "completed_empty";
-
+        var document = await db.SourceDocuments.SingleAsync(x =>
+            x.SyncRunId == runId && x.OrganizationId == orgId &&
+            x.ValidationStatus == "verified_empty");
+        var report = await db.MonthlyReports.SingleAsync(x =>
+            x.Id == document.MonthlyReportId && x.OrganizationId == orgId &&
+            x.Period == run.Period && x.Source == "akarnet");
+        report.Status = "completed_empty";
         run.State = "completed_empty";
         run.UpdatedAt = DateTimeOffset.UtcNow;
         run.FinishedAt = run.UpdatedAt;
         var provider = await db.ProviderConnections.SingleOrDefaultAsync(x =>
             x.OrganizationId == orgId && x.Provider == "akarnet");
         if (provider is not null) provider.LastSyncedAt = run.FinishedAt;
-        // LastExportedAt is not touched because no Excel file exists.
         await db.SaveChangesAsync();
     }
 
@@ -539,9 +569,18 @@ public sealed class LocalAkarnetBridge(
         "invalid_artifact_path" or "invalid_artifact_size" or
             "invalid_artifact_format" or "invalid_artifact_hash" => "invalid_report",
         "period_not_verified" => "period_not_verified",
+        "empty_month_not_verified" => "empty_month_not_verified",
+        "empty_search_no_response" => "empty_search_no_response",
+        "empty_search_not_visible" => "empty_search_not_visible",
+        "empty_search_wrong_period" => "empty_search_wrong_period",
+        "empty_search_filters_not_verified" => "empty_search_filters_not_verified",
+        "conflicting_report_data" => "conflicting_report_data",
         "login_failed_or_timeout" => "login_failed_or_timeout",
         "missing_report_file" => "missing_report_file",
         "interval_controls_not_verified" => "interval_controls_not_verified",
+        "previous_month_control_failed" => "previous_month_control_failed",
+        "search_filters_not_cleared" => "search_filters_not_cleared",
+        "export_failed" => "export_failed",
         "invalid_storage_state" => "invalid_storage_state",
         "worker_interrupted" => "worker_interrupted",
         "worker_timeout" => "worker_timeout",
