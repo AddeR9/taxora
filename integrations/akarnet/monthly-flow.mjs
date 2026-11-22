@@ -71,8 +71,6 @@ export function hasAnotherReportPeriod(text, bounds) {
 }
 
 async function unfilteredFullMonthSearch(page) {
-  // Only the observed Åkarnet report form is accepted. If a filter or
-  // unidentified value is present, do NOT claim a verified empty month.
   return page.evaluate(() => {
     const visible = element => {
       const rect = element.getBoundingClientRect();
@@ -80,29 +78,27 @@ async function unfilteredFullMonthSearch(page) {
       return rect.width > 0 && rect.height > 0 &&
         css.visibility !== 'hidden' && css.display !== 'none';
     };
-    const fields = [...document.querySelectorAll('input[type="text"], input[type="search"], input:not([type])')]
-      .filter(visible);
+    const fields = [...document.querySelectorAll('input[type="text"], input[type="search"], input:not([type])')].filter(visible);
     if (fields.some(input => input.value.trim())) return false;
     const radios = [...document.querySelectorAll('input[type="radio"]')].filter(visible);
-    const textOf = input => [
-      ...(input.labels ?? []),
-      input.parentElement
-    ].filter(Boolean).map(node => node.textContent?.trim() ?? '');
-    // The actual report-type group must have precisely one selected radio: Allt.
-    // Other independent radio groups on the page must not invalidate the check.
-    const allRadios = radios.filter(input =>
-      textOf(input).some(value => /^Allt$/i.test(value)));
-    if (allRadios.length !== 1 || !allRadios[0].checked) return false;
-    const groupName = allRadios[0].name;
-    if (groupName && radios.filter(input => input.name === groupName && input.checked).length !== 1)
-      return false;
-    if ([...document.querySelectorAll('input[type="checkbox"]')]
-      .filter(visible).some(input => input.checked)) return false;
+    // ASP.NET forms often render radio captions as adjacent text nodes.
+    const caption = input => {
+      const labels = [...(input.labels ?? [])].map(label => label.textContent?.trim() ?? '');
+      if (labels.length) return labels.join(' ').trim();
+      for (let node = input.nextSibling; node; node = node.nextSibling) {
+        if (node.nodeType === 3 && node.textContent?.trim()) return node.textContent.trim();
+        if (node.nodeType === 1 && /^(LABEL|SPAN)$/i.test(node.nodeName)) return node.textContent?.trim() ?? '';
+        if (node.nodeType === 1 && node.nodeName === 'INPUT') break;
+      }
+      return '';
+    };
+    const all = radios.filter(input => /^Allt$/i.test(caption(input)));
+    if (all.length !== 1 || !all[0].checked) return false;
+    if (all[0].name && radios.filter(input => input.name === all[0].name && input.checked).length !== 1) return false;
+    if ([...document.querySelectorAll('input[type="checkbox"]')].filter(visible).some(input => input.checked)) return false;
     const service = [...document.querySelectorAll('select')].find(select =>
-      visible(select) && [...select.options].some(option =>
-        /ServiceNr/i.test(option.textContent ?? '')));
-    if (!service || !/ServiceNr/i.test(service.selectedOptions[0]?.textContent ?? '')) return false;
-    return true;
+      visible(select) && [...select.options].some(option => /ServiceNr/i.test(option.textContent ?? '')));
+    return !!service && /ServiceNr/i.test(service.selectedOptions[0]?.textContent ?? '');
   });
 }
 
@@ -246,9 +242,10 @@ export async function exportMonth(page, bounds) {
   } catch {
     const response = await searchResponse;
     const visible = await page.locator('body').innerText().catch(() => '');
-    if (response?.ok() && hasNoResultsMessage(visible) &&
-        !hasAnotherReportPeriod(visible, bounds) &&
-        (recent ? await unfilteredFullMonthSearch(page) :
+    if (!response?.ok()) throw new Error('empty_search_no_response');
+    if (!hasNoResultsMessage(visible)) throw new Error('empty_search_not_visible');
+    if (hasAnotherReportPeriod(visible, bounds)) throw new Error('empty_search_wrong_period');
+    const filtersVerified = (recent ? await unfilteredFullMonthSearch(page) :
           await page.locator('input').evaluateAll((inputs, dates) => {
             const visible = node => {
               const rect = node.getBoundingClientRect();
@@ -276,11 +273,9 @@ export async function exportMonth(page, bounds) {
             });
             return defaultRadio && filters && noService && datesSeen.length === 2 &&
               editable.length === 2;
-          }, bounds))) {
-      // A genuinely empty period has NO file. The API stores completed_empty.
-      return null;
-    }
-    throw new Error('empty_month_not_verified');
+          }, bounds));
+    if (!filtersVerified) throw new Error('empty_search_filters_not_verified');
+    return null;
   }
 
   const visible = await page.locator('body').innerText();
