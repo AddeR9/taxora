@@ -22,6 +22,9 @@ public sealed class LocalAkarnetBridge(
     ILogger<LocalAkarnetBridge> logger)
 {
     private int _busy;
+    // All processes started by the previous API lifetime are gone after restart.
+    // Keep their audit rows, but allow a safe retry without waiting 15 minutes.
+    private readonly DateTimeOffset _bridgeStartedAtUtc = DateTimeOffset.UtcNow;
     private static readonly HashSet<string> ActiveStates =
         ["queued", "awaiting_login", "fetching", "validating"];
 
@@ -60,17 +63,27 @@ public sealed class LocalAkarnetBridge(
                 x.UserId == userId && (x.Role == "owner" || x.Role == "admin"), ct))
                 throw new InvalidOperationException("not_organization_admin");
 
-            // If the API died while a local Chrome window was open, let the
-            // customer retry only after that previous work is demonstrably stale.
+            // A local bridge job cannot survive its API process being restarted.
+            // Reconcile unfinished jobs from previous lifetimes as interrupted,
+            // preserving all data, files and audit history. Use CreatedAt rather
+            // than only UpdatedAt so a fresh interrupted job doesn't block 15 min.
+            // In this single-process local MVP, the current process owns _busy.
             var oldRuns = await db.SyncRuns.Where(x => x.OrganizationId == orgId &&
                 x.Provider == "akarnet" && ActiveStates.Contains(x.State) &&
-                x.UpdatedAt < DateTimeOffset.UtcNow.AddMinutes(-15)).ToListAsync(ct);
-            foreach (var old in oldRuns)
+                x.CreatedAt < _bridgeStartedAtUtc).ToListAsync(ct);
+            if (oldRuns.Count > 0)
             {
-                old.State = "failed";
-                old.FailureCode = "worker_interrupted";
-                old.UpdatedAt = DateTimeOffset.UtcNow;
-                old.FinishedAt = old.UpdatedAt;
+                var now = DateTimeOffset.UtcNow;
+                foreach (var old in oldRuns)
+                {
+                    old.State = "failed";
+                    old.FailureCode = "worker_interrupted";
+                    old.UpdatedAt = now;
+                    old.FinishedAt = now;
+                }
+                // CRITICAL: persist reconciliation before checking for active
+                // jobs; otherwise AnyAsync reads the still-active database row.
+                await db.SaveChangesAsync(ct);
             }
 
             if (await db.SyncRuns.AnyAsync(x => x.OrganizationId == orgId &&
