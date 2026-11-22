@@ -104,7 +104,7 @@ export function Portal({ brand, user, onLogout }: { brand: ReactNode; user: Auth
             </p>}
             {connection?.status === 'pending_auth' && !syncRun && <p className="portal-muted">
               Tidigare anslutning inväntar inloggning. Klicka på Anslut Åkarnet för att öppna den från Taxora.
-            </p>
+            </p>}
           </section>
           <section className="portal-panel"><span className="portal-step">03 · RAPPORTER</span>
             <h2>Dina bokföringsunderlag</h2>
@@ -115,7 +115,7 @@ export function Portal({ brand, user, onLogout }: { brand: ReactNode; user: Auth
                 <span className="portal-muted">{report.status === 'pending_review' ? 'Hämtad – kontroll återstår' : report.status}</span>
                 {report.hasFile && <a href={reportDownloadUrl(report.id)}>Ladda ned Excel</a>}
               </li>)}
-            </ul> : <p>Inga rapporter ännu. Anslut Åkarnet så hämtas föregående månad automatiskt.</p>
+            </ul> : <p>Inga rapporter ännu. Anslut Åkarnet så hämtas föregående månad automatiskt.</p>}
             <p className="portal-muted">Rapporterna tillhör åkeriet. En hämtad Excel-fil måste fortfarande granskas innan den används som bokföringsunderlag.</p>
           </section>
         </div>
