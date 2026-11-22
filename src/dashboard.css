@@ -98,3 +98,11 @@
 
 /* Verified zero-activity months have no report file to download. */
 .taxora-no-report-file{display:inline-flex;align-items:center;padding:6px 2px;color:#617286;font-size:12px;white-space:nowrap}
+
+/* One practical action per month, without reworking the approved dashboard. */
+.taxora-collect-month{border:1px solid #9aa9bc!important;border-radius:5px!important;
+  color:#0C2344!important;font-size:12px!important;line-height:1.2!important;
+  font-weight:700!important;white-space:nowrap;padding:6px 8px!important;
+  background:#fff!important;cursor:pointer}
+.taxora-collect-month:hover:not(:disabled){background:#f5f6f7!important}
+.taxora-collect-month:disabled{opacity:.45;cursor:not-allowed}
