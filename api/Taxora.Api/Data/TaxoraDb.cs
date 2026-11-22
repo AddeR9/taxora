@@ -99,7 +99,7 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
             entity.HasIndex(x => new { x.AgencyId, x.Status });
             entity.HasIndex(x => new { x.InvitedEmailNormalized, x.Status });
             entity.HasIndex(x => x.InvitedCustomerEmailNormalized).IsUnique()
-                .HasFilter("\\"Status\\" = 'pending_customer'");
+                .HasFilter("\"Status\" = 'pending_customer'");
             entity.Property(x => x.InvitedCustomerEmailNormalized).HasMaxLength(254);
             entity.HasOne<TaxoraUser>().WithMany().HasForeignKey(x => x.CustomerUserId).OnDelete(DeleteBehavior.Cascade);
             entity.HasOne<AccountingAgency>().WithMany().HasForeignKey(x => x.AgencyId).OnDelete(DeleteBehavior.Restrict);
