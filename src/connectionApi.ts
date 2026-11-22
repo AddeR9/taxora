@@ -5,7 +5,7 @@ export type AkarnetState = {
   lastExportedAt: string | null;
   note: string | null;
 };
-export type Report = { id: string; period: string; source: string; status: string; createdAt: string };
+export type Report = { id: string; period: string; source: string; status: string; createdAt: string; hasFile: boolean };
 export type Notice = { id: string; message: string; createdAt: string; readAt: string | null };
 export type SyncRunState = 'queued' | 'awaiting_login' | 'fetching' | 'validating' |
   'completed' | 'completed_empty' | 'failed';
@@ -34,6 +34,21 @@ export async function getSyncActivity(): Promise<SyncActivity> {
 export async function getNotices(): Promise<Notice[]> {
   return decode(await fetch('/api/account/notifications', { credentials: 'include', cache: 'no-store' }));
 }
+export function reportDownloadUrl(reportId: string): string {
+  return `/api/account/reports/${encodeURIComponent(reportId)}/file`;
+}
+
+export async function startAkarnetLogin(): Promise<{ runId: string; status: string; message: string }> {
+  const csrf = await decode<{token: string}>(await fetch('/api/auth/csrf', {
+    credentials: 'include', cache: 'no-store'
+  }));
+  return decode(await fetch('/api/account/akarnet/start', {
+    method: 'POST', credentials: 'include',
+    headers: { 'X-Taxora-CSRF': csrf.token, 'Content-Type': 'application/json' },
+    body: '{}'
+  }));
+}
+
 export async function requestAkarnet(): Promise<{ status: string; message: string }> {
   const csrf = await decode<{token:string}>(await fetch('/api/auth/csrf', { credentials: 'include', cache: 'no-store' }));
   return decode(await fetch('/api/account/akarnet/request', {

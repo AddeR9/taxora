@@ -27,3 +27,6 @@ node_modules/
 dist/
 **/bin/
 **/obj/
+# Åkarnet local bridge files and Visual Studio machine-specific state
+.local/
+**/.vs/

@@ -1,0 +1,423 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Taxora.Api.Data;
+
+namespace Taxora.Api.Connections;
+
+/// <summary>
+/// LOCAL WINDOWS DEVELOPMENT ONLY. The API, Node and Chrome must run on the
+/// same user desktop. This is not a cloud-hosted remote browser solution.
+/// Only the API starts the child process; the browser cannot self-report identity.
+/// No passwords, session cookies or external email addresses are persisted/logged.
+/// </summary>
+public sealed class LocalAkarnetBridge(
+    IServiceScopeFactory scopes,
+    IWebHostEnvironment host,
+    IConfiguration config,
+    IHostApplicationLifetime appLifetime,
+    ILogger<LocalAkarnetBridge> logger)
+{
+    private int _busy;
+    private static readonly HashSet<string> ActiveStates =
+        ["queued", "awaiting_login", "fetching", "validating"];
+
+    public bool Available => host.IsDevelopment() &&
+        Encoding.UTF8.GetByteCount(config["Akarnet:IdentityHmacKey"] ?? "") >= 32 &&
+        FindWorker() is not null;
+
+    public async Task<Guid> StartAsync(Guid userId, Guid orgId, CancellationToken ct)
+    {
+        var workerPath = FindWorker();
+        if (!host.IsDevelopment() || workerPath is null)
+            throw new InvalidOperationException("local_bridge_unavailable");
+
+        var key = config["Akarnet:IdentityHmacKey"];
+        if (Encoding.UTF8.GetByteCount(key ?? "") < 32)
+            throw new InvalidOperationException("missing_hmac_secret");
+
+        if (Interlocked.CompareExchange(ref _busy, 1, 0) != 0)
+            throw new InvalidOperationException("local_bridge_busy");
+
+        try
+        {
+            using var scope = scopes.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<TaxoraDb>();
+
+            if (!await db.OrganizationMembers.AnyAsync(x => x.OrganizationId == orgId &&
+                x.UserId == userId && (x.Role == "owner" || x.Role == "admin"), ct))
+                throw new InvalidOperationException("not_organization_admin");
+
+            // If the API died while a local Chrome window was open, let the
+            // customer retry only after that previous work is demonstrably stale.
+            var oldRuns = await db.SyncRuns.Where(x => x.OrganizationId == orgId &&
+                x.Provider == "akarnet" && ActiveStates.Contains(x.State) &&
+                x.UpdatedAt < DateTimeOffset.UtcNow.AddMinutes(-15)).ToListAsync(ct);
+            foreach (var old in oldRuns)
+            {
+                old.State = "failed";
+                old.FailureCode = "worker_interrupted";
+                old.UpdatedAt = DateTimeOffset.UtcNow;
+                old.FinishedAt = old.UpdatedAt;
+            }
+
+            if (await db.SyncRuns.AnyAsync(x => x.OrganizationId == orgId &&
+                x.Provider == "akarnet" && ActiveStates.Contains(x.State), ct))
+                throw new InvalidOperationException("sync_already_running");
+
+            var connection = await db.AkarnetConnections.SingleOrDefaultAsync(
+                x => x.UserId == userId, ct);
+            if (connection is null)
+            {
+                connection = new AkarnetConnection { UserId = userId, OrganizationId = orgId };
+                db.AkarnetConnections.Add(connection);
+            }
+            else if (connection.OrganizationId is Guid another && another != orgId)
+                throw new InvalidOperationException("wrong_organization");
+            connection.OrganizationId = orgId;
+            connection.Status = "pending_auth";
+            connection.UpdatedAt = DateTimeOffset.UtcNow;
+
+            var previousMonth = LastClosedMonth();
+            var trigger = connection.ExternalAccountKey is null
+                ? "first_connection" : "reauthentication";
+            var run = new SyncRun {
+                OrganizationId = orgId,
+                Provider = "akarnet",
+                Period = previousMonth,
+                Trigger = trigger,
+                State = "queued"
+            };
+            db.SyncRuns.Add(run);
+            await db.SaveChangesAsync(ct);
+
+            // Work is process-bound and local. Lifetime cancellation prevents a
+            // stranded child browser from surviving API shutdown.
+            _ = Task.Run(() => ExecuteAsync(
+                run.Id, userId, orgId, previousMonth, workerPath, key!,
+                appLifetime.ApplicationStopping), CancellationToken.None);
+            return run.Id;
+        }
+        catch
+        {
+            Interlocked.Exchange(ref _busy, 0);
+            throw;
+        }
+    }
+
+    private async Task ExecuteAsync(
+        Guid runId, Guid userId, Guid orgId, DateOnly period,
+        string workerPath, string hmacKey, CancellationToken stopping)
+    {
+        Process? process = null;
+        var downloaded = false;
+        var authorized = false;
+        var ended = false;
+        try
+        {
+            var repoRoot = Directory.GetParent(
+                Directory.GetParent(Path.GetDirectoryName(workerPath)!)!.FullName)!.FullName;
+            var outFolder = Path.Combine(repoRoot, ".local", "akarnet",
+                "portal-import", orgId.ToString("N"), runId.ToString("N"));
+
+            process = new Process
+            {
+                StartInfo = new ProcessStartInfo("node")
+                {
+                    WorkingDirectory = Path.GetDirectoryName(workerPath)!,
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardInput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true
+                },
+                EnableRaisingEvents = true
+            };
+            process.StartInfo.ArgumentList.Add(workerPath);
+            process.StartInfo.ArgumentList.Add(period.ToString("yyyy-MM"));
+            process.StartInfo.ArgumentList.Add(outFolder);
+            if (!process.Start()) throw new InvalidOperationException("browser_start_failed");
+
+            // Drain stderr to prevent pipe backpressure, but never log output:
+            // external webpages and exceptions may contain private information.
+            var drainErrors = process.StandardError.ReadToEndAsync(stopping);
+
+            while (!stopping.IsCancellationRequested)
+            {
+                var line = await process.StandardOutput.ReadLineAsync(stopping);
+                if (line is null) break;
+                if (line.Length > 8192) throw new InvalidOperationException("worker_protocol_error");
+
+                using var message = JsonDocument.Parse(line);
+                var root = message.RootElement;
+                var kind = ReadString(root, "type");
+                if (kind == "awaiting_login")
+                {
+                    await SetRunState(runId, "awaiting_login");
+                }
+                else if (kind == "authenticated")
+                {
+                    var email = ReadString(root, "email");
+                    authorized = await VerifyAndBindAsync(orgId, userId, email, hmacKey);
+                    await process.StandardInput.WriteLineAsync(
+                        authorized ? "{\"allow\":true}" : "{\"allow\":false}");
+                    await process.StandardInput.FlushAsync();
+                    if (!authorized)
+                        throw new InvalidOperationException("account_mismatch");
+                }
+                else if (kind == "fetching")
+                {
+                    if (!authorized) throw new InvalidOperationException("worker_protocol_error");
+                    await SetRunState(runId, "fetching");
+                }
+                else if (kind == "downloaded")
+                {
+                    if (!authorized || downloaded) throw new InvalidOperationException("worker_protocol_error");
+                    await SetRunState(runId, "validating");
+                    var file = ReadString(root, "path");
+                    var reportedHash = ReadString(root, "sha256");
+                    var reportedBytes = root.GetProperty("bytes").GetInt64();
+                    await RegisterDownloadAsync(runId, userId, orgId, period,
+                        file, outFolder, repoRoot, reportedHash, reportedBytes);
+                    downloaded = true;
+                }
+                else if (kind == "completed")
+                {
+                    if (!downloaded) throw new InvalidOperationException("missing_report_file");
+                    await FinishSuccessAsync(runId, orgId);
+                    ended = true;
+                }
+                else if (kind == "failed")
+                {
+                    await FailAsync(runId, AllowedErrorCode(ReadString(root, "code")));
+                    ended = true;
+                }
+                else throw new InvalidOperationException("worker_protocol_error");
+            }
+            await process.WaitForExitAsync(stopping);
+            await drainErrors;
+            if (!ended || process.ExitCode != 0)
+                await FailAsync(runId, "worker_interrupted");
+        }
+        catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+        {
+            await FailAsync(runId, "worker_interrupted");
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning("Åkarnet local bridge failed for sync {SyncRunId}: {ErrorCode}",
+                runId, ex is InvalidOperationException
+                    ? AllowedErrorCode(ex.Message) : "worker_failed");
+            await FailAsync(runId, ex is InvalidOperationException
+                ? AllowedErrorCode(ex.Message) : "worker_failed");
+        }
+        finally
+        {
+            if (process is not null)
+            {
+                try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
+                catch { /* Already closed. */ }
+                process.Dispose();
+            }
+            Interlocked.Exchange(ref _busy, 0);
+        }
+    }
+
+    private async Task<bool> VerifyAndBindAsync(
+        Guid orgId, Guid userId, string email, string hmacKey)
+    {
+        var normalized = email.Trim().ToLowerInvariant();
+        if (!System.Text.RegularExpressions.Regex.IsMatch(normalized,
+            @"^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$")) return false;
+
+        var fingerprint = Convert.ToHexString(
+            HMACSHA256.HashData(Encoding.UTF8.GetBytes(hmacKey),
+                Encoding.UTF8.GetBytes("akarnet:" + normalized))).ToLowerInvariant();
+
+        using var scope = scopes.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<TaxoraDb>();
+
+        // A bound Åkarnet identity cannot be used by a different taxi company.
+        if (await db.ProviderConnections.AnyAsync(x => x.Provider == "akarnet" &&
+            x.ExternalIdentityFingerprint == fingerprint && x.OrganizationId != orgId))
+            return false;
+
+        var provider = await db.ProviderConnections.SingleOrDefaultAsync(
+            x => x.OrganizationId == orgId && x.Provider == "akarnet");
+        if (provider?.ExternalIdentityFingerprint is string stored &&
+            stored != fingerprint) return false;
+        if (provider is null)
+        {
+            provider = new ProviderConnection { OrganizationId = orgId, Provider = "akarnet" };
+            db.ProviderConnections.Add(provider);
+        }
+
+        var legacy = await db.AkarnetConnections.SingleOrDefaultAsync(
+            x => x.UserId == userId);
+        if (legacy is null || legacy.OrganizationId != orgId ||
+            (legacy.ExternalAccountKey is not null &&
+             legacy.ExternalAccountKey != fingerprint)) return false;
+
+        provider.IdentityType = "akarnet_authenticated_header_email";
+        provider.ExternalIdentityFingerprint = fingerprint;
+        provider.Status = "connected";
+        provider.LastAuthenticatedAt = DateTimeOffset.UtcNow;
+        legacy.ExternalAccountKey = fingerprint;
+        legacy.LastAuthenticatedAt = DateTimeOffset.UtcNow;
+        legacy.UpdatedAt = DateTimeOffset.UtcNow;
+        legacy.Status = "connected";
+        // No cookies retained: when this isolated Chrome session closes,
+        // another login may be needed for a future month's automatic sync.
+        await db.SaveChangesAsync();
+        return true;
+    }
+
+    private async Task RegisterDownloadAsync(
+        Guid runId, Guid userId, Guid orgId, DateOnly period,
+        string filePath, string expectedFolder, string repoRoot,
+        string expectedHash, long expectedBytes)
+    {
+        var full = Path.GetFullPath(filePath);
+        var folder = Path.GetFullPath(expectedFolder).TrimEnd(Path.DirectorySeparatorChar);
+        if (!full.StartsWith(folder + Path.DirectorySeparatorChar,
+            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) ||
+            !File.Exists(full)) throw new InvalidOperationException("invalid_artifact_path");
+
+        var extension = Path.GetExtension(full).ToLowerInvariant();
+        if (extension != ".xls" && extension != ".xlsx")
+            throw new InvalidOperationException("invalid_artifact_format");
+
+        var info = new FileInfo(full);
+        if (info.Length <= 0 || info.Length > 50 * 1024 * 1024 ||
+            info.Length != expectedBytes)
+            throw new InvalidOperationException("invalid_artifact_size");
+
+        await using var input = File.OpenRead(full);
+        var actual = Convert.ToHexString(
+            await SHA256.HashDataAsync(input)).ToLowerInvariant();
+        if (!string.Equals(actual, expectedHash, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("invalid_artifact_hash");
+
+        using var scope = scopes.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<TaxoraDb>();
+        var run = await db.SyncRuns.SingleAsync(x => x.Id == runId &&
+            x.OrganizationId == orgId);
+        var report = await db.MonthlyReports.SingleOrDefaultAsync(x =>
+            x.OrganizationId == orgId && x.Period == period && x.Source == "akarnet");
+        if (report is null)
+        {
+            report = new MonthlyReport {
+                OrganizationId = orgId,
+                UserId = userId,
+                Period = period,
+                Source = "akarnet",
+                Status = "pending_review"
+            };
+            db.MonthlyReports.Add(report);
+        }
+        else report.Status = "pending_review";
+
+        db.SourceDocuments.Add(new SourceDocument {
+            OrganizationId = orgId,
+            SyncRunId = runId,
+            MonthlyReportId = report.Id,
+            FileName = Path.GetFileName(full),
+            LocalStorageKey = Path.GetRelativePath(repoRoot, full).Replace('\\', '/'),
+            Sha256 = actual,
+            ByteLength = info.Length,
+            ValidationStatus = "pending_review"
+        });
+        await db.SaveChangesAsync();
+    }
+
+    private async Task FinishSuccessAsync(Guid runId, Guid orgId)
+    {
+        using var scope = scopes.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<TaxoraDb>();
+        var run = await db.SyncRuns.SingleAsync(x => x.Id == runId &&
+            x.OrganizationId == orgId);
+        run.State = "completed";
+        run.UpdatedAt = DateTimeOffset.UtcNow;
+        run.FinishedAt = run.UpdatedAt;
+        var provider = await db.ProviderConnections.SingleOrDefaultAsync(x =>
+            x.OrganizationId == orgId && x.Provider == "akarnet");
+        if (provider is not null) provider.LastSyncedAt = run.FinishedAt;
+        var connection = await db.AkarnetConnections.SingleOrDefaultAsync(
+            x => x.OrganizationId == orgId);
+        if (connection is not null) connection.LastExportedAt = run.FinishedAt;
+        await db.SaveChangesAsync();
+    }
+
+    private async Task SetRunState(Guid runId, string state)
+    {
+        using var scope = scopes.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<TaxoraDb>();
+        var run = await db.SyncRuns.FindAsync(runId);
+        if (run is null || run.State is "completed" or "failed") return;
+        run.State = state;
+        run.UpdatedAt = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync();
+    }
+
+    private async Task FailAsync(Guid runId, string code)
+    {
+        try
+        {
+            using var scope = scopes.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<TaxoraDb>();
+            var run = await db.SyncRuns.FindAsync(runId);
+            if (run is null || run.State is "completed" or "failed") return;
+            run.State = "failed";
+            run.FailureCode = AllowedErrorCode(code);
+            run.FinishedAt = DateTimeOffset.UtcNow;
+            run.UpdatedAt = run.FinishedAt.Value;
+            await db.SaveChangesAsync();
+        }
+        catch (Exception ex)
+        {
+            logger.LogError("Failed to mark sync {RunId} as failed: {ExceptionType}",
+                runId, ex.GetType().Name);
+        }
+    }
+
+    private static string AllowedErrorCode(string? value) => value switch
+    {
+        "account_mismatch" => "account_mismatch",
+        "invalid_input" => "invalid_input",
+        "invalid_artifact_path" or "invalid_artifact_size" or
+            "invalid_artifact_format" or "invalid_artifact_hash" => "invalid_report",
+        "period_not_verified" => "period_not_verified",
+        "login_failed_or_timeout" => "login_failed_or_timeout",
+        "missing_report_file" => "missing_report_file",
+        "worker_interrupted" => "worker_interrupted",
+        _ => "worker_failed"
+    };
+
+    private static string ReadString(JsonElement root, string key) =>
+        root.TryGetProperty(key, out var prop) && prop.ValueKind == JsonValueKind.String
+            ? prop.GetString() ?? "" : "";
+
+    private static DateOnly LastClosedMonth()
+    {
+        // TimeZoneInfo's IANA ID is supported across modern .NET/Windows.
+        var zone = TimeZoneInfo.FindSystemTimeZoneById("Europe/Stockholm");
+        var now = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, zone);
+        return new DateOnly(now.Year, now.Month, 1).AddMonths(-1);
+    }
+
+    private string? FindWorker()
+    {
+        foreach (var startingPath in new[] { host.ContentRootPath, AppContext.BaseDirectory })
+        {
+            for (var current = new DirectoryInfo(startingPath);
+                current is not null; current = current.Parent)
+            {
+                var file = Path.Combine(current.FullName, "integrations", "akarnet", "portal-worker.mjs");
+                if (File.Exists(file)) return Path.GetFullPath(file);
+            }
+        }
+        return null;
+    }
+}

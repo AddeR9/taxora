@@ -471,6 +471,54 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
             b.ToTable("SubscriptionChanges");
         });
 
+        modelBuilder.Entity<SourceDocument>(b =>
+        {
+            b.Property<Guid>("Id")
+                .ValueGeneratedOnAdd()
+                .HasColumnType("uuid");
+
+            b.Property<Guid>("OrganizationId")
+                .HasColumnType("uuid");
+
+            b.Property<Guid>("SyncRunId")
+                .HasColumnType("uuid");
+
+            b.Property<Guid>("MonthlyReportId")
+                .HasColumnType("uuid");
+
+            b.Property<string>("FileName")
+                .IsRequired()
+                .HasMaxLength(300)
+                .HasColumnType("character varying(300)");
+
+            b.Property<string>("LocalStorageKey")
+                .IsRequired()
+                .HasMaxLength(400)
+                .HasColumnType("character varying(400)");
+
+            b.Property<string>("Sha256")
+                .IsRequired()
+                .HasMaxLength(64)
+                .HasColumnType("character varying(64)");
+
+            b.Property<long>("ByteLength")
+                .HasColumnType("bigint");
+
+            b.Property<string>("ValidationStatus")
+                .IsRequired()
+                .HasMaxLength(32)
+                .HasColumnType("character varying(32)");
+
+            b.Property<DateTimeOffset>("CreatedAt")
+                .HasColumnType("timestamp with time zone");
+
+            b.HasKey("Id");
+            b.HasIndex("SyncRunId").IsUnique();
+            b.HasIndex("OrganizationId", "MonthlyReportId");
+            b.HasIndex("MonthlyReportId");
+            b.ToTable("SourceDocuments");
+        });
+
         modelBuilder.Entity<SyncRun>(b =>
         {
             b.Property<Guid>("Id")
@@ -620,6 +668,22 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
         {
             b.HasOne<Organization>().WithMany()
                 .HasForeignKey("OrganizationId")
+                .OnDelete(DeleteBehavior.Restrict)
+                .IsRequired();
+        });
+
+        modelBuilder.Entity<SourceDocument>(b =>
+        {
+            b.HasOne<Organization>().WithMany()
+                .HasForeignKey("OrganizationId")
+                .OnDelete(DeleteBehavior.Restrict)
+                .IsRequired();
+            b.HasOne<SyncRun>().WithMany()
+                .HasForeignKey("SyncRunId")
+                .OnDelete(DeleteBehavior.Restrict)
+                .IsRequired();
+            b.HasOne<MonthlyReport>().WithMany()
+                .HasForeignKey("MonthlyReportId")
                 .OnDelete(DeleteBehavior.Restrict)
                 .IsRequired();
         });

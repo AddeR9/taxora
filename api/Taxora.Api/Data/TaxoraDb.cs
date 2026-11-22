@@ -18,6 +18,7 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
     public DbSet<OrganizationSubscription> OrganizationSubscriptions => Set<OrganizationSubscription>();
     public DbSet<SubscriptionChange> SubscriptionChanges => Set<SubscriptionChange>();
     public DbSet<SyncRun> SyncRuns => Set<SyncRun>();
+    public DbSet<SourceDocument> SourceDocuments => Set<SourceDocument>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -145,6 +146,19 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
             entity.Property(x => x.ProviderSubscriptionReference).HasMaxLength(200);
             entity.HasIndex(x => x.OrganizationId).IsUnique();
             entity.HasOne<Organization>().WithMany().HasForeignKey(x => x.OrganizationId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<SourceDocument>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.FileName).HasMaxLength(300);
+            entity.Property(x => x.LocalStorageKey).HasMaxLength(400);
+            entity.Property(x => x.Sha256).HasMaxLength(64);
+            entity.Property(x => x.ValidationStatus).HasMaxLength(32);
+            entity.HasIndex(x => x.SyncRunId).IsUnique();
+            entity.HasIndex(x => new { x.OrganizationId, x.MonthlyReportId });
+            entity.HasOne<Organization>().WithMany().HasForeignKey(x => x.OrganizationId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<SyncRun>().WithMany().HasForeignKey(x => x.SyncRunId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<MonthlyReport>().WithMany().HasForeignKey(x => x.MonthlyReportId).OnDelete(DeleteBehavior.Restrict);
         });
         modelBuilder.Entity<SyncRun>(entity =>
         {
