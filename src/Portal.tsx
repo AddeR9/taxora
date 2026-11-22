@@ -5,7 +5,7 @@ import { agencyApi } from './agencyApi';
 import type { AgencySelection } from './agencyApi';
 import { logout, startGoogleLink } from './authApi';
 import type { AuthUser } from './authApi';
-import { getConnection, getReports, getNotices, getSyncActivity, startAkarnetLogin } from './connectionApi';
+import { getConnection, getReports, getNotices, getSyncActivity, startAkarnetLogin, collectAkarnetMonth } from './connectionApi';
 import type { AkarnetState, Report, Notice, SyncRun } from './connectionApi';
 import { MonthlyReports, StatusChip, reportStatus } from './MonthlyReports';
 import { SyncProgress, isSyncActive } from './SyncProgress';
@@ -18,7 +18,7 @@ function formattedDate(value: string | null | undefined): string | null {
 }
 
 function connectionLabel(connection: AkarnetState | null): string {
-  if (connection?.connected) return 'Ansluten';
+  if (connection?.connected) return 'Konto verifierat';
   if (connection?.status === 'pending_auth') return 'Väntar på inloggning';
   if (connection?.status === 'reauth_required') return 'Kräver inloggning';
   return 'Inte ansluten';
@@ -38,6 +38,7 @@ function StatusPill({ tone, children }: { tone: string; children: ReactNode }) {
 export function Portal({ brand, user, onLogout }: { brand: ReactNode; user: AuthUser; onLogout: () => void }) {
   const [pending, setPending] = useState(false);
   const [connecting, setConnecting] = useState(false);
+  const [pendingPeriod, setPendingPeriod] = useState<string | null>(null);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [connection, setConnection] = useState<AkarnetState | null>(null);
@@ -110,6 +111,19 @@ export function Portal({ brand, user, onLogout }: { brand: ReactNode; user: Auth
     } finally { setPending(false); setConnecting(false); }
   };
 
+  const collectMonth = async (period: string) => {
+    setPendingPeriod(period); setMessage(''); setError('');
+    try {
+      const result = await collectAkarnetMonth(period);
+      setMessage(result.message);
+      const [conn, activity] = await Promise.all([getConnection(), getSyncActivity()]);
+      setConnection(conn);
+      setSyncRun(activity.run);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Kunde inte starta månadshämtningen.');
+    } finally { setPendingPeriod(null); }
+  };
+
   const signOut = async () => {
     setPending(true); setError('');
     try { await logout(); onLogout(); }
@@ -153,14 +167,20 @@ export function Portal({ brand, user, onLogout }: { brand: ReactNode; user: Auth
           <section className="portal-panel">
             <span className="portal-step">02 · ÅKARNET</span>
             <h2>Din Åkarnet-koppling</h2>
-            <StatusPill tone={connectionTone(connection)}>{connectionLabel(connection)}</StatusPill>
-            {formattedDate(connection?.lastExportedAt) && <p className="portal-muted">Senast hämtad: {formattedDate(connection?.lastExportedAt)}</p>}
-            <button type="button" className="portal-minor-action taxora-connection-action" onClick={connect}
-              aria-busy={connecting}
-              disabled={pending || (!!syncRun && ['queued','awaiting_login','fetching','validating'].includes(syncRun.state))}>
-              {connecting ? <><span className="portal-sync-spinner portal-spinner-on-button" aria-hidden="true"/> Öppnar Åkarnet …</>
-                : connection?.connected ? 'Logga in på Åkarnet igen' : 'Anslut Åkarnet'}
-            </button>
+            <StatusPill tone={connectionTone(connection)}>{connection?.connected ? 'Konto verifierat' : connectionLabel(connection)}</StatusPill>
+            <p className="portal-muted" role="status">
+              {connection?.sessionSaved ? 'Session sparad – kontrolleras automatiskt vid nästa hämtning.'
+                : connection?.connected ? 'Ingen sparad session. Logga in för att kunna hämta rapporter.'
+                : 'Ingen Åkarnet-session sparad ännu.'}
+            </p>
+            {formattedDate(connection?.lastExportedAt) && <p className="portal-muted">Senaste Excel-export: {formattedDate(connection?.lastExportedAt)}</p>}
+            {(!connection?.sessionSaved || connection?.status === 'reauth_required') &&
+              <button type="button" className="portal-minor-action taxora-connection-action" onClick={connect}
+                aria-busy={connecting}
+                disabled={pending || pendingPeriod !== null || (!!syncRun && ['queued','awaiting_login','fetching','validating'].includes(syncRun.state))}>
+                {connecting ? <><span className="portal-sync-spinner portal-spinner-on-button" aria-hidden="true"/> Öppnar Åkarnet …</>
+                  : connection?.connected ? 'Återanslut Åkarnet' : 'Anslut Åkarnet'}
+              </button>}
             {syncRun?.state === 'awaiting_login' && <p className="portal-muted" role="status">
               Logga in i Chrome-fönstret. Taxora uppdaterar statusen när du återkommer till portalen.
             </p>}
@@ -179,13 +199,13 @@ export function Portal({ brand, user, onLogout }: { brand: ReactNode; user: Auth
         {syncRun && <SyncProgress run={syncRun} />}
 
         <div className="taxora-dashboard-grid">
-          <MonthlyReports reports={reports} activeRun={syncRun}/>
+          <MonthlyReports reports={reports} activeRun={syncRun} pendingPeriod={pendingPeriod} onCollectMonth={collectMonth}/>
           <section className="taxora-connections-card" aria-labelledby="taxora-connections-title">
             <h2 id="taxora-connections-title">Anslutningar</h2>
             <div className="taxora-provider-row">
               <strong className="taxora-provider-logo taxora-provider-akarnet">åkarnet</strong>
               <div className="taxora-provider-details"><strong>Åkarnet</strong>
-                <span>{formattedDate(connection?.lastExportedAt) ? `Senast hämtad: ${formattedDate(connection?.lastExportedAt)}` : connection?.connected ? 'Ingen hämtning registrerad ännu' : 'Inte aktiv i Taxora ännu'}</span>
+                <span>{formattedDate(connection?.lastExportedAt) ? `Senast hämtad: ${formattedDate(connection?.lastExportedAt)}` : connection?.connected ? (reports.some(r => r.source === 'akarnet' && ['completed_empty', 'pending_review', 'completed'].includes(r.status)) ? 'Rapportperioder kontrollerade – se månadsöversikten' : 'Ingen rapportperiod kontrollerad ännu') : 'Inte kopplad till Taxora ännu'}</span>
               </div>
               <StatusPill tone={connectionTone(connection)}>{connectionLabel(connection)}</StatusPill>
             </div>
@@ -199,7 +219,7 @@ export function Portal({ brand, user, onLogout }: { brand: ReactNode; user: Auth
               <div className="taxora-provider-details"><strong>Bolt</strong><span>Planerad integration</span></div>
               <StatusPill tone="neutral">Kommer senare</StatusPill>
             </div>
-            <p className="taxora-connections-note">Åkarnet öppnas lokalt via Taxoras API. Föregående månads Excel-fil visas i månadsöversikten när den har hämtats. Innehållet behöver fortfarande granskas för bokföring.</p>
+            <p className="taxora-connections-note">Välj Hämta vid valfri avslutad månad. Taxora försöker först återanvända en krypterat sparad session. Om den har gått ut måste du logga in igen. Historiska datumfält behöver verifieras mot Åkarnets faktiska formulär.</p>
           </section>
         </div>
 

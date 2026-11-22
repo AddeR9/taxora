@@ -39,6 +39,7 @@ if (!resendEnabled && !builder.Environment.IsDevelopment())
 
 builder.Services.AddDbContext<TaxoraDb>(options => options.UseNpgsql(dbConnection));
 builder.Services.AddSingleton<LocalAkarnetBridge>();
+builder.Services.AddSingleton<LocalAkarnetSessionVault>();
 builder.Services.AddSingleton(new OtpHasher(otpSecret!));
 builder.Services.AddHttpClient<ResendEmailSender>();
 builder.Services.AddHttpClient<AgencyInvitationSender>();

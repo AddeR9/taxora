@@ -1,6 +1,7 @@
 export type AkarnetState = {
   status: 'not_connected' | 'pending_auth' | 'connected' | 'reauth_required';
   connected: boolean;
+  sessionSaved: boolean;
   connectionId: string | null;
   lastExportedAt: string | null;
   note: string | null;
@@ -46,6 +47,19 @@ export async function startAkarnetLogin(): Promise<{ runId: string; status: stri
     method: 'POST', credentials: 'include',
     headers: { 'X-Taxora-CSRF': csrf.token, 'Content-Type': 'application/json' },
     body: '{}'
+  }));
+}
+
+/** A historical report request is accepted by the server only for a closed
+ *  month within the current + two preceding Swedish calendar years. */
+export async function collectAkarnetMonth(period: string): Promise<{ runId: string; period: string; message: string }> {
+  const csrf = await decode<{ token: string }>(await fetch('/api/auth/csrf', {
+    credentials: 'include', cache: 'no-store'
+  }));
+  return decode(await fetch('/api/account/akarnet/collect', {
+    method: 'POST', credentials: 'include',
+    headers: { 'X-Taxora-CSRF': csrf.token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ period })
   }));
 }
 

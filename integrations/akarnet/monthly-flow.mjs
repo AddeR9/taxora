@@ -22,6 +22,16 @@ export function previousClosedMonth(now = new Date()) {
   return { period: start.slice(0, 7), start, endExclusive };
 }
 
+export function boundsForMonth(period) {
+  if (typeof period !== 'string' || !/^20\d{2}-(0[1-9]|1[0-2])$/.test(period)) return null;
+  const [year, month] = period.split('-').map(Number);
+  return {
+    period,
+    start: utcMonthStart(year, month - 1),
+    endExclusive: utcMonthStart(year, month)
+  };
+}
+
 export function summaryHasExpectedPeriod(text, bounds) {
   if (typeof text !== 'string') return false;
   const normalized = text.replace(/\u00a0/g, ' ').replace(/\s+/g, ' ');
@@ -90,7 +100,43 @@ async function unfilteredFullMonthSearch(page) {
   });
 }
 
-export async function exportPreviousMonth(page, bounds) {
+async function selectHistoricalInterval(page, bounds) {
+  await clickVisibleControl(page, 'Tidsintervall');
+  const fields = await page.locator('input').evaluateAll(inputs => {
+    return inputs.map((input, index) => {
+      const rect = input.getBoundingClientRect();
+      const css = getComputedStyle(input);
+      if (rect.width === 0 || rect.height === 0 ||
+          css.display === 'none' || css.visibility === 'hidden') return null;
+      const label = input.labels?.[0]?.textContent ?? '';
+      const text = [input.id, input.name, input.placeholder, input.title,
+        input.getAttribute('aria-label'), label].filter(Boolean).join(' ').toLowerCase();
+      const isStart = /start.*(?:time|interval|datum|date)|(?:^|[^a-z])från|from.*(?:date|time)/i.test(text);
+      const isEnd = /(?:end|slut).*(?:time|interval|datum|date)|(?:^|[^a-z])till|to.*(?:date|time)/i.test(text);
+      return (isStart !== isEnd) ? { index, kind: isStart ? 'start' : 'end',
+        type: (input.type || '').toLowerCase() } : null;
+    }).filter(Boolean);
+  });
+  const starts = fields.filter(field => field.kind === 'start');
+  const ends = fields.filter(field => field.kind === 'end');
+  if (starts.length !== 1 || ends.length !== 1 ||
+      starts[0].index === ends[0].index)
+    throw new Error('interval_controls_not_verified');
+
+  for (const [field, iso] of [[starts[0], bounds.start], [ends[0], bounds.endExclusive]]) {
+    const value = field.type === 'date' ? iso :
+      field.type === 'datetime-local' ? iso + 'T00:00' : iso + ' 00:00';
+    if (!['date','datetime-local','text','search'].includes(field.type))
+      throw new Error('interval_controls_not_verified');
+    const input = page.locator('input').nth(field.index);
+    await input.fill(value);
+    // Never launch an export when the form did not retain the intended value.
+    if (await input.inputValue() !== value)
+      throw new Error('interval_controls_not_verified');
+  }
+}
+
+export async function exportMonth(page, bounds) {
   // Only operate on the URL observed in the user's real Åkarnet screenshots.
   await page.goto('https://akarnet.se/UI/ReportsMenu.aspx', {
     waitUntil: 'domcontentloaded', timeout: 30000
@@ -98,7 +144,10 @@ export async function exportPreviousMonth(page, bounds) {
   if (new URL(page.url()).hostname !== 'akarnet.se') {
     throw new Error('Åkarnet-sidan omdirigerade till en annan domän. Export stoppad.');
   }
-  await clickVisibleControl(page, 'Förra månaden');
+  const latest = previousClosedMonth();
+  const recent = bounds.period === latest.period;
+  if (recent) await clickVisibleControl(page, 'Förra månaden');
+  else await selectHistoricalInterval(page, bounds);
   // A stale "Inga träffar..." might exist before searching. An empty result
   // only counts if the CURRENT search returned a fresh Åkarnet POST response.
   const searchResponse = page.waitForResponse(response => {
@@ -125,7 +174,35 @@ export async function exportPreviousMonth(page, bounds) {
     const visible = await page.locator('body').innerText().catch(() => '');
     if (response?.ok() && hasNoResultsMessage(visible) &&
         !hasAnotherReportPeriod(visible, bounds) &&
-        await unfilteredFullMonthSearch(page)) {
+        (recent ? await unfilteredFullMonthSearch(page) :
+          await page.locator('input').evaluateAll((inputs, dates) => {
+            const visible = node => {
+              const rect = node.getBoundingClientRect();
+              const style = getComputedStyle(node);
+              return rect.width > 0 && rect.height > 0 &&
+                style.visibility !== 'hidden' && style.display !== 'none';
+            };
+            const checked = [...document.querySelectorAll('input[type="radio"]')]
+              .filter(node => visible(node) && node.checked);
+            const defaultRadio = checked.length === 1 &&
+              /^Allt$/i.test(checked[0].labels?.[0]?.textContent?.trim() ??
+                checked[0].parentElement?.textContent?.trim() ?? '');
+            const filters = [...document.querySelectorAll('input[type="checkbox"]')]
+              .filter(visible).every(node => !node.checked);
+            const service = [...document.querySelectorAll('select')].find(node =>
+              visible(node) && [...node.options].some(option => /ServiceNr/i.test(option.textContent ?? '')));
+            const noService = service &&
+              /ServiceNr/i.test(service.selectedOptions[0]?.textContent ?? '');
+            const editable = inputs.filter(visible)
+              .filter(node => ['text','search','date','datetime-local'].includes(node.type));
+            const datesSeen = editable.filter(node => {
+              const val = node.value.replace('T',' ');
+              return val === dates.start + ' 00:00' || val === dates.endExclusive + ' 00:00' ||
+                     val === dates.start || val === dates.endExclusive;
+            });
+            return defaultRadio && filters && noService && datesSeen.length === 2 &&
+              editable.length === 2;
+          }, bounds))) {
       // A genuinely empty period has NO file. The API stores completed_empty.
       return null;
     }
@@ -140,4 +217,9 @@ export async function exportPreviousMonth(page, bounds) {
   const downloading = page.waitForEvent('download', { timeout: 60000 });
   await clickVisibleControl(page, 'Exportera till Excel');
   return await downloading;
+}
+
+// Keep the original local pilot contract intact.
+export async function exportPreviousMonth(page, bounds) {
+  return exportMonth(page, bounds);
 }
