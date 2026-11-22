@@ -43,13 +43,9 @@ public sealed class LocalAkarnetBridge(
 
         var lastClosed = LastClosedMonth();
         var period = requestedPeriod ?? lastClosed;
-        if (period.Day != 1 || period > lastClosed ||
-            period.Year < lastClosed.Year - 2 && period.Year < TimeZoneInfo.ConvertTime(
-                DateTimeOffset.UtcNow, TimeZoneInfo.FindSystemTimeZoneById("Europe/Stockholm")).Year - 2)
-            throw new InvalidOperationException("invalid_period");
-        var stockholmYear = TimeZoneInfo.ConvertTime(
-            DateTimeOffset.UtcNow, TimeZoneInfo.FindSystemTimeZoneById("Europe/Stockholm")).Year;
-        if (period.Year < stockholmYear - 2)
+        var currentYear = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow,
+            TimeZoneInfo.FindSystemTimeZoneById("Europe/Stockholm")).Year;
+        if (period.Day != 1 || period > lastClosed || period.Year < currentYear - 2)
             throw new InvalidOperationException("invalid_period");
 
         if (Interlocked.CompareExchange(ref _busy, 1, 0) != 0)
@@ -492,6 +488,8 @@ public sealed class LocalAkarnetBridge(
         "period_not_verified" => "period_not_verified",
         "login_failed_or_timeout" => "login_failed_or_timeout",
         "missing_report_file" => "missing_report_file",
+        "interval_controls_not_verified" => "interval_controls_not_verified",
+        "invalid_storage_state" => "invalid_storage_state",
         "worker_interrupted" => "worker_interrupted",
         _ => "worker_failed"
     };
