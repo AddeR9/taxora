@@ -17,6 +17,7 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
     public DbSet<ProviderConnection> ProviderConnections => Set<ProviderConnection>();
     public DbSet<OrganizationSubscription> OrganizationSubscriptions => Set<OrganizationSubscription>();
     public DbSet<SubscriptionChange> SubscriptionChanges => Set<SubscriptionChange>();
+    public DbSet<SyncRun> SyncRuns => Set<SyncRun>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -144,6 +145,22 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
             entity.Property(x => x.ProviderSubscriptionReference).HasMaxLength(200);
             entity.HasIndex(x => x.OrganizationId).IsUnique();
             entity.HasOne<Organization>().WithMany().HasForeignKey(x => x.OrganizationId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<SyncRun>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Provider).HasMaxLength(32);
+            entity.Property(x => x.Trigger).HasMaxLength(32);
+            entity.Property(x => x.State).HasMaxLength(32);
+            entity.Property(x => x.FailureCode).HasMaxLength(64);
+            entity.HasIndex(x => new { x.OrganizationId, x.UpdatedAt });
+            // Never run concurrent collection jobs for the same company/provider/month.
+            entity.HasIndex(x => new { x.OrganizationId, x.Provider, x.Period }).IsUnique()
+                .HasFilter("\"State\" IN ('queued', 'awaiting_login', 'fetching', 'validating')");
+            entity.HasOne<Organization>().WithMany()
+                .HasForeignKey(x => x.OrganizationId).OnDelete(DeleteBehavior.Restrict);
+            entity.ToTable(t => t.HasCheckConstraint("CK_SyncRuns_State",
+                "\"State\" IN ('queued', 'awaiting_login', 'fetching', 'validating', 'completed', 'completed_empty', 'failed')"));
         });
         modelBuilder.Entity<SubscriptionChange>(entity =>
         {
