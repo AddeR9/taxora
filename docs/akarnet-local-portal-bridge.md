@@ -88,8 +88,19 @@ Båda kan vara olika. Inga externa lösenord efterfrågas av Taxora.
   Åkarnet-session och rätt webbvisad period. **Excel-innehållet och
   bokföringens belopp har inte validerats ännu.** Därför visas
   `pending_review` i kundportalen; ingen SIE4 genereras.
-- Tomma månader stoppas i nuvarande Playwright-export. Det krävs mer
-  test av Åkarnets tomma perioder innan `completed_empty` kan markeras.
+- **Verifierat tomma månader** har en egen granskad statusväg:
+  Playwright väljer `Förra månaden`, utlöser en *ny* rapportförfrågan,
+  kontrollerar att svar kom från Åkarnets rapportsida och att inga sökfilter
+  är satta, samt ser `Inga träffar...`. Då registreras `MonthlyReport`
+  och `SyncRun` med `completed_empty`, utan påhittad Excel-fil.
+  Om svarsperioden, filter eller serverrespons inte går att verifiera
+  stannar flödet i ett begripligt fel i stället för att markera Klar.
+  Den slutliga kontrollen kräver fortfarande ett live-test mot Åkarnet.
+- **Rapportöversikten** visar det innevarande kalenderåret och de två hela
+  föregående åren. I november 2026: januari 2024–oktober 2026. Årsval
+  ändrar **visning**, inte vilka perioder Playwright kan hämta ännu.
+  Äldre faktisk hämtning via `Tidsintervall` (t.ex. 2024) behöver
+  separat webbläsarvalidering av datumkontrollerna innan vi aktiverar den.
 - Anslutningen gäller exakt ett åkeri per inloggad Taxora-användare
   i den här MVP:n. Fleråkerival och full multitenant-auktorisering
   byggs innan produktion.

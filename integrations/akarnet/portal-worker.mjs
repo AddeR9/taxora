@@ -82,6 +82,13 @@ try {
   const postExportEmail = await verifiedEmail(page);
   if (postExportEmail !== authenticatedEmail) throw new Error('account_mismatch');
 
+  if (download === null) {
+    // A fresh, unfiltered Åkarnet search confirmed zero matches.
+    // There is no Excel file and no fabricated bookkeeping amounts.
+    status = 'complete';
+    emit({ type: 'empty_verified' });
+    emit({ type: 'completed' });
+  } else {
   const ext = path.extname(download.suggestedFilename()).toLowerCase();
   if (ext !== '.xls' && ext !== '.xlsx') throw new Error('export_failed');
   await fs.mkdir(folder, { recursive: true, mode: 0o700 });
@@ -94,6 +101,7 @@ try {
   emit({ type: 'downloaded', path: filepath, sha256: hash.digest('hex'), bytes: stat.size });
   status = 'complete';
   emit({ type: 'completed' });
+  }
 } catch (error) {
   const code = error.message === 'account_mismatch' ? 'account_mismatch' :
     error.message === 'invalid_input' ? 'invalid_input' :
