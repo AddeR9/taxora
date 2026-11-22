@@ -168,6 +168,12 @@ public sealed class LocalAkarnetBridge(
         var verifiedEmpty = false;
         var authorized = false;
         var ended = false;
+        // One local Playwright job at a time. The worker allows up to five
+        // minutes for a person to log in, so give the full job eight minutes.
+        // A timed-out worker is stopped in finally before the bridge unlocks.
+        using var jobTimeout = CancellationTokenSource.CreateLinkedTokenSource(stopping);
+        jobTimeout.CancelAfter(TimeSpan.FromMinutes(8));
+        var jobCancellation = jobTimeout.Token;
         try
         {
             var repoRoot = Directory.GetParent(
@@ -202,11 +208,11 @@ public sealed class LocalAkarnetBridge(
 
             // Drain stderr to prevent pipe backpressure, but never log output:
             // external webpages and exceptions may contain private information.
-            var drainErrors = process.StandardError.ReadToEndAsync(stopping);
+            var drainErrors = process.StandardError.ReadToEndAsync(jobCancellation);
 
-            while (!stopping.IsCancellationRequested)
+            while (!jobCancellation.IsCancellationRequested)
             {
-                var line = await process.StandardOutput.ReadLineAsync(stopping);
+                var line = await process.StandardOutput.ReadLineAsync(jobCancellation);
                 if (line is null) break;
                 if (line.Length > 1024 * 1024) throw new InvalidOperationException("worker_protocol_error");
 
@@ -277,7 +283,7 @@ public sealed class LocalAkarnetBridge(
                 }
                 else throw new InvalidOperationException("worker_protocol_error");
             }
-            await process.WaitForExitAsync(stopping);
+            await process.WaitForExitAsync(jobCancellation);
             await drainErrors;
             if (!ended || process.ExitCode != 0)
                 await FailAsync(runId, "worker_interrupted");
@@ -285,6 +291,11 @@ public sealed class LocalAkarnetBridge(
         catch (OperationCanceledException) when (stopping.IsCancellationRequested)
         {
             await FailAsync(runId, "worker_interrupted");
+        }
+        catch (OperationCanceledException) when (jobCancellation.IsCancellationRequested)
+        {
+            logger.LogWarning("Åkarnet local bridge timed out for sync {SyncRunId}", runId);
+            await FailAsync(runId, "worker_timeout");
         }
         catch (Exception ex)
         {
@@ -533,6 +544,7 @@ public sealed class LocalAkarnetBridge(
         "interval_controls_not_verified" => "interval_controls_not_verified",
         "invalid_storage_state" => "invalid_storage_state",
         "worker_interrupted" => "worker_interrupted",
+        "worker_timeout" => "worker_timeout",
         _ => "worker_failed"
     };
 
