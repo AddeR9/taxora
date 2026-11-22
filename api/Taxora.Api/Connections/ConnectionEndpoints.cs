@@ -199,7 +199,7 @@ public static class ConnectionEndpoints
                 .Select(x => new { x.Id, x.Period, x.Source, x.Status, x.CreatedAt,
                     hasFile = db.SourceDocuments.Any(d => d.MonthlyReportId == x.Id &&
                         d.OrganizationId == x.OrganizationId) })
-                .Take(24).ToListAsync(ct);
+                .Take(100).ToListAsync(ct);
             return Results.Ok(reports);
         });
         api.MapGet("/notifications", async (HttpContext http, TaxoraDb db, CancellationToken ct) =>
