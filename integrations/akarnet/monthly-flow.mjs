@@ -131,8 +131,9 @@ async function verifyResetSearchControls(page) {
     const service = [...document.querySelectorAll('select')].find(select =>
       visible(select) && [...select.options].some(option =>
         /ServiceNr/i.test(option.textContent ?? '')));
-    if (!service) return 'service_selector_missing';
-    if (!/ServiceNr/i.test(service.selectedOptions[0]?.textContent ?? ''))
+    // Åkarnet may omit this optional selector entirely on empty searches.
+    // If present, a specific selected ServiceNr still means a filtered export.
+    if (service && !/ServiceNr/i.test(service.selectedOptions[0]?.textContent ?? ''))
       return 'service_filter_present';
     return 'verified';
   });
