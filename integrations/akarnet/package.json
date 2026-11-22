@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Local, user-operated Playwright report-download pilot; not connected to Taxora API.",
+  "description": "Local Playwright proof of concept plus API-launched Windows login bridge.",
   "engines": {
     "node": ">=22"
   },
