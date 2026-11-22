@@ -206,7 +206,7 @@ async function selectHistoricalInterval(page, bounds) {
   await clickVisibleControl(page, 'Set time interval');
 }
 
-export async function exportMonth(page, bounds) {
+export async function exportMonth(page, bounds, trace = () => {}) {
   // Only operate on the URL observed in the user's real Åkarnet screenshots.
   await page.goto('https://akarnet.se/UI/ReportsMenu.aspx', {
     waitUntil: 'domcontentloaded', timeout: 30000
@@ -216,6 +216,7 @@ export async function exportMonth(page, bounds) {
   }
   const latest = previousClosedMonth();
   const recent = bounds.period === latest.period;
+  trace('period_selected', recent ? 'previous_month' : 'historical_interval');
   if (recent) await clickVisibleControl(page, 'Förra månaden');
   else await selectHistoricalInterval(page, bounds);
   // A stale "Inga träffar..." might exist before searching. An empty result
@@ -230,7 +231,9 @@ export async function exportMonth(page, bounds) {
     } catch { return false; }
   }, { timeout: 30000 }).catch(() => null);
 
+  trace('search_started');
   await clickVisibleControl(page, 'Sök körpass');
+  trace('search_clicked');
   try {
     await page.waitForFunction(({ start, endExclusive }) => {
       const normalized = (document.body?.innerText ?? '')
@@ -240,10 +243,14 @@ export async function exportMonth(page, bounds) {
       );
     }, bounds, { timeout: 12000 });
   } catch {
+    trace('summary_not_found');
     const response = await searchResponse;
     const visible = await page.locator('body').innerText().catch(() => '');
+    trace('post_response', response?.ok() ? 'ok' : 'unverified');
     if (!response?.ok()) throw new Error('empty_search_no_response');
+    trace('no_results_text', hasNoResultsMessage(visible) ? 'present' : 'missing');
     if (!hasNoResultsMessage(visible)) throw new Error('empty_search_not_visible');
+    trace('other_period', hasAnotherReportPeriod(visible, bounds) ? 'found' : 'not_found');
     if (hasAnotherReportPeriod(visible, bounds)) throw new Error('empty_search_wrong_period');
     const filtersVerified = (recent ? await unfilteredFullMonthSearch(page) :
           await page.locator('input').evaluateAll((inputs, dates) => {
@@ -274,10 +281,13 @@ export async function exportMonth(page, bounds) {
             return defaultRadio && filters && noService && datesSeen.length === 2 &&
               editable.length === 2;
           }, bounds));
+    trace('filters', filtersVerified ? 'verified' : 'unverified');
     if (!filtersVerified) throw new Error('empty_search_filters_not_verified');
+    trace('empty_verified');
     return null;
   }
 
+  trace('summary_found');
   const visible = await page.locator('body').innerText();
   if (!summaryHasExpectedPeriod(visible, bounds)) {
     throw new Error('Rapportperioden ändrades innan exporten. Export stoppad.');
