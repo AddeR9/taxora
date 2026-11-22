@@ -355,6 +355,11 @@ public static class AgencyEndpoints
             var orgId = await TaxiOrganizationProvisioning.EnsureSingleOrganizationAsync(db, uid.Value, ct);
             if (orgId is null)
                 return Results.Conflict(new { message = "Välj vilket åkeri som ska anslutas till byrån." });
+            // An invited member may share only an organisation they administer.
+            if (!await db.OrganizationMembers.AnyAsync(m =>
+                m.UserId == uid.Value && m.OrganizationId == orgId.Value &&
+                (m.Role == "owner" || m.Role == "admin"), ct))
+                return Results.Forbid();
             link.CustomerUserId = uid.Value;
             link.OrganizationId = orgId.Value;
             link.Status = "active";
@@ -388,11 +393,24 @@ public static class AgencyEndpoints
             var accessible = await (from l in db.AgencyClientLinks.AsNoTracking()
                                     join m in db.AgencyMembers.AsNoTracking() on l.AgencyId equals (Guid?)m.AgencyId
                                     join u in db.Users.AsNoTracking() on l.CustomerUserId equals (Guid?)u.Id
-                                    where m.UserId == uid && l.Status == "active"
+                                    where m.UserId == uid && l.Status == "active" && l.OrganizationId != null
                                     orderby u.Email
-                                    select new { userId = u.Id, email = u.Email, agencyId = m.AgencyId })
+                                    select new { userId = u.Id, email = u.Email,
+                                        agencyId = m.AgencyId, organizationId = l.OrganizationId })
                 .ToListAsync(ct);
-            return Results.Ok(accessible);
+            var orgIds = accessible.Where(c => c.organizationId.HasValue)
+                .Select(c => c.organizationId!.Value).Distinct().ToArray();
+            var orgNames = await db.Organizations.AsNoTracking()
+                .Where(o => orgIds.Contains(o.Id))
+                .Select(o => new { o.Id, o.DisplayName })
+                .ToDictionaryAsync(o => o.Id, o => o.DisplayName, ct);
+            return Results.Ok(accessible.Select(c => new
+            {
+                c.userId, c.email, c.agencyId, c.organizationId,
+                organizationName = c.organizationId is Guid orgId &&
+                    orgNames.TryGetValue(orgId, out var name) &&
+                    name != "Åkeri – komplettera företagsuppgifter" ? name : c.email
+            }));
         });
 
         agency.MapGet("/clients/{customerId:guid}/reports", async (Guid customerId,
@@ -400,13 +418,17 @@ public static class AgencyEndpoints
         {
             var uid = CurrentUser(ctx);
             if (uid is null) return Results.Unauthorized();
-            var allowed = await (from l in db.AgencyClientLinks.AsNoTracking()
-                                 join m in db.AgencyMembers.AsNoTracking() on l.AgencyId equals (Guid?)m.AgencyId
-                                 where l.CustomerUserId == customerId && l.Status == "active" && m.UserId == uid
-                                 select l.Id).AnyAsync(ct);
-            if (!allowed) return Results.Forbid();
+            // Authorize against the active agency + taxi organisation link, never email alone.
+            var organizationId = await (from l in db.AgencyClientLinks.AsNoTracking()
+                                        join m in db.AgencyMembers.AsNoTracking()
+                                            on l.AgencyId equals (Guid?)m.AgencyId
+                                        where l.CustomerUserId == customerId &&
+                                              l.OrganizationId != null &&
+                                              l.Status == "active" && m.UserId == uid
+                                        select l.OrganizationId).FirstOrDefaultAsync(ct);
+            if (organizationId is null) return Results.Forbid();
             return Results.Ok(await db.MonthlyReports.AsNoTracking()
-                .Where(x => x.UserId == customerId).OrderByDescending(x => x.Period)
+                .Where(x => x.OrganizationId == organizationId).OrderByDescending(x => x.Period)
                 .Take(24).Select(x => new { x.Id, x.Period, x.Source, x.Status, x.CreatedAt })
                 .ToListAsync(ct));
         });
