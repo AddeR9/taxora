@@ -1,0 +1,27 @@
+/* Byråportalen är en egen arbetsyta, separat från taxiföretagarens anslutningskort.
+   Taxoras godkända marinblå/gula formspråk används utan gradienter. */
+.agency-portal-main{max-width:1200px}
+.agency-portal-main .portal-intro{font-size:18px;margin-bottom:28px}
+.agency-portal-main .taxora-signed-in{display:block;font-size:14px;margin-top:8px}
+.agency-portal-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin:24px 0}
+.agency-portal-stat{background:#fff;border:1px solid #d7dde6;border-radius:9px;padding:22px 24px;border-left:4px solid #f6c844}
+.agency-portal-stat span{display:block;font-size:14px;color:#52677b;font-weight:700}
+.agency-portal-stat strong{display:block;font-size:34px;line-height:1.3;color:#0c2344;margin-top:8px}
+.agency-portal-panel{background:#fff;border:1px solid #d7dde6;border-radius:9px;padding:24px 26px;margin-top:20px;min-width:0}
+.agency-portal-panel h2{font-size:23px;letter-spacing:-.4px;margin:0 0 8px;color:#0c2344}
+.agency-portal-panel h3{font-size:17px;margin:0 0 14px}
+.agency-portal-panel p{color:#506478;font-size:14px;line-height:1.55;margin:0 0 17px}
+.agency-portal-section-heading{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:15px;flex-wrap:wrap}
+.agency-portal-section-heading h2,.agency-portal-section-heading h3{margin:0}
+.agency-portal-section-heading p{margin:7px 0 0}
+.agency-portal-empty{background:#f5f6f7;padding:17px;color:#52677b;margin:0!important;border-radius:5px}
+.agency-portal-columns{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start}
+.agency-portal-panel .agency-form{margin-top:15px;width:100%;background:#f5f6f7}
+.agency-portal-panel .agency-form label{display:block;font-size:14px;font-weight:700;color:#0c2344;margin:13px 0 8px}
+.agency-portal-panel .agency-form input{display:block;min-height:48px;width:100%;max-width:550px;border:1px solid #9eacbc;border-radius:5px;background:#fff;color:#0c2344;padding:10px 13px;font:inherit;font-size:16px}
+.agency-portal-panel button:focus-visible,.agency-portal-panel input:focus-visible{outline:3px solid #f6c844;outline-offset:3px}
+.agency-portal-outgoing{border-top:1px solid #d7dde6;margin-top:25px;padding-top:20px}
+.agency-portal-directory-note{font-size:13px;color:#546779;padding:14px 0}
+.agency-portal-main .agency-reports{background:#fff;border-radius:5px}
+@media(max-width:850px){.agency-portal-columns{grid-template-columns:1fr}}
+@media(max-width:660px){.agency-portal-stats{grid-template-columns:1fr;gap:10px}.agency-portal-stat{padding:16px 20px}.agency-portal-stat strong{font-size:28px;margin-top:3px}.agency-portal-panel{padding:20px 16px}.agency-portal-main .agency-table{min-width:380px}}
