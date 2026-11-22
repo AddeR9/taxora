@@ -228,7 +228,7 @@ public sealed class LocalAkarnetBridge(
                         "worker_started", "saved_session", "identity_verified",
                         "period_selected", "search_started", "search_clicked",
                         "summary_not_found", "post_response", "no_results_text",
-                        "other_period", "filters", "empty_verified", "summary_found",
+                        "other_period", "filters", "filter_detail", "empty_verified", "summary_found",
                         "post_search_identity_verified", "empty_result_confirmed",
                         "worker_error"
                     };
@@ -240,7 +240,10 @@ public sealed class LocalAkarnetBridge(
                         "empty_search_filters_not_verified", "empty_month_not_verified",
                         "export_failed", "account_mismatch", "invalid_input",
                         "login_failed_or_timeout", "period_not_verified",
-                        "interval_controls_not_verified"
+                        "interval_controls_not_verified", "text_filter_present",
+                        "all_radio_unverified", "radio_group_ambiguous",
+                        "checkbox_filter_present", "service_selector_missing",
+                        "service_filter_present"
                     };
                     if (steps.Contains(step) && values.Contains(result))
                         logger.LogInformation("[Taxora Åkarnet Debug] {Step} {Result}", step, result);
