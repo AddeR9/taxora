@@ -226,7 +226,7 @@ public sealed class LocalAkarnetBridge(
                     var result = ReadString(root, "result");
                     var steps = new HashSet<string> {
                         "worker_started", "saved_session", "identity_verified",
-                        "period_selected", "filters_reset", "search_started", "search_clicked",
+                        "period_selected", "filters_reset", "interval_verified", "search_started", "search_clicked",
                         "excel_export_started", "excel_export_received",
                         "summary_not_found", "post_response", "no_results_text",
                         "other_period", "filters", "filter_detail", "empty_verified", "summary_found",
