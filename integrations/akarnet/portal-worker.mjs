@@ -17,7 +17,8 @@ const emit = event => process.stdout.write(JSON.stringify(event) + '\n');
 const fail = code => { emit({ type: 'failed', code }); process.exitCode = 1; };
 let browser;
 let status = 'startup';
-const messages = createInterface({ input: process.stdin, crlfDelay: Infinity })[Symbol.asyncIterator]();
+const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
+const messages = lines[Symbol.asyncIterator]();
 let authenticatedEmail;
 
 async function fromServer() {
@@ -152,5 +153,6 @@ try {
       ? 'login_failed_or_timeout' : 'export_failed';
   fail(code);
 } finally {
+  lines.close();
   if (browser) await browser.close().catch(() => {});
 }
