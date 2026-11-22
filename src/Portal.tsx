@@ -3,7 +3,9 @@ import type { ReactNode } from 'react';
 import { AgencyHub } from './AgencyHub';
 import { agencyApi } from './agencyApi';
 import type { AgencySelection } from './agencyApi';
-import { logout, startGoogleLink } from './authApi';
+import { logout } from './authApi';
+import { AccountProfileCard } from './AccountProfileCard';
+import { ReportingCenterCard } from './ReportingCenterCard';
 import type { AuthUser } from './authApi';
 import { getConnection, getReports, getNotices, getSyncActivity, startAkarnetLogin, collectAkarnetMonth } from './connectionApi';
 import type { AkarnetState, Report, Notice, SyncRun } from './connectionApi';
@@ -165,37 +167,11 @@ export function Portal({ brand, user, onLogout }: { brand: ReactNode; user: Auth
       {error && <p className="portal-feedback portal-feedback-error" role="alert">{error}</p>}
       {loading ? <p className="taxora-loading">Hämtar kontouppgifter …</p> : <>
         <div className="portal-panels taxora-summary-cards">
-          <section className="portal-panel">
-            <span className="portal-step">01 · KONTO</span>
-            <h2>Ditt Taxora-konto</h2>
-            <StatusPill tone="success">Verifierat</StatusPill>
-            <p className="portal-muted">Google: {user.googleLinked ? 'Kopplat' : 'Inte kopplat'}</p>
-            {!user.googleLinked && <button className="portal-minor-action" type="button" onClick={startGoogleLink}>Koppla Google</button>}
-          </section>
-          <section className="portal-panel">
-            <span className="portal-step">02 · ÅKARNET</span>
-            <h2>Din Åkarnet-koppling</h2>
-            <StatusPill tone={connectionTone(connection)}>{connection?.connected ? 'Konto verifierat' : connectionLabel(connection)}</StatusPill>
-            <p className="portal-muted" role="status">
-              {connection?.sessionSaved ? 'Session sparad – kontrolleras automatiskt vid nästa hämtning.'
-                : connection?.connected ? 'Ingen sparad session. Logga in för att kunna hämta rapporter.'
-                : 'Ingen Åkarnet-session sparad ännu.'}
-            </p>
-            {formattedDate(connection?.lastExportedAt) && <p className="portal-muted">Senaste Excel-export: {formattedDate(connection?.lastExportedAt)}</p>}
-            {(!connection?.sessionSaved || connection?.status === 'reauth_required') &&
-              <button type="button" className="portal-minor-action taxora-connection-action" onClick={connect}
-                aria-busy={connecting}
-                disabled={pending || pendingPeriod !== null || (!!syncRun && ['queued','awaiting_login','fetching','validating'].includes(syncRun.state))}>
-                {connecting ? <><span className="portal-sync-spinner portal-spinner-on-button" aria-hidden="true"/> Öppnar Åkarnet …</>
-                  : connection?.connected ? 'Återanslut Åkarnet' : 'Anslut Åkarnet'}
-              </button>}
-            {syncRun?.state === 'awaiting_login' && <p className="portal-muted" role="status">
-              Logga in i Chrome-fönstret. Taxora uppdaterar statusen när du återkommer till portalen.
-            </p>}
-            {connection?.status === 'pending_auth' && !syncRun && <p className="portal-muted">
-              Tidigare anslutning väntar på inloggning. Klicka på Anslut Åkarnet för att öppna Chrome.
-            </p>}
-          </section>
+          <AccountProfileCard email={user.email}/>
+          <ReportingCenterCard connection={connection}
+            busy={pending || pendingPeriod !== null || (!!syncRun && ['queued','awaiting_login','fetching','validating'].includes(syncRun.state))}
+            connecting={connecting} awaitingLogin={syncRun?.state === 'awaiting_login'}
+            onConnectAkarnet={connect}/>
           <section className="portal-panel">
             <span className="portal-step">03 · RAPPORTER</span>
             <h2>Dina bokföringsunderlag</h2>
