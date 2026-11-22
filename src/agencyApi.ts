@@ -9,6 +9,8 @@ export type AgencySelection = {
 };
 export type AgencyInboxItem = { id: string; customerEmail: string; status: string; agencyId: string | null; createdAt: string };
 export type AgencyClient = { userId: string; email: string; agencyId: string };
+export type CustomerAgencyInvitation = { id: string; agencyId: string; agencyName: string; directoryStatus: string; createdAt: string };
+export type OutgoingCustomerInvitation = { id: string; agencyId: string; email: string; createdAt: string };
 export type AgencyClientReport = { id: string; period: string; source: string; status: string; createdAt: string };
 
 async function json<T>(res: Response): Promise<T> {
@@ -33,6 +35,12 @@ export const agencyApi = {
   mine: () => get<MyAgency[]>('/api/agencies/mine'),
   inbox: () => get<AgencyInboxItem[]>('/api/agencies/inbox'),
   clients: () => get<AgencyClient[]>('/api/agencies/clients'),
+  outgoing: () => get<OutgoingCustomerInvitation[]>('/api/agencies/outgoing-invitations'),
+  inviteCustomer: (agencyId: string, email: string) => post<{ message: string }>(`/api/agencies/${encodeURIComponent(agencyId)}/invite-customer`, { email }),
+  cancelCustomerInvitation: (id: string) => post<{ message: string }>(`/api/agencies/invitations/${encodeURIComponent(id)}/cancel`),
+  incoming: () => get<CustomerAgencyInvitation[]>('/api/account/agency/invitations'),
+  acceptCustomerInvitation: (id: string) => post<{ message: string }>(`/api/account/agency/invitations/${encodeURIComponent(id)}/accept`),
+  declineCustomerInvitation: (id: string) => post<{ message: string }>(`/api/account/agency/invitations/${encodeURIComponent(id)}/decline`),
   reports: (userId: string) => get<AgencyClientReport[]>(`/api/agencies/clients/${encodeURIComponent(userId)}/reports`),
   create: (name: string, organizationNumber: string) => post<{ message: string }>('/api/agencies/create', { name, organizationNumber }),
   select: (agencyId: string) => post<{ message: string }>('/api/account/agency/select', { agencyId }),
