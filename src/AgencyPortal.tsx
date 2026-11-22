@@ -160,7 +160,7 @@ export function AgencyPortal({ brand, user, onLogout }: {
               <div className="agency-table-wrap"><table className="agency-table">
                 <thead><tr><th>Kund</th><th>Underlag</th></tr></thead>
                 <tbody>{clients.map(client => <tr key={client.userId}>
-                  <td><strong>{client.organizationName}</strong>{client.contactName && <span className="agency-client-contact">{client.contactName}</span>}<span className="agency-client-email">{client.email}</span></td>
+                  <td><strong>{client.organizationName}</strong>{client.contactName && <span className="agency-client-contact">{client.contactName}</span>}{client.organizationName !== client.email && <span className="agency-client-email">{client.email}</span>}</td>
                   <td><button type="button" className="portal-minor-action agency-small" disabled={busy}
                     onClick={() => void openReports(client)}>
                     {activeClient === client.userId ? 'Uppdatera underlag' : 'Visa underlag'}
@@ -194,9 +194,9 @@ export function AgencyPortal({ brand, user, onLogout }: {
                   <tbody>{inbox.map(request => <tr key={request.id}>
                     <td>
                       <div className="agency-request-identity">
-                        {(request.companyName || request.contactName) && <strong>{request.companyName || request.contactName}</strong>}
+                        <strong>{request.companyName || request.contactName || request.customerEmail}</strong>
                         {request.companyName && request.contactName && <span className="agency-client-contact">{request.contactName}</span>}
-                        <span className="agency-client-email">{request.customerEmail}</span>
+                        {(request.companyName || request.contactName) && <span className="agency-client-email">{request.customerEmail}</span>}
                       </div>
                     </td>
                     <td><div className="agency-row-actions">
