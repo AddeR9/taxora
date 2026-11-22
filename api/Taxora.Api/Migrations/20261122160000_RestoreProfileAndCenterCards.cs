@@ -11,15 +11,20 @@ public sealed class RestoreProfileAndCenterCards : Migration
 {
     protected override void Up(MigrationBuilder migrationBuilder)
     {
-        migrationBuilder.AddColumn<string>(
-            name: "FirstName", table: "Users",
-            type: "character varying(80)", maxLength: 80, nullable: true);
-        migrationBuilder.AddColumn<string>(
-            name: "LastName", table: "Users",
-            type: "character varying(80)", maxLength: 80, nullable: true);
-        migrationBuilder.AddColumn<string>(
-            name: "SelectedReportingCenterId", table: "Organizations",
-            type: "character varying(48)", maxLength: 48, nullable: true);
+        // Some existing local databases already have FirstName / LastName
+        // from the earlier profile-card branch, but their EF migration history
+        // does not contain this migration. Preserve those values and only add
+        // columns that are genuinely missing. PostgreSQL emits a notice for
+        // existing columns and does not overwrite their data.
+        migrationBuilder.Sql(
+            """
+            ALTER TABLE "Users"
+                ADD COLUMN IF NOT EXISTS "FirstName" character varying(80);
+            ALTER TABLE "Users"
+                ADD COLUMN IF NOT EXISTS "LastName" character varying(80);
+            ALTER TABLE "Organizations"
+                ADD COLUMN IF NOT EXISTS "SelectedReportingCenterId" character varying(48);
+            """);
     }
 
     protected override void Down(MigrationBuilder migrationBuilder)
