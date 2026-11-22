@@ -151,3 +151,9 @@ h1,h2,h3,p{margin-top:0}
 @keyframes portal-sync-spin{to{transform:rotate(360deg)}}
 @media(max-width:760px){.portal-sync{padding:18px 16px}.portal-sync-stages{flex-direction:column;gap:10px}}
 @media(prefers-reduced-motion:reduce){.portal-sync-spinner{animation:none;border-top-color:#748394}}
+
+/* Existing portal panels only: concise monthly report downloads */
+.portal-report-list{padding:0;margin:14px 0 10px;list-style:none;display:flex;flex-direction:column;gap:12px}
+.portal-report-list li{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:baseline;border-top:1px solid #e1e6ec;padding-top:12px;font-size:14px}
+.portal-report-list li>a{color:#0C2344;text-decoration:underline;text-underline-offset:3px;font-weight:700}
+.portal-report-list li>.portal-muted{font-size:13px}
