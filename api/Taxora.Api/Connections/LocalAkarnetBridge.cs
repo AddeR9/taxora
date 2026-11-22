@@ -226,7 +226,7 @@ public sealed class LocalAkarnetBridge(
                     var result = ReadString(root, "result");
                     var steps = new HashSet<string> {
                         "worker_started", "saved_session", "identity_verified",
-                        "period_selected", "filters_reset", "interval_verified", "previous_month_control", "search_started", "search_clicked",
+                        "period_selected", "filters_reset", "text_filters", "interval_verified", "previous_month_control", "search_started", "search_clicked",
                         "excel_export_started", "excel_export_received",
                         "summary_not_found", "post_response", "no_results_text",
                         "other_period", "filters", "filter_detail", "empty_verified", "summary_found",
@@ -234,7 +234,7 @@ public sealed class LocalAkarnetBridge(
                         "worker_error"
                     };
                     var values = new HashSet<string> {
-                        "", "previous_month", "historical_interval", "clicked", "valid",
+                        "", "previous_month", "historical_interval", "clicked", "cleared", "not_cleared", "valid",
                         "login_needed", "ok", "unverified", "present", "missing",
                         "found", "not_found", "verified", "empty_search_no_response",
                         "empty_search_not_visible", "empty_search_wrong_period",
@@ -579,6 +579,7 @@ public sealed class LocalAkarnetBridge(
         "missing_report_file" => "missing_report_file",
         "interval_controls_not_verified" => "interval_controls_not_verified",
         "previous_month_control_failed" => "previous_month_control_failed",
+        "search_filters_not_cleared" => "search_filters_not_cleared",
         "export_failed" => "export_failed",
         "invalid_storage_state" => "invalid_storage_state",
         "worker_interrupted" => "worker_interrupted",
