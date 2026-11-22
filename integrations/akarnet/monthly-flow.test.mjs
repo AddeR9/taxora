@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { previousClosedMonth, summaryHasExpectedPeriod, hasNoResultsMessage,
-  hasAnotherReportPeriod, exportPreviousMonth } from './monthly-flow.mjs';
+  hasAnotherReportPeriod, exportPreviousMonth, exportMonth, boundsForMonth } from './monthly-flow.mjs';
 
 test('selects the previous closed month in Swedish local time', () => {
   assert.deepEqual(previousClosedMonth(new Date('2026-11-20T14:00:00Z')), {
@@ -93,4 +93,60 @@ test('stale no-results text or extra filters cannot silently count as empty', as
   await assert.rejects(() => exportPreviousMonth(pageWithResults({
     body: 'SAMMANSTÄLLNING 2026-09-01 00:00 - 2026-10-01 00:00 Inga träffar...'
   }).page, bounds), /Tom period sparas inte/);
+});
+
+
+test('exact historic month bounds include leap February 2024', () => {
+  assert.deepEqual(boundsForMonth('2024-02'), {
+    period: '2024-02', start: '2024-02-01', endExclusive: '2024-03-01'
+  });
+  assert.deepEqual(boundsForMonth('2024-12'), {
+    period: '2024-12', start: '2024-12-01', endExclusive: '2025-01-01'
+  });
+  assert.equal(boundsForMonth('2024-13'), null);
+});
+
+function historicalPage(fieldsPresent = true) {
+  const clicks = [];
+  const filled = new Map();
+  const bounds = boundsForMonth('2024-03');
+  const page = {
+    goto: async () => {},
+    url: () => 'https://akarnet.se/UI/ReportsMenu.aspx',
+    getByRole: (_role, {name}) => ({
+      count: async () => 1,
+      isVisible: async () => true,
+      click: async () => clicks.push(name)
+    }),
+    getByText: () => ({ count: async () => 0 }),
+    waitForResponse: () => Promise.resolve(null),
+    waitForFunction: async () => {},
+    waitForEvent: async () => ({ suggestedFilename: () => 'export.xls' }),
+    locator: what => what === 'input'
+      ? {
+        evaluateAll: async () => fieldsPresent
+          ? [{index: 0, kind:'start', type:'text'}, {index: 1, kind:'end', type:'text'}] : [],
+        nth: index => ({
+          fill: async value => filled.set(index, value),
+          inputValue: async () => filled.get(index)
+        })
+      }
+      : { innerText: async () =>
+          `SAMMANSTÄLLNING ${bounds.start} 00:00 - ${bounds.endExclusive} 00:00` }
+  };
+  return { page, clicks, filled, bounds };
+}
+
+test('historical Excel export uses exact Tidsintervall and verifies requested period', async () => {
+  const {page, clicks, filled, bounds} = historicalPage();
+  const download = await exportMonth(page, bounds);
+  assert.equal(download.suggestedFilename(), 'export.xls');
+  assert.deepEqual(clicks, ['Tidsintervall', 'Sök körpass', 'Exportera till Excel']);
+  assert.equal(filled.get(0), '2024-03-01 00:00');
+  assert.equal(filled.get(1), '2024-04-01 00:00');
+});
+
+test('historical month fails closed when date controls cannot be identified', async () => {
+  const {page, bounds} = historicalPage(false);
+  await assert.rejects(() => exportMonth(page, bounds), /interval_controls_not_verified/);
 });
