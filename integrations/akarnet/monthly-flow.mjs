@@ -70,80 +70,47 @@ export function hasAnotherReportPeriod(text, bounds) {
     match[1] === bounds.start && match[2] === bounds.endExclusive);
 }
 
-async function unfilteredFullMonthSearch(page, bounds) {
-  return page.evaluate(({start, endExclusive}) => {
+// Only used after the user-visible "Rensa" reset and a fresh month selection.
+// Never infer an empty month from a DOM text field: the real empty XLS is validated in .NET.
+async function verifyResetSearchControls(page) {
+  return page.evaluate(() => {
     const visible = element => {
       const rect = element.getBoundingClientRect();
       const css = getComputedStyle(element);
       return rect.width > 0 && rect.height > 0 &&
         css.visibility !== 'hidden' && css.display !== 'none';
     };
-    const fields = [...document.querySelectorAll('input[type="text"], input[type="search"], input:not([type])')].filter(visible);
-    const nonempty = fields.filter(input => input.value.trim());
-    if (nonempty.length) {
-      // Accept only independently identifiable, expected month-boundary controls.
-      // Do not ignore unknown nonempty inputs, including customer/search filters.
-      const isBoundaryField = input =>
-        /(?:TimeIntervalStart|TimeIntervalEnd|RadDateTimePicker_TimeInterval)/i
-          .test([input.id, input.name].filter(Boolean).join(' '));
-      const normalizedDate = input => input.value.trim().replace('T', ' ');
-      const expected = [start, endExclusive].flatMap(date =>
-        [date, date + ' 00:00', date + ' 00:00:00']);
-      // Legacy form shows its filter labels as input values in some browser
-      // states. Only these exact inert default hints are allowed.
-      const normalizeHint = text => (text ?? '')
-        .normalize('NFKC').toLocaleLowerCase('sv')
-        .replace(/[.\s:\u00a0_-]+/g, '');
-      const hints = new Set([
-        'förarnummer', 'körpassnummer', 'regnr', 'orgnr',
-        'taxinr', 'registreringsnummer'
-      ]);
-      // The preset Åkarnet page displays these exact caption words inside
-      // empty inputs on some visits. Ignore caption spelling/punctuation only,
-      // never actual driver, vehicle or organization identifiers.
-      const isDefaultHint = input => hints.has(normalizeHint(input.value));
-      const recognized = nonempty.every(input =>
-        isDefaultHint(input) ||
-        (isBoundaryField(input) && expected.includes(normalizedDate(input))));
-      if (!recognized) {
-        // Return only a field category; never log a raw value, id or name.
-        const unknown = nonempty.find(input =>
-          !isDefaultHint(input) && !isBoundaryField(input));
-        if (unknown) {
-          const identifier = [unknown.id, unknown.name, unknown.placeholder,
-            unknown.getAttribute('aria-label')].filter(Boolean).join(' ').toLowerCase();
-          if (/driver|förar/.test(identifier)) return 'unexpected_driver_field';
-          if (/register|regnr|reg_nr|vehicle|bil/.test(identifier)) return 'unexpected_vehicle_field';
-          if (/shift|körpass/.test(identifier)) return 'unexpected_shift_field';
-          if (/company|organisation|organization|orgnr/.test(identifier)) return 'unexpected_company_field';
-          if (/taxi/.test(identifier)) return 'unexpected_taxi_field';
-          return 'unexpected_unidentified_field';
-        }
-        return 'date_field_value_unverified';
-      }
-    }
+    // These are the actual filtering controls shown in Åkarnet's report page.
+    // The gray boxes contain in-field prompts, so arbitrary text input values
+    // are NOT evidence of active filters after a fresh "Rensa" click.
     const radios = [...document.querySelectorAll('input[type="radio"]')].filter(visible);
-    // ASP.NET forms often render radio captions as adjacent text nodes.
     const caption = input => {
       const labels = [...(input.labels ?? [])].map(label => label.textContent?.trim() ?? '');
       if (labels.length) return labels.join(' ').trim();
       for (let node = input.nextSibling; node; node = node.nextSibling) {
         if (node.nodeType === 3 && node.textContent?.trim()) return node.textContent.trim();
-        if (node.nodeType === 1 && /^(LABEL|SPAN)$/i.test(node.nodeName)) return node.textContent?.trim() ?? '';
+        if (node.nodeType === 1 && /^(LABEL|SPAN)$/i.test(node.nodeName))
+          return node.textContent?.trim() ?? '';
         if (node.nodeType === 1 && node.nodeName === 'INPUT') break;
       }
       return '';
     };
     const all = radios.filter(input => /^Allt$/i.test(caption(input)));
     if (all.length !== 1 || !all[0].checked) return 'all_radio_unverified';
-    if (all[0].name && radios.filter(input => input.name === all[0].name && input.checked).length !== 1) return 'radio_group_ambiguous';
-    if ([...document.querySelectorAll('input[type="checkbox"]')].filter(visible).some(input => input.checked)) return 'checkbox_filter_present';
+    if (all[0].name && radios.filter(input =>
+        input.name === all[0].name && input.checked).length !== 1)
+      return 'radio_group_ambiguous';
+    if ([...document.querySelectorAll('input[type="checkbox"]')]
+        .filter(visible).some(input => input.checked))
+      return 'checkbox_filter_present';
     const service = [...document.querySelectorAll('select')].find(select =>
-      visible(select) && [...select.options].some(option => /ServiceNr/i.test(option.textContent ?? '')));
+      visible(select) && [...select.options].some(option =>
+        /ServiceNr/i.test(option.textContent ?? '')));
     if (!service) return 'service_selector_missing';
-    if (!/ServiceNr/i.test(service.selectedOptions[0]?.textContent ?? '')) return 'service_filter_present';
+    if (!/ServiceNr/i.test(service.selectedOptions[0]?.textContent ?? ''))
+      return 'service_filter_present';
     return 'verified';
-  }, bounds);
+  });
 }
 
 // Åkarnet's actual time interval dialog contains Telerik RadDateTimePicker
@@ -261,8 +228,13 @@ export async function exportMonth(page, bounds, trace = () => {}) {
   const latest = previousClosedMonth();
   const recent = bounds.period === latest.period;
   trace('period_selected', recent ? 'previous_month' : 'historical_interval');
-  if (recent) await clickVisibleControl(page, 'Förra månaden');
-  else await selectHistoricalInterval(page, bounds);
+  if (recent) {
+    // Clear existing report filters BEFORE selecting the desired period.
+    // The Excel export is authoritative for whether any trips exist.
+    await clickVisibleControl(page, 'Rensa');
+    trace('filters_reset', 'clicked');
+    await clickVisibleControl(page, 'Förra månaden');
+  } else await selectHistoricalInterval(page, bounds);
   // A stale "Inga träffar..." might exist before searching. An empty result
   // only counts if the CURRENT search returned a fresh Åkarnet POST response.
   const searchResponse = page.waitForResponse(response => {
@@ -297,8 +269,8 @@ export async function exportMonth(page, bounds, trace = () => {}) {
     if (!hasNoResultsMessage(visible)) throw new Error('empty_search_not_visible');
     trace('other_period', hasAnotherReportPeriod(visible, bounds) ? 'found' : 'not_found');
     if (hasAnotherReportPeriod(visible, bounds)) throw new Error('empty_search_wrong_period');
-    const filtersVerified = (recent ? await unfilteredFullMonthSearch(page, bounds) :
-          await page.locator('input').evaluateAll((inputs, dates) => {
+    const filtersVerified = recent ? await verifyResetSearchControls(page) :
+      (await page.locator('input').evaluateAll((inputs, dates) => {
             const visible = node => {
               const rect = node.getBoundingClientRect();
               const style = getComputedStyle(node);
