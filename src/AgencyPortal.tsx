@@ -160,7 +160,7 @@ export function AgencyPortal({ brand, user, onLogout }: {
               <div className="agency-table-wrap"><table className="agency-table">
                 <thead><tr><th>Kund</th><th>Underlag</th></tr></thead>
                 <tbody>{clients.map(client => <tr key={client.userId}>
-                  <td>{client.email}</td>
+                  <td><strong>{client.organizationName}</strong><span className="agency-client-email">{client.email}</span></td>
                   <td><button type="button" className="portal-minor-action agency-small" disabled={busy}
                     onClick={() => void openReports(client)}>
                     {activeClient === client.userId ? 'Uppdatera underlag' : 'Visa underlag'}
@@ -169,7 +169,7 @@ export function AgencyPortal({ brand, user, onLogout }: {
               </table></div>}
             {activeClient && <div className="agency-reports">
               <div className="agency-portal-section-heading">
-                <h3>Rapporter för {clients.find(client => client.userId === activeClient)?.email}</h3>
+                <h3>Rapporter för {clients.find(client => client.userId === activeClient)?.organizationName}</h3>
                 <button type="button" className="portal-minor-action agency-small"
                   onClick={() => { setActiveClient(null); setClientReports([]); }}>Stäng</button>
               </div>
