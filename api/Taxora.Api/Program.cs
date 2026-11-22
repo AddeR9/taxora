@@ -131,7 +131,9 @@ builder.Services.AddRateLimiter(options =>
             context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions
         {
-            PermitLimit = 6, Window = TimeSpan.FromHours(1), QueueLimit = 0,
+            // Local MVP: repeated conflicts are handled separately by the
+            // sync lock. Don't lock a developer out for an hour while testing.
+            PermitLimit = 15, Window = TimeSpan.FromMinutes(15), QueueLimit = 0,
             AutoReplenishment = true
         }));
     options.AddPolicy("email-start", context => RateLimitPartition.GetFixedWindowLimiter(
