@@ -1,0 +1,97 @@
+/* Customer dashboard only. The approved landing page and shared styles.css are unchanged. */
+.taxora-dashboard{max-width:1380px;padding-top:44px}
+.taxora-dashboard h1{margin:6px 0 10px}
+.taxora-dashboard .portal-intro{margin-bottom:28px;font-size:16px;line-height:1.65}
+.taxora-signed-in{font-size:14px;color:#637386}
+.taxora-summary-cards{gap:18px}
+.taxora-summary-cards .portal-panel{position:relative;min-height:172px;padding:23px 25px 21px 30px;border:1px solid #d7dde6;border-radius:9px;box-shadow:0 3px 10px rgba(12,35,68,.025)}
+.taxora-summary-cards .portal-panel::before{content:"";position:absolute;top:22px;bottom:22px;left:17px;width:3px;border-radius:3px;background:#f6c844}
+.taxora-summary-cards .portal-panel h2{margin:12px 0 13px;font-size:21px}
+.taxora-summary-cards .portal-panel p{margin:10px 0 0;font-size:13px;line-height:1.35}
+.taxora-summary-cards .portal-panel .portal-minor-action{margin-top:9px;padding:6px 9px;font-size:12px}
+.taxora-summary-cards .portal-panel .taxora-connection-action{margin-top:8px}
+.taxora-dashboard-grid{display:grid;grid-template-columns:minmax(0,1.67fr) minmax(0,1fr);gap:18px;margin-top:28px;align-items:stretch}
+.taxora-reports-card,.taxora-connections-card,.taxora-accounting-card,.taxora-notices{background:#fff;border:1px solid #d7dde6;border-radius:9px;box-shadow:0 3px 10px rgba(12,35,68,.024)}
+.taxora-reports-card{padding:24px 21px 21px;min-width:0}
+.taxora-reports-heading{display:flex;justify-content:space-between;align-items:center;gap:14px;margin-bottom:24px}
+.taxora-reports-heading h2,.taxora-connections-card h2,.taxora-accounting-card h2,.taxora-notices h2{font-size:25px;letter-spacing:-.5px;color:#0C2344;margin:0;font-weight:750}
+.taxora-year-picker{display:flex;align-items:center;gap:8px}
+.taxora-year-picker select{font:inherit;font-weight:700;font-size:15px;border:1px solid #bac6d2;padding:10px 12px;background:#fff;border-radius:8px;color:#0C2344;min-height:42px;cursor:pointer}
+.taxora-year-arrow{border:0;background:transparent;font-size:30px;color:#0C2344;padding:3px 7px;line-height:1}
+.taxora-year-arrow:disabled{opacity:.25;cursor:default}
+.taxora-report-table-scroll{width:100%;overflow-x:auto}
+.taxora-report-table{width:100%;border-collapse:collapse;text-align:left;min-width:650px;color:#172b45}
+.taxora-report-table thead{background:#f5f6f7}
+.taxora-report-table th,.taxora-report-table td{font-size:13px;padding:13px 10px;white-space:nowrap;border-bottom:1px solid #e4e9ee}
+.taxora-report-table thead th{color:#405168;font-weight:700;font-size:12px;padding-top:12px;padding-bottom:12px}
+.taxora-report-table tbody th{font-weight:700;text-align:left}
+.taxora-report-table tbody td:nth-child(2),.taxora-report-table tbody td:nth-child(3),.taxora-report-table tbody td:nth-child(4){text-align:right;font-variant-numeric:tabular-nums}
+.taxora-report-table .taxora-empty-state{padding:22px 10px;color:#657486;white-space:normal}
+.taxora-chip{display:inline-flex;align-items:center;justify-content:center;gap:5px;font-size:12px;line-height:1.3;font-weight:700;border-radius:999px;padding:6px 10px;white-space:nowrap}
+.taxora-chip svg{width:15px;height:15px;flex-shrink:0}
+.taxora-chip-success{background:#e7f7e9;color:#236431}
+.taxora-chip-warning{background:#fff3dc;color:#8a5705}
+.taxora-chip-error{background:#fce7e6;color:#9a332e}
+.taxora-chip-neutral{background:#edf0f3;color:#556576}
+.taxora-report-actions{display:flex;gap:2px;justify-content:flex-end}
+.taxora-report-actions button{border:0;background:transparent;color:#0C2344;padding:6px;display:inline-flex}
+.taxora-report-actions button:disabled{opacity:.36;cursor:not-allowed}
+.taxora-report-actions button svg{width:20px;height:20px}
+.taxora-show-months{margin-top:15px;background:transparent;border:0;color:#0C2344;font-size:14px;font-weight:700;padding:7px 5px;cursor:pointer}
+.taxora-show-months span{margin-left:8px}
+.taxora-report-hint{border-top:1px solid #e7ebf0;padding-top:14px;margin:14px 0 0;color:#68798c;font-size:12px;line-height:1.55}
+.taxora-connections-card{padding:27px 22px 19px;min-width:0}
+.taxora-connections-card h2{margin-bottom:21px}
+.taxora-provider-row{display:grid;grid-template-columns:minmax(74px,.82fr) minmax(110px,1.4fr) auto;gap:9px;align-items:center;padding:17px 0;border-bottom:1px solid #e3e8ed}
+.taxora-provider-row:last-of-type{border-bottom:0}
+.taxora-provider-logo{font-weight:800;letter-spacing:-.7px;white-space:nowrap}
+.taxora-provider-akarnet{font-size:18px;font-style:italic}
+.taxora-provider-uber{font-size:27px;color:#111}
+.taxora-provider-bolt{font-size:28px;color:#1db77a}
+.taxora-provider-details{display:flex;flex-direction:column;gap:5px;min-width:0}
+.taxora-provider-details strong{font-size:15px}
+.taxora-provider-details span{color:#66768a;font-size:12px;line-height:1.35}
+.taxora-provider-row .taxora-chip{font-size:11px;padding:5px 8px}
+.taxora-connections-note{font-size:12px;color:#6c7e91;line-height:1.5;margin:14px 0 0}
+.taxora-accounting-card{margin-top:26px;padding:22px 25px}
+.taxora-accounting-top{display:flex;align-items:center;gap:24px;flex-wrap:wrap}
+.taxora-accounting-card h2{font-size:23px;white-space:nowrap;padding-right:26px;border-right:1px solid #dce2e8}
+.taxora-accounting-summary{flex:1;min-width:210px;display:flex;flex-wrap:wrap;align-items:center;column-gap:12px;row-gap:7px}
+.taxora-accounting-summary>strong{font-size:15px}
+.taxora-accounting-summary p{width:100%;margin:0;font-size:13px;color:#53677c}
+.taxora-accounting-manage{margin-top:18px;border-top:1px solid #dce2e8;padding-top:3px}
+.taxora-accounting-manage .agency-hub{margin-top:17px}
+.taxora-notices{margin-top:24px;padding:20px 25px}
+.taxora-notices h2{font-size:20px;margin-bottom:15px}
+.taxora-notices p{font-size:14px;color:#405168;border-bottom:1px solid #ecf0f4;padding-bottom:10px}
+.taxora-notices p:last-child{border-bottom:0;margin-bottom:0}
+.taxora-loading{padding:24px;color:#53677c}
+.taxora-dashboard .portal-feedback-error{border-left-color:#bb4535;color:#822d20}
+@media(max-width:1100px){
+  .taxora-dashboard-grid{grid-template-columns:1fr}
+  .taxora-provider-row{grid-template-columns:130px minmax(0,1fr) auto}
+}
+@media(max-width:790px){
+  .taxora-dashboard{padding:38px 20px}
+  .taxora-summary-cards .portal-panel{min-height:140px}
+  .taxora-reports-card{padding:18px 13px}
+  .taxora-connections-card{padding:20px 17px}
+  .taxora-report-table{min-width:640px}
+  .taxora-accounting-card{padding:19px 18px}
+  .taxora-accounting-card h2{border:0;padding-right:0;width:100%}
+}
+@media(max-width:440px){
+  .taxora-reports-heading h2{font-size:20px}
+  .taxora-year-picker{gap:2px}
+  .taxora-year-picker select{min-height:38px;font-size:14px;padding:7px}
+  .taxora-year-arrow{font-size:25px}
+  .taxora-provider-row{grid-template-columns:66px minmax(0,1fr);gap:8px}
+  .taxora-provider-row .taxora-chip{grid-column:2;justify-self:start}
+  .taxora-provider-logo{font-size:16px}
+  .taxora-provider-uber,.taxora-provider-bolt{font-size:23px}
+}
+
+/* Real authenticated downloads in the restored approved month table. */
+.taxora-report-actions a{display:inline-flex;align-items:center;justify-content:center;color:#0C2344;padding:6px;border-radius:4px}
+.taxora-report-actions a:hover{background:#f5f6f7}
+.taxora-report-actions a svg{width:20px;height:20px}
