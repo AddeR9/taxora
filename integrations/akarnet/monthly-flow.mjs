@@ -202,7 +202,7 @@ export async function exportMonth(page, bounds) {
             });
             return defaultRadio && filters && noService && datesSeen.length === 2 &&
               editable.length === 2;
-          }, bounds)) {
+          }, bounds))) {
       // A genuinely empty period has NO file. The API stores completed_empty.
       return null;
     }
