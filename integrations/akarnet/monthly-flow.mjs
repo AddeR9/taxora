@@ -70,8 +70,8 @@ export function hasAnotherReportPeriod(text, bounds) {
     match[1] === bounds.start && match[2] === bounds.endExclusive);
 }
 
-async function unfilteredFullMonthSearch(page) {
-  return page.evaluate(() => {
+async function unfilteredFullMonthSearch(page, bounds) {
+  return page.evaluate(({start, endExclusive}) => {
     const visible = element => {
       const rect = element.getBoundingClientRect();
       const css = getComputedStyle(element);
@@ -79,7 +79,23 @@ async function unfilteredFullMonthSearch(page) {
         css.visibility !== 'hidden' && css.display !== 'none';
     };
     const fields = [...document.querySelectorAll('input[type="text"], input[type="search"], input:not([type])')].filter(visible);
-    if (fields.some(input => input.value.trim())) return 'text_filter_present';
+    const nonempty = fields.filter(input => input.value.trim());
+    if (nonempty.length) {
+      // Accept only independently identifiable, expected month-boundary controls.
+      // Do not ignore unknown nonempty inputs, including customer/search filters.
+      const isBoundaryField = input =>
+        /(?:TimeIntervalStart|TimeIntervalEnd|RadDateTimePicker_TimeInterval)/i
+          .test([input.id, input.name].filter(Boolean).join(' '));
+      const normalizedDate = input => input.value.trim().replace('T', ' ');
+      const expected = [start, endExclusive].flatMap(date =>
+        [date, date + ' 00:00', date + ' 00:00:00']);
+      const recognized = nonempty.every(input => isBoundaryField(input) &&
+        expected.includes(normalizedDate(input)));
+      if (!recognized) {
+        const unknown = nonempty.some(input => !isBoundaryField(input));
+        return unknown ? 'nondate_text_field_present' : 'date_field_value_unverified';
+      }
+    }
     const radios = [...document.querySelectorAll('input[type="radio"]')].filter(visible);
     // ASP.NET forms often render radio captions as adjacent text nodes.
     const caption = input => {
@@ -101,7 +117,7 @@ async function unfilteredFullMonthSearch(page) {
     if (!service) return 'service_selector_missing';
     if (!/ServiceNr/i.test(service.selectedOptions[0]?.textContent ?? '')) return 'service_filter_present';
     return 'verified';
-  });
+  }, bounds);
 }
 
 // Åkarnet's actual time interval dialog contains Telerik RadDateTimePicker
@@ -254,7 +270,7 @@ export async function exportMonth(page, bounds, trace = () => {}) {
     if (!hasNoResultsMessage(visible)) throw new Error('empty_search_not_visible');
     trace('other_period', hasAnotherReportPeriod(visible, bounds) ? 'found' : 'not_found');
     if (hasAnotherReportPeriod(visible, bounds)) throw new Error('empty_search_wrong_period');
-    const filtersVerified = (recent ? await unfilteredFullMonthSearch(page) :
+    const filtersVerified = (recent ? await unfilteredFullMonthSearch(page, bounds) :
           await page.locator('input').evaluateAll((inputs, dates) => {
             const visible = node => {
               const rect = node.getBoundingClientRect();
