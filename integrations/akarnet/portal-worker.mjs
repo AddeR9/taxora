@@ -15,6 +15,7 @@ const period = process.argv[2];
 const folder = process.argv[3];
 const emit = event => process.stdout.write(JSON.stringify(event) + '\n');
 const fail = code => { emit({ type: 'failed', code }); process.exitCode = 1; };
+const trace = (step, result) => emit({ type: 'diagnostic', step, ...(result ? { result } : {}) });
 let browser;
 let status = 'startup';
 const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
@@ -74,6 +75,7 @@ try {
   if (!bounds || bounds.start >= previousClosedMonth().endExclusive)
     throw new Error('invalid_input');
 
+  trace('worker_started');
   const init = await fromServer();
   const saved = init?.storageState && typeof init.storageState === 'string'
     ? JSON.parse(init.storageState) : null;
@@ -90,6 +92,7 @@ try {
     waitUntil: 'domcontentloaded', timeout: 30000
   });
   authenticatedEmail = saved ? await findAuthenticatedEmail(page, 8000) : null;
+  trace('saved_session', authenticatedEmail ? 'valid' : 'login_needed');
   if (!authenticatedEmail) {
     if (saved) {
       emit({ type: 'session_expired' });
@@ -117,16 +120,19 @@ try {
   emit({ type: 'authenticated', email: authenticatedEmail });
   const answer = await fromServer();
   if (answer?.allow !== true) throw new Error('account_mismatch');
+  trace('identity_verified');
 
   await saveVerifiedSession(context); // saves even when the month has zero runs
   status = 'fetching';
   emit({ type: 'fetching' });
-  const download = await exportMonth(page, bounds);
+  const download = await exportMonth(page, bounds, trace);
   const postExportEmail = await verifiedEmail(page);
   if (postExportEmail !== authenticatedEmail) throw new Error('account_mismatch');
+  trace('post_search_identity_verified');
   await saveVerifiedSession(context); // refresh rotated cookies, if any
 
   if (download === null) {
+    trace('empty_result_confirmed');
     status = 'complete';
     emit({ type: 'empty_verified' });
     emit({ type: 'completed' });
@@ -154,6 +160,7 @@ try {
     'empty_search_filters_not_verified'].includes(error.message)
     ? error.message : status === 'awaiting_login'
       ? 'login_failed_or_timeout' : 'export_failed';
+  trace('worker_error', code);
   fail(code);
 } finally {
   lines.close();
