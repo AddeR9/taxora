@@ -298,7 +298,8 @@ public sealed class LocalAkarnetBridge(
                 {
                     if (!downloaded && !verifiedEmpty)
                         throw new InvalidOperationException("missing_report_file");
-                    if (!verifiedEmpty) await FinishSuccessAsync(runId, orgId);
+                    if (verifiedEmpty) await FinishVerifiedEmptyAsync(runId, orgId);
+                    else await FinishSuccessAsync(runId, orgId);
                     ended = true;
                 }
                 else if (kind == "failed")
@@ -456,21 +457,14 @@ public sealed class LocalAkarnetBridge(
                 UserId = userId,
                 Period = period,
                 Source = "akarnet",
-                Status = isEmpty ? "completed_empty" : "pending_review"
+                Status = "pending_review"
             };
             db.MonthlyReports.Add(report);
         }
-        else report.Status = isEmpty ? "completed_empty" : "pending_review";
+        else if (!isEmpty) report.Status = "pending_review";
 
-        if (isEmpty)
-        {
-            run.State = "completed_empty";
-            run.UpdatedAt = DateTimeOffset.UtcNow;
-            run.FinishedAt = run.UpdatedAt;
-            var provider = await db.ProviderConnections.SingleOrDefaultAsync(x =>
-                x.OrganizationId == orgId && x.Provider == "akarnet");
-            if (provider is not null) provider.LastSyncedAt = run.FinishedAt;
-        }
+        // Keep the sync in "validating" until the worker signals completion.
+        // A crash after the download must not produce a successful empty month.
         db.SourceDocuments.Add(new SourceDocument {
             OrganizationId = orgId,
             SyncRunId = runId,
@@ -483,6 +477,30 @@ public sealed class LocalAkarnetBridge(
         });
         await db.SaveChangesAsync();
         return isEmpty;
+    }
+
+    private async Task FinishVerifiedEmptyAsync(Guid runId, Guid orgId)
+    {
+        using var scope = scopes.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<TaxoraDb>();
+        var run = await db.SyncRuns.SingleAsync(x =>
+            x.Id == runId && x.OrganizationId == orgId);
+        if (run.State != "validating")
+            throw new InvalidOperationException("worker_protocol_error");
+        var document = await db.SourceDocuments.SingleAsync(x =>
+            x.SyncRunId == runId && x.OrganizationId == orgId &&
+            x.ValidationStatus == "verified_empty");
+        var report = await db.MonthlyReports.SingleAsync(x =>
+            x.Id == document.MonthlyReportId && x.OrganizationId == orgId &&
+            x.Period == run.Period && x.Source == "akarnet");
+        report.Status = "completed_empty";
+        run.State = "completed_empty";
+        run.UpdatedAt = DateTimeOffset.UtcNow;
+        run.FinishedAt = run.UpdatedAt;
+        var provider = await db.ProviderConnections.SingleOrDefaultAsync(x =>
+            x.OrganizationId == orgId && x.Provider == "akarnet");
+        if (provider is not null) provider.LastSyncedAt = run.FinishedAt;
+        await db.SaveChangesAsync();
     }
 
     private async Task FinishSuccessAsync(Guid runId, Guid orgId)
