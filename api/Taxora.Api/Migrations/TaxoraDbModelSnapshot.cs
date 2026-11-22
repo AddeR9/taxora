@@ -38,6 +38,16 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
                     .HasMaxLength(255)
                     .HasColumnType("character varying(255)");
 
+                b.Property<string>("FirstName")
+                    .HasMaxLength(80)
+                    .HasColumnType("character varying(80)");
+
+                b.Property<string>("LastName")
+                    .HasMaxLength(80)
+                    .HasColumnType("character varying(80)");
+
+
+
                 b.Property<DateTimeOffset>("CreatedAt")
                     .HasColumnType("timestamp with time zone");
 
@@ -291,6 +301,12 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
                     .IsRequired()
                     .HasMaxLength(160)
                     .HasColumnType("character varying(160)");
+
+                b.Property<string>("SelectedReportingCenterId")
+                    .HasMaxLength(48)
+                    .HasColumnType("character varying(48)");
+
+
 
                 b.Property<string>("OrganizationNumber")
                     .HasMaxLength(24)
