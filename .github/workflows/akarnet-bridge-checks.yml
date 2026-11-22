@@ -1,0 +1,31 @@
+name: Åkarnet local bridge checks
+
+on:
+  pull_request:
+    paths:
+      - 'integrations/akarnet/**'
+      - '.github/workflows/akarnet-bridge-checks.yml'
+  push:
+    branches:
+      - 'feature/akarnet-portal-bridge'
+
+permissions:
+  contents: read
+
+jobs:
+  node-local-connector:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Playwright package (no real Åkarnet login in CI)
+        run: npm install --prefix integrations/akarnet --no-audit --no-fund
+      - name: Verify worker syntax
+        run: |
+          node --check integrations/akarnet/portal-worker.mjs
+          node --check integrations/akarnet/monthly-flow.mjs
+          node --check integrations/akarnet/pilot.mjs
+      - name: Test account binding and Swedish monthly periods
+        run: npm test --prefix integrations/akarnet
