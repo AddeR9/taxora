@@ -148,7 +148,8 @@ try {
   }
 } catch (error) {
   const code = ['account_mismatch','invalid_input', 'login_failed_or_timeout',
-    'period_not_verified','interval_controls_not_verified'].includes(error.message)
+    'period_not_verified','interval_controls_not_verified',
+    'empty_month_not_verified'].includes(error.message)
     ? error.message : status === 'awaiting_login'
       ? 'login_failed_or_timeout' : 'export_failed';
   fail(code);
