@@ -71,17 +71,19 @@ function pageWithResults({ fresh = true, filtersClear = true, body = 'Inga träf
       return fn(response) ? response : null;
     },
     waitForFunction: async () => { throw new Error('No summary for empty month'); },
+    waitForEvent: async () => ({ suggestedFilename: () => 'Shifts.xls' }),
     locator: () => ({innerText: async () => body}),
     evaluate: async () => filtersClear
   };
   return { page, clicks };
 }
 
-test('fresh no-results POST, unfiltered, correct preset means verified empty with no file', async () => {
+test('fresh no-results POST, unfiltered, correct preset still exports Excel evidence', async () => {
   const {page, clicks} = pageWithResults();
   const bounds = previousClosedMonth(new Date('2026-11-22T08:00:00Z'));
-  assert.equal(await exportPreviousMonth(page, bounds), null);
-  assert.deepEqual(clicks, ['Förra månaden', 'Sök körpass']);
+  const download = await exportPreviousMonth(page, bounds);
+  assert.equal(download.suggestedFilename(), 'Shifts.xls');
+  assert.deepEqual(clicks, ['Förra månaden', 'Sök körpass', 'Exportera till Excel']);
 });
 
 test('stale no-results text or extra filters cannot silently count as empty', async () => {
