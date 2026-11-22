@@ -30,6 +30,8 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
             entity.Property(x => x.Email).HasMaxLength(254);
             entity.Property(x => x.NormalizedEmail).HasMaxLength(254);
             entity.Property(x => x.GoogleSubject).HasMaxLength(255);
+            entity.Property(x => x.FirstName).HasMaxLength(80);
+            entity.Property(x => x.LastName).HasMaxLength(80);
         });
         modelBuilder.Entity<EmailLoginCode>(entity =>
         {
@@ -108,6 +110,7 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
         {
             entity.HasKey(x => x.Id);
             entity.Property(x => x.DisplayName).HasMaxLength(160);
+            entity.Property(x => x.SelectedReportingCenterId).HasMaxLength(48);
             entity.Property(x => x.OrganizationNumber).HasMaxLength(24);
             entity.Property(x => x.LegalForm).HasMaxLength(32);
             entity.Property(x => x.ProfileStatus).HasMaxLength(32);
@@ -195,6 +198,8 @@ public sealed class TaxoraUser
     public required string Email { get; set; }
     public required string NormalizedEmail { get; set; }
     public string? GoogleSubject { get; set; }
+    public string? FirstName { get; set; }
+    public string? LastName { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
