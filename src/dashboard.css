@@ -169,3 +169,25 @@
   .taxora-report-table tbody tr:has(.taxora-empty-state){display:block}
   .taxora-report-table .taxora-empty-state{padding:7px 0}
 }
+
+/* Compact desktop columns: status is a single chip, actions retain their own column. */
+@media(min-width:601px){
+  .taxora-report-table{min-width:0;width:100%}
+  .taxora-report-table th,.taxora-report-table td{padding-left:6px;padding-right:6px;font-size:12px}
+  .taxora-report-table thead th{font-size:11px}
+  .taxora-report-table td.taxora-mobile-status{white-space:nowrap}
+  .taxora-report-table td.taxora-mobile-actions{white-space:nowrap}
+  .taxora-report-actions{align-items:center;gap:6px;justify-content:flex-start}
+  .taxora-report-actions .taxora-collect-month{padding:7px 8px!important}
+}
+.taxora-download-month{display:inline-flex;align-items:center;gap:5px;
+  font-size:12px;font-weight:700;white-space:nowrap;text-decoration:none;
+  border-radius:5px;padding:6px 7px;color:#0C2344}
+.taxora-download-month:hover{background:#f5f6f7;text-decoration:underline}
+.taxora-download-month svg{width:16px;height:16px;flex-shrink:0}
+@media(max-width:600px){
+  .taxora-report-table tbody td.taxora-mobile-status{padding-top:0}
+  .taxora-report-actions{gap:12px}
+  .taxora-report-actions .taxora-download-month{min-height:40px;padding:9px 8px}
+  .taxora-report-table tbody tr{overflow:hidden}
+}
