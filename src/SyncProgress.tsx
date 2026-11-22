@@ -22,13 +22,13 @@ function details(run: SyncRun) {
     case 'queued':
       return { title: 'Hämtningen väntar på att starta', detail: `Taxora har lagt ${month} i kön.`, busy: true };
     case 'awaiting_login':
-      return { title: 'Åkarnet behöver en ny inloggning', detail: `Logga in på det anslutna Åkarnet-kontot för att fortsätta hämta ${month}.`, busy: false };
+      return { title: 'Väntar på inloggning i Åkarnet', detail: `Logga in i Chrome-fönstret så fortsätter hämtningen av ${month} automatiskt.`, busy: false };
     case 'fetching':
       return { title: `Hämtar ${month}`, detail: 'Taxora hämtar uppgifterna från Åkarnet.', busy: true };
     case 'validating':
       return { title: `Kontrollerar underlaget för ${month}`, detail: 'Vi kontrollerar rapporten innan den kan markeras som klar.', busy: true };
     case 'completed':
-      return { title: `Rapporten för ${month} är klar`, detail: 'Hämtningen är slutförd och underlaget är kontrollerat.', busy: false };
+      return { title: `Rapporten för ${month} är hämtad`, detail: 'Excel-filen är sparad. Innehållet behöver fortfarande granskas för bokföring.', busy: false };
     case 'completed_empty':
       return { title: `Inga körningar för ${month}`, detail: 'Perioden är kontrollerad och markerad som hämtad utan körningar.', busy: false };
     case 'failed':
