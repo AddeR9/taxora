@@ -228,13 +228,17 @@ export async function exportMonth(page, bounds, trace = () => {}) {
   const latest = previousClosedMonth();
   const recent = bounds.period === latest.period;
   trace('period_selected', recent ? 'previous_month' : 'historical_interval');
-  if (recent) {
-    // Clear existing report filters BEFORE selecting the desired period.
-    // The Excel export is authoritative for whether any trips exist.
-    await clickVisibleControl(page, 'Rensa');
-    trace('filters_reset', 'clicked');
-    await clickVisibleControl(page, 'Förra månaden');
-  } else await selectHistoricalInterval(page, bounds);
+  // Start every request (including historical months) from an unfiltered form.
+  // Rensa must run BEFORE period selection because it can clear the dates.
+  await clickVisibleControl(page, 'Rensa');
+  trace('filters_reset', 'clicked');
+  if (recent) await clickVisibleControl(page, 'Förra månaden');
+  else {
+    // selectHistoricalInterval verifies the exact requested start/end while
+    // the Telerik dialog is open; the fields may be hidden after applying it.
+    await selectHistoricalInterval(page, bounds);
+    trace('interval_verified', 'verified');
+  }
   // A stale "Inga träffar..." might exist before searching. An empty result
   // only counts if the CURRENT search returned a fresh Åkarnet POST response.
   const searchResponse = page.waitForResponse(response => {
@@ -269,35 +273,10 @@ export async function exportMonth(page, bounds, trace = () => {}) {
     if (!hasNoResultsMessage(visible)) throw new Error('empty_search_not_visible');
     trace('other_period', hasAnotherReportPeriod(visible, bounds) ? 'found' : 'not_found');
     if (hasAnotherReportPeriod(visible, bounds)) throw new Error('empty_search_wrong_period');
-    const filtersVerified = recent ? await verifyResetSearchControls(page) :
-      (await page.locator('input').evaluateAll((inputs, dates) => {
-            const visible = node => {
-              const rect = node.getBoundingClientRect();
-              const style = getComputedStyle(node);
-              return rect.width > 0 && rect.height > 0 &&
-                style.visibility !== 'hidden' && style.display !== 'none';
-            };
-            const checked = [...document.querySelectorAll('input[type="radio"]')]
-              .filter(node => visible(node) && node.checked);
-            const defaultRadio = checked.length === 1 &&
-              /^Allt$/i.test(checked[0].labels?.[0]?.textContent?.trim() ??
-                checked[0].parentElement?.textContent?.trim() ?? '');
-            const filters = [...document.querySelectorAll('input[type="checkbox"]')]
-              .filter(visible).every(node => !node.checked);
-            const service = [...document.querySelectorAll('select')].find(node =>
-              visible(node) && [...node.options].some(option => /ServiceNr/i.test(option.textContent ?? '')));
-            const noService = service &&
-              /ServiceNr/i.test(service.selectedOptions[0]?.textContent ?? '');
-            const editable = inputs.filter(visible)
-              .filter(node => ['text','search','date','datetime-local'].includes(node.type));
-            const datesSeen = editable.filter(node => {
-              const val = node.value.replace('T',' ');
-              return val === dates.start + ' 00:00' || val === dates.endExclusive + ' 00:00' ||
-                     val === dates.start || val === dates.endExclusive;
-            });
-            return defaultRadio && filters && noService && datesSeen.length === 2 &&
-              editable.length === 2;
-          }, bounds));
+    // The selected historical interval was already read back and verified
+    // before search. A Telerik modal can hide its date inputs on completion;
+    // never require two visible date fields here.
+    const filtersVerified = await verifyResetSearchControls(page);
     const filterResult = filtersVerified === true ? 'verified' : filtersVerified === false ? 'unverified' : filtersVerified;
     trace('filter_detail', filterResult);
     trace('filters', filterResult === 'verified' ? 'verified' : 'unverified');
