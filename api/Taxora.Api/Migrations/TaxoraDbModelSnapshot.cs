@@ -257,11 +257,15 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
                     .ValueGeneratedOnAdd()
                     .HasColumnType("uuid");
 
-                b.Property<Guid>("CustomerUserId")
+                b.Property<Guid?>("CustomerUserId")
                     .HasColumnType("uuid");
 
                 b.Property<Guid?>("AgencyId")
                     .HasColumnType("uuid");
+
+                b.Property<string>("InvitedCustomerEmailNormalized")
+                    .HasMaxLength(254)
+                    .HasColumnType("character varying(254)");
 
                 b.Property<string>("InvitedEmailNormalized")
                     .HasMaxLength(254)
@@ -286,6 +290,8 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
                 .HasFilter("\"Status\" IN ('pending_agency', 'pending_email', 'active')");
             b.HasIndex("AgencyId", "Status");
             b.HasIndex("InvitedEmailNormalized", "Status");
+            b.HasIndex("InvitedCustomerEmailNormalized").IsUnique()
+                .HasFilter("\\"Status\\" = 'pending_customer'");
             b.HasIndex("OrganizationId").IsUnique()
                 .HasFilter("\"OrganizationId\" IS NOT NULL AND \"Status\" IN ('pending_agency', 'pending_email', 'active')");
             b.ToTable("AgencyClientLinks");
@@ -636,8 +642,7 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
                 .OnDelete(DeleteBehavior.Restrict);
             b.HasOne<TaxoraUser>().WithMany()
                 .HasForeignKey("CustomerUserId")
-                .OnDelete(DeleteBehavior.Cascade)
-                .IsRequired();
+                .OnDelete(DeleteBehavior.Cascade);
             b.HasOne<AccountingAgency>().WithMany()
                 .HasForeignKey("AgencyId")
                 .OnDelete(DeleteBehavior.Restrict);
