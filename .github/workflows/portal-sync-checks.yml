@@ -1,0 +1,32 @@
+name: Customer portal sync UI checks
+
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/portal-sync-checks.yml'
+  push:
+    branches:
+      - 'feature/connection-status-ux'
+    paths:
+      - 'src/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/portal-sync-checks.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  typescript-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
