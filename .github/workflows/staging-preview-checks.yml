@@ -1,0 +1,40 @@
+name: Taxora cloud staging preview checks
+
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'package.json'
+      - '.env.staging'
+      - 'vercel.json'
+      - '.github/workflows/staging-preview-checks.yml'
+  push:
+    branches:
+      - 'develop'
+    paths:
+      - 'src/**'
+      - 'package.json'
+      - '.env.staging'
+      - 'vercel.json'
+      - '.github/workflows/staging-preview-checks.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  staging-static-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - name: Verify standard application still builds
+        run: npm run build
+      - name: Verify isolated staging preview build
+        run: npm run build:staging
+      - name: Ensure staging output contains synthetic data label
+        run: |
+          test -f dist/index.html
+          grep -Rq 'demo@example.test' dist/assets
