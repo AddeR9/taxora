@@ -138,13 +138,16 @@ async function run(period, { automatic, bounds }) {
       }
 
       console.log('Identiteten kontrollerad. Hämtar automatiskt:', period);
-      await exportPreviousMonth(page, bounds);
+      const download = await exportPreviousMonth(page, bounds);
       await queue;
       if (blocked) throw new Error('Hämtningen stoppades av identitetskontrollen.');
-      if (acceptedDownloads !== 1) {
-        throw new Error('Ingen godkänd Excel-rapport sparades. Kontrollera felmeddelandena ovan.');
+      if (download === null && acceptedDownloads === 0) {
+        console.log('Färdig: inga körningar för:', period, '— ingen Excel-fil behövs.');
+      } else if (download !== null && acceptedDownloads === 1) {
+        console.log('Automatisk Excel-hämtning klar för:', period);
+      } else {
+        throw new Error('Rapportresultatet kunde inte verifieras. Kontrollera loggen.');
       }
-      console.log('Automatisk Excel-hämtning klar för:', period);
     } catch (error) {
       process.exitCode = 1;
       console.error('Automatisk månadshämtning misslyckades:', error.message);
