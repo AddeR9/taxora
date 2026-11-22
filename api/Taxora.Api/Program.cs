@@ -39,6 +39,8 @@ if (!resendEnabled && !builder.Environment.IsDevelopment())
 
 builder.Services.AddDbContext<TaxoraDb>(options => options.UseNpgsql(dbConnection));
 builder.Services.AddSingleton<LocalAkarnetBridge>();
+// Host exactly the same singleton that owns the local Playwright mutex.
+builder.Services.AddHostedService(sp => sp.GetRequiredService<LocalAkarnetBridge>());
 builder.Services.AddSingleton<LocalAkarnetSessionVault>();
 builder.Services.AddSingleton(new OtpHasher(otpSecret!));
 builder.Services.AddHttpClient<ResendEmailSender>();
