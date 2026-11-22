@@ -243,7 +243,8 @@ public sealed class LocalAkarnetBridge(
                         "interval_controls_not_verified", "text_filter_present",
                         "all_radio_unverified", "radio_group_ambiguous",
                         "checkbox_filter_present", "service_selector_missing",
-                        "service_filter_present"
+                        "service_filter_present", "nondate_text_field_present",
+                        "date_field_value_unverified"
                     };
                     if (steps.Contains(step) && values.Contains(result))
                         logger.LogInformation("[Taxora Åkarnet Debug] {Step} {Result}", step, result);
