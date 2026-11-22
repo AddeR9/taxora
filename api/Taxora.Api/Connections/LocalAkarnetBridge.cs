@@ -226,14 +226,14 @@ public sealed class LocalAkarnetBridge(
                     var result = ReadString(root, "result");
                     var steps = new HashSet<string> {
                         "worker_started", "saved_session", "identity_verified",
-                        "period_selected", "search_started", "search_clicked",
+                        "period_selected", "filters_reset", "search_started", "search_clicked",
                         "summary_not_found", "post_response", "no_results_text",
                         "other_period", "filters", "filter_detail", "empty_verified", "summary_found",
                         "post_search_identity_verified", "empty_result_confirmed",
                         "worker_error"
                     };
                     var values = new HashSet<string> {
-                        "", "previous_month", "historical_interval", "valid",
+                        "", "previous_month", "historical_interval", "clicked", "valid",
                         "login_needed", "ok", "unverified", "present", "missing",
                         "found", "not_found", "verified", "empty_search_no_response",
                         "empty_search_not_visible", "empty_search_wrong_period",
