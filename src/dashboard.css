@@ -145,3 +145,27 @@
 }
 
 .taxora-profile-fields .taxora-company-field{grid-column:1 / -1}
+
+/* Mobile month cards: preserve the desktop table and all report actions. */
+@media(max-width:600px){
+  .taxora-reports-card{min-width:0;padding:17px 13px}
+  .taxora-reports-heading{gap:8px;margin-bottom:16px}
+  .taxora-reports-heading h2{font-size:20px}
+  .taxora-report-table-scroll{overflow:visible}
+  .taxora-report-table{display:block;width:100%;min-width:0}
+  .taxora-report-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
+  .taxora-report-table tbody{display:grid;gap:10px}
+  .taxora-report-table tbody tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px 7px;border:1px solid #d7dde6;border-radius:8px;padding:13px 12px}
+  .taxora-report-table tbody th,.taxora-report-table tbody td{display:block;min-width:0;border:0;white-space:normal;padding:0;font-size:13px}
+  .taxora-report-table tbody th[scope="row"]{grid-column:1/-1;color:#0C2344;font-size:15px;padding-bottom:7px;border-bottom:1px solid #e4e9ee}
+  .taxora-report-table tbody td[data-label]::before{content:attr(data-label);display:block;font-size:11px;font-weight:600;color:#617286;margin-bottom:5px}
+  .taxora-report-table tbody td:nth-child(2),.taxora-report-table tbody td:nth-child(3),.taxora-report-table tbody td:nth-child(4){text-align:left;font-variant-numeric:tabular-nums}
+  .taxora-report-table tbody td.taxora-mobile-status,.taxora-report-table tbody td.taxora-mobile-actions{grid-column:1/-1}
+  .taxora-report-table tbody td.taxora-mobile-status{padding-top:4px}
+  .taxora-report-table tbody td.taxora-mobile-actions{padding-top:8px;border-top:1px solid #e4e9ee}
+  .taxora-report-actions{justify-content:flex-start;align-items:center;flex-wrap:wrap;gap:10px}
+  .taxora-report-actions a,.taxora-report-actions button{min-width:40px;min-height:40px;align-items:center;justify-content:center}
+  .taxora-report-actions .taxora-collect-month{min-width:90px;min-height:40px}
+  .taxora-report-table tbody tr:has(.taxora-empty-state){display:block}
+  .taxora-report-table .taxora-empty-state{padding:7px 0}
+}
