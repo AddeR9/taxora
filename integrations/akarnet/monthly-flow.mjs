@@ -134,7 +134,7 @@ async function tryTelerikInterval(page, bounds) {
     for (let i = 0; i < controls.length; i += 1) {
       controls[i].set_selectedDate(intended[i]);
       if (!matches(controls[i].get_selectedDate(), intended[i]))
-        throw new Error('interval_controls_not_verified');
+        return 'invalid';
     }
     return 'ready';
   }, bounds);
@@ -151,6 +151,8 @@ async function selectHistoricalInterval(page, bounds) {
       return;
     }
     if (telerikState === 'absent') break;
+    if (telerikState === 'invalid')
+      throw new Error('interval_controls_not_verified');
     if (attempt < 7) await page.waitForTimeout(400);
   }
   // A partly initialized Telerik dialog must never fall back to guesses.
