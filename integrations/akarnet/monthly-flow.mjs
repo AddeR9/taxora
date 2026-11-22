@@ -102,7 +102,12 @@ async function unfilteredFullMonthSearch(page) {
 
 async function selectHistoricalInterval(page, bounds) {
   await clickVisibleControl(page, 'Tidsintervall');
-  const fields = await page.locator('input').evaluateAll(inputs => {
+  // Åkarnet can reveal historical date controls asynchronously after the
+  // Tidsintervall click. Give the real form a short settling window, but never
+  // guess which fields belong to the requested month.
+  let fields = [];
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    fields = await page.locator('input').evaluateAll(inputs => {
     return inputs.map((input, index) => {
       const rect = input.getBoundingClientRect();
       const css = getComputedStyle(input);
@@ -116,7 +121,13 @@ async function selectHistoricalInterval(page, bounds) {
       return (isStart !== isEnd) ? { index, kind: isStart ? 'start' : 'end',
         type: (input.type || '').toLowerCase() } : null;
     }).filter(Boolean);
-  });
+    });
+    const startsReady = fields.filter(field => field.kind === 'start');
+    const endsReady = fields.filter(field => field.kind === 'end');
+    if (startsReady.length === 1 && endsReady.length === 1 &&
+        startsReady[0].index !== endsReady[0].index) break;
+    if (attempt < 7) await page.waitForTimeout(400);
+  }
   const starts = fields.filter(field => field.kind === 'start');
   const ends = fields.filter(field => field.kind === 'end');
   if (starts.length !== 1 || ends.length !== 1 ||
