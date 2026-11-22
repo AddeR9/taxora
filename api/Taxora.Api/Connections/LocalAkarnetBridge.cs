@@ -227,6 +227,7 @@ public sealed class LocalAkarnetBridge(
                     var steps = new HashSet<string> {
                         "worker_started", "saved_session", "identity_verified",
                         "period_selected", "filters_reset", "search_started", "search_clicked",
+                        "excel_export_started", "excel_export_received",
                         "summary_not_found", "post_response", "no_results_text",
                         "other_period", "filters", "filter_detail", "empty_verified", "summary_found",
                         "post_search_identity_verified", "empty_result_confirmed",
@@ -298,7 +299,11 @@ public sealed class LocalAkarnetBridge(
                 {
                     if (!downloaded && !verifiedEmpty)
                         throw new InvalidOperationException("missing_report_file");
-                    if (verifiedEmpty) await FinishVerifiedEmptyAsync(runId, orgId);
+                    if (verifiedEmpty)
+                    {
+                        await FinishVerifiedEmptyAsync(runId, orgId);
+                        logger.LogInformation("[Taxora Åkarnet Debug] empty_report_finalized");
+                    }
                     else await FinishSuccessAsync(runId, orgId);
                     ended = true;
                 }
@@ -476,6 +481,8 @@ public sealed class LocalAkarnetBridge(
             ValidationStatus = isEmpty ? "verified_empty" : "pending_review"
         });
         await db.SaveChangesAsync();
+        logger.LogInformation("[Taxora Åkarnet Debug] export_validated {Result}",
+            isEmpty ? "header_only" : "has_rows");
         return isEmpty;
     }
 
