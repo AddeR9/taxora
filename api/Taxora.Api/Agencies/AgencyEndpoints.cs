@@ -11,6 +11,7 @@ public sealed record CreateAgencyRequest(string? Name, string? OrganizationNumbe
 public sealed record SelectAgencyRequest(Guid AgencyId);
 public sealed record InviteAgencyEmailRequest(string? Email);
 public sealed record AcceptAgencyRequest(Guid AgencyId);
+public sealed record InviteCustomerRequest(string? Email);
 
 public static class AgencyEndpoints
 {
@@ -181,12 +182,14 @@ public static class AgencyEndpoints
                 .Where(x => (x.Status == "pending_agency" && x.AgencyId != null && ids.Contains(x.AgencyId.Value)) ||
                             (x.Status == "pending_email" && x.InvitedEmailNormalized == email))
                 .OrderByDescending(x => x.CreatedAt).Take(100).ToListAsync(ct);
-            var customerIds = pending.Select(l => l.CustomerUserId).Distinct().ToArray();
+            var customerIds = pending.Where(l => l.CustomerUserId.HasValue)
+                .Select(l => l.CustomerUserId!.Value).Distinct().ToArray();
             var customers = await db.Users.AsNoTracking().Where(x => customerIds.Contains(x.Id))
                 .Select(x => new { x.Id, x.Email }).ToDictionaryAsync(x => x.Id, ct);
             return Results.Ok(pending.Select(x => new
             {
-                id = x.Id, customerEmail = customers.GetValueOrDefault(x.CustomerUserId)?.Email ?? "Okänd kund",
+                id = x.Id, customerEmail = x.CustomerUserId is Guid customerId
+                    ? customers.GetValueOrDefault(customerId)?.Email ?? "Okänd kund" : "Okänd kund",
                 status = x.Status, agencyId = x.AgencyId, createdAt = x.CreatedAt
             }));
         });
@@ -234,13 +237,157 @@ public static class AgencyEndpoints
             return Results.Ok(new { status = "declined", message = "Förfrågan har avböjts." });
         });
 
+
+        // A firm may invite an email address even when the customer has not yet joined Taxora.
+        // The invitation itself never grants access to reports. The future customer must log in
+        // with the invited address and explicitly accept before an active link is created.
+        agency.MapPost("/{agencyId:guid}/invite-customer", async (Guid agencyId,
+            InviteCustomerRequest input, HttpContext ctx, IAntiforgery csrf, TaxoraDb db,
+            AgencyInvitationSender sender, CancellationToken ct) =>
+        {
+            if (!await ValidCsrf(ctx, csrf)) return Results.BadRequest(new { message = "Uppdatera sidan och försök igen." });
+            var uid = CurrentUser(ctx);
+            if (uid is null) return Results.Unauthorized();
+            if (!await db.AgencyMembers.AnyAsync(m =>
+                m.AgencyId == agencyId && m.UserId == uid && m.Role == "owner", ct))
+                return Results.Forbid();
+            var invitedEmail = LoginSupport.NormalizeEmail(input.Email);
+            if (invitedEmail is null) return Results.BadRequest(new { message = "Ange en giltig e-postadress." });
+            var ownEmail = await db.Users.AsNoTracking().Where(u => u.Id == uid)
+                .Select(u => u.NormalizedEmail).FirstOrDefaultAsync(ct);
+            if (ownEmail is null) return Results.Unauthorized();
+            if (invitedEmail == ownEmail)
+                return Results.BadRequest(new { message = "Du kan inte bjuda in dig själv." });
+            var agencyName = await db.AccountingAgencies.AsNoTracking().Where(a => a.Id == agencyId)
+                .Select(a => a.Name).FirstOrDefaultAsync(ct);
+            if (agencyName is null) return Results.NotFound();
+            if (await db.AgencyClientLinks.AnyAsync(l =>
+                l.InvitedCustomerEmailNormalized == invitedEmail && l.Status == "pending_customer", ct))
+                return Results.Conflict(new { message = "En kundinbjudan är redan skickad till den adressen." });
+
+            db.AgencyClientLinks.Add(new AgencyClientLink
+            {
+                AgencyId = agencyId,
+                InvitedCustomerEmailNormalized = invitedEmail,
+                Status = "pending_customer"
+                // No CustomerUserId or OrganizationId until the invited user accepts.
+            });
+            try { await db.SaveChangesAsync(ct); }
+            catch (DbUpdateException) { return Results.Conflict(new { message = "En inbjudan finns redan. Uppdatera sidan." }); }
+            try
+            {
+                await sender.SendCustomerAsync(invitedEmail, agencyName, ct);
+                return Results.Ok(new { message = "Inbjudan registrerad och skickad. Kunden måste godkänna." });
+            }
+            catch (Exception ex)
+            {
+                app.Logger.LogError(ex, "Could not send customer invitation");
+                return Results.Ok(new { message = "Inbjudan sparades men mejlet kunde inte skickas. Be kunden logga in med den inbjudna e-postadressen." });
+            }
+        }).RequireRateLimiting("agency-invite");
+
+        agency.MapGet("/outgoing-invitations", async (HttpContext ctx, TaxoraDb db, CancellationToken ct) =>
+        {
+            var uid = CurrentUser(ctx);
+            if (uid is null) return Results.Unauthorized();
+            var agencyIds = await db.AgencyMembers.AsNoTracking()
+                .Where(m => m.UserId == uid && m.Role == "owner")
+                .Select(m => m.AgencyId).ToListAsync(ct);
+            return Results.Ok(await db.AgencyClientLinks.AsNoTracking()
+                .Where(l => l.Status == "pending_customer" && l.AgencyId.HasValue &&
+                    agencyIds.Contains(l.AgencyId.Value))
+                .OrderByDescending(l => l.CreatedAt).Take(100)
+                .Select(l => new { l.Id, l.AgencyId, email = l.InvitedCustomerEmailNormalized, l.CreatedAt })
+                .ToListAsync(ct));
+        });
+
+        agency.MapPost("/invitations/{linkId:guid}/cancel", async (Guid linkId,
+            HttpContext ctx, IAntiforgery csrf, TaxoraDb db, CancellationToken ct) =>
+        {
+            if (!await ValidCsrf(ctx, csrf)) return Results.BadRequest(new { message = "Uppdatera sidan och försök igen." });
+            var uid = CurrentUser(ctx);
+            if (uid is null) return Results.Unauthorized();
+            var link = await db.AgencyClientLinks
+                .FirstOrDefaultAsync(l => l.Id == linkId && l.Status == "pending_customer", ct);
+            if (link?.AgencyId is not Guid agencyId) return Results.NotFound();
+            if (!await db.AgencyMembers.AnyAsync(m =>
+                m.UserId == uid && m.AgencyId == agencyId && m.Role == "owner", ct))
+                return Results.Forbid();
+            link.Status = "revoked";
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(new { message = "Kundinbjudan har återkallats." });
+        });
+
+        account.MapGet("/invitations", async (HttpContext ctx, TaxoraDb db, CancellationToken ct) =>
+        {
+            var uid = CurrentUser(ctx);
+            if (uid is null) return Results.Unauthorized();
+            var email = await db.Users.AsNoTracking().Where(u => u.Id == uid)
+                .Select(u => u.NormalizedEmail).FirstOrDefaultAsync(ct);
+            if (email is null) return Results.Unauthorized();
+            var invitations = await (from link in db.AgencyClientLinks.AsNoTracking()
+                                     join firm in db.AccountingAgencies.AsNoTracking()
+                                         on link.AgencyId equals (Guid?)firm.Id
+                                     where link.Status == "pending_customer" &&
+                                           link.InvitedCustomerEmailNormalized == email
+                                     orderby link.CreatedAt descending
+                                     select new { id = link.Id, agencyId = firm.Id,
+                                         agencyName = firm.Name, firm.DirectoryStatus, link.CreatedAt })
+                .Take(100).ToListAsync(ct);
+            return Results.Ok(invitations);
+        });
+
+        account.MapPost("/invitations/{linkId:guid}/accept", async (Guid linkId,
+            HttpContext ctx, IAntiforgery csrf, TaxoraDb db, CancellationToken ct) =>
+        {
+            if (!await ValidCsrf(ctx, csrf)) return Results.BadRequest(new { message = "Uppdatera sidan och försök igen." });
+            var uid = CurrentUser(ctx);
+            if (uid is null) return Results.Unauthorized();
+            var email = await db.Users.AsNoTracking().Where(u => u.Id == uid)
+                .Select(u => u.NormalizedEmail).FirstOrDefaultAsync(ct);
+            if (email is null) return Results.Unauthorized();
+            var link = await db.AgencyClientLinks
+                .FirstOrDefaultAsync(l => l.Id == linkId && l.Status == "pending_customer", ct);
+            if (link is null) return Results.NotFound();
+            if (link.InvitedCustomerEmailNormalized != email) return Results.Forbid();
+            if (await HasCurrentLink(db, uid.Value, ct))
+                return Results.Conflict(new { message = "Du har redan en byråkoppling eller förfrågan. Avsluta den först." });
+            var orgId = await TaxiOrganizationProvisioning.EnsureSingleOrganizationAsync(db, uid.Value, ct);
+            if (orgId is null)
+                return Results.Conflict(new { message = "Välj vilket åkeri som ska anslutas till byrån." });
+            link.CustomerUserId = uid.Value;
+            link.OrganizationId = orgId.Value;
+            link.Status = "active";
+            link.ActivatedAt = DateTimeOffset.UtcNow;
+            try { await db.SaveChangesAsync(ct); }
+            catch (DbUpdateException) { return Results.Conflict(new { message = "En annan byråkoppling finns redan. Uppdatera sidan." }); }
+            return Results.Ok(new { message = "Redovisningsbyrån är nu ansluten till ditt åkeri." });
+        });
+
+        account.MapPost("/invitations/{linkId:guid}/decline", async (Guid linkId,
+            HttpContext ctx, IAntiforgery csrf, TaxoraDb db, CancellationToken ct) =>
+        {
+            if (!await ValidCsrf(ctx, csrf)) return Results.BadRequest(new { message = "Uppdatera sidan och försök igen." });
+            var uid = CurrentUser(ctx);
+            if (uid is null) return Results.Unauthorized();
+            var email = await db.Users.AsNoTracking().Where(u => u.Id == uid)
+                .Select(u => u.NormalizedEmail).FirstOrDefaultAsync(ct);
+            var link = await db.AgencyClientLinks
+                .FirstOrDefaultAsync(l => l.Id == linkId && l.Status == "pending_customer", ct);
+            if (link is null) return Results.NotFound();
+            if (email is null || link.InvitedCustomerEmailNormalized != email) return Results.Forbid();
+            link.Status = "declined";
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(new { message = "Byråns inbjudan har avböjts." });
+        });
+
         agency.MapGet("/clients", async (HttpContext ctx, TaxoraDb db, CancellationToken ct) =>
         {
             var uid = CurrentUser(ctx);
             if (uid is null) return Results.Unauthorized();
             var accessible = await (from l in db.AgencyClientLinks.AsNoTracking()
                                     join m in db.AgencyMembers.AsNoTracking() on l.AgencyId equals (Guid?)m.AgencyId
-                                    join u in db.Users.AsNoTracking() on l.CustomerUserId equals u.Id
+                                    join u in db.Users.AsNoTracking() on l.CustomerUserId equals (Guid?)u.Id
                                     where m.UserId == uid && l.Status == "active"
                                     orderby u.Email
                                     select new { userId = u.Id, email = u.Email, agencyId = m.AgencyId })
