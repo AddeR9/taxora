@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { AuthDialog } from './AuthDialog';
 import { Portal } from './Portal';
+import { AgencyPortal } from './AgencyPortal';
+import { agencyApi } from './agencyApi';
 import { loadMe } from './authApi';
 import type { AuthUser } from './authApi';
 import stockholmTaxi from './assets/taxora-taxi-stockholm.webp';
@@ -50,6 +52,8 @@ function App() {
   const [authLoading, setAuthLoading] = useState(true);
   const [route, setRoute] = useState(window.location.pathname);
   const [authNotice, setAuthNotice] = useState('');
+  const [preferredPortal, setPreferredPortal] = useState('/app/foretag');
+  const accountRoute = route === '/portal' || route === '/app/foretag' || route === '/app/byra';
 
   useEffect(() => {
     const onPopState = () => setRoute(window.location.pathname);
@@ -68,9 +72,20 @@ function App() {
       setDialog('login');
       window.history.replaceState({}, '', '/');
     }
-    loadMe().then((found) => {
+    loadMe().then(async (found) => {
       setUser(found);
-      if (!found && window.location.pathname === '/portal') setDialog('login');
+      if (!found) {
+        if (['/portal', '/app/foretag', '/app/byra'].includes(window.location.pathname)) setDialog('login');
+        return;
+      }
+      // A verified agency membership chooses the default portal; never infer a role from email.
+      const firms = await agencyApi.mine().catch(() => []);
+      const home = firms.length > 0 ? '/app/byra' : '/app/foretag';
+      setPreferredPortal(home);
+      if (window.location.pathname === '/portal') {
+        window.history.replaceState({}, '', home);
+        setRoute(home);
+      }
     }).catch(() => {}).finally(() => setAuthLoading(false));
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
@@ -81,11 +96,18 @@ function App() {
     window.scrollTo({ top: 0 });
   };
 
-  const onSignedIn = (signedIn: AuthUser) => {
+  const onSignedIn = async (signedIn: AuthUser) => {
+    setAuthLoading(true);
     setUser(signedIn);
     setDialog(null);
     setAuthNotice('');
-    navigate('/portal');
+    const firms = await agencyApi.mine().catch(() => []);
+    const home = firms.length > 0 ? '/app/byra' : '/app/foretag';
+    setPreferredPortal(home);
+    // Preserve an explicit choice of portal made before signing in.
+    const intended = window.location.pathname;
+    navigate(intended === '/app/byra' || intended === '/app/foretag' ? intended : home);
+    setAuthLoading(false);
   };
 
 
@@ -99,13 +121,16 @@ function App() {
   }, [dialog]);
 
   const closeNav = () => setMobileNav(false);
-  const startTrial = () => { if (user) navigate('/portal'); else setDialog('trial'); };
+  const startTrial = () => { if (user) navigate(preferredPortal); else setDialog('trial'); };
 
-  if (route === '/portal' && authLoading) {
+  if (accountRoute && authLoading) {
     return <div className="portal-shell"><div className="portal-main">Öppnar Taxora…</div></div>;
   }
-  if (route === '/portal' && user) {
-    return <Portal brand={<Logo home="/" />} user={user} onLogout={() => { setUser(null); navigate('/'); }} />;
+  if (accountRoute && user) {
+    const signOut = () => { setUser(null); setPreferredPortal('/app/foretag'); navigate('/'); };
+    return route === '/app/byra' || (route === '/portal' && preferredPortal === '/app/byra')
+      ? <AgencyPortal brand={<Logo home="/" />} user={user} onLogout={signOut} />
+      : <Portal brand={<Logo home="/" />} user={user} onLogout={signOut} />;
   }
 
   return (
@@ -119,7 +144,7 @@ function App() {
             <a href="#funktioner" onClick={closeNav}>Funktioner</a>
             <a href="#priser" onClick={closeNav}>Priser</a>
             <a href="#support" onClick={closeNav}>Support</a>
-            <button type="button" className="login-button" onClick={() => { if (user) navigate('/portal'); else setDialog('login'); closeNav(); }}><Icon name="user" size={22}/> {user ? 'Mitt konto' : 'Logga in'}</button>
+            <button type="button" className="login-button" onClick={() => { if (user) navigate(preferredPortal); else setDialog('login'); closeNav(); }}><Icon name="user" size={22}/> {user ? 'Mitt konto' : 'Logga in'}</button>
           </nav>
         </div>
       </header>
@@ -198,7 +223,7 @@ function App() {
       </main>
 
       <footer className="footer">
-        <div className="footer-inner"><Logo /><p>Taxora – bokföringsunderlag för taxiföretag.</p><span>© {new Date().getFullYear()} Taxora · Prototyp</span></div>
+        <div className="footer-inner"><Logo /><p>Taxora – bokföringsunderlag för taxiföretag.</p><a href="/app/byra">För redovisningsbyråer</a><span>© {new Date().getFullYear()} Taxora · Prototyp</span></div>
       </footer>
 
       {dialog && (

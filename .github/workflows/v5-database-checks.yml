@@ -49,6 +49,8 @@ jobs:
         run: dotnet ef migrations has-pending-model-changes --configuration Release --no-build --project api/Taxora.Api/Taxora.Api.csproj --startup-project api/Taxora.Api/Taxora.Api.csproj
       - name: Migrate a fresh Postgres database
         run: dotnet ef database update --configuration Release --no-build --project api/Taxora.Api/Taxora.Api.csproj --startup-project api/Taxora.Api/Taxora.Api.csproj
+      - name: Check non-granting customer invitations on clean database
+        run: docker exec -i ${{ job.services.postgres.id }} psql -U taxora -d taxora -v ON_ERROR_STOP=1 < api/Taxora.Api/TestFixtures/agency-invitations-verify.sql
       - name: Check SyncRun states, tenant isolation and retry constraints
         run: docker exec -i ${{ job.services.postgres.id }} psql -U taxora -d taxora -v ON_ERROR_STOP=1 < api/Taxora.Api/TestFixtures/sync-status-verify.sql
       - name: Verify interrupted Åkarnet job is safely recovered at API startup
@@ -85,3 +87,6 @@ jobs:
         run: docker exec -i ${{ job.services.postgres.id }} psql -U taxora -d taxora_legacy -v ON_ERROR_STOP=1 < api/Taxora.Api/TestFixtures/profile-existing-after.sql
       - name: Assert existing data, free subscription and agency links survive
         run: docker exec -i ${{ job.services.postgres.id }} psql -U taxora -d taxora_legacy -v ON_ERROR_STOP=1 < api/Taxora.Api/TestFixtures/v5-verify-backfill.sql
+
+      - name: Check customer invitations after legacy migration
+        run: docker exec -i ${{ job.services.postgres.id }} psql -U taxora -d taxora_legacy -v ON_ERROR_STOP=1 < api/Taxora.Api/TestFixtures/agency-invitations-verify.sql

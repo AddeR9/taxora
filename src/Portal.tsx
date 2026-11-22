@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { AgencyHub } from './AgencyHub';
+import { CustomerAgencyManager } from './CustomerAgencyManager';
 import { agencyApi } from './agencyApi';
 import type { AgencySelection } from './agencyApi';
 import { logout } from './authApi';
@@ -56,7 +56,7 @@ export function Portal({ brand, user, onLogout }: { brand: ReactNode; user: Auth
     const link = params.get('link');
     if (link === 'success') setMessage('Google-kontot har kopplats till Taxora.');
     else if (link) setError('Google-kontot kunde inte kopplas. Kontrollera din verifierade e-postadress.');
-    if (link) history.replaceState({}, '', '/portal');
+    if (link) history.replaceState({}, '', '/app/foretag');
 
     let alive = true;
     Promise.allSettled([getConnection(), getReports(), getNotices(), agencyApi.selection(), getSyncActivity()])
@@ -221,7 +221,7 @@ export function Portal({ brand, user, onLogout }: { brand: ReactNode; user: Auth
               {agencyOpen ? 'Stäng' : 'Hantera byrå'}
             </button>
           </div>
-          {agencyOpen && <div id="taxora-accounting-manage" className="taxora-accounting-manage"><AgencyHub /></div>}
+          {agencyOpen && <div id="taxora-accounting-manage" className="taxora-accounting-manage"><CustomerAgencyManager onChange={async () => setAgency(await agencyApi.selection())} /></div>}
         </section>
         {notices.length > 0 && <section className="taxora-notices" aria-label="Meddelanden">
           <h2>Meddelanden</h2>
