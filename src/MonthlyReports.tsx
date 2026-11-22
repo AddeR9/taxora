@@ -11,7 +11,7 @@ export function reportStatus(status?: string): Status {
   switch (status?.toLowerCase()) {
     case 'completed_empty':
     case 'no_activity':
-      return { label: 'Hämtad – ingen aktivitet', tone: 'success', completed: true, empty: true };
+      return { label: 'Klart', tone: 'success', completed: true, empty: true };
     case 'completed':
     case 'verified':
       return { label: 'Hämtad', tone: 'success', completed: true, empty: false };
@@ -158,13 +158,11 @@ export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeri
             <td className="taxora-mobile-status" data-label="Status"><StatusChip status={row.status}/></td>
             <td className="taxora-mobile-actions" data-label="Underlag">
               <div className="taxora-report-actions">
-                {row.status.empty ?
-                  <span className="taxora-no-report-file">Ingen fil</span> :
-                  row.report?.hasFile ?
+                {row.report?.hasFile ?
                   <a className="taxora-download-month" href={reportDownloadUrl(row.report.id)}
                     download aria-label={`Ladda ned Excel-underlag för ${row.label}`}
                     title="Ladda ned Excel-underlag"><MonthIcon name="download"/> Ladda ned</a> :
-                  null}
+                  row.status.empty ? <span className="taxora-no-report-file">Ingen fil</span> : null}
                 <button type="button" className="taxora-collect-month" disabled={
                   pendingPeriod !== null || (!!activeRun && ['queued','awaiting_login','fetching','validating'].includes(activeRun.state))
                 } aria-busy={pendingPeriod === row.key}
@@ -181,6 +179,6 @@ export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeri
     {year === currentYear && rows.length > 6 && <button type="button" className="taxora-show-months" onClick={() => setShowAll(value => !value)}>
       {showAll ? 'Visa färre månader' : `Visa alla månader (${rows.length})`} <span aria-hidden="true">›</span>
     </button>}
-    <p className="taxora-report-hint">Du kan bläddra från januari {currentYear - 2} till senast avslutade månad. Klart betyder att Excel-underlaget har kontrollerats och nyckeltalen har räknats fram. Det innebär inte att bokföringen är godkänd. Totalt inkört visar registrerade appbetalningar. En verifierat tom månad får status Hämtad – ingen aktivitet utan Excel-fil. För äldre månader används Åkarnets Tidsintervall. Om datumkontrollerna inte kan verifieras stoppas hämtningen utan att markera månaden som klar.</p>
+    <p className="taxora-report-hint">Du kan bläddra från januari {currentYear - 2} till senast avslutade månad. Klart betyder att Excel-underlaget har kontrollerats och nyckeltalen har räknats fram. Det innebär inte att bokföringen är godkänd. Totalt inkört visar registrerade appbetalningar. En verifierat tom månad får status Klart med 0 kr och ett sparat Excel-underlag. För äldre månader används Åkarnets Tidsintervall. Om datumkontrollerna inte kan verifieras stoppas hämtningen utan att markera månaden som klar.</p>
   </section>;
 }
