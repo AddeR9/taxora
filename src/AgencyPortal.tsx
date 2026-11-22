@@ -7,6 +7,7 @@ import type {
   AgencyClient, AgencyClientReport, AgencyInboxItem, MyAgency, OutgoingCustomerInvitation
 } from './agencyApi';
 import './dashboard.css';
+import './agency-portal.css';
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : 'Ett okänt fel uppstod.';
