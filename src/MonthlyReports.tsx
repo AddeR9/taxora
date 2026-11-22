@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
-import { reportDownloadUrl } from './connectionApi';
+import { useEffect, useMemo, useState } from 'react';
+import { getReportSummary, reportDownloadUrl } from './connectionApi';
+import type { ReportSummary } from './connectionApi';
 import type { Report, SyncRun } from './connectionApi';
 
 type Status = { label: string; tone: 'success' | 'warning' | 'error' | 'neutral'; completed: boolean; empty: boolean };
@@ -73,6 +74,19 @@ export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeri
   const availableYears = [currentYear, currentYear - 1, currentYear - 2];
   const [year, setYear] = useState(currentYear);
   const [showAll, setShowAll] = useState(false);
+  const [summaries, setSummaries] = useState<Record<string, ReportSummary>>({});
+  useEffect(() => {
+    let cancelled = false;
+    const files = reports.filter(r => r.source.toLowerCase() === 'akarnet' && r.hasFile);
+    Promise.all(files.map(async r => {
+      try { return [r.id, await getReportSummary(r.id)] as const; }
+      catch { return null; }
+    })).then(items => {
+      if (!cancelled) setSummaries(Object.fromEntries(items.filter((x): x is readonly [string, ReportSummary] => x !== null)));
+    });
+    return () => { cancelled = true; };
+  }, [reports]);
+  const money = (value: number) => new Intl.NumberFormat('sv-SE', { maximumFractionDigits: 2, minimumFractionDigits: 0 }).format(value) + ' kr';
 
   const byMonth = useMemo(() => {
     const map = new Map<string, Report>();
@@ -134,10 +148,10 @@ export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeri
           {visibleRows.length === 0 && <tr><td colSpan={6} className="taxora-empty-state">Inga avslutade månader för det valda året ännu.</td></tr>}
           {visibleRows.map(row => <tr key={row.key}>
             <th scope="row">{row.label}</th>
-            <td data-label="Körpass">{row.status.empty ? '0' : '–'}</td>
-            <td data-label="Totalt inkört">{row.status.empty ? '0 kr' : '–'}</td>
-            <td data-label="Moms (6 %)">{row.status.empty ? '0 kr' : '–'}</td>
-            <td className="taxora-mobile-status" data-label="Status"><StatusChip status={row.status}/></td>
+            <td data-label="Körpass">{row.report && summaries[row.report.id] ? summaries[row.report.id].shiftCount : row.status.empty ? '0' : '–'}</td>
+            <td data-label="Totalt inkört">{row.report && summaries[row.report.id] ? money(summaries[row.report.id].paidGross) : row.status.empty ? '0 kr' : '–'}</td>
+            <td data-label="Moms (6 %)">{row.report && summaries[row.report.id] ? money(summaries[row.report.id].paidVat) : row.status.empty ? '0 kr' : '–'}</td>
+            <td className="taxora-mobile-status" data-label="Status"><StatusChip status={row.status}/>{row.report && summaries[row.report.id] && <span className="taxora-calculated-note">Beräknat från Excel · Bom {summaries[row.report.id].bomCount} ({money(summaries[row.report.id].bomGross)}) exkluderat</span>}</td>
             <td className="taxora-mobile-actions" data-label="Underlag">
               <div className="taxora-report-actions">
                 {row.status.empty ?
@@ -162,6 +176,6 @@ export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeri
     {year === currentYear && rows.length > 6 && <button type="button" className="taxora-show-months" onClick={() => setShowAll(value => !value)}>
       {showAll ? 'Visa färre månader' : `Visa alla månader (${rows.length})`} <span aria-hidden="true">›</span>
     </button>}
-    <p className="taxora-report-hint">Du kan bläddra från januari {currentYear - 2} till senast avslutade månad. Belopp och körpass visas när underlag finns. En verifierat tom månad får status Hämtad – ingen aktivitet utan Excel-fil. För äldre månader används Åkarnets Tidsintervall. Om datumkontrollerna inte kan verifieras stoppas hämtningen utan att markera månaden som klar.</p>
+    <p className="taxora-report-hint">Du kan bläddra från januari {currentYear - 2} till senast avslutade månad. Belopp och körpass visas efter kontroll av originalfilens struktur och kontrollsumma. Totalt inkört avser registrerade appbetalningar, exklusive Bom. En verifierat tom månad får status Hämtad – ingen aktivitet utan Excel-fil. För äldre månader används Åkarnets Tidsintervall. Om datumkontrollerna inte kan verifieras stoppas hämtningen utan att markera månaden som klar.</p>
   </section>;
 }
