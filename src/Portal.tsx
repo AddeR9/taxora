@@ -108,6 +108,8 @@ export function Portal({ brand, user, onLogout }: { brand: ReactNode; user: Auth
       setSyncRun(activity.run);
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : 'Kunde inte starta anslutningen.');
+      try { setSyncRun((await getSyncActivity()).run); }
+      catch { /* Preserve the actual connection error. */ }
     } finally { setPending(false); setConnecting(false); }
   };
 
@@ -121,6 +123,12 @@ export function Portal({ brand, user, onLogout }: { brand: ReactNode; user: Auth
       setSyncRun(activity.run);
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : 'Kunde inte starta månadshämtningen.');
+      // Even if the API rejects a duplicate launch, refresh the real run:
+      // the older active job should be shown and its buttons disabled.
+      try {
+        const activity = await getSyncActivity();
+        setSyncRun(activity.run);
+      } catch { /* Keep last verified state; don't hide the original error. */ }
     } finally { setPendingPeriod(null); }
   };
 
