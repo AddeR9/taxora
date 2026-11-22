@@ -291,16 +291,6 @@ public sealed class LocalAkarnetBridge(
                         file, outFolder, repoRoot, reportedHash, reportedBytes);
                     downloaded = true;
                 }
-                else if (kind == "empty_verified")
-                {
-                    if (!authorized || downloaded || verifiedEmpty)
-                        throw new InvalidOperationException("worker_protocol_error");
-                    await SetRunState(runId, "validating");
-                    logger.LogInformation("[Taxora Åkarnet Debug] empty_registration started");
-                    await RegisterVerifiedEmptyMonthAsync(runId, userId, orgId, period);
-                    verifiedEmpty = true;
-                    logger.LogInformation("[Taxora Åkarnet Debug] empty_registration completed");
-                }
                 else if (kind == "completed")
                 {
                     if (!downloaded && !verifiedEmpty)
@@ -490,50 +480,6 @@ public sealed class LocalAkarnetBridge(
         });
         await db.SaveChangesAsync();
         return isEmpty;
-    }
-
-    /// <summary>
-    /// Only a fresh unfiltered Åkarnet report POST for the expected previous month
-    /// can confirm zero activity. Never override an earlier real report file.
-    /// </summary>
-    private async Task RegisterVerifiedEmptyMonthAsync(
-        Guid runId, Guid userId, Guid orgId, DateOnly period)
-    {
-        using var scope = scopes.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<TaxoraDb>();
-        var run = await db.SyncRuns.SingleAsync(x =>
-            x.Id == runId && x.OrganizationId == orgId && x.Period == period);
-        if (run.State != "validating")
-            throw new InvalidOperationException("worker_protocol_error");
-
-        var report = await db.MonthlyReports.SingleOrDefaultAsync(x =>
-            x.OrganizationId == orgId && x.Period == period && x.Source == "akarnet");
-
-        if (report is not null && await db.SourceDocuments.AnyAsync(
-            x => x.OrganizationId == orgId && x.MonthlyReportId == report.Id))
-            throw new InvalidOperationException("conflicting_report_data");
-
-        if (report is null)
-        {
-            report = new MonthlyReport {
-                OrganizationId = orgId,
-                UserId = userId,
-                Period = period,
-                Source = "akarnet",
-                Status = "completed_empty"
-            };
-            db.MonthlyReports.Add(report);
-        }
-        else report.Status = "completed_empty";
-
-        run.State = "completed_empty";
-        run.UpdatedAt = DateTimeOffset.UtcNow;
-        run.FinishedAt = run.UpdatedAt;
-        var provider = await db.ProviderConnections.SingleOrDefaultAsync(x =>
-            x.OrganizationId == orgId && x.Provider == "akarnet");
-        if (provider is not null) provider.LastSyncedAt = run.FinishedAt;
-        // LastExportedAt is not touched because no Excel file exists.
-        await db.SaveChangesAsync();
     }
 
     private async Task FinishSuccessAsync(Guid runId, Guid orgId)
