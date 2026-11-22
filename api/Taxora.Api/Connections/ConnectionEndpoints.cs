@@ -207,7 +207,8 @@ public static class ConnectionEndpoints
                 where report.Id == reportId &&
                       report.OrganizationId == document.OrganizationId &&
                       membership.UserId == userId.Value &&
-                      document.ValidationStatus == "pending_review"
+                      (document.ValidationStatus == "pending_review" ||
+                       document.ValidationStatus == "verified_empty")
                 orderby document.CreatedAt descending
                 select document).Take(1).ToListAsync(ct);
             if (docs.Count == 0) return Results.NotFound();
