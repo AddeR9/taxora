@@ -57,6 +57,10 @@ function pageWithResults({ fresh = true, filtersClear = true, body = 'Inga träf
       isVisible: async () => true,
       click: async () => { clicks.push(name); }
     }),
+    getByText: name => ({
+      count: async () => 1, isVisible: async () => true,
+      click: async () => { clicks.push(name); }
+    }),
     waitForResponse: async fn => {
       if (!fresh) return null;
       const response = {
