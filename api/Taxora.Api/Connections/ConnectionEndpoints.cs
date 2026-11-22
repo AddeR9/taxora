@@ -65,6 +65,32 @@ public static class ConnectionEndpoints
             });
         });
 
+        // Read-only, authenticated status feed. A real worker (not React) will
+        // create and advance these records once the external login bridge exists.
+        api.MapGet("/sync/activity", async (HttpContext http, TaxoraDb db, CancellationToken ct) =>
+        {
+            var userId = Me(http);
+            if (userId is null) return Results.Unauthorized();
+            var organizationIds = await db.OrganizationMembers.AsNoTracking()
+                .Where(x => x.UserId == userId.Value)
+                .Select(x => x.OrganizationId).Take(2).ToListAsync(ct);
+            if (organizationIds.Count > 1)
+                return Results.Conflict(new { message = "Välj ett åkeri för att se hämtningsstatus." });
+            if (organizationIds.Count == 0)
+                return Results.Ok(new { run = (object?)null });
+
+            var run = await db.SyncRuns.AsNoTracking()
+                .Where(x => x.OrganizationId == organizationIds[0] && x.Provider == "akarnet")
+                .OrderByDescending(x => x.CreatedAt)
+                .Select(x => new {
+                    x.Id, x.Provider, x.Period, x.Trigger, x.State,
+                    x.FailureCode, x.CreatedAt, x.UpdatedAt, x.FinishedAt
+                })
+                .FirstOrDefaultAsync(ct);
+
+            return Results.Ok(new { run });
+        });
+
         api.MapGet("/reports", async (HttpContext http, TaxoraDb db, CancellationToken ct) =>
         {
             var userId = Me(http);

@@ -49,6 +49,8 @@ jobs:
         run: dotnet ef migrations has-pending-model-changes --configuration Release --no-build --project api/Taxora.Api/Taxora.Api.csproj --startup-project api/Taxora.Api/Taxora.Api.csproj
       - name: Migrate a fresh Postgres database
         run: dotnet ef database update --configuration Release --no-build --project api/Taxora.Api/Taxora.Api.csproj --startup-project api/Taxora.Api/Taxora.Api.csproj
+      - name: Check SyncRun states, tenant isolation and retry constraints
+        run: docker exec -i ${{ job.services.postgres.id }} psql -U taxora -d taxora -v ON_ERROR_STOP=1 < api/Taxora.Api/TestFixtures/sync-status-verify.sql
       - name: Create separate synthetic V4 database
         run: docker exec ${{ job.services.postgres.id }} psql -U taxora -d postgres -c 'CREATE DATABASE taxora_legacy;'
       - name: Migrate test database only to V4

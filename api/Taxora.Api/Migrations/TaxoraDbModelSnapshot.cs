@@ -471,6 +471,58 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
             b.ToTable("SubscriptionChanges");
         });
 
+        modelBuilder.Entity<SyncRun>(b =>
+        {
+            b.Property<Guid>("Id")
+                .ValueGeneratedOnAdd()
+                .HasColumnType("uuid");
+
+            b.Property<Guid>("OrganizationId")
+                .HasColumnType("uuid");
+
+            b.Property<string>("Provider")
+                .IsRequired()
+                .HasMaxLength(32)
+                .HasColumnType("character varying(32)");
+
+            b.Property<DateOnly>("Period")
+                .HasColumnType("date");
+
+            b.Property<string>("Trigger")
+                .IsRequired()
+                .HasMaxLength(32)
+                .HasColumnType("character varying(32)");
+
+            b.Property<string>("State")
+                .IsRequired()
+                .HasMaxLength(32)
+                .HasColumnType("character varying(32)");
+
+            b.Property<string>("FailureCode")
+                .HasMaxLength(64)
+                .HasColumnType("character varying(64)");
+
+            b.Property<DateTimeOffset>("CreatedAt")
+                .HasColumnType("timestamp with time zone");
+
+            b.Property<DateTimeOffset>("UpdatedAt")
+                .HasColumnType("timestamp with time zone");
+
+            b.Property<DateTimeOffset?>("FinishedAt")
+                .HasColumnType("timestamp with time zone");
+
+            b.HasKey("Id");
+            b.HasIndex("OrganizationId", "UpdatedAt");
+            b.HasIndex("OrganizationId", "Provider", "Period")
+                .IsUnique()
+                .HasFilter("\"State\" IN ('queued', 'awaiting_login', 'fetching', 'validating')");
+            b.ToTable("SyncRuns", t =>
+            {
+                t.HasCheckConstraint("CK_SyncRuns_State",
+                    "\"State\" IN ('queued', 'awaiting_login', 'fetching', 'validating', 'completed', 'completed_empty', 'failed')");
+            });
+        });
+
         modelBuilder.Entity<AkarnetConnection>(b =>
         {
             b.HasOne<Organization>().WithMany()
@@ -564,5 +616,13 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
                 .HasForeignKey("ChangedByUserId")
                 .OnDelete(DeleteBehavior.SetNull);
         });
+        modelBuilder.Entity<SyncRun>(b =>
+        {
+            b.HasOne<Organization>().WithMany()
+                .HasForeignKey("OrganizationId")
+                .OnDelete(DeleteBehavior.Restrict)
+                .IsRequired();
+        });
+
     }
 }
