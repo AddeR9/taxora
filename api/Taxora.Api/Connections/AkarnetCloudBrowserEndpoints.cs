@@ -55,7 +55,7 @@ public static class AkarnetCloudBrowserEndpoints
             var scope = await ScopeAsync(http, db, ct);
             if (scope is null) return Results.Forbid();
             if (input is null || !ValidSessionId(input.SessionId)) return Results.BadRequest();
-            if (input.Kind is not ("click" or "type" or "key")) return Results.BadRequest();
+            if (input.Kind is not ("click" or "type" or "key" or "scroll")) return Results.BadRequest();
             if (input.Kind == "type" && (input.Text is null || input.Text.Length > 256))
                 return Results.BadRequest();
             try
@@ -64,7 +64,7 @@ public static class AkarnetCloudBrowserEndpoints
                     scope.Value.User, new {
                         organizationId = scope.Value.Org, userId = scope.Value.User,
                         kind = input.Kind, x = input.X, y = input.Y,
-                        text = input.Text, key = input.Key
+                        text = input.Text, key = input.Key, deltaY = input.DeltaY
                     }, "action", ct);
                 return success ? Results.Ok(new { ok = true }) : Results.Conflict();
             }
@@ -249,7 +249,7 @@ public static class AkarnetCloudBrowserEndpoints
 
     public sealed record BrowserSession(string SessionId);
     public sealed record BrowserAction(string SessionId, string Kind,
-        int? X, int? Y, string? Text, string? Key);
+        int? X, int? Y, string? Text, string? Key, int? DeltaY);
     public sealed record VerifiedAccountRequest(Guid OrganizationId,
         Guid UserId, string? AuthenticatedEmail);
     public sealed record BrokerSessionSaved(Guid OrganizationId, Guid UserId);
