@@ -100,7 +100,12 @@ export async function cloudLoginStart(): Promise<{ sessionId: string; expiresAt:
 export async function cloudLoginScreen(sessionId: string): Promise<Blob> {
   const res = await fetch('/api/account/akarnet/cloud-login/screenshot?sessionId=' +
     encodeURIComponent(sessionId), { credentials: 'include', cache: 'no-store' });
-  if (!res.ok) throw new Error('Åkarnet-fönstret har stängts eller kan inte nås.');
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({})) as { message?: string };
+    throw new Error(data.message || (res.status === 404
+      ? 'Åkarnet-sessionen har stängts. Avbryt och starta en ny anslutning.'
+      : 'Åkarnet-fönstret kunde inte visas. Försök ansluta igen.'));
+  }
   return res.blob();
 }
 export async function cloudLoginAction(sessionId: string,
