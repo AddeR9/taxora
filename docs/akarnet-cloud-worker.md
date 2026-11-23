@@ -1,9 +1,9 @@
 # Taxora Åkarnet: separat cloud-worker — fas 1
 
 ## Status
-Denna branch är **endast runtime-grunden**, inte fungerande molnhämtning. Den ändrar inte befintlig lokal Åkarnet-hämtning, API-endpoints, databas, `develop` eller Railway-staging.
+Denna branch innehåller en **staging-prototyp av molninloggning**, inte färdig automatisk rapporthämtning. Den lokala Åkarnet-hämtningen, `develop` och produktionsmiljön lämnas orörda. API och databas utökas additivt bakom en avstängd feature flag.
 
-`Dockerfile.akarnet-worker` installerar Linux/Chromium och kör ett lokalt smoke-test utan externa anrop eller inloggning. **Driftsätt inte detta som en fungerande Railway-worker.** Smoke-processen avslutas medvetet efter testet.
+`Dockerfile.akarnet-worker` installerar Linux/Chromium och kör ett lokalt smoke-test utan externa anrop eller inloggning. Dockerfilen kör nu en privat browser-broker som en långlivad tjänst, och smoke-testet körs separat i CI. **Ge workern aldrig en publik Railway-domän.**
 
 ### Testa lokalt
 ```sh
@@ -87,3 +87,22 @@ Det finns ingen anledning att peka befintlig Railway web/API-tjänst mot den hä
 **Viktiga kvarvarande spärrar:** Stöd för exakt-ett-åkeri är medvetet konservativt. Rättigheter i framtida multi-organization-flöden behöver explicit val. E-postadress för Åkarnet väljs aldrig av klienten. Det finns fortfarande ingen React-vy, säkert browser-WSS/HTTPS-transportlager eller worker-vault. Även om granten kan utfärdas är status `broker_not_connected` för att inte påstå att en browser är klar. `redeem` bör dessutom begränsas till Railways privata nät och stark worker-auth; enbart hemlig header är inte fullständig defence-in-depth. Inga riktiga Åkarnet-konton får anslutas med denna byggsten ännu.
 
 **Kontrollera innan merge:** `dotnet build`, `dotnet ef migrations has-pending-model-changes`, test mot isolerad PostgreSQL, simultana redeem-anrop och CSRF/rolltester. Snapshot har uppdaterats för migrationen men behöver valideras med EF CLI och CI innan release.
+
+## Fas 2 – inkopplad portalkedja (staging-gate)
+Denna branch innehåller nu:
+- `src/AkarnetCloudLogin.tsx`: fjärrvisning av den serverhostade Åkarnet-webbläsaren med begränsade mus-/tangentbordsåtgärder. Ingen cookie eller sparad Åkarnet-session skickas till React. Kundens knapp väljer molnläget endast när funktionen är aktiv; lokal Development-brygga fungerar fortfarande.
+- `AkarnetCloudLoginEndpoints` och `AkarnetCloudBrowserEndpoints`: cookie+CSRF+åkeri-admin, engångsgrant som förbrukas atomärt i PostgreSQL; proxy för skärmbilder och handlingar, worker-only identitetsverifiering via autentiserad header och HMAC, samt verifierad sessionsstatus.
+- `cloud/broker-service.mjs`: privat HTTP-tjänst som endast godtar API:ts hemliga serverheader. **Ingen offentlig domän**. Hälsokontroll på `/health`, browser-sessioner max tio minuter, säkraste begränsade Åkarnet-nätverksallowlist.
+- `cloud/encrypted-session-vault.mjs`: AES-256-GCM per organisation med autentiserad AAD och filpersistens i monterad EU-volym; återkallelse och felnyckel stoppar läsning.
+- En explicit `--migrate-only`-startmöjlighet för en *separat, tillfällig staging-migrationstjänst*. Detta utlöser aldrig automatisk migrering vid normal API-start.
+
+### Railway staging – krävs före aktivering
+1. Grön CI för React, .NET, Playwright Docker, komplett EF-migration mot tom test-Postgres.
+2. Staging API och worker körs i `ams`; worker har *ingen* publik domän och privat endpoint `http://taxora-akarnet-worker.railway.internal:8080`.
+3. Engångsmigration mot **rätt isolerad stagingdatabas**. Verifiera logg och ta därefter bort den tillfälliga migreringstjänsten.
+4. API-miljövariabler `AkarnetCloud__BrokerPrivateUrl`, `AkarnetCloud__WorkerSecret`, `Akarnet__IdentityHmacKey`; worker `AKARNET_WORKER_SECRET`, `TAXORA_API_PRIVATE_URL`, `AKARNET_SESSION_KEY`, `AKARNET_SESSION_DIR`. Hemligheter får bara finnas i Railway (inte i Git, loggar eller webbklient).
+5. **Sätt `AkarnetCloud__EnableLoginGrants=false` till dess att ovan är verifierat.** Slå endast på för en isolerad testorganisation under övervakning.
+6. Testa fysisk Åkarnet-inloggning i headless Chromium (eventuella IdP-domäner blockeras tills de granskats), fel konto, timeout, återstart, rollback, skärmbildssekretess, loggredigering och sessionspersistens.
+7. Säkerhetsgranska Chromium-sandbox, transport, lösenordshantering, backups och incident-/åtkomstlogg innan verkliga kundkonton används. För närvarande använder browser-prototypen Chromium `--no-sandbox` för Docker-kompatibilitet och är **inte godkänd för produktionslösenord**.
+
+**Rapporter:** Automatisk månadsinsamling, verifierade tomma månader, säker Excel-objektlagring, worker-lease och åtkomstkontrollerad nedladdning i molnet är fortfarande INTE implementerade. Detta är en faktisk, men ännu ej externt verifierad, staging-prototyp för Åkarnet-INLOGGNING. Påstå inte att Taxora hämtar molnrapporter förrän dessa delar är klara och testade.
