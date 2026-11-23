@@ -9,6 +9,18 @@ on:
 jobs:
   tests:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: taxora
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: taxora
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U taxora"
+          --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -18,6 +30,11 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - run: dotnet build api/Taxora.Api/Taxora.Api.csproj -c Release
+      - name: Apply all EF migrations to fresh isolated PostgreSQL
+        run: dotnet run --project api/Taxora.Api/Taxora.Api.csproj -c Release --no-build -- --migrate-only
+        env:
+          ConnectionStrings__TaxoraDb: Host=localhost;Port=5432;Database=taxora;Username=taxora;Password=ci-only-password
+          ASPNETCORE_ENVIRONMENT: Production
       - run: node --test integrations/akarnet/cloud/*.test.mjs
       - run: docker build -f Dockerfile.akarnet-worker -t taxora-akarnet-worker-smoke .
       - run: docker run --rm taxora-akarnet-worker-smoke node integrations/akarnet/cloud/browser-smoke.mjs
