@@ -7,6 +7,6 @@ RUN npm install --prefix integrations/akarnet --omit=dev --no-audit --no-fund \
     && npx --prefix integrations/akarnet playwright install --with-deps chromium
 COPY integrations/akarnet/ ./integrations/akarnet/
 ENV NODE_ENV=production
-# Smoke-only command: checks Playwright Chromium compatibility and terminates.
-# DO NOT configure this image as an always-on Railway service until a secure job runner exists.
-CMD ["node", "integrations/akarnet/cloud/browser-smoke.mjs"]
+# Private worker HTTP service. Do not create a public Railway domain.
+EXPOSE 8080
+CMD ["node", "integrations/akarnet/cloud/broker-service.mjs"]
