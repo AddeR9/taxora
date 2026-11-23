@@ -46,6 +46,21 @@ try {
   const screenshot = await broker.screenshot({ sessionId, organizationId, userId });
   if (!Buffer.isBuffer(screenshot) || screenshot.length < 1000)
     throw new Error('missing_auth_form_screenshot');
+  // Exercise the SAME coordinate-based click used by Taxora's remote screenshot
+  // UI, but with empty fields. This triggers only local required-field
+  // validation; it cannot authenticate or test a real customer's credentials.
+  const submit = page.getByRole('button', { name: /^Sign in$/i }).first();
+  if (!await submit.count()) throw new Error('signin_button_missing');
+  const bounds = await submit.boundingBox();
+  if (!bounds) throw new Error('signin_button_not_visible');
+  await broker.click({ sessionId, organizationId, userId }, {
+    x: Math.round(bounds.x + bounds.width / 2),
+    y: Math.round(bounds.y + bounds.height / 2)
+  });
+  const afterClick = await broker.screenshot({ sessionId, organizationId, userId });
+  if (!Buffer.isBuffer(afterClick) || afterClick.length < 1000)
+    throw new Error('signin_screenshot_not_available');
+  console.log('akarnet_empty_signin_click_and_screenshot_ok');
   console.log('akarnet_strict_allowlist_auth_form_visible');
 } catch (error) {
   // Error codes only; never logs URLs, HTML, typed credentials or page contents.
