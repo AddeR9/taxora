@@ -1,0 +1,87 @@
+name: Cloud worker local parity
+
+on:
+  push:
+    branches:
+      - feature/cloud-worker-local-parity
+    paths:
+      - 'compose.cloud-local.yml'
+      - 'ops/cloud-local/**'
+      - 'Dockerfile'
+      - 'Dockerfile.akarnet-worker'
+      - 'api/Taxora.Api/**'
+      - 'integrations/akarnet/**'
+      - 'src/**'
+      - '.github/workflows/cloud-local-compose-check.yml'
+  pull_request:
+    paths:
+      - 'compose.cloud-local.yml'
+      - 'ops/cloud-local/**'
+      - 'Dockerfile'
+      - 'Dockerfile.akarnet-worker'
+      - 'api/Taxora.Api/**'
+      - 'integrations/akarnet/**'
+      - 'src/**'
+      - '.github/workflows/cloud-local-compose-check.yml'
+  workflow_dispatch:
+
+jobs:
+  compose-parity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate ephemeral CI-only values (never real credentials)
+        shell: bash
+        run: |
+          echo "TAXORA_LOCAL_DB_PASSWORD=$(openssl rand -hex 24)" >> "$GITHUB_ENV"
+          echo "TAXORA_LOCAL_WORKER_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          echo "TAXORA_LOCAL_SESSION_KEY=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
+          echo "TAXORA_LOCAL_HMAC_KEY=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          echo "TAXORA_LOCAL_OTP_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          echo "TAXORA_LOCAL_PREVIEW_PASSWORD=$(openssl rand -hex 24)" >> "$GITHUB_ENV"
+          echo "TAXORA_LOCAL_RESEND_API_KEY=ci-dummy-never-sends-mail" >> "$GITHUB_ENV"
+          echo "TAXORA_LOCAL_RESEND_FROM=Taxora <login@taxora.se>" >> "$GITHUB_ENV"
+      - name: Verify private ports and production parity
+        shell: bash
+        run: |
+          docker compose -f compose.cloud-local.yml config --quiet
+          docker compose -f compose.cloud-local.yml config --format json |
+          python3 -c 'import json,sys; c=json.load(sys.stdin)["services"]; assert c["api"]["environment"]["ASPNETCORE_ENVIRONMENT"]=="Production"; assert c["akarnet-worker"].get("ports") is None; assert c["postgres"].get("ports") is None; assert c["api"].get("ports") is None; assert c["proxy"]["ports"][0]["host_ip"]=="127.0.0.1"; assert c["akarnet-worker"]["environment"]["TAXORA_API_PRIVATE_URL"]=="http://api:8080"; assert c["api"]["environment"]["AkarnetCloud__BrokerPrivateUrl"]=="http://akarnet-worker:8080"'
+      - name: Build and run complete cloud stack with fresh PostgreSQL
+        shell: bash
+        run: docker compose -f compose.cloud-local.yml up -d --build
+      - name: Assert migration, TLS proxy, secure CSRF and private worker health
+        shell: bash
+        run: |
+          ready=0
+          for i in $(seq 1 100); do
+            if curl --silent --insecure --fail https://localhost:8443/api/health >/dev/null; then
+              ready=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$ready" -ne 1 ]; then
+            docker compose -f compose.cloud-local.yml ps
+            docker compose -f compose.cloud-local.yml logs --tail=120
+            exit 1
+          fi
+          docker compose -f compose.cloud-local.yml logs migrate | grep -q 'pending_after=0'
+          anonymous=$(curl -ks -o /dev/null -w '%{http_code}' https://localhost:8443/api/auth/csrf)
+          test "$anonymous" = "401"
+          curl -ksf --user "taxora:$TAXORA_LOCAL_PREVIEW_PASSWORD" \
+            https://localhost:8443/api/auth/csrf | grep -q '"token"'
+          docker compose -f compose.cloud-local.yml exec -T akarnet-worker \
+            node -e "require('http').get('http://127.0.0.1:8080/health', r => process.exit(r.statusCode === 200 ? 0 : 1)).on('error',()=>process.exit(1))"
+          echo "Full cloud-local stack and HTTPS/CSRF verified"
+      - name: Logs on failure (no credentials)
+        if: failure()
+        shell: bash
+        run: |
+          docker compose -f compose.cloud-local.yml ps || true
+          docker compose -f compose.cloud-local.yml logs --tail=100 || true
+      - name: Clean disposable CI environment
+        if: always()
+        shell: bash
+        run: docker compose -f compose.cloud-local.yml down -v --remove-orphans || true
