@@ -1,0 +1,152 @@
+// Internal server-side broker core. NOT a public API or a deployable login endpoint.
+// Trusted API must check Taxora auth/CSRF and redeem grants with PostgreSQL CAS.
+// Browser screenshots and keystrokes require a separately audited TLS transport.
+import { randomBytes } from 'node:crypto';
+import { extractAuthenticatedEmail } from '../identity.mjs';
+import { validateAkarnetSession } from './session-identity.mjs';
+
+const isAkarnet = value => {
+  try {
+    const u = new URL(value);
+    return u.protocol === 'https:' && (u.hostname === 'akarnet.se' ||
+      u.hostname.endsWith('.akarnet.se')) && !u.username && !u.password;
+  } catch { return false; }
+};
+const validId = value => typeof value === 'string' &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+
+export class AkarnetBrowserBroker {
+  #launch; #redeem; #confirm; #save; #now; #sessions = new Map();
+  #activeOrganizations = new Set(); #max;
+
+  constructor({ browserLauncher, redeemGrant, confirmIdentity, saveVerifiedSession,
+    now = () => Date.now(), maxSessions = 2 }) {
+    if (![browserLauncher, redeemGrant, confirmIdentity, saveVerifiedSession]
+      .every(fn => typeof fn === 'function')) throw new Error('missing_trusted_dependency');
+    this.#launch = browserLauncher; this.#redeem = redeemGrant;
+    this.#confirm = confirmIdentity; this.#save = saveVerifiedSession;
+    this.#now = now; this.#max = maxSessions;
+  }
+
+  async start({ organizationId, userId, grantToken }) {
+    if (!validId(organizationId) || !validId(userId)) throw new Error('invalid_scope');
+    if (this.#sessions.size >= this.#max || this.#activeOrganizations.has(organizationId))
+      throw new Error('broker_busy');
+    this.#activeOrganizations.add(organizationId);
+    let browser;
+    try {
+      // MUST be atomic and persistent; an in-memory grant store is not sufficient.
+      if (await this.#redeem({ organizationId, userId, grantToken }) !== true)
+        throw new Error('grant_not_authorized');
+      browser = await this.#launch();
+      const context = await browser.newContext({
+        acceptDownloads: false, viewport: { width: 1280, height: 720 }
+      });
+      // Conservative allowlist: external identity-provider redirects remain blocked
+      // until their trust and login flow have been explicitly reviewed.
+      await context.route('**/*', route => isAkarnet(route.request().url())
+        ? route.continue() : route.abort());
+      const page = await context.newPage();
+      page.on('popup', popup => { void popup.close().catch(() => {}); });
+      await page.goto('https://akarnet.se/', { waitUntil: 'domcontentloaded', timeout: 30000 });
+      if (!isAkarnet(page.url())) throw new Error('navigation_blocked');
+      const sessionId = randomBytes(32).toString('base64url');
+      const sweepTimer = setInterval(() => {
+        const s = this.#sessions.get(sessionId);
+        if (s && (this.#now() >= s.expiresAt ||
+          this.#now() - s.lastAction >= 2 * 60_000)) {
+          void this.close({ sessionId, organizationId, userId });
+        }
+      }, 15_000);
+      sweepTimer.unref?.();
+      this.#sessions.set(sessionId, { browser, context, page, organizationId, userId,
+        expiresAt: this.#now() + 10 * 60_000, lastAction: this.#now(),
+        sweepTimer, busy: false });
+      return sessionId;
+    } catch (error) {
+      await browser?.close().catch(() => {});
+      this.#activeOrganizations.delete(organizationId);
+      throw error;
+    }
+  }
+
+  async #withSession(scope, action) {
+    const s = this.#sessions.get(scope.sessionId);
+    if (!s || s.organizationId !== scope.organizationId || s.userId !== scope.userId)
+      throw new Error('session_not_found');
+    if (this.#now() >= s.expiresAt || this.#now() - s.lastAction >= 2 * 60_000)
+      throw new Error('session_expired');
+    if (s.busy) throw new Error('session_busy');
+    s.busy = true;
+    try {
+      if (!isAkarnet(s.page.url())) throw new Error('navigation_blocked');
+      const result = await action(s);
+      if (!isAkarnet(s.page.url())) throw new Error('navigation_blocked');
+      s.lastAction = this.#now();
+      return result;
+    } finally { s.busy = false; }
+  }
+
+  // Buffer contains sensitive content: never cache, log or send to unauthenticated users.
+  async screenshot(scope) {
+    return this.#withSession(scope, s =>
+      s.page.screenshot({ type: 'jpeg', quality: 65, timeout: 10000 }));
+  }
+  async click(scope, { x, y }) {
+    if (!Number.isInteger(x) || x < 0 || x >= 1280 ||
+        !Number.isInteger(y) || y < 0 || y >= 720)
+      throw new Error('invalid_input');
+    await this.#withSession(scope, s => s.page.mouse.click(x, y));
+  }
+  async type(scope, text) {
+    if (typeof text !== 'string' || text.length > 256 ||
+        /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(text))
+      throw new Error('invalid_input');
+    // May include passwords; never log, echo or persist typed characters.
+    await this.#withSession(scope, s => s.page.keyboard.insertText(text));
+  }
+  async key(scope, key) {
+    if (!new Set(['Tab', 'Enter', 'Backspace', 'Delete', 'Escape', 'ArrowUp',
+      'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space']).has(key))
+      throw new Error('invalid_input');
+    await this.#withSession(scope, s => s.page.keyboard.press(key));
+  }
+
+  async finish(scope) {
+    let result;
+    try {
+      result = await this.#withSession(scope, async s => {
+        // Only server-observed authenticated Åkarnet header counts as identity.
+        const email = extractAuthenticatedEmail(
+          await s.page.locator('body').innerText({ timeout: 10000 }));
+        if (!email) return { status: 'login_required' };
+        if (await this.#confirm({ organizationId: s.organizationId, userId: s.userId,
+          authenticatedEmail: email }) !== true)
+          throw new Error('identity_mismatch');
+        const storageState = validateAkarnetSession(await s.context.storageState());
+        // A trusted vault must encrypt before persisting. Never return raw state.
+        await this.#save({ organizationId: s.organizationId, storageState });
+        return { status: 'connected' };
+      });
+    } catch (error) {
+      await this.close(scope);
+      throw error;
+    }
+    if (result.status === 'connected') await this.close(scope);
+    return result;
+  }
+
+  async close({ sessionId, organizationId, userId }) {
+    const s = this.#sessions.get(sessionId);
+    if (!s || s.organizationId !== organizationId || s.userId !== userId) return false;
+    this.#sessions.delete(sessionId);
+    clearInterval(s.sweepTimer);
+    this.#activeOrganizations.delete(organizationId);
+    await s.browser.close().catch(() => {});
+    return true;
+  }
+  async closeAll() {
+    await Promise.all([...this.#sessions].map(([sessionId, s]) =>
+      this.close({ sessionId, organizationId: s.organizationId, userId: s.userId })));
+  }
+}
