@@ -1,0 +1,12 @@
+# First milestone only: isolated Linux/Chromium runtime, NOT a live Åkarnet sync service.
+# The local portal-worker.mjs requires a desktop login and must not be deployed as-is.
+FROM node:22-bookworm-slim
+WORKDIR /opt/taxora
+COPY integrations/akarnet/package.json ./integrations/akarnet/package.json
+RUN npm install --prefix integrations/akarnet --omit=dev --no-audit --no-fund \
+    && npx --prefix integrations/akarnet playwright install --with-deps chromium
+COPY integrations/akarnet/ ./integrations/akarnet/
+ENV NODE_ENV=production
+# Smoke-only command: checks Playwright Chromium compatibility and terminates.
+# DO NOT configure this image as an always-on Railway service until a secure job runner exists.
+CMD ["node", "integrations/akarnet/cloud/browser-smoke.mjs"]
