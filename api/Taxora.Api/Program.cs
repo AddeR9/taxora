@@ -31,7 +31,11 @@ if (migrateOnly)
         ?? throw new InvalidOperationException("Migration database connection missing.");
     var options = new DbContextOptionsBuilder<TaxoraDb>().UseNpgsql(target).Options;
     await using var migrationDb = new TaxoraDb(options);
+    var pendingBefore = (await migrationDb.Database.GetPendingMigrationsAsync()).Count();
     await migrationDb.Database.MigrateAsync();
+    var pendingAfter = (await migrationDb.Database.GetPendingMigrationsAsync()).Count();
+    Console.WriteLine($"Taxora staging migration check: pending_before={pendingBefore}, pending_after={pendingAfter}");
+    if (pendingAfter != 0) throw new InvalidOperationException("Migrations remain pending.");
     return;
 }
 
