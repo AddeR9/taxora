@@ -15,6 +15,9 @@ COPY api/Taxora.Api/ api/Taxora.Api/
 RUN dotnet publish api/Taxora.Api/Taxora.Api.csproj -c Release -o /publish --no-restore
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+# Npgsql's GSSAPI support loads this OS library on Railway Linux.
+RUN apt-get update && apt-get install -y --no-install-recommends libgssapi-krb5-2 \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=backend /publish ./
 COPY --from=frontend /src/dist ./wwwroot
