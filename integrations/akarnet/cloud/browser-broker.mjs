@@ -45,8 +45,9 @@ export class AkarnetBrowserBroker {
     this.#now = now; this.#max = maxSessions;
   }
 
-  async start({ organizationId, userId, grantId, grantToken }) {
+  async start({ organizationId, userId, grantId, grantToken, device = 'desktop' }) {
     if (!validId(organizationId) || !validId(userId)) throw new Error('invalid_scope');
+    if (device !== 'desktop' && device !== 'mobile') throw new Error('invalid_viewport');
     if (this.#sessions.size >= this.#max || this.#activeOrganizations.has(organizationId))
       throw new Error('broker_busy');
     this.#activeOrganizations.add(organizationId);
@@ -56,8 +57,11 @@ export class AkarnetBrowserBroker {
       if (await this.#redeem({ organizationId, userId, grantId, grantToken }) !== true)
         throw new Error('grant_not_authorized');
       browser = await this.#launch();
+      const viewport = device === 'mobile'
+        ? { width: 390, height: 844 } : { width: 1280, height: 720 };
       const context = await browser.newContext({
-        acceptDownloads: false, viewport: { width: 1280, height: 720 }
+        acceptDownloads: false, viewport, isMobile: device === 'mobile',
+        hasTouch: device === 'mobile', deviceScaleFactor: 1
       });
       // Conservative allowlist: external identity-provider redirects remain blocked
       // until their trust and login flow have been explicitly reviewed.
@@ -79,7 +83,7 @@ export class AkarnetBrowserBroker {
       sweepTimer.unref?.();
       this.#sessions.set(sessionId, { browser, context, page, organizationId, userId,
         expiresAt: this.#now() + 10 * 60_000, lastAction: this.#now(),
-        sweepTimer, queue: Promise.resolve(), waiting: 0 });
+        sweepTimer, queue: Promise.resolve(), waiting: 0, viewport, device });
       return sessionId;
     } catch (error) {
       await browser?.close().catch(() => {});
@@ -120,10 +124,15 @@ export class AkarnetBrowserBroker {
       s.page.screenshot({ type: 'jpeg', quality: 65, timeout: 10000 }), false);
   }
   async click(scope, { x, y }) {
-    if (!Number.isInteger(x) || x < 0 || x >= 1280 ||
-        !Number.isInteger(y) || y < 0 || y >= 720)
+    if (!Number.isInteger(x) || !Number.isInteger(y) ||
+        x < 0 || y < 0 || x >= 1280 || y >= 844)
       throw new Error('invalid_input');
-    await this.#withSession(scope, s => s.page.mouse.click(x, y));
+    await this.#withSession(scope, s => {
+      if (x >= s.viewport.width || y >= s.viewport.height)
+        throw new Error('invalid_input');
+      return s.device === 'mobile'
+        ? s.page.touchscreen.tap(x, y) : s.page.mouse.click(x, y);
+    });
   }
   async type(scope, text) {
     if (typeof text !== 'string' || text.length > 256 ||
