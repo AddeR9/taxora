@@ -1,0 +1,110 @@
+# Railway-like local cloud stack. Completely isolated from docker-compose.yml.
+# Usage: docker compose --env-file .env.cloud-local -f compose.cloud-local.yml up -d --build
+name: taxora-cloud-local
+
+x-api-environment: &api-environment
+  ASPNETCORE_ENVIRONMENT: Production
+  PORT: "8080"
+  ConnectionStrings__TaxoraDb: "Host=postgres;Port=5432;Database=taxora_cloud_local;Username=taxora;Password=${TAXORA_LOCAL_DB_PASSWORD:?Set TAXORA_LOCAL_DB_PASSWORD in .env.cloud-local};SSL Mode=Disable"
+  Frontend__BaseUrl: https://localhost:8443
+  Otp__HmacSecret: ${TAXORA_LOCAL_OTP_SECRET:?Generate .env.cloud-local first}
+  Resend__ApiKey: ${TAXORA_LOCAL_RESEND_API_KEY:?Add your own Resend staging key to .env.cloud-local}
+  Resend__From: ${TAXORA_LOCAL_RESEND_FROM:-Taxora <login@taxora.se>}
+  Akarnet__IdentityHmacKey: ${TAXORA_LOCAL_HMAC_KEY:?Generate .env.cloud-local first}
+  AkarnetCloud__WorkerSecret: ${TAXORA_LOCAL_WORKER_SECRET:?Generate .env.cloud-local first}
+  AkarnetCloud__BrokerPrivateUrl: http://akarnet-worker:8080
+  AkarnetCloud__EnableLoginGrants: "true"
+  AkarnetCloud__EnableReportCollection: "true"
+  CloudLocal__EnablePrivateNetwork: "true"
+  CloudLocal__TrustLocalProxy: "true"
+  DataProtection__KeysPath: /app/keys
+  Staging__PreviewPassword: ${TAXORA_LOCAL_PREVIEW_PASSWORD:?Generate .env.cloud-local first}
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: taxora_cloud_local
+      POSTGRES_USER: taxora
+      POSTGRES_PASSWORD: ${TAXORA_LOCAL_DB_PASSWORD:?Generate .env.cloud-local first}
+    volumes:
+      # PostgreSQL 18 stores data under a versioned subfolder.
+      - cloud_pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U taxora -d taxora_cloud_local"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+    # Intentionally no host port (avoids colliding with existing localhost:5432).
+    restart: unless-stopped
+
+  migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["dotnet", "Taxora.Api.dll", "--migrate-only"]
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__TaxoraDb: "Host=postgres;Port=5432;Database=taxora_cloud_local;Username=taxora;Password=${TAXORA_LOCAL_DB_PASSWORD:?Generate .env.cloud-local first};SSL Mode=Disable"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment: *api-environment
+    volumes:
+      - cloud_api_keys:/app/keys
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    # Never publish port 8080: only the local HTTPS proxy is reachable.
+
+  akarnet-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.akarnet-worker
+    environment:
+      CLOUD_LOCAL_MODE: "1"
+      PORT: "8080"
+      TAXORA_API_PRIVATE_URL: http://api:8080
+      AKARNET_WORKER_SECRET: ${TAXORA_LOCAL_WORKER_SECRET:?Generate .env.cloud-local first}
+      AKARNET_SESSION_KEY: ${TAXORA_LOCAL_SESSION_KEY:?Generate .env.cloud-local first}
+      AKARNET_SESSION_DIR: /data/sessions
+      AKARNET_REPORT_DIR: /data/sessions/reports
+      AKARNET_AUTH_ALLOWED_HOSTS: semelb2cad.b2clogin.com,aadcdn.msftauthimages.net
+    volumes:
+      - cloud_akarnet_data:/data/sessions
+    shm_size: "1gb"
+    mem_limit: "2g"
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:8080/health', r => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    restart: unless-stopped
+    # No published port or public endpoint, just like Railway.
+
+  proxy:
+    image: caddy:2-alpine
+    ports:
+      - "127.0.0.1:8443:8443"
+    volumes:
+      - ./ops/cloud-local/Caddyfile:/etc/caddy/Caddyfile:ro
+      - cloud_caddy_data:/data
+      - cloud_caddy_config:/config
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  cloud_pgdata:
+  cloud_api_keys:
+  cloud_akarnet_data:
+  cloud_caddy_data:
+  cloud_caddy_config:
