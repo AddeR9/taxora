@@ -63,7 +63,7 @@ public static class AkarnetCloudBrowserEndpoints
                 return success ? Results.Ok(new { ok = true }) : Results.Conflict();
             }
             catch { return Results.StatusCode(503); }
-        }).RequireAuthorization().RequireRateLimiting("bridge-start");
+        }).RequireAuthorization().RequireRateLimiting("cloud-input");
 
         group.MapPost("/finish", async (HttpContext http, IAntiforgery csrf,
             IConfiguration cfg, TaxoraDb db, AkarnetCloudBrowserClient worker,
