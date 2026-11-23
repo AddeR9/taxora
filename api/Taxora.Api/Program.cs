@@ -15,6 +15,7 @@ using Taxora.Api.Auth;
 using Taxora.Api.Data;
 using Taxora.Api.Email;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.HttpOverrides;
 
 const string LocalCookie = "TaxoraCookie";
 const string ExternalCookie = "TaxoraExternal";
@@ -56,6 +57,25 @@ if (Encoding.UTF8.GetByteCount(otpSecret ?? "") < 32)
 }
 if (!resendEnabled && !builder.Environment.IsDevelopment())
     throw new InvalidOperationException("Resend:ApiKey och Resend:From måste konfigureras i produktion.");
+
+// Railway terminates public TLS at its ingress and forwards HTTP to Kestrel.
+// Without X-Forwarded-Proto the antiforgery middleware treats public HTTPS as HTTP
+// and throws when SecurePolicy=Always. Trust only the originating scheme, NOT
+// client IP addresses or forwarded host names. Railway ingress proxy IPs rotate.
+// This exception is scoped to Railway deployments; configure fixed trusted
+// proxies explicitly if this API is moved to another hosting topology.
+var railwayProxy = !builder.Environment.IsDevelopment() &&
+    !string.IsNullOrWhiteSpace(builder.Configuration["RAILWAY_SERVICE_ID"]);
+if (railwayProxy)
+{
+    builder.Services.Configure<ForwardedHeadersOptions>(options =>
+    {
+        options.ForwardedHeaders = ForwardedHeaders.XForwardedProto;
+        options.ForwardLimit = 1;
+        options.KnownNetworks.Clear();
+        options.KnownProxies.Clear();
+    });
+}
 
 builder.Services.AddDbContext<TaxoraDb>(options => options.UseNpgsql(dbConnection));
 builder.Services.AddSingleton<LocalAkarnetBridge>();
@@ -198,6 +218,9 @@ builder.Services.AddRateLimiter(options =>
 });
 
 var app = builder.Build();
+// Must run BEFORE HTTPS redirection, HSTS, authentication and antiforgery.
+if (railwayProxy)
+    app.UseForwardedHeaders();
 if (!app.Environment.IsDevelopment())
 {
     app.UseHsts();
