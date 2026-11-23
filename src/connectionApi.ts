@@ -122,3 +122,14 @@ export async function cloudLoginFinish(sessionId: string): Promise<{ status: str
 export async function cloudLoginClose(sessionId: string): Promise<void> {
   await cloudPost('close', { sessionId });
 }
+
+export async function collectAkarnetCloudMonth(period: string): Promise<{
+  runId: string; period: string; message: string
+}> {
+  const csrf = await csrfToken();
+  return decode(await fetch('/api/account/akarnet/cloud-sync/collect', {
+    method: 'POST', credentials: 'include', cache: 'no-store',
+    headers: { 'Content-Type': 'application/json', 'X-Taxora-CSRF': csrf },
+    body: JSON.stringify({ period })
+  }));
+}
