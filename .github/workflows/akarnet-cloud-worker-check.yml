@@ -1,0 +1,19 @@
+name: Åkarnet Cloud Worker Checks
+on:
+  pull_request:
+    paths:
+      - 'integrations/akarnet/**'
+      - 'Dockerfile.akarnet-worker'
+      - '.github/workflows/akarnet-cloud-worker-check.yml'
+  workflow_dispatch:
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test integrations/akarnet/cloud/session-identity.test.mjs
+      - run: docker build -f Dockerfile.akarnet-worker -t taxora-akarnet-worker-smoke .
+      - run: docker run --rm taxora-akarnet-worker-smoke
