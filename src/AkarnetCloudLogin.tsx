@@ -103,6 +103,8 @@ export function AkarnetCloudLogin({ sessionId, onConnected, onClose }: Props) {
           aria-label="Stäng Åkarnet-fönstret">Stäng</button>
       </header>
       <p role="status" className="akarnet-cloud-status">{status}</p>
+      <p className="akarnet-cloud-hint">Stagingtest: använd bara ett konto du själv har rätt att testa.
+        Browser-isoleringen och den automatiska rapporthämtningen är ännu inte godkända för kunddrift.</p>
       <div className="akarnet-cloud-browser" tabIndex={0} ref={screenRef}
         onClick={click} onKeyDown={press}
         onPaste={e => {
