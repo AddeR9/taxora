@@ -33,8 +33,9 @@ try {
     }
   });
   const organizationId = randomUUID(), userId = randomUUID();
+  const device = process.env.TEST_MOBILE === '1' ? 'mobile' : 'desktop';
   const sessionId = await broker.start({ organizationId, userId,
-    grantToken: 'public-site-smoke-only' });
+    grantToken: 'public-site-smoke-only', device });
   const byRole = page.getByRole('button', { name: /^Logga in$/i }).first();
   const button = await byRole.count() ? byRole
     : page.getByText('Logga in', { exact: true }).first();
@@ -60,7 +61,7 @@ try {
   const afterClick = await broker.screenshot({ sessionId, organizationId, userId });
   if (!Buffer.isBuffer(afterClick) || afterClick.length < 1000)
     throw new Error('signin_screenshot_not_available');
-  console.log('akarnet_empty_signin_click_and_screenshot_ok');
+  console.log('akarnet_empty_signin_click_and_screenshot_ok_' + device);
   console.log('akarnet_strict_allowlist_auth_form_visible');
 } catch (error) {
   // Error codes only; never logs URLs, HTML, typed credentials or page contents.
