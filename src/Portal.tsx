@@ -129,6 +129,8 @@ export function Portal({ brand, user, onLogout }: { brand: ReactNode; user: Auth
   const collectMonth = async (period: string) => {
     setPendingPeriod(period); setMessage(''); setError('');
     try {
+      if (location.hostname !== 'localhost' && location.hostname !== '127.0.0.1')
+        throw new Error('Molnhämtning av Excelrapporter är ännu inte tillgänglig. Åkarnet-inloggningen testas separat.');
       const result = await collectAkarnetMonth(period);
       setMessage(result.message);
       const [conn, activity] = await Promise.all([getConnection(), getSyncActivity()]);
