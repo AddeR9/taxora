@@ -37,7 +37,7 @@ jobs:
           ASPNETCORE_ENVIRONMENT: Production
       - run: node --test integrations/akarnet/cloud/*.test.mjs
       - run: docker build -f Dockerfile.akarnet-worker -t taxora-akarnet-worker-smoke .
-      - run: docker run --rm taxora-akarnet-worker-smoke node integrations/akarnet/cloud/browser-smoke.mjs
+      - run: docker run --rm taxora-akarnet-worker-smoke gosu node node integrations/akarnet/cloud/browser-smoke.mjs
       - run: npm ci
       - run: npm run build
       - run: docker build -t taxora-web-cloud .
