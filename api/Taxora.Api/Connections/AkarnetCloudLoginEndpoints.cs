@@ -27,7 +27,8 @@ public static class AkarnetCloudLoginEndpoints
             Encoding.UTF8.GetByteCount(cfg["AkarnetCloud:WorkerSecret"] ?? "") >= 32;
 
         routes.MapPost("/start", async (HttpContext http, IAntiforgery antiforgery,
-            TaxoraDb db, IConfiguration cfg, AkarnetCloudBrowserClient browser, CancellationToken ct) =>
+            TaxoraDb db, IConfiguration cfg, AkarnetCloudBrowserClient browser,
+            BrowserStartRequest input, CancellationToken ct) =>
         {
             if (!Enabled(cfg)) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
             if (!await antiforgery.IsRequestValidAsync(http))
@@ -67,7 +68,8 @@ public static class AkarnetCloudLoginEndpoints
             db.AkarnetLoginGrants.Add(grant);
             await db.SaveChangesAsync(ct);
             string? sessionId = null;
-            try { sessionId = await browser.StartAsync(grant.Id, orgId, userId, token, ct); }
+            try { sessionId = await browser.StartAsync(grant.Id, orgId, userId, token,
+                input.Device == "mobile" ? "mobile" : "desktop", ct); }
             catch (Exception) { /* Private worker may be offline; never echo credentials. */ }
             if (sessionId is null)
             {
@@ -145,6 +147,8 @@ public static class AkarnetCloudLoginEndpoints
         return CryptographicOperations.FixedTimeEquals(a, b) &&
             Encoding.UTF8.GetByteCount(candidate) >= 32;
     }
+
+    public sealed record BrowserStartRequest(string? Device);
 
     public sealed record RedeemAkarnetGrant(Guid GrantId, Guid OrganizationId,
         Guid UserId, string? Token);
