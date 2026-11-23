@@ -1,0 +1,14 @@
+**/bin/
+**/obj/
+**/node_modules/
+**/.local/
+**/.env
+**/.env.*
+**/dist/
+.git/
+.gitignore
+*.sql
+*.bak
+*.encrypted
+*.xls
+*.xlsx
