@@ -132,6 +132,9 @@ export class AkarnetBrowserBroker {
     let result;
     try {
       result = await this.#withSession(scope, async s => {
+        // External IdP text is NEVER evidence of an authenticated Åkarnet session.
+        // Require completed return navigation to the genuine Åkarnet origin.
+        if (!isAkarnet(s.page.url())) return { status: 'login_required' };
         // Only server-observed authenticated Åkarnet header counts as identity.
         const email = extractAuthenticatedEmail(
           await s.page.locator('body').innerText({ timeout: 10000 }));
