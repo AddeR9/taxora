@@ -19,18 +19,26 @@ function New-KeyBase64 {
     try { $rng.GetBytes($buffer) } finally { $rng.Dispose() }
     return [Convert]::ToBase64String($buffer)
 }
+# Evaluate each secret before building the output array. Windows PowerShell
+# treats comma-separated unparenthesized expressions differently from pwsh.
+$dbPassword = New-Secret
+$workerSecret = New-Secret
+$sessionKey = New-KeyBase64
+$hmacKey = New-Secret
+$otpSecret = New-Secret
+$previewPassword = New-Secret 24
 $lines = @(
-    '# ENDAST lokalt på den här datorn. GITIGNORE skyddar den här filen.',
-    '# Rapportarkivet och Åkarnet-sessionerna blir oläsliga om nyckeln försvinner.',
-    'TAXORA_LOCAL_DB_PASSWORD=' + (New-Secret),
-    'TAXORA_LOCAL_WORKER_SECRET=' + (New-Secret),
-    'TAXORA_LOCAL_SESSION_KEY=' + (New-KeyBase64),
-    'TAXORA_LOCAL_HMAC_KEY=' + (New-Secret),
-    'TAXORA_LOCAL_OTP_SECRET=' + (New-Secret),
-    'TAXORA_LOCAL_PREVIEW_PASSWORD=' + (New-Secret 24),
-    '# Lägg in Resend-nyckeln själv. Den krävs när API kör i Production.',
-    '# Använd helst en separat Resend-nyckel begränsad till stagingdomänen.',
-    'TAXORA_LOCAL_RESEND_API_KEY=',
+    '# ENDAST lokalt på den här datorn. GITIGNORE skyddar den här filen.'
+    '# Rapportarkivet och Åkarnet-sessionerna blir oläsliga om nyckeln försvinner.'
+    ("TAXORA_LOCAL_DB_PASSWORD={0}" -f $dbPassword)
+    ("TAXORA_LOCAL_WORKER_SECRET={0}" -f $workerSecret)
+    ("TAXORA_LOCAL_SESSION_KEY={0}" -f $sessionKey)
+    ("TAXORA_LOCAL_HMAC_KEY={0}" -f $hmacKey)
+    ("TAXORA_LOCAL_OTP_SECRET={0}" -f $otpSecret)
+    ("TAXORA_LOCAL_PREVIEW_PASSWORD={0}" -f $previewPassword)
+    '# Lägg in Resend-nyckeln själv. Den krävs när API kör i Production.'
+    '# Använd helst en separat Resend-nyckel begränsad till stagingdomänen.'
+    'TAXORA_LOCAL_RESEND_API_KEY='
     'TAXORA_LOCAL_RESEND_FROM=Taxora <login@taxora.se>'
 )
 [System.IO.File]::WriteAllText($target, ($lines -join [Environment]::NewLine) +
