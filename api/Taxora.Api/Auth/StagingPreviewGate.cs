@@ -27,8 +27,10 @@ public static class StagingPreviewGate
                 await next();
                 return;
             }
-            if (path.StartsWith("/api/account/akarnet/cloud-login/",
-                    StringComparison.OrdinalIgnoreCase) &&
+            if ((path.StartsWith("/api/account/akarnet/cloud-login/",
+                    StringComparison.OrdinalIgnoreCase) ||
+                 path.StartsWith("/api/account/akarnet/cloud-sync/",
+                    StringComparison.OrdinalIgnoreCase)) &&
                 Encoding.UTF8.GetByteCount(worker) >= 32 &&
                 SecureEquals(worker, context.Request.Headers["X-Taxora-Worker-Key"].ToString()))
             {
