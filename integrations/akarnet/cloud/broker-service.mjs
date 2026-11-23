@@ -47,7 +47,8 @@ export function createWorkerHandler({ broker, secret, hasSession }) {
       if (u.pathname === '/v1/sessions' && req.method === 'POST') {
         const input = await readJson(req);
         if (!input || !uuid(input.organizationId) || !uuid(input.userId) ||
-            !uuid(input.grantId) || !sid(input.grantToken))
+            !uuid(input.grantId) || !sid(input.grantToken) ||
+            !['mobile', 'desktop', undefined].includes(input.device))
           return send(res, 400, { message: 'invalid_request' });
         const sessionId = await broker.start(input);
         return send(res, 201, { sessionId });
