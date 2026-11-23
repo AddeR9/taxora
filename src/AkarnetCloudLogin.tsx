@@ -21,8 +21,9 @@ export function AkarnetCloudLogin({ sessionId, onConnected, onClose }: Props) {
   useEffect(() => {
     let active = true;
     let loading = false;
+    let failedPermanently = false;
     const refresh = async () => {
-      if (loading || !active || document.visibilityState !== 'visible') return;
+      if (loading || !active || failedPermanently || document.visibilityState !== 'visible') return;
       loading = true;
       try {
         const blob = await cloudLoginScreen(sessionId);
@@ -31,8 +32,10 @@ export function AkarnetCloudLogin({ sessionId, onConnected, onClose }: Props) {
         if (urlRef.current) URL.revokeObjectURL(urlRef.current);
         urlRef.current = url;
         setScreen(url);
-      } catch {
-        if (active) setError('Kunde inte visa Åkarnet. Sessionen kan ha löpt ut.');
+      } catch (error) {
+        failedPermanently = true;
+        if (active) setError(error instanceof Error
+          ? error.message : 'Åkarnet-fönstret kunde inte visas.');
       } finally { loading = false; }
     };
     void refresh();
