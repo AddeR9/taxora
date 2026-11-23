@@ -2,7 +2,6 @@
 // privileged call requires server secret. User cookies stay on Taxora API.
 import { createServer } from 'node:http';
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { chromium } from 'playwright';
 import { AkarnetBrowserBroker } from './browser-broker.mjs';
 import { EncryptedAkarnetSessionVault } from './encrypted-session-vault.mjs';
 
@@ -47,7 +46,7 @@ export function createWorkerHandler({ broker, secret, hasSession }) {
     try {
       if (u.pathname === '/v1/sessions' && req.method === 'POST') {
         const input = await readJson(req);
-        if (!uuid(input.organizationId) || !uuid(input.userId) ||
+        if (!input || !uuid(input.organizationId) || !uuid(input.userId) ||
             !uuid(input.grantId) || !sid(input.grantToken))
           return send(res, 400, { message: 'invalid_request' });
         const sessionId = await broker.start(input);
@@ -64,7 +63,7 @@ export function createWorkerHandler({ broker, secret, hasSession }) {
       const data = req.method === 'GET'
         ? { organizationId: u.searchParams.get('organizationId'), userId: u.searchParams.get('userId') }
         : await readJson(req);
-      if (!uuid(data.organizationId) || !uuid(data.userId))
+      if (!data || !uuid(data.organizationId) || !uuid(data.userId))
         return send(res, 400, { message: 'invalid_request' });
       const scope = { sessionId, organizationId: data.organizationId, userId: data.userId };
       if (command === 'screenshot' && req.method === 'GET') {
@@ -120,6 +119,7 @@ async function start() {
     });
     return response.ok;
   }
+  const { chromium } = await import('playwright');
   const broker = new AkarnetBrowserBroker({
     browserLauncher: () => chromium.launch({ headless: true, args: ['--no-sandbox'] }),
     redeemGrant: ({ grantId, organizationId, userId, grantToken }) =>
