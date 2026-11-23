@@ -52,3 +52,50 @@ test('private worker requires secret for every action and never echoes typed inp
     await once(server, 'close');
   }
 });
+
+test('month collection dispatch and raw XLS retrieval require private worker secret', async () => {
+  const secret = 'railway-test-worker-secret-strong-and-distinct';
+  const organizationId=randomUUID(), userId=randomUUID(), runId=randomUUID();
+  const observed=[];
+  const report=Buffer.from('test-XLS-bytes');
+  const handler=createWorkerHandler({
+    secret,
+    broker:{},
+    hasSession:async()=>true,
+    collector:{collect:async input=>{observed.push(input);}},
+    reports:{load:async (org,run)=>{
+      assert.equal(org,organizationId);
+      assert.equal(run,runId);
+      return {bytes:report,extension:'.xls'};
+    }}
+  });
+  const server=createServer(handler);
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  const base='http://127.0.0.1:'+server.address().port;
+  try {
+    const request={
+      method:'POST',headers:{
+        'X-Taxora-Worker-Key':secret,'Content-Type':'application/json'},
+      body:JSON.stringify({organizationId,userId,runId,period:'2026-10'})
+    };
+    const denied=await fetch(base+'/v1/collection',{
+      ...request,headers:{'Content-Type':'application/json'}});
+    assert.equal(denied.status,401);
+    const accepted=await fetch(base+'/v1/collection',request);
+    assert.equal(accepted.status,202);
+    await new Promise(setImmediate);
+    assert.equal(observed[0].period,'2026-10');
+    const invalid=await fetch(base+'/v1/collection',{
+      ...request,body:JSON.stringify({organizationId,userId,runId,period:'2026-13'})});
+    assert.equal(invalid.status,400);
+    const data=await fetch(base+'/v1/reports/'+organizationId+'/'+runId,{
+      headers:{'X-Taxora-Worker-Key':secret}});
+    assert.equal(data.status,200);
+    assert.equal(data.headers.get('cache-control'),'no-store, private');
+    assert.deepEqual(Buffer.from(await data.arrayBuffer()),report);
+  } finally {
+    server.close();
+    await once(server,'close');
+  }
+});
