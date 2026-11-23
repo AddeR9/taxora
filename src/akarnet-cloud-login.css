@@ -1,0 +1,16 @@
+.akarnet-cloud-overlay{position:fixed;inset:0;z-index:1000;background:rgba(6,20,41,.75);display:flex;align-items:center;justify-content:center;padding:16px}
+.akarnet-cloud-dialog{background:#fff;border-radius:12px;width:min(95vw,1340px);max-height:calc(100vh - 32px);overflow:auto;box-shadow:0 20px 70px #08182b50;color:#0c2344;padding:22px}
+.akarnet-cloud-header{display:flex;justify-content:space-between;align-items:flex-start;gap:18px}
+.akarnet-cloud-header h2{margin:0;font-size:1.5rem}
+.akarnet-cloud-header p{margin:6px 0 0;color:#40536d}
+.akarnet-cloud-close{border:1px solid #c6ced8;background:white;border-radius:6px;padding:8px 14px;color:#0c2344;cursor:pointer}
+.akarnet-cloud-status{margin:12px 0;color:#183353}
+.akarnet-cloud-browser{display:flex;justify-content:center;align-items:center;background:#f5f6f7;width:100%;aspect-ratio:16/9;border:2px solid #a9b9cc;outline-offset:2px;cursor:crosshair;overflow:hidden}
+.akarnet-cloud-browser:focus{outline:3px solid #f6c844}
+.akarnet-cloud-browser img{display:block;width:100%;height:100%;object-fit:fill;user-select:none}
+.akarnet-cloud-loading{color:#40536d}
+.akarnet-cloud-hint{font-size:.88rem;color:#40536d}
+.akarnet-cloud-error{color:#a21d1d;font-weight:600}
+.akarnet-cloud-footer{display:flex;justify-content:flex-end;gap:10px;margin-top:12px}
+.akarnet-cloud-confirm{background:#0c2344!important;color:white!important}
+@media(max-width:680px){.akarnet-cloud-overlay{padding:4px}.akarnet-cloud-dialog{max-height:calc(100vh - 8px);padding:12px}.akarnet-cloud-header h2{font-size:1.2rem}}
