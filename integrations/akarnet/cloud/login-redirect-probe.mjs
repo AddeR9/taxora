@@ -4,6 +4,7 @@
 import { chromium } from 'playwright';
 
 const hosts = new Set();
+const resourceHosts = new Set();
 const addHost = value => {
   try {
     const url = new URL(value);
@@ -19,6 +20,10 @@ try {
       if (frame === page.mainFrame()) addHost(frame.url());
     });
     page.on('request', request => {
+      try {
+        const url = new URL(request.url());
+        if (url.protocol === 'https:') resourceHosts.add(url.hostname.toLowerCase());
+      } catch { /* ignore non-HTTPS request */ }
       if (request.isNavigationRequest()) addHost(request.url());
     });
   });
@@ -34,6 +39,10 @@ try {
   addHost(page.url());
   console.log('akarnet_public_login_navigation_hosts=' +
     JSON.stringify([...hosts].sort()));
+  console.log('akarnet_public_login_resource_hosts=' +
+    JSON.stringify([...resourceHosts].sort()));
+  const controls = await page.locator('input[type="email"], input[type="password"], input[id*="signInName"]').count();
+  console.log('akarnet_public_login_form_controls=' + controls);
 } catch (error) {
   // No raw browser errors: they can contain redirect URLs with auth tokens.
   console.log('akarnet_public_login_probe_incomplete=' +
