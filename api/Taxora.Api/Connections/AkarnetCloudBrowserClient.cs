@@ -28,11 +28,11 @@ public sealed class AkarnetCloudBrowserClient(HttpClient http, IConfiguration co
     }
 
     public async Task<string?> StartAsync(Guid grantId, Guid orgId, Guid userId,
-        string token, CancellationToken ct)
+        string token, string device, CancellationToken ct)
     {
         using var req = Request(HttpMethod.Post, "/v1/sessions");
         req.Content = JsonContent.Create(new {
-            grantId, organizationId = orgId, userId, grantToken = token
+            grantId, organizationId = orgId, userId, grantToken = token, device
         });
         using var response = await http.SendAsync(req, ct);
         if (!response.IsSuccessStatusCode) return null;
