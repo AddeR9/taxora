@@ -102,9 +102,11 @@ export async function cloudLoginScreen(sessionId: string): Promise<Blob> {
     encodeURIComponent(sessionId), { credentials: 'include', cache: 'no-store' });
   if (!res.ok) {
     const data = await res.json().catch(() => ({})) as { message?: string };
-    throw new Error(data.message || (res.status === 404
+    const failure = new Error(data.message || (res.status === 404
       ? 'Åkarnet-sessionen har stängts. Avbryt och starta en ny anslutning.'
       : 'Åkarnet-fönstret kunde inte visas. Försök ansluta igen.'));
+    Object.assign(failure, { httpStatus: res.status });
+    throw failure;
   }
   return res.blob();
 }
