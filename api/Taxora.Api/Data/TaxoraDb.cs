@@ -19,6 +19,7 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
     public DbSet<SubscriptionChange> SubscriptionChanges => Set<SubscriptionChange>();
     public DbSet<SyncRun> SyncRuns => Set<SyncRun>();
     public DbSet<SourceDocument> SourceDocuments => Set<SourceDocument>();
+    public DbSet<AkarnetLoginGrant> AkarnetLoginGrants => Set<AkarnetLoginGrant>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -182,6 +183,16 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
             entity.ToTable(t => t.HasCheckConstraint("CK_SyncRuns_State",
                 "\"State\" IN ('queued', 'awaiting_login', 'fetching', 'validating', 'completed', 'completed_empty', 'failed')"));
         });
+        modelBuilder.Entity<AkarnetLoginGrant>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+            entity.HasIndex(x => new { x.OrganizationId, x.Status });
+            entity.HasIndex(x => x.ExpiresAt);
+            entity.Property(x => x.TokenHash).HasMaxLength(64).IsRequired();
+            entity.Property(x => x.Status).HasMaxLength(16).IsRequired();
+            entity.HasOne<Organization>().WithMany().HasForeignKey(x => x.OrganizationId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<TaxoraUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
+        });
         modelBuilder.Entity<SubscriptionChange>(entity =>
         {
             entity.HasKey(x => x.Id);
@@ -286,4 +297,18 @@ public sealed class AgencyClientLink
     public string Status { get; set; } = "pending_agency";
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? ActivatedAt { get; set; }
+}
+
+// OAuth-style one-time authorization for a future private Åkarnet browser broker.
+// This table NEVER stores passwords, cookies, or plaintext bearer grants.
+public sealed class AkarnetLoginGrant
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid OrganizationId { get; set; }
+    public Guid UserId { get; set; }
+    public required string TokenHash { get; set; }
+    public string Status { get; set; } = "pending";
+    public DateTimeOffset IssuedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset ExpiresAt { get; set; }
+    public DateTimeOffset? ConsumedAt { get; set; }
 }
