@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {createAkarnetCloudCollector} from './report-collector.mjs';
+import {previousClosedMonth} from '../monthly-flow.mjs';
+const closed = previousClosedMonth().period;
+const future = (() => { const [y,m]=closed.split('-').map(Number); return new Date(Date.UTC(y,m+1,1)).toISOString().slice(0,7); })();
 
 test('cloud collection rejects invalid/future periods without browser access', async () => {
   const org=randomUUID(),user=randomUUID(),run=randomUUID();
@@ -14,7 +17,7 @@ test('cloud collection rejects invalid/future periods without browser access', a
     browserLauncher:async()=>{launches++;throw Error('should not launch');}
   });
   await assert.rejects(collector.collect({organizationId:org,userId:user,runId:run,period:'2026-13'}),/invalid_input/);
-  await assert.rejects(collector.collect({organizationId:org,userId:user,runId:run,period:'2027-01'}),/invalid_period/);
+  await assert.rejects(collector.collect({organizationId:org,userId:user,runId:run,period:future}),/invalid_period/);
   assert.equal(launches,0);
   assert.equal(events.length,0);
 });
@@ -29,7 +32,7 @@ test('missing encrypted Åkarnet session reports reconnect need, never starts br
     browserLauncher:async()=>{throw Error('unexpected browser launch');}
   });
   await collector.collect({organizationId:randomUUID(),userId:randomUUID(),
-    runId:randomUUID(),period:'2026-10'});
+    runId:randomUUID(),period:closed});
   assert.equal(events.length,1);
   assert.equal(events[0].status,'failed');
   assert.equal(events[0].code,'session_expired');
@@ -56,7 +59,7 @@ test('mismatched account is denied before any report export or storage',async()=
     })
   });
   await collector.collect({organizationId:randomUUID(),userId:randomUUID(),
-    runId:randomUUID(),period:'2026-10'});
+    runId:randomUUID(),period:closed});
   assert.equal(navigations,1,'only the identity page was opened');
   assert.equal(saved,0,'report never stored');
   assert.equal(events[0].status,'failed');
