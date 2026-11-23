@@ -177,6 +177,8 @@ if (!app.Environment.IsDevelopment())
     app.UseHsts();
     app.UseHttpsRedirection();
 }
+app.UseDefaultFiles();
+app.UseStaticFiles();
 app.UseRouting();
 app.UseRateLimiter();
 app.UseAuthentication();
@@ -377,5 +379,7 @@ app.MapAkarnetCloudLoginEndpoints();
 app.MapAkarnetCloudBrowserEndpoints();
 app.MapAgencyEndpoints();
 app.MapProfileAndCenterEndpoints();
+
+app.MapFallbackToFile("index.html");
 
 app.Run();
