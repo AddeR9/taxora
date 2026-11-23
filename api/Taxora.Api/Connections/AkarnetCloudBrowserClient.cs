@@ -63,6 +63,18 @@ public sealed class AkarnetCloudBrowserClient(HttpClient http, IConfiguration co
             $"/v1/sessions/{sessionId}/screenshot?organizationId={orgId:D}&userId={userId:D}");
         using var response = await http.SendAsync(req,
             HttpCompletionOption.ResponseHeadersRead, ct);
+        if (response.StatusCode == System.Net.HttpStatusCode.BadRequest)
+        {
+            try
+            {
+                using var error = await response.Content.ReadFromJsonAsync<JsonDocument>(
+                    cancellationToken: ct);
+                if (error?.RootElement.TryGetProperty("message", out var code) == true &&
+                    code.GetString() == "login_redirect_not_allowed")
+                    throw new InvalidOperationException("login_redirect_not_allowed");
+            }
+            catch (System.Text.Json.JsonException) { /* unexpected worker response */ }
+        }
         if (!response.IsSuccessStatusCode ||
             response.Content.Headers.ContentType?.MediaType != "image/jpeg" ||
             response.Content.Headers.ContentLength is > 3_000_000) return null;
