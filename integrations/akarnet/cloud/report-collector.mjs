@@ -55,7 +55,7 @@ export function createAkarnetCloudCollector({
         // Åkarnet. Match the timing used by the proven local bridge.
         try {
           await page.waitForFunction(() =>
-            /Inloggad\\s+som\\s*:\\s*[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/i
+            /Inloggad\s+som\s*:\s*[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i
               .test(document.body?.innerText ?? ''), null, {timeout:8000});
         } catch { return null; }
         return extractAuthenticatedEmail(
