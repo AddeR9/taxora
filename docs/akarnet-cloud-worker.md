@@ -64,3 +64,14 @@ Det finns ingen anledning att peka befintlig Railway web/API-tjänst mot den hä
 5. Jobbköraren laddar sessionen i headless Chromium, verifierar identiteten på nytt och kan sedan hämta och validera en månad. Avbruten/felaktig session kräver en ny, explicit reauth-grant.
 
 **Det här återstår för riktig molninloggning:** välja/prova en säkert isolerad browser-stream-lösning, lagra grants atomärt, implementera broker och API-endpoints, hantera logout/revocation och göra pentest/behörighetstester. Vi ska inte använda ett publikt VNC/noVNC utan TLS, autentisering, isolering och tidsbegränsning.
+
+## Fas 1d – isolerad interaktiv browser-core (ännu ingen publik anslutning)
+`cloud/browser-broker.mjs` är en injicerbar server-side Playwright-adapter:
+- Kräver en **betrodd, atomär** `redeemGrant`-callback före webbläsarstart. Modulen implementerar **inte** PostgreSQL-CAS/roller/CSRF; dessa måste kontrolleras av ett framtida autentiserat API.
+- Isolerar browser-context per påbörjad inloggning. Max två samtidiga sessioner per instans, max en per organisation **inom instansen**; tvärinstans-lås måste lösas separat.
+- Endast `https://akarnet.se` och dess subdomäner tillåts som navigering och nätverksanrop. Eventuella externa identitetsleverantörer blockeras tills de säkerhetsgranskats.
+- Begränsade mus-, tangent- och skärmbildskommandon. Skärmbild får bara vidarebefordras genom **separat autentiserad och TLS-skyddad** transport utan loggning eller cachning. Den transporten har **inte** implementerats.
+- Tidsgräns 10 min absolut / 2 min inaktivitet med automatisk browser-stängning. Avslut eller felaktig identitet rensar browsern. `finish()` kontrollerar Åkarnets `Inloggad som:` och anropar en **betrodd serverfunktion** som godkänner bindningen före krypterad sessionslagring. Ingen cookie eller e-post returneras till React.
+- Inskrivna tecken passerar browser-processen (även lösenord) transient för användarens egen Åkarnet-inloggning; ingen funktion får logga eller spara dem. Detta kräver säkerhetsgranskning av transport och infrastruktur före verkliga konton.
+
+**Inte lanseringsbart:** Det finns inget web-API, ingen WSS/HTTPS-ström, inga sessionsgrants i PostgreSQL, ingen färdig krypterad moln-vault och ingen användarvy för första inloggningen. Tester använder en *fake browser* och kan inte bevisa att Åkarnets verkliga login fungerar. Bygg och testa gateway/transport samt sessionskryptering innan broker körs i Railway.
