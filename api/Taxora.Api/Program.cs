@@ -20,6 +20,19 @@ const string LocalCookie = "TaxoraCookie";
 const string ExternalCookie = "TaxoraExternal";
 var builder = WebApplication.CreateBuilder(args);
 
+// Explicit one-shot EF migrator for staging maintenance services.
+// Never auto-migrates at application startup. Must be run deliberately,
+// against a verified database, after backup for non-empty environments.
+if (args.Contains("--migrate-only", StringComparer.Ordinal))
+{
+    var target = builder.Configuration.GetConnectionString("TaxoraDb")
+        ?? throw new InvalidOperationException("Migration database connection missing.");
+    var options = new DbContextOptionsBuilder<TaxoraDb>().UseNpgsql(target).Options;
+    await using var migrationDb = new TaxoraDb(options);
+    await migrationDb.Database.MigrateAsync();
+    return;
+}
+
 var frontendBase = (builder.Configuration["Frontend:BaseUrl"] ?? "http://localhost:5173").TrimEnd('/');
 var dbConnection = builder.Configuration.GetConnectionString("TaxoraDb")
     ?? throw new InvalidOperationException("ConnectionStrings:TaxoraDb saknas.");
