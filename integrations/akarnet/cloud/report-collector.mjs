@@ -1,6 +1,5 @@
 // Isolated staging collector: uses encrypted session created by the interactive
 // browser broker. Never opens a login dialog or imports a user's browser profile.
-import { chromium } from 'playwright';
 import { extractAuthenticatedEmail } from '../identity.mjs';
 import { boundsForMonth, previousClosedMonth, exportMonth } from '../monthly-flow.mjs';
 import { filterAkarnetSession } from './session-identity.mjs';
@@ -11,8 +10,10 @@ const MAX_BYTES = 50 * 1024 * 1024;
 const allowedExt = name => typeof name === 'string' && /\.xlsx?$/i.test(name)
   ? (name.toLowerCase().endsWith('.xlsx') ? '.xlsx' : '.xls') : null;
 export function createAkarnetCloudCollector({
-  sessionVault, reportVault, verifyIdentity, updateRun, browserLauncher = () =>
-    chromium.launch({headless:true,args:['--no-sandbox']})
+  sessionVault, reportVault, verifyIdentity, updateRun, browserLauncher = async () => {
+    const {chromium}=await import('playwright');
+    return chromium.launch({headless:true,args:['--no-sandbox']});
+  }
 }) {
   const active = new Set();
   const collect = async ({organizationId,userId,runId,period}) => {
