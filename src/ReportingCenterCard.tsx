@@ -78,7 +78,9 @@ export function ReportingCenterCard({
       {selected === 'akarnet' && <>
         <p className="taxora-center-help" role="status">
           {connection?.sessionSaved && connection?.status !== 'reauth_required'
-            ? 'Åkarnet-session sparad. Inloggningen kontrolleras vid varje hämtning.'
+            ? location.hostname !== 'localhost' && location.hostname !== '127.0.0.1'
+              ? 'Åkarnet-session sparad i staging. Automatisk molnhämtning av rapporter är ännu inte tillgänglig.'
+              : 'Åkarnet-session sparad. Inloggningen kontrolleras vid varje hämtning.'
             : connection?.connected
               ? 'Åkarnet-kontot är verifierat, men en ny inloggning behövs för hämtning.'
               : 'Logga in på Åkarnet för att hämta bokföringsunderlag.'}

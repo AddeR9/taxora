@@ -15,10 +15,30 @@ using Taxora.Api.Auth;
 using Taxora.Api.Data;
 using Taxora.Api.Email;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.HttpOverrides;
 
 const string LocalCookie = "TaxoraCookie";
 const string ExternalCookie = "TaxoraExternal";
-var builder = WebApplication.CreateBuilder(args);
+var migrateOnly = args.Contains("--migrate-only", StringComparer.Ordinal);
+var builder = WebApplication.CreateBuilder(
+    migrateOnly ? args.Where(a => a != "--migrate-only").ToArray() : args);
+
+// Explicit one-shot EF migrator for staging maintenance services.
+// Never auto-migrates at application startup. Must be run deliberately,
+// against a verified database, after backup for non-empty environments.
+if (migrateOnly)
+{
+    var target = builder.Configuration.GetConnectionString("TaxoraDb")
+        ?? throw new InvalidOperationException("Migration database connection missing.");
+    var options = new DbContextOptionsBuilder<TaxoraDb>().UseNpgsql(target).Options;
+    await using var migrationDb = new TaxoraDb(options);
+    var pendingBefore = (await migrationDb.Database.GetPendingMigrationsAsync()).Count();
+    await migrationDb.Database.MigrateAsync();
+    var pendingAfter = (await migrationDb.Database.GetPendingMigrationsAsync()).Count();
+    Console.WriteLine($"Taxora staging migration check: pending_before={pendingBefore}, pending_after={pendingAfter}");
+    if (pendingAfter != 0) throw new InvalidOperationException("Migrations remain pending.");
+    return;
+}
 
 var frontendBase = (builder.Configuration["Frontend:BaseUrl"] ?? "http://localhost:5173").TrimEnd('/');
 var dbConnection = builder.Configuration.GetConnectionString("TaxoraDb")
@@ -38,6 +58,25 @@ if (Encoding.UTF8.GetByteCount(otpSecret ?? "") < 32)
 if (!resendEnabled && !builder.Environment.IsDevelopment())
     throw new InvalidOperationException("Resend:ApiKey och Resend:From måste konfigureras i produktion.");
 
+// Railway terminates public TLS at its ingress and forwards HTTP to Kestrel.
+// Without X-Forwarded-Proto the antiforgery middleware treats public HTTPS as HTTP
+// and throws when SecurePolicy=Always. Trust only the originating scheme, NOT
+// client IP addresses or forwarded host names. Railway ingress proxy IPs rotate.
+// This exception is scoped to Railway deployments; configure fixed trusted
+// proxies explicitly if this API is moved to another hosting topology.
+var railwayProxy = !builder.Environment.IsDevelopment() &&
+    !string.IsNullOrWhiteSpace(builder.Configuration["RAILWAY_SERVICE_ID"]);
+if (railwayProxy)
+{
+    builder.Services.Configure<ForwardedHeadersOptions>(options =>
+    {
+        options.ForwardedHeaders = ForwardedHeaders.XForwardedProto;
+        options.ForwardLimit = 1;
+        options.KnownNetworks.Clear();
+        options.KnownProxies.Clear();
+    });
+}
+
 builder.Services.AddDbContext<TaxoraDb>(options => options.UseNpgsql(dbConnection));
 builder.Services.AddSingleton<LocalAkarnetBridge>();
 // Host exactly the same singleton that owns the local Playwright mutex.
@@ -46,6 +85,8 @@ builder.Services.AddSingleton<LocalAkarnetSessionVault>();
 builder.Services.AddSingleton(new OtpHasher(otpSecret!));
 builder.Services.AddHttpClient<ResendEmailSender>();
 builder.Services.AddHttpClient<AgencyInvitationSender>();
+builder.Services.AddHttpClient<AkarnetCloudBrowserClient>(client =>
+    client.Timeout = TimeSpan.FromSeconds(45));
 if (resendEnabled)
     builder.Services.AddScoped<ILoginEmailSender>(sp => sp.GetRequiredService<ResendEmailSender>());
 else
@@ -139,6 +180,13 @@ builder.Services.AddRateLimiter(options =>
             PermitLimit = 15, Window = TimeSpan.FromMinutes(15), QueueLimit = 0,
             AutoReplenishment = true
         }));
+    options.AddPolicy("cloud-input", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.User.FindFirstValue(ClaimTypes.NameIdentifier) ??
+            context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions {
+            PermitLimit = 300, Window = TimeSpan.FromMinutes(5),
+            QueueLimit = 0, AutoReplenishment = true
+        }));
     options.AddPolicy("email-start", context => RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions
@@ -170,11 +218,17 @@ builder.Services.AddRateLimiter(options =>
 });
 
 var app = builder.Build();
+// Must run BEFORE HTTPS redirection, HSTS, authentication and antiforgery.
+if (railwayProxy)
+    app.UseForwardedHeaders();
 if (!app.Environment.IsDevelopment())
 {
     app.UseHsts();
     app.UseHttpsRedirection();
 }
+app.UseStagingPreviewGate();
+app.UseDefaultFiles();
+app.UseStaticFiles();
 app.UseRouting();
 app.UseRateLimiter();
 app.UseAuthentication();
@@ -371,7 +425,12 @@ app.MapGet("/api/auth/google/link-complete", async (HttpContext http, TaxoraDb d
 });
 
 app.MapConnectionEndpoints();
+app.MapAkarnetCloudLoginEndpoints();
+app.MapAkarnetCloudBrowserEndpoints();
+app.MapAkarnetCloudReportEndpoints();
 app.MapAgencyEndpoints();
 app.MapProfileAndCenterEndpoints();
+
+app.MapFallbackToFile("index.html");
 
 app.Run();

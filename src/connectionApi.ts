@@ -77,3 +77,59 @@ export async function requestAkarnet(): Promise<{ status: string; message: strin
     body: '{}'
   }));
 }
+
+export async function cloudLoginConfig(): Promise<{ enabled: boolean }> {
+  return decode(await fetch('/api/account/akarnet/cloud-login/config',
+    { credentials: 'include', cache: 'no-store' }));
+}
+async function csrfToken(): Promise<string> {
+  const data = await decode<{ token: string }>(await fetch('/api/auth/csrf',
+    { credentials: 'include', cache: 'no-store' }));
+  return data.token;
+}
+async function cloudPost<T>(path: string, payload: object): Promise<T> {
+  return decode(await fetch('/api/account/akarnet/cloud-login/' + path, {
+    method: 'POST', credentials: 'include', cache: 'no-store',
+    headers: { 'Content-Type': 'application/json', 'X-Taxora-CSRF': await csrfToken() },
+    body: JSON.stringify(payload)
+  }));
+}
+export async function cloudLoginStart(device: 'mobile' | 'desktop'): Promise<{ sessionId: string; expiresAt: string }> {
+  return cloudPost('start', { device });
+}
+export async function cloudLoginScreen(sessionId: string): Promise<Blob> {
+  const res = await fetch('/api/account/akarnet/cloud-login/screenshot?sessionId=' +
+    encodeURIComponent(sessionId), { credentials: 'include', cache: 'no-store' });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({})) as { message?: string };
+    const failure = new Error(data.message || (res.status === 404
+      ? 'Åkarnet-sessionen har stängts. Avbryt och starta en ny anslutning.'
+      : 'Åkarnet-fönstret kunde inte visas. Försök ansluta igen.'));
+    Object.assign(failure, { httpStatus: res.status });
+    throw failure;
+  }
+  return res.blob();
+}
+export async function cloudLoginAction(sessionId: string,
+  action: { kind: 'click'; x: number; y: number } |
+    { kind: 'type'; text: string } | { kind: 'key'; key: string } |
+    { kind: 'scroll'; deltaY: number }): Promise<void> {
+  await cloudPost('action', { sessionId, ...action });
+}
+export async function cloudLoginFinish(sessionId: string): Promise<{ status: string }> {
+  return cloudPost('finish', { sessionId });
+}
+export async function cloudLoginClose(sessionId: string): Promise<void> {
+  await cloudPost('close', { sessionId });
+}
+
+export async function collectAkarnetCloudMonth(period: string): Promise<{
+  runId: string; period: string; message: string
+}> {
+  const csrf = await csrfToken();
+  return decode(await fetch('/api/account/akarnet/cloud-sync/collect', {
+    method: 'POST', credentials: 'include', cache: 'no-store',
+    headers: { 'Content-Type': 'application/json', 'X-Taxora-CSRF': csrf },
+    body: JSON.stringify({ period })
+  }));
+}

@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Net;
 using System.IO;
+using System.Security.Cryptography;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.EntityFrameworkCore;
 using Taxora.Api.Data;
@@ -17,20 +18,29 @@ public static class ConnectionEndpoints
             Guid.TryParse(http.User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
 
         api.MapGet("/akarnet", async (HttpContext http, TaxoraDb db,
-            LocalAkarnetBridge bridge, CancellationToken ct) =>
+            LocalAkarnetBridge bridge, AkarnetCloudBrowserClient cloudBrowser,
+            IConfiguration cfg, CancellationToken ct) =>
         {
             var userId = Me(http);
             if (userId is null) return Results.Unauthorized();
             var connection = await db.AkarnetConnections.AsNoTracking()
                 .FirstOrDefaultAsync(x => x.UserId == userId.Value, ct);
+            var sessionSaved = connection?.OrganizationId is Guid localOrg &&
+                bridge.HasSavedSession(localOrg);
+            if (!sessionSaved && connection?.OrganizationId is Guid cloudOrg &&
+                string.Equals(cfg["AkarnetCloud:EnableLoginGrants"], "true",
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                try { sessionSaved = await cloudBrowser.HasSessionAsync(cloudOrg, ct); }
+                catch { /* unavailable worker does not imply a verified session */ }
+            }
             return Results.Ok(new
             {
                 status = connection?.Status ?? "not_connected",
                 // Never signal connected merely because a button was pressed.
                 // A verified identity is separate from a usable provider session.
                 connected = connection?.ExternalAccountKey is not null,
-                sessionSaved = connection?.OrganizationId is Guid orgId &&
-                    bridge.HasSavedSession(orgId),
+                sessionSaved,
                 connectionId = connection?.Id,
                 lastExportedAt = connection?.LastExportedAt,
                 note = connection?.Status == "pending_auth" ?
@@ -193,9 +203,8 @@ public static class ConnectionEndpoints
         // not the login user's personal folder. Never return a raw disk path to the client.
         api.MapGet("/reports/{reportId:guid}/file", async (
             Guid reportId, HttpContext http, TaxoraDb db, IWebHostEnvironment env,
-            CancellationToken ct) =>
+            AkarnetCloudBrowserClient cloudBrowser, CancellationToken ct) =>
         {
-            if (!env.IsDevelopment()) return Results.NotFound();
             var userId = Me(http);
             if (userId is null) return Results.Unauthorized();
             var docs = await (
@@ -213,6 +222,31 @@ public static class ConnectionEndpoints
                 select document).Take(1).ToListAsync(ct);
             if (docs.Count == 0) return Results.NotFound();
             var doc = docs[0];
+            if (doc.LocalStorageKey.StartsWith("cloud:", StringComparison.Ordinal))
+            {
+                // The worker is private; its encrypted report archive is only
+                // accessed after database membership has been checked here.
+                var key = doc.LocalStorageKey.Split(':');
+                if (key.Length != 3 ||
+                    !Guid.TryParseExact(key[1], "N", out var cloudOrg) ||
+                    !Guid.TryParseExact(key[2], "N", out var cloudRun) ||
+                    cloudOrg != doc.OrganizationId || cloudRun != doc.SyncRunId)
+                    return Results.NotFound();
+                byte[]? bytes;
+                try { bytes = await cloudBrowser.DownloadReportAsync(cloudOrg, cloudRun, ct); }
+                catch { return Results.StatusCode(503); }
+                if (bytes is null || bytes.LongLength != doc.ByteLength ||
+                    !Convert.ToHexString(SHA256.HashData(bytes)).Equals(doc.Sha256,
+                        StringComparison.OrdinalIgnoreCase))
+                    return Results.NotFound();
+                http.Response.Headers.CacheControl = "no-store, private";
+                var cloudMime = Path.GetExtension(doc.FileName).ToLowerInvariant() == ".xlsx"
+                    ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                    : "application/vnd.ms-excel";
+                return Results.File(bytes, cloudMime, fileDownloadName: doc.FileName,
+                    enableRangeProcessing: false);
+            }
+            if (!env.IsDevelopment()) return Results.NotFound();
             // Find actual checked-out repo, even if dotnet is started from a subdirectory.
             DirectoryInfo? repo = new(env.ContentRootPath);
             while (repo is not null && !Directory.Exists(
@@ -236,9 +270,9 @@ public static class ConnectionEndpoints
         // Calculated from the exact, SHA-verified source document; never from browser input.
         api.MapGet("/reports/{reportId:guid}/summary", async (
             Guid reportId, HttpContext http, TaxoraDb db,
-            IWebHostEnvironment env, CancellationToken ct) =>
+            IWebHostEnvironment env, AkarnetCloudBrowserClient cloudBrowser,
+            CancellationToken ct) =>
         {
-            if (!env.IsDevelopment()) return Results.NotFound();
             var userId = Me(http);
             if (userId is null) return Results.Unauthorized();
             var document = await (
@@ -252,18 +286,46 @@ public static class ConnectionEndpoints
                 orderby d.CreatedAt descending
                 select d).FirstOrDefaultAsync(ct);
             if (document is null) return Results.NotFound();
-            var path = AkarnetReportCalculator.VerifiedPath(env, document);
-            if (path is null) return Results.NotFound();
+            var cloud = document.LocalStorageKey.StartsWith("cloud:",StringComparison.Ordinal);
+            string? temporary = null;
             try
             {
+                var path = AkarnetReportCalculator.VerifiedPath(env, document);
+                if (cloud)
+                {
+                    var key = document.LocalStorageKey.Split(':');
+                    if (key.Length != 3 ||
+                        !Guid.TryParseExact(key[1],"N",out var orgId) ||
+                        !Guid.TryParseExact(key[2],"N",out var runId) ||
+                        orgId != document.OrganizationId || runId != document.SyncRunId)
+                        return Results.NotFound();
+                    var bytes = await cloudBrowser.DownloadReportAsync(orgId,runId,ct);
+                    if (bytes is null || bytes.LongLength != document.ByteLength ||
+                        !Convert.ToHexString(SHA256.HashData(bytes)).Equals(document.Sha256,
+                            StringComparison.OrdinalIgnoreCase))
+                        return Results.NotFound();
+                    temporary = Path.Combine(Path.GetTempPath(),
+                        "taxora-sum-"+Guid.NewGuid().ToString("N")+
+                        Path.GetExtension(document.FileName));
+                    await File.WriteAllBytesAsync(temporary,bytes,ct);
+                    Array.Clear(bytes);
+                    path = temporary;
+                }
+                else if (!env.IsDevelopment()) return Results.NotFound();
+                if (path is null) return Results.NotFound();
                 return Results.Ok(AkarnetReportCalculator.Calculate(path, document.Sha256));
             }
             catch (Exception ex) when (ex is InvalidDataException or IOException or
-                UnauthorizedAccessException or FormatException or OverflowException)
+                UnauthorizedAccessException or FormatException or OverflowException or
+                HttpRequestException)
             {
                 return Results.UnprocessableEntity(new {
                     message = "Underlaget kunde inte beräknas säkert. Kontrollera originalfilen."
                 });
+            }
+            finally
+            {
+                if (temporary is not null) try { File.Delete(temporary); } catch { }
             }
         });
 

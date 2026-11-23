@@ -593,6 +593,50 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
             });
         });
 
+        modelBuilder.Entity<AkarnetLoginGrant>(b =>
+        {
+            b.Property<Guid>("Id")
+                .ValueGeneratedOnAdd()
+                .HasColumnType("uuid");
+            b.Property<Guid>("OrganizationId")
+                .HasColumnType("uuid");
+            b.Property<Guid>("UserId")
+                .HasColumnType("uuid");
+            b.Property<string>("TokenHash")
+                .IsRequired().HasMaxLength(64)
+                .HasColumnType("character varying(64)");
+            b.Property<string>("Status")
+                .IsRequired().HasMaxLength(16)
+                .HasColumnType("character varying(16)");
+            b.Property<DateTimeOffset>("IssuedAt")
+                .HasColumnType("timestamp with time zone");
+            b.Property<DateTimeOffset>("ExpiresAt")
+                .HasColumnType("timestamp with time zone");
+            b.Property<DateTimeOffset?>("ConsumedAt")
+                .HasColumnType("timestamp with time zone");
+            b.HasKey("Id");
+            b.HasIndex("OrganizationId", "Status");
+            b.HasIndex("ExpiresAt");
+            b.HasIndex("UserId");
+            b.ToTable("AkarnetLoginGrants", t =>
+            {
+                t.HasCheckConstraint("CK_AkarnetLoginGrants_Status",
+                    "\"Status\" IN ('pending', 'consumed', 'revoked')");
+            });
+        });
+
+        modelBuilder.Entity<AkarnetLoginGrant>(b =>
+        {
+            b.HasOne<Organization>().WithMany()
+                .HasForeignKey("OrganizationId")
+                .OnDelete(DeleteBehavior.Restrict)
+                .IsRequired();
+            b.HasOne<TaxoraUser>().WithMany()
+                .HasForeignKey("UserId")
+                .OnDelete(DeleteBehavior.Restrict)
+                .IsRequired();
+        });
+
         modelBuilder.Entity<AkarnetConnection>(b =>
         {
             b.HasOne<Organization>().WithMany()

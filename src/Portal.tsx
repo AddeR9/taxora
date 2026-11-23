@@ -6,8 +6,9 @@ import type { AgencySelection } from './agencyApi';
 import { logout } from './authApi';
 import { AccountProfileCard } from './AccountProfileCard';
 import { ReportingCenterCard } from './ReportingCenterCard';
+import { AkarnetCloudLogin } from './AkarnetCloudLogin';
 import type { AuthUser } from './authApi';
-import { getConnection, getReports, getNotices, getSyncActivity, startAkarnetLogin, collectAkarnetMonth } from './connectionApi';
+import { getConnection, getReports, getNotices, getSyncActivity, startAkarnetLogin, collectAkarnetMonth, cloudLoginConfig, cloudLoginStart, collectAkarnetCloudMonth } from './connectionApi';
 import type { AkarnetState, Report, Notice, SyncRun } from './connectionApi';
 import { MonthlyReports, StatusChip, reportStatus } from './MonthlyReports';
 import { SyncProgress, isSyncActive } from './SyncProgress';
@@ -40,6 +41,8 @@ function StatusPill({ tone, children }: { tone: string; children: ReactNode }) {
 export function Portal({ brand, user, onLogout }: { brand: ReactNode; user: AuthUser; onLogout: () => void }) {
   const [pending, setPending] = useState(false);
   const [connecting, setConnecting] = useState(false);
+  const [cloudSessionId, setCloudSessionId] = useState<string | null>(null);
+  const [cloudDevice, setCloudDevice] = useState<'desktop' | 'mobile'>('desktop');
   const [pendingPeriod, setPendingPeriod] = useState<string | null>(null);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -103,11 +106,22 @@ export function Portal({ brand, user, onLogout }: { brand: ReactNode; user: Auth
   const connect = async () => {
     setPending(true); setConnecting(true); setMessage(''); setError('');
     try {
-      const response = await startAkarnetLogin();
-      setMessage(response.message);
-      const [conn, activity] = await Promise.all([getConnection(), getSyncActivity()]);
-      setConnection(conn);
-      setSyncRun(activity.run);
+      const cloud = await cloudLoginConfig().catch(() => ({ enabled: false }));
+      if (cloud.enabled) {
+        const device = window.matchMedia('(max-width: 700px) and (pointer: coarse)').matches ? 'mobile' : 'desktop';
+        const response = await cloudLoginStart(device);
+        setCloudDevice(device);
+        setCloudSessionId(response.sessionId);
+        setMessage('Logga in i Åkarnet-fönstret som öppnas här i Taxora.');
+      } else if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') {
+        const response = await startAkarnetLogin();
+        setMessage(response.message);
+        const [conn, activity] = await Promise.all([getConnection(), getSyncActivity()]);
+        setConnection(conn);
+        setSyncRun(activity.run);
+      } else {
+        throw new Error('Åkarnets molninloggning är ännu inte aktiverad i denna miljö.');
+      }
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : 'Kunde inte starta anslutningen.');
       try { setSyncRun((await getSyncActivity()).run); }
@@ -118,7 +132,9 @@ export function Portal({ brand, user, onLogout }: { brand: ReactNode; user: Auth
   const collectMonth = async (period: string) => {
     setPendingPeriod(period); setMessage(''); setError('');
     try {
-      const result = await collectAkarnetMonth(period);
+      const hosted = location.hostname !== 'localhost' && location.hostname !== '127.0.0.1';
+      const result = hosted ? await collectAkarnetCloudMonth(period)
+        : await collectAkarnetMonth(period);
       setMessage(result.message);
       const [conn, activity] = await Promise.all([getConnection(), getSyncActivity()]);
       setConnection(conn);
@@ -153,6 +169,13 @@ export function Portal({ brand, user, onLogout }: { brand: ReactNode; user: Auth
   const agencyName = agency?.agencyName || agency?.invitedEmail;
 
   return <div className="portal-shell">
+    {cloudSessionId && <AkarnetCloudLogin sessionId={cloudSessionId} device={cloudDevice}
+      onClose={() => setCloudSessionId(null)}
+      onConnected={async () => {
+        const conn = await getConnection();
+        setConnection(conn);
+        setMessage("Åkarnet-kontot är verifierat och sessionen har sparats.");
+      }}/>}
     <header className="portal-header"><div className="portal-header-inner">
       {brand}<span className="portal-header-label">Kundportal</span>
       <button type="button" className="portal-signout" onClick={signOut} disabled={pending}>Logga ut</button>

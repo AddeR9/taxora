@@ -1,0 +1,78 @@
+name: Åkarnet Cloud Worker Checks
+on:
+  pull_request:
+    paths:
+      - 'integrations/akarnet/**'
+      - 'Dockerfile.akarnet-worker'
+      - 'Dockerfile'
+      - 'api/Taxora.Api/**'
+      - 'src/**'
+      - '.github/workflows/akarnet-cloud-worker-check.yml'
+  workflow_dispatch:
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: taxora
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: taxora
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U taxora"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet build api/Taxora.Api/Taxora.Api.csproj -c Release
+      - name: Apply all EF migrations to fresh isolated PostgreSQL
+        run: dotnet run --project api/Taxora.Api/Taxora.Api.csproj -c Release --no-build -- --migrate-only
+        env:
+          ConnectionStrings__TaxoraDb: Host=localhost;Port=5432;Database=taxora;Username=taxora;Password=ci-only-password
+          ASPNETCORE_ENVIRONMENT: Production
+      - name: Railway HTTPS proxy regression – CSRF token endpoint
+        env:
+          ConnectionStrings__TaxoraDb: Host=localhost;Port=5432;Database=taxora;Username=taxora;Password=ci-only-password
+          Otp__HmacSecret: ci-test-secret-at-least-32-characters-long
+          Resend__ApiKey: ci-not-a-real-resend-key
+          Resend__From: Taxora <login@taxora.se>
+          RAILWAY_SERVICE_ID: ci-railway-staging
+          ASPNETCORE_ENVIRONMENT: Production
+          ASPNETCORE_URLS: http://127.0.0.1:5081
+        run: |
+          dotnet run --project api/Taxora.Api/Taxora.Api.csproj -c Release --no-build --no-launch-profile > /tmp/taxora-proxy-smoke.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          ready=0
+          for _ in $(seq 1 40); do
+            if curl --silent --fail http://127.0.0.1:5081/api/health >/dev/null; then ready=1; break; fi
+            sleep 0.5
+          done
+          if [ "$ready" != "1" ]; then
+            cat /tmp/taxora-proxy-smoke.log
+            exit 1
+          fi
+          curl --fail --silent --show-error \
+            -H 'X-Forwarded-Proto: https' \
+            http://127.0.0.1:5081/api/auth/csrf | grep -q '"token"'
+      - run: node --test integrations/akarnet/cloud/*.test.mjs
+      - run: docker build -f Dockerfile.akarnet-worker -t taxora-akarnet-worker-smoke .
+      - run: docker run --rm taxora-akarnet-worker-smoke gosu node node integrations/akarnet/cloud/browser-smoke.mjs
+      - name: Diagnose public Åkarnet login navigation (hostnames only)
+        continue-on-error: true
+        run: docker run --rm taxora-akarnet-worker-smoke gosu node node integrations/akarnet/cloud/login-redirect-probe.mjs
+      - name: Browser integration – actual Semel login form under strict allowlist
+        run: docker run --rm taxora-akarnet-worker-smoke gosu node node integrations/akarnet/cloud/login-allowlist-smoke.mjs
+      - name: Browser integration – mobile Semel login with portrait touch viewport
+        run: docker run --rm -e TEST_MOBILE=1 taxora-akarnet-worker-smoke gosu node node integrations/akarnet/cloud/login-allowlist-smoke.mjs
+      - run: npm ci
+      - run: npm run build
+      - run: docker build -t taxora-web-cloud .

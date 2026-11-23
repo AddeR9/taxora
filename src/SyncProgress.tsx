@@ -38,6 +38,14 @@ function details(run: SyncRun) {
           ? 'Hämtningen avbröts automatiskt efter åtta minuter. Du kan försöka igen.'
           : run.failureCode === 'worker_interrupted'
             ? 'Hämtningen avbröts när Taxora startades om. Du kan försöka igen.'
+            : run.failureCode === 'session_expired' ||
+              run.failureCode === 'session_expired_or_account_mismatch' ||
+              run.failureCode === 'account_mismatch'
+              ? 'Åkarnet-sessionen saknas eller tillhör ett annat konto. Anslut Åkarnet på nytt innan du försöker igen.'
+              : run.failureCode === 'worker_unavailable'
+                ? 'Taxoras rapporttjänst svarar inte just nu. Försök igen.'
+                : run.failureCode === 'invalid_report' || run.failureCode === 'conflicting_report_data'
+                  ? 'Excel-filen kunde inte verifieras säkert. Ingen ny rapport har markerats som klar.'
             : run.failureCode === 'login_failed_or_timeout'
               ? 'Inloggningen i Åkarnet slutfördes inte. Logga in på nytt och försök igen.'
               : 'Taxora kunde inte slutföra hämtningen. Försök igen när anslutningen fungerar.',
@@ -48,7 +56,7 @@ function details(run: SyncRun) {
 
 export function SyncProgress({ run }: { run: SyncRun }) {
   const status = details(run);
-  const userStarted = run.trigger === 'first_connection' || run.trigger === 'reauthentication' || run.trigger === 'manual';
+  const userStarted = run.trigger === 'first_connection' || run.trigger === 'reauthentication' || run.trigger === 'manual' || run.trigger === 'manual_cloud';
   const compact = !userStarted;
   const stage = run.state === 'fetching' ? 1 : run.state === 'validating' ? 2 : run.state.startsWith('completed') ? 3 : 0;
 
