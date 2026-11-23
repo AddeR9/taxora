@@ -18,12 +18,14 @@ using Microsoft.AspNetCore.DataProtection;
 
 const string LocalCookie = "TaxoraCookie";
 const string ExternalCookie = "TaxoraExternal";
-var builder = WebApplication.CreateBuilder(args);
+var migrateOnly = args.Contains("--migrate-only", StringComparer.Ordinal);
+var builder = WebApplication.CreateBuilder(
+    migrateOnly ? args.Where(a => a != "--migrate-only").ToArray() : args);
 
 // Explicit one-shot EF migrator for staging maintenance services.
 // Never auto-migrates at application startup. Must be run deliberately,
 // against a verified database, after backup for non-empty environments.
-if (args.Contains("--migrate-only", StringComparer.Ordinal))
+if (migrateOnly)
 {
     var target = builder.Configuration.GetConnectionString("TaxoraDb")
         ?? throw new InvalidOperationException("Migration database connection missing.");
