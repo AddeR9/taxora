@@ -22,6 +22,7 @@ export function AkarnetCloudLogin({ sessionId, onConnected, onClose }: Props) {
     let active = true;
     let loading = false;
     let failedPermanently = false;
+    let consecutiveFailures = 0;
     const refresh = async () => {
       if (loading || !active || failedPermanently || document.visibilityState !== 'visible') return;
       loading = true;
@@ -32,10 +33,17 @@ export function AkarnetCloudLogin({ sessionId, onConnected, onClose }: Props) {
         if (urlRef.current) URL.revokeObjectURL(urlRef.current);
         urlRef.current = url;
         setScreen(url);
+        consecutiveFailures = 0;
+        setError('');
       } catch (error) {
-        failedPermanently = true;
-        if (active) setError(error instanceof Error
-          ? error.message : 'Åkarnet-fönstret kunde inte visas.');
+        const status = (error as Error & { httpStatus?: number })?.httpStatus;
+        if (status === 404 || status === 409 || status === 403) failedPermanently = true;
+        else consecutiveFailures++;
+        // A screenshot can fail during a legitimate IdP redirect; retry rather
+        // than permanently closing the UI on one transient navigation error.
+        if (active && (failedPermanently || consecutiveFailures >= 3))
+          setError(error instanceof Error
+            ? error.message : 'Åkarnet-fönstret kunde inte visas.');
       } finally { loading = false; }
     };
     void refresh();
