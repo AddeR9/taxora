@@ -70,7 +70,7 @@ export class AkarnetBrowserBroker {
     }
   }
 
-  async #withSession(scope, action) {
+  async #withSession(scope, action, markActivity = true) {
     const s = this.#sessions.get(scope.sessionId);
     if (!s || s.organizationId !== scope.organizationId || s.userId !== scope.userId)
       throw new Error('session_not_found');
@@ -82,7 +82,7 @@ export class AkarnetBrowserBroker {
       if (!isAkarnet(s.page.url())) throw new Error('navigation_blocked');
       const result = await action(s);
       if (!isAkarnet(s.page.url())) throw new Error('navigation_blocked');
-      s.lastAction = this.#now();
+      if (markActivity) s.lastAction = this.#now();
       return result;
     } finally { s.busy = false; }
   }
@@ -90,7 +90,7 @@ export class AkarnetBrowserBroker {
   // Buffer contains sensitive content: never cache, log or send to unauthenticated users.
   async screenshot(scope) {
     return this.#withSession(scope, s =>
-      s.page.screenshot({ type: 'jpeg', quality: 65, timeout: 10000 }));
+      s.page.screenshot({ type: 'jpeg', quality: 65, timeout: 10000 }), false);
   }
   async click(scope, { x, y }) {
     if (!Number.isInteger(x) || x < 0 || x >= 1280 ||
