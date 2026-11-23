@@ -28,7 +28,7 @@ export class AkarnetBrowserBroker {
     this.#now = now; this.#max = maxSessions;
   }
 
-  async start({ organizationId, userId, grantToken }) {
+  async start({ organizationId, userId, grantId, grantToken }) {
     if (!validId(organizationId) || !validId(userId)) throw new Error('invalid_scope');
     if (this.#sessions.size >= this.#max || this.#activeOrganizations.has(organizationId))
       throw new Error('broker_busy');
@@ -36,7 +36,7 @@ export class AkarnetBrowserBroker {
     let browser;
     try {
       // MUST be atomic and persistent; an in-memory grant store is not sufficient.
-      if (await this.#redeem({ organizationId, userId, grantToken }) !== true)
+      if (await this.#redeem({ organizationId, userId, grantId, grantToken }) !== true)
         throw new Error('grant_not_authorized');
       browser = await this.#launch();
       const context = await browser.newContext({
@@ -125,7 +125,7 @@ export class AkarnetBrowserBroker {
           throw new Error('identity_mismatch');
         const storageState = validateAkarnetSession(await s.context.storageState());
         // A trusted vault must encrypt before persisting. Never return raw state.
-        await this.#save({ organizationId: s.organizationId, storageState });
+        await this.#save({ organizationId: s.organizationId, userId: s.userId, storageState });
         return { status: 'connected' };
       });
     } catch (error) {
