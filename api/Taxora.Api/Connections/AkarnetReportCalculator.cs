@@ -91,6 +91,8 @@ public static class AkarnetReportCalculator
     /// <summary>
     /// Accept only the known Åkarnet shift-export schema with a header row and
     /// no populated data rows. An empty or malformed Excel file is NOT proof.
+    /// ServiceNumber is optional: genuinely empty reports may omit it entirely.
+    /// Never use ServiceNr to authorize or identify an Åkarnet organization.
     /// </summary>
     public static bool IsVerifiedEmptyExport(string path, string expectedSha256)
     {
@@ -106,7 +108,7 @@ public static class AkarnetReportCalculator
         var header = Enumerable.Range(0, reader.FieldCount)
             .Select(i => reader.GetValue(i)?.ToString()?.Trim() ?? "").ToArray();
         var required = new[] {
-            "Shift", "CarRegisterNumber", "Company", "ServiceNumber",
+            "Shift", "CarRegisterNumber", "Company",
             "Driver", "ShiftStartTime", "ShiftEndTime"
         };
         if (required.Any(name => !header.Contains(name, StringComparer.OrdinalIgnoreCase)))
