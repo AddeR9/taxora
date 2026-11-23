@@ -34,7 +34,7 @@ export function filterAkarnetSession(state) {
     throw new Error('invalid_storage_state');
   return validateAkarnetSession({
     cookies: state.cookies.filter(cookie => cookie && typeof cookie.domain === 'string' &&
-      allowedHost(cookie.domain.replace(/^\\./, '').toLowerCase())),
+      allowedHost(cookie.domain.replace(/^\./, '').toLowerCase())),
     origins: state.origins.filter(origin => {
       try {
         const url = new URL(origin?.origin);
