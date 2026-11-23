@@ -141,6 +141,13 @@ builder.Services.AddRateLimiter(options =>
             PermitLimit = 15, Window = TimeSpan.FromMinutes(15), QueueLimit = 0,
             AutoReplenishment = true
         }));
+    options.AddPolicy("cloud-input", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.User.FindFirstValue(ClaimTypes.NameIdentifier) ??
+            context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions {
+            PermitLimit = 300, Window = TimeSpan.FromMinutes(5),
+            QueueLimit = 0, AutoReplenishment = true
+        }));
     options.AddPolicy("email-start", context => RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions
