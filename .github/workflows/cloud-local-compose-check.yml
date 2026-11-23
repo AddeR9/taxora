@@ -85,3 +85,30 @@ jobs:
         if: always()
         shell: bash
         run: docker compose -f compose.cloud-local.yml down -v --remove-orphans || true
+
+  windows-env:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Windows PowerShell 5.1 – generate and preserve stable secrets
+        shell: powershell
+        run: |
+          .\scripts\New-CloudLocalEnv.ps1
+          if (-not (Test-Path .env.cloud-local)) { throw 'Local env missing.' }
+          $pairs = @{}
+          foreach ($line in (Get-Content .env.cloud-local)) {
+            if ($line -match '^([A-Z_]+)=(.*)$') { $pairs[$matches[1]] = $matches[2] }
+          }
+          if ($pairs['TAXORA_LOCAL_DB_PASSWORD'].Length -lt 32) { throw 'Weak database secret.' }
+          if ($pairs['TAXORA_LOCAL_WORKER_SECRET'].Length -lt 32) { throw 'Weak worker secret.' }
+          if ($pairs['TAXORA_LOCAL_HMAC_KEY'].Length -lt 32) { throw 'Weak HMAC key.' }
+          if ($pairs['TAXORA_LOCAL_PREVIEW_PASSWORD'].Length -lt 20) { throw 'Weak preview password.' }
+          if ([Convert]::FromBase64String($pairs['TAXORA_LOCAL_SESSION_KEY']).Length -ne 32) { throw 'Session AES key is not 32 bytes.' }
+          if ($pairs['TAXORA_LOCAL_RESEND_API_KEY'] -ne '') { throw 'The generated config unexpectedly contains an API key.' }
+          $hashBefore = (Get-FileHash .env.cloud-local).Hash
+          $failed = $false
+          try { .\scripts\New-CloudLocalEnv.ps1 } catch { $failed = $true }
+          if (-not $failed) { throw 'Script must never overwrite existing keys.' }
+          if ((Get-FileHash .env.cloud-local).Hash -ne $hashBefore) { throw 'Existing secrets changed.' }
+          Write-Host 'Windows local environment generator passed.'
