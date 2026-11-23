@@ -3,7 +3,7 @@
 // Browser screenshots and keystrokes require a separately audited TLS transport.
 import { randomBytes } from 'node:crypto';
 import { extractAuthenticatedEmail } from '../identity.mjs';
-import { validateAkarnetSession } from './session-identity.mjs';
+import { filterAkarnetSession } from './session-identity.mjs';
 
 const isAkarnet = value => {
   try {
@@ -139,7 +139,7 @@ export class AkarnetBrowserBroker {
         if (await this.#confirm({ organizationId: s.organizationId, userId: s.userId,
           authenticatedEmail: email }) !== true)
           throw new Error('identity_mismatch');
-        const storageState = validateAkarnetSession(await s.context.storageState());
+        const storageState = filterAkarnetSession(await s.context.storageState());
         // A trusted vault must encrypt before persisting. Never return raw state.
         await this.#save({ organizationId: s.organizationId, userId: s.userId, storageState });
         return { status: 'connected' };
