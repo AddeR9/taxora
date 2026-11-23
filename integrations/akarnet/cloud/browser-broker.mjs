@@ -12,6 +12,17 @@ const isAkarnet = value => {
       u.hostname.endsWith('.akarnet.se')) && !u.username && !u.password;
   } catch { return false; }
 };
+// Only domains explicitly reviewed and configured by Taxora operators may
+// participate in the temporary external login flow. Never accept wildcards,
+// non-HTTPS URLs or user-controlled destinations.
+const isAllowedLoginUrl = (value, authHosts) => {
+  if (isAkarnet(value)) return true;
+  try {
+    const u = new URL(value);
+    return u.protocol === 'https:' && !u.username && !u.password &&
+      authHosts.has(u.hostname.toLowerCase());
+  } catch { return false; }
+};
 const validId = value => typeof value === 'string' &&
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 
