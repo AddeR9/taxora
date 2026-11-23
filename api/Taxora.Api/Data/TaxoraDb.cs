@@ -188,6 +188,8 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
             entity.HasKey(x => x.Id);
             entity.HasIndex(x => new { x.OrganizationId, x.Status });
             entity.HasIndex(x => x.ExpiresAt);
+            entity.ToTable(t => t.HasCheckConstraint("CK_AkarnetLoginGrants_Status",
+                "\"Status\" IN ('pending', 'consumed', 'revoked')"));
             entity.Property(x => x.TokenHash).HasMaxLength(64).IsRequired();
             entity.Property(x => x.Status).HasMaxLength(16).IsRequired();
             entity.HasOne<Organization>().WithMany().HasForeignKey(x => x.OrganizationId).OnDelete(DeleteBehavior.Restrict);
