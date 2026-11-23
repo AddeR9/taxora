@@ -8,7 +8,7 @@ import { AccountProfileCard } from './AccountProfileCard';
 import { ReportingCenterCard } from './ReportingCenterCard';
 import { AkarnetCloudLogin } from './AkarnetCloudLogin';
 import type { AuthUser } from './authApi';
-import { getConnection, getReports, getNotices, getSyncActivity, startAkarnetLogin, collectAkarnetMonth, cloudLoginConfig, cloudLoginStart } from './connectionApi';
+import { getConnection, getReports, getNotices, getSyncActivity, startAkarnetLogin, collectAkarnetMonth, cloudLoginConfig, cloudLoginStart, collectAkarnetCloudMonth } from './connectionApi';
 import type { AkarnetState, Report, Notice, SyncRun } from './connectionApi';
 import { MonthlyReports, StatusChip, reportStatus } from './MonthlyReports';
 import { SyncProgress, isSyncActive } from './SyncProgress';
@@ -132,9 +132,9 @@ export function Portal({ brand, user, onLogout }: { brand: ReactNode; user: Auth
   const collectMonth = async (period: string) => {
     setPendingPeriod(period); setMessage(''); setError('');
     try {
-      if (location.hostname !== 'localhost' && location.hostname !== '127.0.0.1')
-        throw new Error('Molnhämtning av Excelrapporter är ännu inte tillgänglig. Åkarnet-inloggningen testas separat.');
-      const result = await collectAkarnetMonth(period);
+      const hosted = location.hostname !== 'localhost' && location.hostname !== '127.0.0.1';
+      const result = hosted ? await collectAkarnetCloudMonth(period)
+        : await collectAkarnetMonth(period);
       setMessage(result.message);
       const [conn, activity] = await Promise.all([getConnection(), getSyncActivity()]);
       setConnection(conn);
