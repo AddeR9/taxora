@@ -75,6 +75,7 @@ export function createWorkerHandler({ broker, secret, hasSession }) {
         if (data.kind === 'click') await broker.click(scope, { x: data.x, y: data.y });
         else if (data.kind === 'type') await broker.type(scope, data.text);
         else if (data.kind === 'key') await broker.key(scope, data.key);
+        else if (data.kind === 'scroll') await broker.scroll(scope, data.deltaY);
         else return send(res, 400, { message: 'invalid_action' });
         return send(res, 200, { ok: true });
       }
