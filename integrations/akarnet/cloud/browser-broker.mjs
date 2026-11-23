@@ -17,14 +17,20 @@ const validId = value => typeof value === 'string' &&
 
 export class AkarnetBrowserBroker {
   #launch; #redeem; #confirm; #save; #now; #sessions = new Map();
-  #activeOrganizations = new Set(); #max;
+  #activeOrganizations = new Set(); #max; #authHosts;
 
   constructor({ browserLauncher, redeemGrant, confirmIdentity, saveVerifiedSession,
-    now = () => Date.now(), maxSessions = 2 }) {
+    now = () => Date.now(), maxSessions = 2, allowedAuthHosts = [] }) {
     if (![browserLauncher, redeemGrant, confirmIdentity, saveVerifiedSession]
       .every(fn => typeof fn === 'function')) throw new Error('missing_trusted_dependency');
     this.#launch = browserLauncher; this.#redeem = redeemGrant;
     this.#confirm = confirmIdentity; this.#save = saveVerifiedSession;
+    if (!Array.isArray(allowedAuthHosts) || allowedAuthHosts.length > 6 ||
+        !allowedAuthHosts.every(host => typeof host === 'string' &&
+          /^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$/.test(host) &&
+          host.includes('.') && !host.includes('..')))
+      throw new Error('invalid_auth_host_configuration');
+    this.#authHosts = new Set(allowedAuthHosts);
     this.#now = now; this.#max = maxSessions;
   }
 
@@ -44,7 +50,8 @@ export class AkarnetBrowserBroker {
       });
       // Conservative allowlist: external identity-provider redirects remain blocked
       // until their trust and login flow have been explicitly reviewed.
-      await context.route('**/*', route => isAkarnet(route.request().url())
+      await context.route('**/*', route => isAllowedLoginUrl(
+        route.request().url(), this.#authHosts)
         ? route.continue() : route.abort());
       const page = await context.newPage();
       page.on('popup', popup => { void popup.close().catch(() => {}); });
@@ -86,9 +93,11 @@ export class AkarnetBrowserBroker {
       if (!this.#sessions.has(scope.sessionId)) throw new Error('session_not_found');
       if (this.#now() >= s.expiresAt || this.#now() - s.lastAction >= 2 * 60_000)
         throw new Error('session_expired');
-      if (!isAkarnet(s.page.url())) throw new Error('navigation_blocked');
+      if (!isAllowedLoginUrl(s.page.url(), this.#authHosts))
+        throw new Error('login_redirect_not_allowed');
       const result = await action(s);
-      if (!isAkarnet(s.page.url())) throw new Error('navigation_blocked');
+      if (!isAllowedLoginUrl(s.page.url(), this.#authHosts))
+        throw new Error('login_redirect_not_allowed');
       if (markActivity) s.lastAction = this.#now();
       return result;
     } finally { s.waiting--; release(); }
