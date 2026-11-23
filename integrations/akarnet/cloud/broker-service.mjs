@@ -50,14 +50,14 @@ export function createWorkerHandler({ broker, secret, hasSession, collector, rep
         if (!collector) return send(res, 503, {message:'collection_disabled'});
         const input = await readJson(req);
         if (!input || ![input.organizationId,input.userId,input.runId].every(uuid) ||
-            !/^20\\d{2}-(0[1-9]|1[0-2])$/.test(input.period || ''))
+            !/^20\d{2}-(0[1-9]|1[0-2])$/.test(input.period || ''))
           return send(res,400,{message:'invalid_request'});
         // The trusted API has already checked membership, reporting center
         // and created a unique DB SyncRun before calling this endpoint.
         void collector.collect(input).catch(() => {});
         return send(res,202,{queued:true});
       }
-      const archived = /^\\/v1\\/reports\\/([a-f0-9-]{36})\\/([a-f0-9-]{36})$/.exec(u.pathname);
+      const archived = /^\/v1\/reports\/([a-f0-9-]{36})\/([a-f0-9-]{36})$/.exec(u.pathname);
       if (archived && req.method === 'GET') {
         if (!reports || !uuid(archived[1]) || !uuid(archived[2]))
           return send(res,404,{message:'not_found'});
