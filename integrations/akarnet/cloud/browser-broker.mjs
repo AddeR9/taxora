@@ -130,7 +130,12 @@ export class AkarnetBrowserBroker {
         /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(text))
       throw new Error('invalid_input');
     // May include passwords; never log, echo or persist typed characters.
-    await this.#withSession(scope, s => s.page.keyboard.insertText(text));
+    // For printable ASCII, emit real keydown/keypress/keyup events. Some
+    // external login forms listen for these and do not react to insertText(),
+    // which dispatches only the input event. Preserve insertText for Unicode.
+    await this.#withSession(scope, s => /^[ -~]*$/.test(text)
+      ? s.page.keyboard.type(text)
+      : s.page.keyboard.insertText(text));
   }
   async key(scope, key) {
     if (!new Set(['Tab', 'Enter', 'Backspace', 'Delete', 'Escape', 'ArrowUp',
