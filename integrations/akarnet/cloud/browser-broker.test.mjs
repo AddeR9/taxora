@@ -10,7 +10,8 @@ function fakeBroker({ grant = true, header = 'Inloggad som: owner@example.se',
     url: () => 'https://akarnet.se/report', on: () => {}, goto: async () => {},
     screenshot: async () => Buffer.from('frame'),
     mouse: { click: async () => {} },
-    keyboard: { insertText: async t => effects.typed.push(t), press: async () => {} },
+    keyboard: { type: async t => effects.typed.push(t),
+      insertText: async t => effects.typed.push(t), press: async () => {} },
     locator: () => ({ innerText: async () => header })
   };
   const broker = new AkarnetBrowserBroker({
@@ -107,7 +108,7 @@ test('exact trusted login host works, arbitrary external host and lookalikes sta
           screenshot: async () => Buffer.from('frame'),
           locator: () => ({innerText: async () => 'Inloggad som: owner@example.se'}),
           mouse: { click: async () => {} },
-          keyboard: {insertText: async () => {}, press: async () => {}}
+          keyboard: {type: async () => {}, insertText: async () => {}, press: async () => {}}
         }),
         storageState: async () => ({cookies: [], origins: []})
       })
