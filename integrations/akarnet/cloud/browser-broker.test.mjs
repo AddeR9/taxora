@@ -89,3 +89,56 @@ test('one active browser per organization, restricted inputs, idle expiry', asyn
   await assert.rejects(broker.screenshot(scope), /session_expired/);
   await broker.close(scope);
 });
+
+test('exact trusted login host works, arbitrary external host and lookalikes stay blocked', async () => {
+  const organizationId = randomUUID(), userId = randomUUID();
+  let url = 'https://akarnet.se/';
+  let routeHandler;
+  let stored = false;
+  const broker = new AkarnetBrowserBroker({
+    browserLauncher: async () => ({
+      close: async () => {},
+      newContext: async () => ({
+        route: async (_, cb) => { routeHandler = cb; },
+        newPage: async () => ({
+          url: () => url,
+          on: () => {},
+          goto: async () => {},
+          screenshot: async () => Buffer.from('frame'),
+          locator: () => ({innerText: async () => 'Inloggad som: owner@example.se'}),
+          mouse: { click: async () => {} },
+          keyboard: {insertText: async () => {}, press: async () => {}}
+        }),
+        storageState: async () => ({cookies: [], origins: []})
+      })
+    }),
+    redeemGrant: async () => true,
+    confirmIdentity: async () => true,
+    saveVerifiedSession: async () => { stored = true; },
+    allowedAuthHosts: ['semelb2cad.b2clogin.com']
+  });
+  const sessionId = await broker.start({ organizationId, userId, grantToken: 'trusted' });
+  const scope = { sessionId, organizationId, userId };
+  for (const [target, allowed] of [
+    ['https://akarnet.se/', true],
+    ['https://semelb2cad.b2clogin.com/signin', true],
+    ['https://semelb2cad.b2clogin.com.evil.example/', false],
+    ['http://semelb2cad.b2clogin.com/', false],
+    ['https://attacker.example/', false]
+  ]) {
+    let actual = null;
+    await routeHandler({
+      request: () => ({url: () => target}),
+      continue: async () => { actual = true; },
+      abort: async () => { actual = false; }
+    });
+    assert.equal(actual, allowed, target);
+  }
+  url = 'https://semelb2cad.b2clogin.com/';
+  assert.equal((await broker.screenshot(scope)).toString(), 'frame');
+  assert.deepEqual(await broker.finish(scope), {status:'login_required'});
+  assert.equal(stored, false, 'IdP content cannot prove Åkarnet identity');
+  url = 'https://notallowed.example/';
+  await assert.rejects(broker.screenshot(scope), /login_redirect_not_allowed/);
+  await broker.close(scope);
+});
