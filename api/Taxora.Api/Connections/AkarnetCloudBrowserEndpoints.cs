@@ -210,10 +210,11 @@ public static class AkarnetCloudBrowserEndpoints
         if (!Guid.TryParse(http.User.FindFirstValue(ClaimTypes.NameIdentifier), out var user))
             return null;
         var membership = await db.OrganizationMembers.AsNoTracking()
-            .Where(x => x.UserId == user && (x.Role == "owner" || x.Role == "admin"))
-            .Select(x => x.OrganizationId).Take(2).ToListAsync(ct);
-        if (membership.Count != 1) return null;
-        var org = membership[0];
+            .Where(x => x.UserId == user)
+            .Select(x => new { x.OrganizationId, x.Role }).Take(2).ToListAsync(ct);
+        if (membership.Count != 1 || membership[0].Role is not ("owner" or "admin"))
+            return null;
+        var org = membership[0].OrganizationId;
         var provider = await db.Organizations.AsNoTracking()
             .Where(x => x.Id == org).Select(x => x.SelectedReportingCenterId)
             .FirstOrDefaultAsync(ct);
