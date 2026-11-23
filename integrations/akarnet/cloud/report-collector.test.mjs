@@ -53,6 +53,7 @@ test('mismatched account is denied before any report export or storage',async()=
         newPage:async()=>({
           goto:async()=>{navigations++;},
           url:()=> 'https://akarnet.se/',
+          waitForFunction:async()=>{},
           locator:()=>({innerText:async()=> 'Inloggad som: other@example.se'})
         })
       })
