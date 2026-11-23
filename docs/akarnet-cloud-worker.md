@@ -46,3 +46,21 @@ Det finns ingen anledning att peka befintlig Railway web/API-tjänst mot den hä
 **Molninloggning för en ny kund är fortfarande inte implementerad.** Att starta ett vanligt headless-fönster på Railway ger inte kunden ett säkert sätt att logga in. Innan riktig onboarding väljer vi en säker, kortlivad användarinteraktion med server-side browser, explicit behörighet och återkallning samt skydd mot sessionsläckage. Vi ska inte efterfråga kundens Åkarnet-lösenord i Taxoras egna formulär eller flytta cookies genom React.
 
 **Kör inte session-proben manuellt med verkliga kundcookies eller HMAC-hemligheter i terminalhistorik eller CI.** Den är ett internt byggblock, inte en färdig tjänst.
+
+## Fas 1c – login grant (säker överlämning, ännu ingen webbinloggning)
+
+`cloud/login-grant.mjs` är en ren, testbar byggsten för ett framtida kortlivat inloggningsflöde:
+- En **redan autentiserad åkeri-admin** i Taxora får begära en servergenererad, 256-bitars engångsgrant för en bestämd organisation och användare.
+- Granten lever fem minuter, kopplas strikt till organizationId och userId och lagras endast som SHA-256-hash.
+- Åkarnet-sessionen och lösenord finns **aldrig i grant eller React**. Granten ersätter inte inloggning i Åkarnet.
+- Konsumering **måste** ske atomärt med databasen (CAS/unik statusövergång), annars räcker inte den rena modulen för en säker server med flera instanser.
+- Ingen publik API-route, ingen grantlagring och ingen browser-stream är kopplad ännu. Modulen ska **inte** användas fristående som en produktionsinloggning.
+
+### Vald säkerhetsgräns för en framtida webbläsarbroker
+1. Taxora API verifierar autentiserad användare, åkeriets `owner/admin`-roll och CSRF. API ger broker ett kortlivat grant utan att lämna ut sessionen.
+2. Broker tillhandahåller en *isolerad* browser per aktiv inloggning, med server-side kontroll över åtkomst och livstid. Användarens Åkarnet-lösenord matas endast in i den isolerade Åkarnet-webbläsaren. Webbläsarströmning måste säkerhetsgranskas innan implementation/exponering.
+3. Efter Åkarnets inloggning läser en betrodd serverprocess `Inloggad som:` ur den autentiserade sidan. Kontroll av samma HMAC-fingerprint och organisation görs före varje sessionslagring.
+4. En särskild server-side vault sparar krypterad, filtrerad Playwright `storageState`. React ser aldrig cookies, profilfiler eller lagringsreferenser.
+5. Jobbköraren laddar sessionen i headless Chromium, verifierar identiteten på nytt och kan sedan hämta och validera en månad. Avbruten/felaktig session kräver en ny, explicit reauth-grant.
+
+**Det här återstår för riktig molninloggning:** välja/prova en säkert isolerad browser-stream-lösning, lagra grants atomärt, implementera broker och API-endpoints, hantera logout/revocation och göra pentest/behörighetstester. Vi ska inte använda ett publikt VNC/noVNC utan TLS, autentisering, isolering och tidsbegränsning.
