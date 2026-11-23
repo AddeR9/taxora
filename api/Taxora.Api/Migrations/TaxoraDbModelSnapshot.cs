@@ -618,7 +618,11 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
             b.HasIndex("OrganizationId", "Status");
             b.HasIndex("ExpiresAt");
             b.HasIndex("UserId");
-            b.ToTable("AkarnetLoginGrants");
+            b.ToTable("AkarnetLoginGrants", t =>
+            {
+                t.HasCheckConstraint("CK_AkarnetLoginGrants_Status",
+                    "\"Status\" IN ('pending', 'consumed', 'revoked')");
+            });
         });
 
         modelBuilder.Entity<AkarnetLoginGrant>(b =>
