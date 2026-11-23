@@ -37,6 +37,12 @@ public static class AkarnetCloudBrowserEndpoints
                 http.Response.Headers.CacheControl = "no-store, private";
                 return Results.File(bytes, "image/jpeg");
             }
+            catch (InvalidOperationException e) when (e.Message == "login_redirect_not_allowed")
+            {
+                return Results.Conflict(new {
+                    message = "Åkarnet skickar inloggningen till en extern webbplats som ännu inte är godkänd i Taxora. Stäng fönstret och försök igen efter att vi verifierat inloggningsadressen."
+                });
+            }
             catch { return Results.StatusCode(503); }
         }).RequireAuthorization();
 
