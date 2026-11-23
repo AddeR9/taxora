@@ -27,7 +27,7 @@ public static class AkarnetCloudLoginEndpoints
             Encoding.UTF8.GetByteCount(cfg["AkarnetCloud:WorkerSecret"] ?? "") >= 32;
 
         routes.MapPost("/start", async (HttpContext http, IAntiforgery antiforgery,
-            TaxoraDb db, IConfiguration cfg, CancellationToken ct) =>
+            TaxoraDb db, IConfiguration cfg, AkarnetCloudBrowserClient browser, CancellationToken ct) =>
         {
             if (!Enabled(cfg)) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
             if (!await antiforgery.IsRequestValidAsync(http))
@@ -51,7 +51,7 @@ public static class AkarnetCloudLoginEndpoints
                 return Results.Conflict(new { message = "Välj Åkarnet som redovisningscentral först." });
 
             var now = DateTimeOffset.UtcNow;
-            var pending = await db.AkarnetLoginGrants
+            await db.AkarnetLoginGrants
                 .Where(x => x.OrganizationId == orgId && x.Status == "pending")
                 .ExecuteUpdateAsync(setters => setters
                     .SetProperty(x => x.Status, "revoked"), ct);
@@ -66,12 +66,19 @@ public static class AkarnetCloudLoginEndpoints
             };
             db.AkarnetLoginGrants.Add(grant);
             await db.SaveChangesAsync(ct);
+            string? sessionId = null;
+            try { sessionId = await browser.StartAsync(grant.Id, orgId, userId, token, ct); }
+            catch (Exception) { /* Private worker may be offline; never echo credentials. */ }
+            if (sessionId is null)
+            {
+                await db.AkarnetLoginGrants.Where(x => x.Id == grant.Id &&
+                    x.Status == "pending")
+                    .ExecuteUpdateAsync(update => update.SetProperty(x => x.Status, "revoked"), ct);
+                return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+            }
             http.Response.Headers.CacheControl = "no-store";
-            return Results.Ok(new {
-                grantId = grant.Id, token, expiresAt = grant.ExpiresAt,
-                // No external browser URL until an authenticated broker exists.
-                status = "broker_not_connected"
-            });
+            return Results.Ok(new { sessionId, expiresAt = now.AddMinutes(10),
+                status = "awaiting_login" });
         }).RequireAuthorization().RequireRateLimiting("bridge-start");
 
         // Internal broker redemption. This route is NOT cookie authenticated:
