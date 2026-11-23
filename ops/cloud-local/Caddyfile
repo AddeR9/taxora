@@ -1,0 +1,8 @@
+# Only published to 127.0.0.1 on the Windows host.
+# The API still runs Production mode and receives X-Forwarded-Proto: https,
+# just as it does behind Railway's ingress.
+https://localhost:8443 {
+    tls internal
+    encode zstd gzip
+    reverse_proxy api:8080
+}
