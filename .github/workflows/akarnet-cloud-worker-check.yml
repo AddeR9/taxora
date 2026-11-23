@@ -69,6 +69,8 @@ jobs:
       - name: Diagnose public Åkarnet login navigation (hostnames only)
         continue-on-error: true
         run: docker run --rm taxora-akarnet-worker-smoke gosu node node integrations/akarnet/cloud/login-redirect-probe.mjs
+      - name: Browser integration – actual Semel login form under strict allowlist
+        run: docker run --rm taxora-akarnet-worker-smoke gosu node node integrations/akarnet/cloud/login-allowlist-smoke.mjs
       - run: npm ci
       - run: npm run build
       - run: docker build -t taxora-web-cloud .
