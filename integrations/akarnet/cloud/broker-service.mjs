@@ -131,7 +131,12 @@ export function createWorkerHandler({ broker, secret, hasSession, collector, rep
 async function start() {
   const secret = process.env.AKARNET_WORKER_SECRET ?? '';
   const api = process.env.TAXORA_API_PRIVATE_URL ?? '';
-  if (Buffer.byteLength(secret) < 32 || !/^http:\/\/[a-z0-9.-]+\.railway\.internal(?::\d+)?$/.test(api))
+  // The worker never accepts a public API callback URL. Railway private
+  // DNS is the default; Docker Compose opts into one exact service alias.
+  const railwayApi = /^http:\/\/[a-z0-9.-]+\.railway\.internal(?::\d+)?$/.test(api);
+  const dockerApi = process.env.CLOUD_LOCAL_MODE === '1' &&
+    !process.env.RAILWAY_SERVICE_ID && api === 'http://api:8080';
+  if (Buffer.byteLength(secret) < 32 || (!railwayApi && !dockerApi))
     throw new Error('worker_private_configuration_missing');
   const vault = new EncryptedAkarnetSessionVault({
     folder: process.env.AKARNET_SESSION_DIR || '/data/sessions',
