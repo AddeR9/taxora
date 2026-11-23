@@ -17,20 +17,29 @@ public static class ConnectionEndpoints
             Guid.TryParse(http.User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
 
         api.MapGet("/akarnet", async (HttpContext http, TaxoraDb db,
-            LocalAkarnetBridge bridge, CancellationToken ct) =>
+            LocalAkarnetBridge bridge, AkarnetCloudBrowserClient cloudBrowser,
+            IConfiguration cfg, CancellationToken ct) =>
         {
             var userId = Me(http);
             if (userId is null) return Results.Unauthorized();
             var connection = await db.AkarnetConnections.AsNoTracking()
                 .FirstOrDefaultAsync(x => x.UserId == userId.Value, ct);
+            var sessionSaved = connection?.OrganizationId is Guid localOrg &&
+                bridge.HasSavedSession(localOrg);
+            if (!sessionSaved && connection?.OrganizationId is Guid cloudOrg &&
+                string.Equals(cfg["AkarnetCloud:EnableLoginGrants"], "true",
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                try { sessionSaved = await cloudBrowser.HasSessionAsync(cloudOrg, ct); }
+                catch { /* unavailable worker does not imply a verified session */ }
+            }
             return Results.Ok(new
             {
                 status = connection?.Status ?? "not_connected",
                 // Never signal connected merely because a button was pressed.
                 // A verified identity is separate from a usable provider session.
                 connected = connection?.ExternalAccountKey is not null,
-                sessionSaved = connection?.OrganizationId is Guid orgId &&
-                    bridge.HasSavedSession(orgId),
+                sessionSaved,
                 connectionId = connection?.Id,
                 lastExportedAt = connection?.LastExportedAt,
                 note = connection?.Status == "pending_auth" ?
