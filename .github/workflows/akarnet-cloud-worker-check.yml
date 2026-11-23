@@ -4,6 +4,9 @@ on:
     paths:
       - 'integrations/akarnet/**'
       - 'Dockerfile.akarnet-worker'
+      - 'Dockerfile'
+      - 'api/Taxora.Api/**'
+      - 'src/**'
       - '.github/workflows/akarnet-cloud-worker-check.yml'
   workflow_dispatch:
 jobs:
@@ -35,6 +38,31 @@ jobs:
         env:
           ConnectionStrings__TaxoraDb: Host=localhost;Port=5432;Database=taxora;Username=taxora;Password=ci-only-password
           ASPNETCORE_ENVIRONMENT: Production
+      - name: Railway HTTPS proxy regression – CSRF token endpoint
+        env:
+          ConnectionStrings__TaxoraDb: Host=localhost;Port=5432;Database=taxora;Username=taxora;Password=ci-only-password
+          Otp__HmacSecret: ci-test-secret-at-least-32-characters-long
+          Resend__ApiKey: ci-not-a-real-resend-key
+          Resend__From: Taxora <login@taxora.se>
+          RAILWAY_SERVICE_ID: ci-railway-staging
+          ASPNETCORE_ENVIRONMENT: Production
+          ASPNETCORE_URLS: http://127.0.0.1:5081
+        run: |
+          dotnet run --project api/Taxora.Api/Taxora.Api.csproj -c Release --no-build --no-launch-profile > /tmp/taxora-proxy-smoke.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          ready=0
+          for _ in $(seq 1 40); do
+            if curl --silent --fail http://127.0.0.1:5081/api/health >/dev/null; then ready=1; break; fi
+            sleep 0.5
+          done
+          if [ "$ready" != "1" ]; then
+            cat /tmp/taxora-proxy-smoke.log
+            exit 1
+          fi
+          curl --fail --silent --show-error \
+            -H 'X-Forwarded-Proto: https' \
+            http://127.0.0.1:5081/api/auth/csrf | grep -q '"token"'
       - run: node --test integrations/akarnet/cloud/*.test.mjs
       - run: docker build -f Dockerfile.akarnet-worker -t taxora-akarnet-worker-smoke .
       - run: docker run --rm taxora-akarnet-worker-smoke gosu node node integrations/akarnet/cloud/browser-smoke.mjs
