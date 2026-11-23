@@ -4,6 +4,8 @@ import { createServer } from 'node:http';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { AkarnetBrowserBroker } from './browser-broker.mjs';
 import { EncryptedAkarnetSessionVault } from './encrypted-session-vault.mjs';
+import { EncryptedAkarnetReportVault } from './encrypted-report-vault.mjs';
+import { createAkarnetCloudCollector } from './report-collector.mjs';
 
 const sha = data => createHash('sha256').update(data).digest();
 const compareSecret = (left, right) => typeof right === 'string' &&
@@ -32,7 +34,7 @@ async function readJson(req) {
 }
 
 // Handler intentionally injectable for authorization and transport tests.
-export function createWorkerHandler({ broker, secret, hasSession }) {
+export function createWorkerHandler({ broker, secret, hasSession, collector, reports }) {
   if (typeof secret !== 'string' || Buffer.byteLength(secret) < 32)
     throw new Error('worker_secret_missing');
   return async (req, res) => {
@@ -44,6 +46,28 @@ export function createWorkerHandler({ broker, secret, hasSession }) {
 
     const u = new URL(req.url ?? '/', 'http://localhost');
     try {
+      if (u.pathname === '/v1/collection' && req.method === 'POST') {
+        if (!collector) return send(res, 503, {message:'collection_disabled'});
+        const input = await readJson(req);
+        if (!input || ![input.organizationId,input.userId,input.runId].every(uuid) ||
+            !/^20\\d{2}-(0[1-9]|1[0-2])$/.test(input.period || ''))
+          return send(res,400,{message:'invalid_request'});
+        // The trusted API has already checked membership, reporting center
+        // and created a unique DB SyncRun before calling this endpoint.
+        void collector.collect(input).catch(() => {});
+        return send(res,202,{queued:true});
+      }
+      const archived = /^\\/v1\\/reports\\/([a-f0-9-]{36})\\/([a-f0-9-]{36})$/.exec(u.pathname);
+      if (archived && req.method === 'GET') {
+        if (!reports || !uuid(archived[1]) || !uuid(archived[2]))
+          return send(res,404,{message:'not_found'});
+        const file=await reports.load(archived[1],archived[2]);
+        if (!file) return send(res,404,{message:'not_found'});
+        return send(res,200,file.bytes,
+          file.extension === '.xlsx'
+            ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+            : 'application/vnd.ms-excel');
+      }
       if (u.pathname === '/v1/sessions' && req.method === 'POST') {
         const input = await readJson(req);
         if (!input || !uuid(input.organizationId) || !uuid(input.userId) ||
@@ -136,8 +160,19 @@ async function start() {
         throw new Error('session_confirmation_failed');
     }
   });
+  const reports=new EncryptedAkarnetReportVault({
+    folder:process.env.AKARNET_REPORT_DIR || '/data/sessions/reports',
+    masterKeyBase64:process.env.AKARNET_SESSION_KEY
+  });
+  const collector=createAkarnetCloudCollector({
+    sessionVault:vault,reportVault:reports,
+    verifyIdentity:({organizationId,userId,runId,email})=>
+      callApi('../cloud-sync/verify',{organizationId,userId,runId,email}),
+    updateRun:({organizationId,userId,runId,status,...details})=>
+      callApi('../cloud-sync/event',{organizationId,userId,runId,status,...details})
+  });
   const server = createServer(createWorkerHandler({
-    broker, secret, hasSession: org => vault.has(org)
+    broker, secret, hasSession: org => vault.has(org), collector, reports
   }));
   const port = Number(process.env.PORT || 8080);
   server.listen(port, '0.0.0.0');
