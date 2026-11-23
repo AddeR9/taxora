@@ -113,8 +113,9 @@ public static class AkarnetCloudLoginEndpoints
         });
 
         routes.MapPost("/revoke", async (HttpContext http, IAntiforgery antiforgery,
-            TaxoraDb db, CancellationToken ct) =>
+            IConfiguration cfg, TaxoraDb db, CancellationToken ct) =>
         {
+            if (!Enabled(cfg)) return Results.NotFound();
             if (!await antiforgery.IsRequestValidAsync(http))
                 return Results.BadRequest();
             if (!Guid.TryParse(http.User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId))
