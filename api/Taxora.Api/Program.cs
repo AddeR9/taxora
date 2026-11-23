@@ -46,6 +46,8 @@ builder.Services.AddSingleton<LocalAkarnetSessionVault>();
 builder.Services.AddSingleton(new OtpHasher(otpSecret!));
 builder.Services.AddHttpClient<ResendEmailSender>();
 builder.Services.AddHttpClient<AgencyInvitationSender>();
+builder.Services.AddHttpClient<AkarnetCloudBrowserClient>(client =>
+    client.Timeout = TimeSpan.FromSeconds(45));
 if (resendEnabled)
     builder.Services.AddScoped<ILoginEmailSender>(sp => sp.GetRequiredService<ResendEmailSender>());
 else
@@ -372,6 +374,7 @@ app.MapGet("/api/auth/google/link-complete", async (HttpContext http, TaxoraDb d
 
 app.MapConnectionEndpoints();
 app.MapAkarnetCloudLoginEndpoints();
+app.MapAkarnetCloudBrowserEndpoints();
 app.MapAgencyEndpoints();
 app.MapProfileAndCenterEndpoints();
 
