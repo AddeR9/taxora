@@ -143,3 +143,49 @@ test('exact trusted login host works, arbitrary external host and lookalikes sta
   await assert.rejects(broker.screenshot(scope), /login_redirect_not_allowed/);
   await broker.close(scope);
 });
+
+test('mobile broker uses portrait viewport, real touch taps and bounded scroll', async () => {
+  const org = randomUUID(), user = randomUUID();
+  const calls = { taps: [], wheels: [], contexts: [] };
+  const broker = new AkarnetBrowserBroker({
+    redeemGrant: async () => true,
+    confirmIdentity: async () => true,
+    saveVerifiedSession: async () => {},
+    browserLauncher: async () => ({
+      close: async () => {},
+      newContext: async options => {
+        calls.contexts.push(options);
+        return {
+          route: async () => {},
+          newPage: async () => ({
+            url: () => 'https://akarnet.se/',
+            goto: async () => {},
+            on: () => {},
+            mouse: { click: async () => { throw new Error('should_use_touch'); },
+              wheel: async (x, y) => calls.wheels.push([x, y]) },
+            touchscreen: { tap: async (x, y) => calls.taps.push([x, y]) },
+            screenshot: async () => Buffer.from('portrait-frame')
+          })
+        };
+      }
+    })
+  });
+  await assert.rejects(broker.start({
+    organizationId: org, userId: user, device: 'unknown'
+  }), /invalid_viewport/);
+  const sessionId = await broker.start({
+    organizationId: org, userId: user, device: 'mobile'
+  });
+  const scope = { sessionId, organizationId: org, userId: user };
+  assert.deepEqual(calls.contexts[0].viewport, {width:390,height:844});
+  assert.equal(calls.contexts[0].isMobile, true);
+  assert.equal(calls.contexts[0].hasTouch, true);
+  await broker.click(scope, {x:389,y:843});
+  assert.deepEqual(calls.taps, [[389,843]]);
+  await assert.rejects(broker.click(scope, {x:390,y:10}), /invalid_input/);
+  await assert.rejects(broker.click(scope, {x:10,y:844}), /invalid_input/);
+  await broker.scroll(scope, 250);
+  assert.deepEqual(calls.wheels, [[0,250]]);
+  await assert.rejects(broker.scroll(scope, 1400), /invalid_input/);
+  await broker.close(scope);
+});
