@@ -213,7 +213,7 @@ public static class AkarnetCloudReportEndpoints
             }
             if(input.Status != "downloaded" || run.State != "fetching" ||
                 input.Extension is not (".xls" or ".xlsx") ||
-                input.ByteLength is <= 0 or > 52428800 ||
+                input.ByteLength is null or <= 0 or > 52428800 ||
                 input.Sha256 is null || !Regex.IsMatch(input.Sha256, "^[a-f0-9]{64}$"))
                 return Results.BadRequest();
 
