@@ -9,10 +9,23 @@ public sealed class AkarnetCloudBrowserClient(HttpClient http, IConfiguration co
     private Uri Endpoint()
     {
         var raw = config["AkarnetCloud:BrokerPrivateUrl"] ?? "";
-        if (!Uri.TryCreate(raw, UriKind.Absolute, out var url) ||
-            url.Scheme != "http" || url.Host.EndsWith(".railway.internal",
-                StringComparison.OrdinalIgnoreCase) is false ||
-            !string.IsNullOrEmpty(url.Query) || !string.IsNullOrEmpty(url.UserInfo))
+        if (!Uri.TryCreate(raw, UriKind.Absolute, out var url))
+            throw new InvalidOperationException("cloud_broker_not_configured");
+
+        // Railway and local Compose run the exact same private HTTP protocol.
+        // The Docker DNS alias is permitted ONLY through an explicit local
+        // opt-in, never by simply accepting arbitrary external HTTP URLs.
+        var railwayHost = url.Host.EndsWith(".railway.internal",
+            StringComparison.OrdinalIgnoreCase);
+        var localDockerHost =
+            string.Equals(config["CloudLocal:EnablePrivateNetwork"], "true",
+                StringComparison.OrdinalIgnoreCase) &&
+            string.IsNullOrWhiteSpace(config["RAILWAY_SERVICE_ID"]) &&
+            url.Host.Equals("akarnet-worker", StringComparison.OrdinalIgnoreCase) &&
+            url.Port == 8080;
+        if (url.Scheme != "http" || (!railwayHost && !localDockerHost) ||
+            url.AbsolutePath != "/" || !string.IsNullOrEmpty(url.Query) ||
+            !string.IsNullOrEmpty(url.Fragment) || !string.IsNullOrEmpty(url.UserInfo))
             throw new InvalidOperationException("cloud_broker_not_configured");
         return url;
     }

@@ -30,3 +30,6 @@ dist/
 # Åkarnet local bridge files and Visual Studio machine-specific state
 .local/
 **/.vs/
+
+# Local Caddy CA public certificate (private CA key stays inside Docker volume)
+taxora-cloud-local-root.crt

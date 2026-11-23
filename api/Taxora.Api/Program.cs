@@ -66,7 +66,12 @@ if (!resendEnabled && !builder.Environment.IsDevelopment())
 // proxies explicitly if this API is moved to another hosting topology.
 var railwayProxy = !builder.Environment.IsDevelopment() &&
     !string.IsNullOrWhiteSpace(builder.Configuration["RAILWAY_SERVICE_ID"]);
-if (railwayProxy)
+var cloudLocalProxy = !builder.Environment.IsDevelopment() &&
+    string.IsNullOrWhiteSpace(builder.Configuration["RAILWAY_SERVICE_ID"]) &&
+    string.Equals(builder.Configuration["CloudLocal:TrustLocalProxy"], "true",
+        StringComparison.OrdinalIgnoreCase);
+var trustedIngressProxy = railwayProxy || cloudLocalProxy;
+if (trustedIngressProxy)
 {
     builder.Services.Configure<ForwardedHeadersOptions>(options =>
     {
@@ -219,7 +224,7 @@ builder.Services.AddRateLimiter(options =>
 
 var app = builder.Build();
 // Must run BEFORE HTTPS redirection, HSTS, authentication and antiforgery.
-if (railwayProxy)
+if (trustedIngressProxy)
     app.UseForwardedHeaders();
 if (!app.Environment.IsDevelopment())
 {
