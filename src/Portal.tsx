@@ -42,6 +42,7 @@ export function Portal({ brand, user, onLogout }: { brand: ReactNode; user: Auth
   const [pending, setPending] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [cloudSessionId, setCloudSessionId] = useState<string | null>(null);
+  const [cloudDevice, setCloudDevice] = useState<'desktop' | 'mobile'>('desktop');
   const [pendingPeriod, setPendingPeriod] = useState<string | null>(null);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -107,7 +108,9 @@ export function Portal({ brand, user, onLogout }: { brand: ReactNode; user: Auth
     try {
       const cloud = await cloudLoginConfig().catch(() => ({ enabled: false }));
       if (cloud.enabled) {
-        const response = await cloudLoginStart();
+        const device = window.matchMedia('(max-width: 700px) and (pointer: coarse)').matches ? 'mobile' : 'desktop';
+        const response = await cloudLoginStart(device);
+        setCloudDevice(device);
         setCloudSessionId(response.sessionId);
         setMessage('Logga in i Åkarnet-fönstret som öppnas här i Taxora.');
       } else if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') {
@@ -166,7 +169,7 @@ export function Portal({ brand, user, onLogout }: { brand: ReactNode; user: Auth
   const agencyName = agency?.agencyName || agency?.invitedEmail;
 
   return <div className="portal-shell">
-    {cloudSessionId && <AkarnetCloudLogin sessionId={cloudSessionId}
+    {cloudSessionId && <AkarnetCloudLogin sessionId={cloudSessionId} device={cloudDevice}
       onClose={() => setCloudSessionId(null)}
       onConnected={async () => {
         const conn = await getConnection();
