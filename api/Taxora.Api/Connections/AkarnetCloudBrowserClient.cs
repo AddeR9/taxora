@@ -75,11 +75,19 @@ public sealed class AkarnetCloudBrowserClient(HttpClient http, IConfiguration co
             }
             catch (System.Text.Json.JsonException) { /* unexpected worker response */ }
         }
-        if (!response.IsSuccessStatusCode ||
-            response.Content.Headers.ContentType?.MediaType != "image/jpeg" ||
-            response.Content.Headers.ContentLength is > 3_000_000) return null;
+        // 404 means the worker no longer knows this session; only then should
+        // the portal stop polling. A screenshot temporarily failing during
+        // an identity-provider navigation is NOT evidence of session expiry.
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+        if (!response.IsSuccessStatusCode)
+            throw new HttpRequestException("browser_screenshot_temporarily_unavailable");
+        if (response.Content.Headers.ContentType?.MediaType != "image/jpeg" ||
+            response.Content.Headers.ContentLength is > 3_000_000)
+            throw new HttpRequestException("invalid_browser_image_response");
         var bytes = await response.Content.ReadAsByteArrayAsync(ct);
-        return bytes.Length is > 0 and <= 3_000_000 ? bytes : null;
+        if (bytes.Length is <= 0 or > 3_000_000)
+            throw new HttpRequestException("invalid_browser_image_response");
+        return bytes;
     }
 
     public async Task<bool> CommandAsync(string sessionId, Guid orgId,
