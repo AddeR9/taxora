@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { validateAkarnetSession, identityMatchesHeader } from './session-identity.mjs';
+import { validateAkarnetSession, filterAkarnetSession, identityMatchesHeader } from './session-identity.mjs';
 
 const key = 'a-secure-test-key-longer-than-thirty-two-bytes';
 const fingerprint = email => createHmac('sha256', key)
@@ -28,4 +28,19 @@ test('verified Åkarnet header identity matches server HMAC, never ServiceNr', (
     fingerprint(email), key), false);
   assert.throws(() => identityMatchesHeader('Inloggad som: owner@example.se',
     fingerprint(email), 'short'), /identity_configuration_missing/);
+});
+
+test('only Åkarnet session cookies survive a verified external IdP login', () => {
+  const state = { cookies: [
+    { domain: '.akarnet.se', name: 'session', value: 'akarnet-session' },
+    { domain: 'semel.b2clogin.com', name: 'auth', value: 'mfa-secret' },
+    { domain: '.evilakarnet.se', name: 'steal', value: 'bad' }
+  ], origins: [
+    { origin: 'https://akarnet.se', localStorage: [] },
+    { origin: 'https://semel.b2clogin.com', localStorage: [] }
+  ] };
+  assert.deepEqual(filterAkarnetSession(state), {
+    cookies: [state.cookies[0]], origins: [state.origins[0]]
+  });
+  assert.equal(JSON.stringify(filterAkarnetSession(state)).includes('mfa-secret'), false);
 });
