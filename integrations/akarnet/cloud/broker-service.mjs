@@ -90,7 +90,7 @@ export function createWorkerHandler({ broker, secret, hasSession }) {
       const message = error?.message;
       const expected = new Set(['session_not_found', 'session_expired',
         'session_busy', 'broker_busy', 'grant_not_authorized',
-        'identity_mismatch', 'navigation_blocked', 'invalid_input',
+        'identity_mismatch', 'navigation_blocked', 'login_redirect_not_allowed', 'invalid_input',
         'invalid_body']);
       const status = message === 'broker_busy' || message === 'session_busy' ? 409
         : message === 'session_not_found' || message === 'session_expired' ? 404
@@ -122,6 +122,8 @@ async function start() {
   const { chromium } = await import('playwright');
   const broker = new AkarnetBrowserBroker({
     browserLauncher: () => chromium.launch({ headless: true, args: ['--no-sandbox'] }),
+    allowedAuthHosts: (process.env.AKARNET_AUTH_ALLOWED_HOSTS || '')
+      .split(',').map(x => x.trim().toLowerCase()).filter(Boolean),
     redeemGrant: ({ grantId, organizationId, userId, grantToken }) =>
       callApi('redeem', { grantId, organizationId, userId, token: grantToken }),
     confirmIdentity: ({ organizationId, userId, authenticatedEmail }) =>
