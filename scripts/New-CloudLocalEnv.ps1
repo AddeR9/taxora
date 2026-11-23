@@ -9,12 +9,14 @@ if (Test-Path -LiteralPath $target) {
 function New-Secret {
     param([int]$Bytes = 32)
     $buffer = [byte[]]::new($Bytes)
-    [System.Security.Cryptography.RandomNumberGenerator]::Fill($buffer)
-    return [Convert]::ToHexString($buffer)
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($buffer) } finally { $rng.Dispose() }
+    return ([System.BitConverter]::ToString($buffer)).Replace('-', '')
 }
 function New-KeyBase64 {
     $buffer = [byte[]]::new(32)
-    [System.Security.Cryptography.RandomNumberGenerator]::Fill($buffer)
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($buffer) } finally { $rng.Dispose() }
     return [Convert]::ToBase64String($buffer)
 }
 $lines = @(
