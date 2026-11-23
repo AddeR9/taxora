@@ -371,6 +371,7 @@ app.MapGet("/api/auth/google/link-complete", async (HttpContext http, TaxoraDb d
 });
 
 app.MapConnectionEndpoints();
+app.MapAkarnetCloudLoginEndpoints();
 app.MapAgencyEndpoints();
 app.MapProfileAndCenterEndpoints();
 
