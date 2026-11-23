@@ -75,3 +75,15 @@ Det finns ingen anledning att peka befintlig Railway web/API-tjänst mot den hä
 - Inskrivna tecken passerar browser-processen (även lösenord) transient för användarens egen Åkarnet-inloggning; ingen funktion får logga eller spara dem. Detta kräver säkerhetsgranskning av transport och infrastruktur före verkliga konton.
 
 **Inte lanseringsbart:** Det finns inget web-API, ingen WSS/HTTPS-ström, inga sessionsgrants i PostgreSQL, ingen färdig krypterad moln-vault och ingen användarvy för första inloggningen. Tester använder en *fake browser* och kan inte bevisa att Åkarnets verkliga login fungerar. Bygg och testa gateway/transport samt sessionskryptering innan broker körs i Railway.
+
+## Fas 1e – autentiserat API + atomär PostgreSQL-redeem (feature flag av)
+`api/Taxora.Api/Connections/AkarnetCloudLoginEndpoints.cs` tillför en backend-grund:
+- `POST /api/account/akarnet/cloud-login/start` kräver Taxora-cookie, giltig CSRF, exakt ett åkerimedlemskap med `owner/admin` och vald redovisningscentral Åkarnet. Den skapar ett slumpat femminuters-grant, lagrar endast hash och markerar äldre väntande grants för samma organisation som återkallade.
+- `POST /api/account/akarnet/cloud-login/redeem` kräver särskild intern `AkarnetCloud:WorkerSecret`, grant-id, org-id, user-id och grant-token. PostgreSQL `ExecuteUpdateAsync` markerar granten `consumed` atomärt endast om den fortfarande är `pending`, ej utgången och användaren fortfarande är åkeriadministratör.
+- `POST /api/account/akarnet/cloud-login/revoke` låter autentiserad användare återkalla egna väntande grants med CSRF.
+- `AkarnetCloud:EnableLoginGrants` är **false om den inte uttryckligen sätts till true** och kräver en separat hemlighet om minst 32 UTF-8 bytes. Lämna den av i Railway.
+- `20261123213000_AkarnetCloudLoginGrants` är en additiv EF Core-migration som behöver review, backup och explicit applicering innan flaggan kan aktiveras. Den migrerar **inte** automatiskt i Production.
+
+**Viktiga kvarvarande spärrar:** Stöd för exakt-ett-åkeri är medvetet konservativt. Rättigheter i framtida multi-organization-flöden behöver explicit val. E-postadress för Åkarnet väljs aldrig av klienten. Det finns fortfarande ingen React-vy, säkert browser-WSS/HTTPS-transportlager eller worker-vault. Även om granten kan utfärdas är status `broker_not_connected` för att inte påstå att en browser är klar. `redeem` bör dessutom begränsas till Railways privata nät och stark worker-auth; enbart hemlig header är inte fullständig defence-in-depth. Inga riktiga Åkarnet-konton får anslutas med denna byggsten ännu.
+
+**Kontrollera innan merge:** `dotnet build`, `dotnet ef migrations has-pending-model-changes`, test mot isolerad PostgreSQL, simultana redeem-anrop och CSRF/rolltester. Snapshot har uppdaterats för migrationen men behöver valideras med EF CLI och CI innan release.
