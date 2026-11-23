@@ -44,6 +44,43 @@ public sealed class AkarnetCloudBrowserClient(HttpClient http, IConfiguration co
             ? value : null;
     }
 
+    public async Task<bool> StartCollectionAsync(Guid orgId, Guid userId,
+        Guid runId, string period, CancellationToken ct)
+    {
+        using var req = Request(HttpMethod.Post, "/v1/collection");
+        req.Content = JsonContent.Create(new {
+            organizationId = orgId, userId, runId, period
+        });
+        using var response = await http.SendAsync(req, ct);
+        return response.StatusCode == System.Net.HttpStatusCode.Accepted;
+    }
+
+    /// <summary>Read an encrypted-at-rest report through private worker network.
+    /// Caller must already have authorized this org and run in PostgreSQL.</summary>
+    public async Task<byte[]?> DownloadReportAsync(Guid orgId, Guid runId,
+        CancellationToken ct)
+    {
+        using var req = Request(HttpMethod.Get,
+            $"/v1/reports/{orgId:D}/{runId:D}");
+        using var response = await http.SendAsync(req,
+            HttpCompletionOption.ResponseHeadersRead, ct);
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+        if (!response.IsSuccessStatusCode ||
+            response.Content.Headers.ContentLength is > 52428800)
+            return null;
+        await using var source = await response.Content.ReadAsStreamAsync(ct);
+        await using var dest = new MemoryStream();
+        var buffer = new byte[65536];
+        while (true)
+        {
+            var n = await source.ReadAsync(buffer, ct);
+            if (n == 0) break;
+            if (dest.Length + n > 52428800) return null;
+            await dest.WriteAsync(buffer.AsMemory(0, n), ct);
+        }
+        return dest.Length is > 0 and <= 52428800 ? dest.ToArray() : null;
+    }
+
     public async Task<bool> HasSessionAsync(Guid orgId, CancellationToken ct)
     {
         using var req = Request(HttpMethod.Get,
