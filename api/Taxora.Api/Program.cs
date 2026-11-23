@@ -175,6 +175,8 @@ if (!app.Environment.IsDevelopment())
     app.UseHsts();
     app.UseHttpsRedirection();
 }
+app.UseDefaultFiles();
+app.UseStaticFiles();
 app.UseRouting();
 app.UseRateLimiter();
 app.UseAuthentication();
@@ -373,5 +375,7 @@ app.MapGet("/api/auth/google/link-complete", async (HttpContext http, TaxoraDb d
 app.MapConnectionEndpoints();
 app.MapAgencyEndpoints();
 app.MapProfileAndCenterEndpoints();
+// React Router-style client routes use the same origin as /api for cookies and CSRF.
+app.MapFallbackToFile("index.html");
 
 app.Run();
