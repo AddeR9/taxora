@@ -51,7 +51,15 @@ export function createAkarnetCloudCollector({
       await page.goto('https://akarnet.se/',{waitUntil:'domcontentloaded',timeout:30000});
       const authenticatedEmail=async()=>{
         if(!page.url().startsWith('https://akarnet.se/')) return null;
-        return extractAuthenticatedEmail(await page.locator('body').innerText({timeout:10000}));
+        // The authenticated header is rendered after DOMContentLoaded in
+        // Åkarnet. Match the timing used by the proven local bridge.
+        try {
+          await page.waitForFunction(() =>
+            /Inloggad\\s+som\\s*:\\s*[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/i
+              .test(document.body?.innerText ?? ''), null, {timeout:8000});
+        } catch { return null; }
+        return extractAuthenticatedEmail(
+          await page.locator('body').innerText({timeout:10000}));
       };
       const email=await authenticatedEmail();
       if(!email || await verifyIdentity({organizationId,userId,runId,email}) !== true)
