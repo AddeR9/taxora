@@ -203,6 +203,7 @@ if (!app.Environment.IsDevelopment())
     app.UseHsts();
     app.UseHttpsRedirection();
 }
+app.UseStagingPreviewGate();
 app.UseDefaultFiles();
 app.UseStaticFiles();
 app.UseRouting();
