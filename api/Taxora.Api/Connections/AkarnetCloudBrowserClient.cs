@@ -1,0 +1,101 @@
+using System.Net.Http.Json;
+using System.Text.Json;
+
+namespace Taxora.Api.Connections;
+
+/// <summary>Private network only. No browser credential is ever returned to React.</summary>
+public sealed class AkarnetCloudBrowserClient(HttpClient http, IConfiguration config)
+{
+    private Uri Endpoint()
+    {
+        var raw = config["AkarnetCloud:BrokerPrivateUrl"] ?? "";
+        if (!Uri.TryCreate(raw, UriKind.Absolute, out var url) ||
+            url.Scheme != "http" || url.Host.EndsWith(".railway.internal",
+                StringComparison.OrdinalIgnoreCase) is false ||
+            !string.IsNullOrEmpty(url.Query) || !string.IsNullOrEmpty(url.UserInfo))
+            throw new InvalidOperationException("cloud_broker_not_configured");
+        return url;
+    }
+
+    private HttpRequestMessage Request(HttpMethod method, string path)
+    {
+        var secret = config["AkarnetCloud:WorkerSecret"];
+        if (string.IsNullOrWhiteSpace(secret) || secret.Length < 32)
+            throw new InvalidOperationException("cloud_broker_not_configured");
+        var request = new HttpRequestMessage(method, new Uri(Endpoint(), path));
+        request.Headers.TryAddWithoutValidation("X-Taxora-Worker-Key", secret);
+        return request;
+    }
+
+    public async Task<string?> StartAsync(Guid grantId, Guid orgId, Guid userId,
+        string token, CancellationToken ct)
+    {
+        using var req = Request(HttpMethod.Post, "/v1/sessions");
+        req.Content = JsonContent.Create(new {
+            grantId, organizationId = orgId, userId, grantToken = token
+        });
+        using var response = await http.SendAsync(req, ct);
+        if (!response.IsSuccessStatusCode) return null;
+        using var json = await response.Content.ReadFromJsonAsync<JsonDocument>(cancellationToken: ct);
+        if (json is null || !json.RootElement.TryGetProperty("sessionId", out var v)) return null;
+        var value = v.GetString();
+        return value is { Length: 43 } && value.All(c =>
+            c is >= 'A' and <= 'Z' or >= 'a' and <= 'z' or >= '0' and <= '9' or '-' or '_')
+            ? value : null;
+    }
+
+    public async Task<bool> HasSessionAsync(Guid orgId, CancellationToken ct)
+    {
+        using var req = Request(HttpMethod.Get,
+            "/v1/sessions/status?organizationId=" + orgId.ToString("D"));
+        using var response = await http.SendAsync(req, ct);
+        if (!response.IsSuccessStatusCode) return false;
+        var result = await response.Content.ReadFromJsonAsync<JsonDocument>(cancellationToken: ct);
+        using (result)
+            return result?.RootElement.TryGetProperty("hasSession", out var value) == true &&
+                value.ValueKind == JsonValueKind.True;
+    }
+
+    public async Task<byte[]?> ScreenshotAsync(string sessionId, Guid orgId,
+        Guid userId, CancellationToken ct)
+    {
+        using var req = Request(HttpMethod.Get,
+            $"/v1/sessions/{sessionId}/screenshot?organizationId={orgId:D}&userId={userId:D}");
+        using var response = await http.SendAsync(req,
+            HttpCompletionOption.ResponseHeadersRead, ct);
+        if (!response.IsSuccessStatusCode ||
+            response.Content.Headers.ContentType?.MediaType != "image/jpeg" ||
+            response.Content.Headers.ContentLength is > 3_000_000) return null;
+        var bytes = await response.Content.ReadAsByteArrayAsync(ct);
+        return bytes.Length is > 0 and <= 3_000_000 ? bytes : null;
+    }
+
+    public async Task<bool> CommandAsync(string sessionId, Guid orgId,
+        Guid userId, object command, string kind, CancellationToken ct)
+    {
+        using var req = Request(HttpMethod.Post, $"/v1/sessions/{sessionId}/{kind}");
+        req.Content = JsonContent.Create(command);
+        using var response = await http.SendAsync(req, ct);
+        return response.IsSuccessStatusCode;
+    }
+
+    public async Task CloseAsync(string sessionId, Guid orgId, Guid userId, CancellationToken ct)
+    {
+        using var req = Request(HttpMethod.Delete, $"/v1/sessions/{sessionId}");
+        req.Content = JsonContent.Create(new { organizationId = orgId, userId });
+        using var _ = await http.SendAsync(req, ct);
+    }
+
+    public async Task<string?> FinishAsync(string sessionId, Guid orgId, Guid userId,
+        CancellationToken ct)
+    {
+        using var req = Request(HttpMethod.Post, $"/v1/sessions/{sessionId}/finish");
+        req.Content = JsonContent.Create(new { organizationId = orgId, userId });
+        using var response = await http.SendAsync(req, ct);
+        if (!response.IsSuccessStatusCode) return null;
+        var result = await response.Content.ReadFromJsonAsync<JsonDocument>(cancellationToken: ct);
+        using (result)
+            return result?.RootElement.TryGetProperty("status", out var value) == true
+                ? value.GetString() : null;
+    }
+}
