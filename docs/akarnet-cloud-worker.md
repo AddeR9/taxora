@@ -35,3 +35,14 @@ docker run --rm taxora-akarnet-browser
 - Först därefter: driftsätt worker i `taxora-staging`; separat PR och godkännande före merge till `develop`.
 
 Det finns ingen anledning att peka befintlig Railway web/API-tjänst mot den här Dockerfilen.
+
+## Fas 1b – huvudlös verifiering av en redan etablerad session
+
+- `cloud/session-identity.mjs` validerar att Playwright storageState endast innehåller Åkarnet-cookies och HTTPS-origins. Den jämför sidhuvudets autentiserade e-post med serverns HMAC-fingerprint med timing-safe jämförelse.
+- `cloud/session-probe.mjs` är ett **read-only diagnostikverktyg**, inte en webbinloggning. Det tar en **redan krypterat lagrad och behörighetskontrollerat dekrypterad** session via privat stdin och förväntad fingerprint + HMAC-nyckel från en betrodd worker-miljö. Det startar huvudlös Chromium, öppnar Åkarnet och returnerar endast `verified` eller `reconnect_required`; ingen session eller e-post skrivs till stdout.
+- `cloud/session-identity.test.mjs` testar tillåtna domäner, felaktiga ursprung, matchning, mismatch, tvetydig header och ServiceNr-uteslutning.
+- CI i `.github/workflows/akarnet-cloud-worker-check.yml` kör enhetstester och Docker/Chromium-smoke. CI och riktig Åkarnet-session måste verifieras separat; enhetstester bevisar inte end-to-end-inloggning.
+
+**Molninloggning för en ny kund är fortfarande inte implementerad.** Att starta ett vanligt headless-fönster på Railway ger inte kunden ett säkert sätt att logga in. Innan riktig onboarding väljer vi en säker, kortlivad användarinteraktion med server-side browser, explicit behörighet och återkallning samt skydd mot sessionsläckage. Vi ska inte efterfråga kundens Åkarnet-lösenord i Taxoras egna formulär eller flytta cookies genom React.
+
+**Kör inte session-proben manuellt med verkliga kundcookies eller HMAC-hemligheter i terminalhistorik eller CI.** Den är ett internt byggblock, inte en färdig tjänst.
