@@ -134,6 +134,11 @@ export class AkarnetBrowserBroker {
         ? s.page.touchscreen.tap(x, y) : s.page.mouse.click(x, y);
     });
   }
+  async scroll(scope, deltaY) {
+    if (!Number.isInteger(deltaY) || Math.abs(deltaY) > 1100)
+      throw new Error('invalid_input');
+    await this.#withSession(scope, s => s.page.mouse.wheel(0, deltaY));
+  }
   async type(scope, text) {
     if (typeof text !== 'string' || text.length > 256 ||
         /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(text))
