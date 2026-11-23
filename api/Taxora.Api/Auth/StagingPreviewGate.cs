@@ -1,0 +1,69 @@
+using System.Security.Cryptography;
+using System.Text;
+
+namespace Taxora.Api.Auth;
+
+/// <summary>
+/// Optional staging-only preview gate; must be explicitly configured in Railway.
+/// Keeps anonymous visitors from triggering email codes or exploring a beta UI.
+/// Internal browser broker callbacks still require their own strong worker secret.
+/// </summary>
+public static class StagingPreviewGate
+{
+    public static WebApplication UseStagingPreviewGate(this WebApplication app)
+    {
+        var password = app.Configuration["Staging:PreviewPassword"];
+        if (string.IsNullOrWhiteSpace(password)) return app;
+        if (Encoding.UTF8.GetByteCount(password) < 20)
+            throw new InvalidOperationException("Staging preview password too short.");
+        var expected = SHA256.HashData(Encoding.UTF8.GetBytes("taxora:" + password));
+        var worker = app.Configuration["AkarnetCloud:WorkerSecret"] ?? "";
+
+        app.Use(async (context, next) =>
+        {
+            var path = context.Request.Path.Value ?? "";
+            if (path.Equals("/api/health", StringComparison.OrdinalIgnoreCase))
+            {
+                await next();
+                return;
+            }
+            if (path.StartsWith("/api/account/akarnet/cloud-login/",
+                    StringComparison.OrdinalIgnoreCase) &&
+                Encoding.UTF8.GetByteCount(worker) >= 32 &&
+                SecureEquals(worker, context.Request.Headers["X-Taxora-Worker-Key"].ToString()))
+            {
+                await next();
+                return;
+            }
+            var authorization = context.Request.Headers.Authorization.ToString();
+            var valid = false;
+            if (authorization.StartsWith("Basic ", StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    var decoded = Convert.FromBase64String(authorization[6..].Trim());
+                    if (decoded.Length <= 256)
+                        valid = CryptographicOperations.FixedTimeEquals(
+                            expected, SHA256.HashData(decoded));
+                    CryptographicOperations.ZeroMemory(decoded);
+                }
+                catch (FormatException) { /* invalid header */ }
+            }
+            if (!valid)
+            {
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                context.Response.Headers.WWWAuthenticate = "Basic realm=\"Taxora Staging\", charset=\"UTF-8\"";
+                context.Response.Headers.CacheControl = "no-store";
+                return;
+            }
+            await next();
+        });
+        return app;
+    }
+
+    private static bool SecureEquals(string expected, string provided) =>
+        Encoding.UTF8.GetByteCount(provided) >= 32 &&
+        CryptographicOperations.FixedTimeEquals(
+            SHA256.HashData(Encoding.UTF8.GetBytes(expected)),
+            SHA256.HashData(Encoding.UTF8.GetBytes(provided)));
+}
