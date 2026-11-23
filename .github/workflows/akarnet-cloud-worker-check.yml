@@ -14,6 +14,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet build api/Taxora.Api/Taxora.Api.csproj -c Release
       - run: node --test integrations/akarnet/cloud/*.test.mjs
       - run: docker build -f Dockerfile.akarnet-worker -t taxora-akarnet-worker-smoke .
       - run: docker run --rm taxora-akarnet-worker-smoke
