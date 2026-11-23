@@ -61,7 +61,7 @@ export class AkarnetBrowserBroker {
       sweepTimer.unref?.();
       this.#sessions.set(sessionId, { browser, context, page, organizationId, userId,
         expiresAt: this.#now() + 10 * 60_000, lastAction: this.#now(),
-        sweepTimer, busy: false });
+        sweepTimer, queue: Promise.resolve(), waiting: 0 });
       return sessionId;
     } catch (error) {
       await browser?.close().catch(() => {});
@@ -76,15 +76,22 @@ export class AkarnetBrowserBroker {
       throw new Error('session_not_found');
     if (this.#now() >= s.expiresAt || this.#now() - s.lastAction >= 2 * 60_000)
       throw new Error('session_expired');
-    if (s.busy) throw new Error('session_busy');
-    s.busy = true;
+    if (s.waiting >= 6) throw new Error('session_busy');
+    s.waiting++;
+    const previous = s.queue;
+    let release;
+    s.queue = new Promise(resolve => { release = resolve; });
+    await previous;
     try {
+      if (!this.#sessions.has(scope.sessionId)) throw new Error('session_not_found');
+      if (this.#now() >= s.expiresAt || this.#now() - s.lastAction >= 2 * 60_000)
+        throw new Error('session_expired');
       if (!isAkarnet(s.page.url())) throw new Error('navigation_blocked');
       const result = await action(s);
       if (!isAkarnet(s.page.url())) throw new Error('navigation_blocked');
       if (markActivity) s.lastAction = this.#now();
       return result;
-    } finally { s.busy = false; }
+    } finally { s.waiting--; release(); }
   }
 
   // Buffer contains sensitive content: never cache, log or send to unauthenticated users.
