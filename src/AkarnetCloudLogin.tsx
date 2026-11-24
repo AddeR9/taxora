@@ -9,9 +9,10 @@ type Props = {
   viewport: { width: number; height: number };
   onConnected: () => Promise<void>;
   onClose: () => void;
+  onFailed: (message: string) => void;
 };
 
-export function AkarnetCloudLogin({ sessionId, device, viewport, onConnected, onClose }: Props) {
+export function AkarnetCloudLogin({ sessionId, device, viewport, onConnected, onClose, onFailed }: Props) {
   const mobile = device === 'mobile';
   const [screen, setScreen] = useState<string | null>(null);
   const [status, setStatus] = useState('Logga in på Åkarnet.');
@@ -25,8 +26,8 @@ export function AkarnetCloudLogin({ sessionId, device, viewport, onConnected, on
   const queue = useRef<Promise<void>>(Promise.resolve());
   const pending = useRef(0);
   const finished = useRef(false);
-  const callbacks = useRef({ onConnected, onClose });
-  callbacks.current = { onConnected, onClose };
+  const callbacks = useRef({ onConnected, onClose, onFailed });
+  callbacks.current = { onConnected, onClose, onFailed };
 
   useEffect(() => {
     let active = true;
@@ -35,6 +36,14 @@ export function AkarnetCloudLogin({ sessionId, device, viewport, onConnected, on
     let lastVerify = 0;
     let verifyFailures = 0;
     finished.current = false;
+    const fail = (message: string) => {
+      if (!active || finished.current) return;
+      finished.current = true;
+      keyboardRef.current?.blur();
+      void cloudLoginClose(sessionId).catch(() => {});
+      callbacks.current.onFailed(message);
+      callbacks.current.onClose();
+    };
     const tick = async () => {
       if (!active || finished.current) return;
       try {
@@ -55,10 +64,22 @@ export function AkarnetCloudLogin({ sessionId, device, viewport, onConnected, on
               finally { if (active) callbacks.current.onClose(); }
               return;
             }
+            if (result.status === 'account_already_linked') {
+              fail('Åkarnet-kontot är redan kopplat till ett annat företag i Taxora. Ingen ny anslutning sparades.');
+              return;
+            }
+            if (result.status === 'identity_mismatch') {
+              fail('Åkarnet-kontot kunde inte verifieras för detta företag. Ingen ny anslutning sparades.');
+              return;
+            }
+            if (result.status === 'session_ended') {
+              fail('Inloggningssessionen avslutades innan den kunde verifieras. Anslut igen.');
+              return;
+            }
           } catch {
             if (!active || finished.current) return;
             if (++verifyFailures >= 3) {
-              setError('Kunde inte verifiera anslutningen. Stäng och försök igen.');
+              fail('Kunde inte verifiera Åkarnet-anslutningen. Anslut igen.');
               return;
             }
           }
@@ -76,8 +97,7 @@ export function AkarnetCloudLogin({ sessionId, device, viewport, onConnected, on
         if (!active || finished.current) return;
         const code = (failure as Error & { httpStatus?: number })?.httpStatus;
         if (code === 403 || code === 409) {
-          setError(failure instanceof Error ? failure.message : 'Åkarnet-fönstret kunde inte visas.');
-          finished.current = true;
+          fail(failure instanceof Error ? failure.message : 'Åkarnet-fönstret kunde inte visas.');
         } else if (++failures >= 3) {
           setError('Åkarnet-fönstret kunde inte visas. Stäng och försök igen.');
         }
@@ -169,9 +189,15 @@ export function AkarnetCloudLogin({ sessionId, device, viewport, onConnected, on
   };
 
   const relay = (field: HTMLInputElement) => {
+    const marker = '\u200B';
     const value = field.value;
-    field.value = '';
-    if (value) enqueue({ kind: 'type', text: value });
+    field.value = marker;
+    field.setSelectionRange(1, 1);
+    if (!value) enqueue({ kind: 'key', key: 'Backspace' });
+    else {
+      const text = value.replace(marker, '');
+      if (text) enqueue({ kind: 'type', text });
+    }
   };
 
   return <div className={`akarnet-cloud-overlay ${mobile ? 'akarnet-cloud-mobile' : ''}`} role="presentation">
@@ -201,20 +227,20 @@ export function AkarnetCloudLogin({ sessionId, device, viewport, onConnected, on
           alt="Åkarnets aktuella webbläsarfönster" draggable={false}/>
           : <p className="akarnet-cloud-loading">Öppnar Åkarnet …</p>}
       </div>
-      {mobile && <div className="akarnet-cloud-keyboard">
-        <input ref={keyboardRef} className="akarnet-keyboard-proxy"
+      {mobile && <input ref={keyboardRef} className="akarnet-keyboard-proxy"
           aria-label="Inmatning till valt fält i Åkarnet"
           type="password" inputMode="text" autoComplete="off" tabIndex={-1}
           autoCorrect="off" autoCapitalize="none" spellCheck={false}
+          onFocus={event => {
+            event.currentTarget.value = '\u200B';
+            event.currentTarget.setSelectionRange(1, 1);
+          }}
+          onBlur={event => { event.currentTarget.value = ''; }}
           onInput={event => {
             if (!(event.nativeEvent as InputEvent).isComposing) relay(event.currentTarget);
           }}
           onCompositionEnd={event => relay(event.currentTarget)}
-          onKeyDown={mobileKey}/>
-        <button type="button" onClick={() => keyboardRef.current?.focus({ preventScroll: true })}>Tangentbord</button>
-        <button type="button" onClick={() => keyboardRef.current?.blur()}>Dölj</button>
-        <button type="button" onClick={() => { enqueue({ kind: 'key', key: 'Backspace' }); }}>Radera</button>
-      </div>}
+          onKeyDown={mobileKey}/>}
       {error && <p role="alert" className="akarnet-cloud-error">{error}</p>}
       <p className="akarnet-cloud-hint">Fönstret stängs automatiskt när kontot har verifierats. Staging – använd inte riktiga kundkonton.</p>
     </section>
