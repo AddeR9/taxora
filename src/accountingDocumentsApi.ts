@@ -1,6 +1,6 @@
 import type { DocumentKind, DraftDocument } from './AccountingDocuments';
 
-type StoredDocument = { id: string; fileName: string; period: string | null; kind: DocumentKind };
+type StoredDocument = { id: string; fileName: string; period: string | null; kind: DocumentKind; analysisState: string; supplier?: string; documentDate?: string; grossAmount?: number; vatAmount?: number; currency?: string };
 const base = '/api/accounting-documents';
 async function checked(response: Response) {
   if (response.ok) return response;
@@ -12,7 +12,7 @@ async function csrf() {
   const response = await checked(await fetch('/api/auth/csrf', { credentials: 'include', cache: 'no-store' }));
   return (await response.json() as { token: string }).token;
 }
-const convert = (d: StoredDocument): DraftDocument => ({ id: d.id, fileName: d.fileName, kind: d.kind, month: d.period?.slice(0,7) ?? '' });
+const convert = (d: StoredDocument): DraftDocument => ({ ...d, month: d.period?.slice(0,7) ?? '' });
 export async function listDocuments(): Promise<DraftDocument[]> {
   const result: DraftDocument[] = [];
   for (let page = 0; page <= 10000; page++) {

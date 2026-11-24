@@ -24,7 +24,8 @@ public static class AccountingDocumentEndpoints
 
     private static object Dto(AccountingDocument d) => new
     {
-        d.Id, d.FileName, d.ContentType, d.ByteLength, d.Kind, d.Period, d.Status, d.CreatedAt
+        d.Id, d.FileName, d.ContentType, d.ByteLength, d.Kind, d.Period, d.Status, d.CreatedAt,
+        d.AnalysisState, d.DocumentDate, d.Supplier, d.Currency, d.GrossAmount, d.VatAmount
     };
 
     private static string? Detect(byte[] b)
@@ -54,7 +55,7 @@ public static class AccountingDocumentEndpoints
         });
 
         api.MapPost("", async (HttpContext http, IAntiforgery antiforgery, TaxoraDb db,
-            IAccountingObjectStore store, CancellationToken ct) =>
+            IAccountingObjectStore store, AccountingAnalyzer analyzer, CancellationToken ct) =>
         {
             var owner = await Owner(http, db, ct);
             if (owner is null) return Results.Forbid();
@@ -81,7 +82,8 @@ public static class AccountingDocumentEndpoints
             {
                 Id = id, OrganizationId = owner.Value.Organization, UploadedByUserId = owner.Value.User,
                 FileName = name, ContentType = type, Sha256 = hash, ByteLength = bytes.Length,
-                ObjectKey = $"accounting/{owner.Value.Organization:N}/{id:N}"
+                ObjectKey = $"accounting/{owner.Value.Organization:N}/{id:N}",
+                AnalysisState = analyzer.Enabled ? "queued" : "manual"
             };
             await store.PutAsync(doc.ObjectKey, bytes, type, ct);
             // On DB failure the immutable object may be orphaned. Reconcile objects out of band;
@@ -129,7 +131,7 @@ public static class AccountingDocumentEndpoints
             }
             var count = await db.AccountingDocuments.Where(d => d.Id == id && d.OrganizationId == owner.Value.Organization &&
                 d.ExcludedAt == null && d.Status == "needs_review")
-                .ExecuteUpdateAsync(s => s.SetProperty(d => d.Period, period).SetProperty(d => d.Kind, input.Kind!), ct);
+                .ExecuteUpdateAsync(s => s.SetProperty(d => d.Period, period).SetProperty(d => d.Kind, input.Kind!).SetProperty(d => d.AnalysisState, "manual"), ct);
             return count == 1 ? Results.NoContent() : Results.NotFound();
         });
 

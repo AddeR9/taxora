@@ -14,6 +14,15 @@ public sealed class AccountingDocument
     public string Kind { get; set; } = "other";
     public DateOnly? Period { get; set; }
     public string Status { get; set; } = "needs_review";
+    public string AnalysisState { get; set; } = "manual";
+    public DateTimeOffset? AnalysisStartedAt { get; set; }
+    public Guid? AnalysisClaim { get; set; }
+    public DateOnly? DocumentDate { get; set; }
+    public string? Supplier { get; set; }
+    public string? Currency { get; set; }
+    public decimal? GrossAmount { get; set; }
+    public decimal? VatAmount { get; set; }
+    public string? AnalysisModel { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? ExcludedAt { get; set; }
     public Guid? ExcludedByUserId { get; set; }
