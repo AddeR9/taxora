@@ -1,0 +1,77 @@
+/* Approved Taxora document workspace: navy, white and restrained neutral states. */
+.taxora-accounting-workspace{display:grid;gap:18px;min-width:0;align-content:start}
+.taxora-doc-upload{background:#fff;border:1px solid #d7dde6;border-radius:9px;padding:24px 21px;color:#0c2344;min-width:0}
+.taxora-doc-upload h2{margin:0;font-size:25px;letter-spacing:-.5px}
+.taxora-doc-upload>p{font-size:14px;color:#617286;line-height:1.5;margin:8px 0 16px}
+.taxora-drop-area{display:flex;flex-direction:column;align-items:center;text-align:center;gap:12px;padding:26px 16px;border:1px dashed #9aa9bc;border-radius:8px;background:#fafbfc;color:#0c2344}
+.taxora-drop-area.is-dragging{background:#edf1f5;outline:2px solid #0c2344;outline-offset:2px}
+.taxora-drop-area>strong{font-size:18px}
+.taxora-drop-area>span,.taxora-drop-area>small{color:#617286;font-size:13px;line-height:1.5}
+.taxora-doc-primary,.taxora-doc-link,.taxora-doc-more,.taxora-doc-menu button,.taxora-doc-filters button{font:inherit;cursor:pointer}
+.taxora-doc-primary{border:1px solid #0c2344;background:#0c2344;color:#fff;font-weight:700;border-radius:6px;padding:11px 20px;min-height:44px}
+.taxora-doc-link{background:none;border:0;color:#0c2344;font-weight:650;padding:8px;min-height:44px}
+.taxora-doc-preview-note{border-left:3px solid #f6c844;padding:8px 12px;background:#f5f6f7;margin-bottom:0!important}
+.taxora-doc-notice{margin:12px 0!important}
+.taxora-doc-feedback,.taxora-doc-review{margin-top:16px;border:1px solid #d7dde6;border-radius:7px;padding:14px;display:grid;gap:10px}
+.taxora-doc-feedback>div{display:flex;justify-content:space-between;gap:8px;font-size:14px}
+.taxora-doc-review h3,.taxora-doc-review p{margin:0}
+.taxora-doc-review h3{font-size:16px;color:#805300}
+.taxora-doc-review p{font-size:13px;color:#617286}
+.taxora-doc-review-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(100px,auto) minmax(130px,auto) auto;gap:8px;align-items:end;border-top:1px solid #e4e9ee;padding-top:10px}
+.taxora-doc-review-row label,.taxora-doc-edit label{display:grid;gap:4px;font-size:12px;color:#526174;min-width:0}
+.taxora-doc-review-row select,.taxora-doc-edit select{font:inherit;color:#0c2344;background:#fff;border:1px solid #9aa9bc;border-radius:5px;min-height:40px;padding:6px;max-width:100%;width:100%}
+.taxora-doc-filename{overflow-wrap:anywhere;min-width:0;font-size:14px}
+.taxora-month-accordion{display:grid;gap:10px}
+.taxora-month-item{border:1px solid #d7dde6;border-radius:8px;min-width:0;overflow:hidden}
+.taxora-month-heading{margin:0}
+.taxora-month-toggle{width:100%;border:0;background:#fff;color:#0c2344;cursor:pointer;text-align:left;padding:15px;font:inherit;display:grid;gap:12px}
+.taxora-month-toggle:hover{background:#fafbfc}
+.taxora-month-toggle:focus-visible,.taxora-accounting-workspace button:focus-visible,.taxora-accounting-workspace select:focus-visible,.taxora-accounting-workspace a:focus-visible{outline:2px solid #0c2344;outline-offset:-2px}
+.taxora-month-top,.taxora-month-right{display:flex;align-items:center;gap:8px}
+.taxora-month-top{justify-content:space-between;flex-wrap:wrap}
+.taxora-month-name{font-size:17px;font-weight:750}
+.taxora-month-right{margin-left:auto}
+.taxora-month-chevron{flex-shrink:0;transition:transform .15s}
+.taxora-month-chevron.is-open{transform:rotate(180deg)}
+.taxora-month-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.taxora-month-metrics>span{display:grid;gap:4px;min-width:0}
+.taxora-month-metrics small{font-size:12px;font-weight:500;color:#617286;overflow-wrap:anywhere}
+.taxora-month-metrics strong{font-size:14px;font-weight:650;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.taxora-month-detail{padding:15px;background:#fafbfc;border-top:1px solid #e4e9ee;color:#0c2344}
+.taxora-month-detail[hidden]{display:none}
+.taxora-month-report{display:grid;gap:12px}
+.taxora-month-report-head{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap}
+.taxora-month-report-head h4,.taxora-month-documents h3{font-size:15px;margin:0}
+.taxora-month-report-head p{font-size:12px;color:#617286;margin:4px 0 0}
+.taxora-month-report .taxora-report-actions{justify-content:flex-start;flex-wrap:wrap;gap:10px;align-items:center}
+.taxora-month-report .taxora-report-actions button,.taxora-month-report .taxora-report-actions a{min-height:44px;align-items:center}
+.taxora-month-bookkeeping{display:flex;align-items:center;gap:8px;flex-wrap:wrap;border-top:1px solid #e4e9ee;margin-top:15px;padding:14px 0;font-size:13px}
+.taxora-month-bookkeeping small{width:100%;font-size:12px;color:#617286}
+.taxora-month-documents{border-top:1px solid #e4e9ee;padding-top:14px}
+.taxora-doc-filters{display:flex;gap:5px;flex-wrap:wrap;margin:12px 0}
+.taxora-doc-filters button{border:1px solid #d7dde6;background:#fff;border-radius:5px;padding:8px 11px;color:#0c2344;font-size:13px;min-height:40px}
+.taxora-doc-filters button[aria-pressed=true]{background:#0c2344;color:#fff;border-color:#0c2344}
+.taxora-doc-empty{color:#617286;font-size:13px;line-height:1.5}
+.taxora-doc-list-item{border-top:1px solid #e4e9ee;padding:10px 0}
+.taxora-doc-row{display:flex;align-items:center;gap:10px}
+.taxora-doc-row svg{flex-shrink:0}
+.taxora-doc-file{flex:1;min-width:0;display:grid;gap:3px}
+.taxora-doc-file small{color:#617286;font-size:12px}
+.taxora-doc-more{border:0;background:transparent;color:#0c2344;font-size:24px;min-width:44px;min-height:44px}
+.taxora-doc-menu{display:grid;gap:2px;border:1px solid #d7dde6;border-radius:6px;background:#fff;padding:7px;margin-top:5px}
+.taxora-doc-menu button{border:0;background:none;color:#0c2344;text-align:left;padding:9px;min-height:40px;font-size:13px}
+.taxora-doc-menu button:hover{background:#f5f6f7}
+.taxora-doc-remove{color:#9a332e!important}
+.taxora-doc-edit{display:grid;gap:8px;padding:10px;border-top:1px solid #e4e9ee;font-size:13px}
+@media(max-width:700px){
+ .taxora-doc-upload{padding:17px 13px}
+ .taxora-doc-upload h2{font-size:21px}
+ .taxora-drop-area{padding:20px 12px}
+ .taxora-month-toggle,.taxora-month-detail{padding:12px}
+ .taxora-month-metrics{gap:6px}
+ .taxora-month-metrics small{font-size:11px}
+ .taxora-month-metrics strong{font-size:13px}
+ .taxora-doc-review-row{grid-template-columns:1fr 1fr}
+ .taxora-doc-review-row>.taxora-doc-filename{grid-column:1/-1}
+}
+@media(prefers-reduced-motion:reduce){.taxora-month-chevron{transition:none}}
