@@ -1,4 +1,5 @@
 using Taxora.Api.Connections;
+using Taxora.Api.Accounting;
 using Taxora.Api.Agencies;
 using Taxora.Api.ReportingCenters;
 using System.Security.Claims;
@@ -77,6 +78,7 @@ if (railwayProxy)
     });
 }
 
+builder.Services.AddSingleton<IAccountingObjectStore, S3AccountingObjectStore>();
 builder.Services.AddDbContext<TaxoraDb>(options => options.UseNpgsql(dbConnection));
 builder.Services.AddSingleton<LocalAkarnetBridge>();
 // Host exactly the same singleton that owns the local Playwright mutex.
@@ -437,6 +439,7 @@ app.MapAkarnetCloudBrowserEndpoints();
 app.MapAkarnetCloudReportEndpoints();
 app.MapAgencyEndpoints();
 app.MapProfileAndCenterEndpoints();
+app.MapAccountingDocumentEndpoints();
 
 app.MapFallbackToFile("index.html");
 

@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { DocumentUpload, MonthlyDocuments } from './AccountingDocuments';
 import type { DraftDocument } from './AccountingDocuments';
+import { listDocuments, uploadDocument, saveDocument, excludeDocument } from './accountingDocumentsApi';
 import './accountingDocuments.css';
 import { getReportSummary, reportDownloadUrl } from './connectionApi';
 import type { ReportSummary } from './connectionApi';
@@ -80,9 +81,42 @@ export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeri
   const [expanded, setExpanded] = useState<string[]>([]);
   const [documents, setDocuments] = useState<DraftDocument[]>([]);
   const documentMonths = availableYears.flatMap(y => Array.from({ length: y === currentYear ? currentMonth : 12 }, (_, i) => `${y}-${String((y === currentYear ? currentMonth : 12) - i).padStart(2, '0')}`));
-  const addDocuments = (files: File[]) => setDocuments(old => [...old, ...files.map(file => ({ id: crypto.randomUUID(), file, month: '', kind: 'other' as const }))]);
-  const updateDocument = (id: string, changes: Partial<Pick<DraftDocument, 'month' | 'kind'>>) => setDocuments(old => old.map(doc => doc.id === id ? { ...doc, ...changes } : doc));
-  const removeDocument = (id: string) => setDocuments(old => old.filter(doc => doc.id !== id));
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState('');
+  const locked = useRef(true);
+  useEffect(() => {
+    let active = true;
+    locked.current = true; setBusy(true);
+    listDocuments().then(rows => { if (active) setDocuments(rows); })
+      .catch(e => { if (active) setError(String(e.message ?? e)); })
+      .finally(() => { if (active) { locked.current = false; setBusy(false); } });
+    return () => { active = false; };
+  }, []);
+  const perform = async (action: () => Promise<void>) => {
+    if (locked.current) return;
+    locked.current = true; setBusy(true); setError('');
+    try { await action(); }
+    catch (e) { setError(e instanceof Error ? e.message : 'Dokumentåtgärden misslyckades.'); }
+    finally { locked.current = false; setBusy(false); }
+  };
+  const reloadDocuments = () => { void perform(async () => setDocuments(await listDocuments())); };
+  const addDocuments = (files: File[]) => { void perform(async () => {
+    const failed: string[] = [];
+    for (const file of files) {
+      try { const doc = await uploadDocument(file); setDocuments(old => [doc, ...old]); }
+      catch (e) { failed.push(file.name + ': ' + (e instanceof Error ? e.message : 'Fel')); }
+    }
+    if (failed.length) setError(failed.join(' · '));
+  }); };
+  const updateDocument = (id: string, changes: Partial<Pick<DraftDocument, 'month' | 'kind'>>) => { void perform(async () => {
+    const doc = documents.find(d => d.id === id);
+    if (!doc) return;
+    const next = { ...doc, ...changes };
+    await saveDocument(next); setDocuments(old => old.map(d => d.id === id ? next : d));
+  }); };
+  const removeDocument = (id: string) => { void perform(async () => {
+    await excludeDocument(id); setDocuments(old => old.filter(d => d.id !== id));
+  }); };
   const [summaries, setSummaries] = useState<Record<string, ReportSummary>>({});
   useEffect(() => {
     let cancelled = false;
@@ -137,7 +171,7 @@ export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeri
   const position = availableYears.indexOf(year);
 
   return <div className="taxora-accounting-workspace">
-    <DocumentUpload documents={documents} onAdd={addDocuments} onUpdate={updateDocument} onRemove={removeDocument} months={documentMonths}/>
+    <DocumentUpload documents={documents} onAdd={addDocuments} onUpdate={updateDocument} onRemove={removeDocument} months={documentMonths} busy={busy} error={error} onReload={reloadDocuments}/>
     <section className="taxora-reports-card" aria-labelledby="taxora-monthly-title">
     <div className="taxora-reports-heading">
       <h2 id="taxora-monthly-title">Månadsrapporter</h2>
@@ -191,7 +225,7 @@ export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeri
                 </div>}
               </div>
               <div className="taxora-month-bookkeeping"><strong>Bokföringsstatus</strong><span className="taxora-chip taxora-chip-neutral">Underlag samlas in</span><small>Förhandsvisning – kontering och byrågranskning är inte aktiverade.</small></div>
-              <MonthlyDocuments documents={monthDocuments} months={documentMonths} onUpdate={updateDocument} onRemove={removeDocument}/>
+              <MonthlyDocuments documents={monthDocuments} months={documentMonths} onUpdate={updateDocument} onRemove={removeDocument} busy={busy}/>
             </>}
           </div>
         </article>;

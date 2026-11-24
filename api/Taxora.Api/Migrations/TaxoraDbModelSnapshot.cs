@@ -90,6 +90,38 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
             b.ToTable("EmailLoginCodes");
         });
 
+        modelBuilder.Entity<AccountingDocument>(b =>
+        {
+            b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+            b.Property<Guid>("OrganizationId").HasColumnType("uuid");
+            b.Property<Guid>("UploadedByUserId").HasColumnType("uuid");
+            b.Property<string>("FileName").IsRequired().HasMaxLength(300).HasColumnType("character varying(300)");
+            b.Property<string>("ContentType").IsRequired().HasMaxLength(100).HasColumnType("character varying(100)");
+            b.Property<string>("ObjectKey").IsRequired().HasMaxLength(400).HasColumnType("character varying(400)");
+            b.Property<string>("Sha256").IsRequired().HasMaxLength(64).HasColumnType("character varying(64)");
+            b.Property<long>("ByteLength").HasColumnType("bigint");
+            b.Property<string>("Kind").IsRequired().HasMaxLength(16).HasColumnType("character varying(16)");
+            b.Property<DateOnly?>("Period").HasColumnType("date");
+            b.Property<string>("Status").IsRequired().HasMaxLength(32).HasColumnType("character varying(32)");
+            b.Property<DateTimeOffset>("CreatedAt").HasColumnType("timestamp with time zone");
+            b.Property<DateTimeOffset?>("ExcludedAt").HasColumnType("timestamp with time zone");
+            b.Property<Guid?>("ExcludedByUserId").HasColumnType("uuid");
+            b.HasKey("Id");
+            b.HasIndex("OrganizationId", "Sha256").IsUnique();
+            b.HasIndex("OrganizationId", "Period");
+            b.HasIndex("ObjectKey").IsUnique();
+            b.HasIndex("UploadedByUserId");
+            b.HasIndex("ExcludedByUserId");
+            b.ToTable("AccountingDocuments");
+        });
+
+        modelBuilder.Entity<AccountingDocument>(b =>
+        {
+            b.HasOne<Organization>().WithMany().HasForeignKey("OrganizationId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+            b.HasOne<TaxoraUser>().WithMany().HasForeignKey("UploadedByUserId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+            b.HasOne<TaxoraUser>().WithMany().HasForeignKey("ExcludedByUserId").OnDelete(DeleteBehavior.Restrict);
+        });
+
         modelBuilder.Entity<AkarnetConnection>(b =>
         {
                 b.Property<Guid>("Id")
