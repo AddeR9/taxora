@@ -94,8 +94,8 @@ async function cloudPost<T>(path: string, payload: object): Promise<T> {
     body: JSON.stringify(payload)
   }));
 }
-export async function cloudLoginStart(device: 'mobile' | 'desktop'): Promise<{ sessionId: string; expiresAt: string }> {
-  return cloudPost('start', { device });
+export async function cloudLoginStart(device: 'mobile' | 'desktop', viewport: { width: number; height: number }): Promise<{ sessionId: string; expiresAt: string }> {
+  return cloudPost('start', { device, ...viewport });
 }
 export async function cloudLoginScreen(sessionId: string): Promise<Blob> {
   const res = await fetch('/api/account/akarnet/cloud-login/screenshot?sessionId=' +
