@@ -35,6 +35,8 @@ public sealed class AkarnetCloudBrowserClient(HttpClient http, IConfiguration co
             grantId, organizationId = orgId, userId, grantToken = token, device, width, height
         });
         using var response = await http.SendAsync(req, ct);
+        if (response.StatusCode == System.Net.HttpStatusCode.Conflict)
+            throw new InvalidOperationException("browser_busy");
         if (!response.IsSuccessStatusCode) return null;
         using var json = await response.Content.ReadFromJsonAsync<JsonDocument>(cancellationToken: ct);
         if (json is null || !json.RootElement.TryGetProperty("sessionId", out var v)) return null;
