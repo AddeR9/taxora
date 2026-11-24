@@ -30,6 +30,7 @@ export class AkarnetBrowserBroker {
   #launch; #redeem; #confirm; #save; #now; #sessions = new Map();
   #activeOrganizations = new Set(); #max; #authHosts;
   #completed = new Map();
+  #startingOrganizations = new Set();
 
   constructor({ browserLauncher, redeemGrant, confirmIdentity, saveVerifiedSession,
     now = () => Date.now(), maxSessions = 2, allowedAuthHosts = [] }) {
@@ -49,14 +50,38 @@ export class AkarnetBrowserBroker {
   async start({ organizationId, userId, grantId, grantToken, device = 'desktop', width, height }) {
     if (!validId(organizationId) || !validId(userId)) throw new Error('invalid_scope');
     if (device !== 'desktop' && device !== 'mobile') throw new Error('invalid_viewport');
-    if (this.#sessions.size >= this.#max || this.#activeOrganizations.has(organizationId))
+    if (this.#startingOrganizations.has(organizationId))
       throw new Error('broker_busy');
+    const existing = [...this.#sessions.entries()].find(([, s]) => s.organizationId === organizationId);
+    // A fresh authorized start by the same operator can replace an abandoned
+    // login window. Never take over a different user's active session.
+    if (existing && (existing[1].userId !== userId || existing[1].waiting > 0))
+      throw new Error('broker_busy');
+    if (!existing && (this.#activeOrganizations.has(organizationId) ||
+        this.#activeOrganizations.size >= this.#max))
+      throw new Error('broker_busy');
+    this.#startingOrganizations.add(organizationId);
     this.#activeOrganizations.add(organizationId);
     let browser;
+    let ownsReservation = !existing;
     try {
       // MUST be atomic and persistent; an in-memory grant store is not sufficient.
       if (await this.#redeem({ organizationId, userId, grantId, grantToken }) !== true)
         throw new Error('grant_not_authorized');
+      if (existing) {
+        const [oldId, old] = existing;
+        if (old.waiting > 0) throw new Error('broker_busy');
+        if (this.#sessions.get(oldId) === old) {
+          // close() removes the old session synchronously before awaiting Chromium.
+          const closing = this.close({ sessionId: oldId, organizationId, userId });
+          this.#activeOrganizations.add(organizationId);
+          ownsReservation = true;
+          await closing;
+        } else {
+          this.#activeOrganizations.add(organizationId);
+          ownsReservation = true;
+        }
+      }
       browser = await this.#launch();
       const defaults = device === 'mobile'
         ? { width: 390, height: 844 } : { width: 1280, height: 720 };
@@ -92,8 +117,10 @@ export class AkarnetBrowserBroker {
       return sessionId;
     } catch (error) {
       await browser?.close().catch(() => {});
-      this.#activeOrganizations.delete(organizationId);
+      if (ownsReservation) this.#activeOrganizations.delete(organizationId);
       throw error;
+    } finally {
+      this.#startingOrganizations.delete(organizationId);
     }
   }
 
