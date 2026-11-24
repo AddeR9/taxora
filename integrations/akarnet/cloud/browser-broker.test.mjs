@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { AkarnetBrowserBroker } from './browser-broker.mjs';
 
 function fakeBroker({ grant = true, header = 'Inloggad som: owner@example.se',
-  approved = true, now = () => 1000 } = {}) {
+  approved = true, alreadyLinked = false, now = () => 1000 } = {}) {
   const effects = { saved: [], launches: 0, closed: 0, typed: [], screenshotOptions: [], contexts: [] };
   const page = {
     url: () => 'https://akarnet.se/report', on: () => {}, goto: async () => {},
@@ -25,8 +25,10 @@ function fakeBroker({ grant = true, header = 'Inloggad som: owner@example.se',
         }; } };
     },
     redeemGrant: async () => grant,
-    confirmIdentity: async ({ authenticatedEmail }) =>
-      approved && authenticatedEmail === 'owner@example.se',
+    confirmIdentity: async ({ authenticatedEmail }) => {
+      if (alreadyLinked) throw new Error('account_already_linked');
+      return approved && authenticatedEmail === 'owner@example.se';
+    },
     saveVerifiedSession: async value => { effects.saved.push(value); }
   });
   return { broker, effects };
@@ -222,4 +224,13 @@ test('a fresh authorized start replaces the same user abandoned browser', async 
   await assert.rejects(broker.start({ organizationId, userId: randomUUID() }), /broker_busy/);
   assert.equal((await broker.screenshot({ sessionId: second, organizationId, userId })).toString(), 'frame');
   await broker.closeAll();
+});
+
+test('already linked identity closes the browser and never persists the session', async () => {
+  const { broker, effects } = fakeBroker({ alreadyLinked: true });
+  const organizationId = randomUUID(), userId = randomUUID();
+  const sessionId = await broker.start({ organizationId, userId });
+  await assert.rejects(broker.finish({ sessionId, organizationId, userId }), /account_already_linked/);
+  assert.equal(effects.saved.length, 0);
+  assert.equal(effects.closed, 1);
 });
