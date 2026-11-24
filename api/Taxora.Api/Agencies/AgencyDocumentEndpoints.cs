@@ -125,7 +125,7 @@ public static class AgencyDocumentEndpoints
                 .OrderByDescending(d => d.Period).ThenByDescending(d => d.CreatedAt).ThenBy(d => d.Id)
                 .Skip((page ?? 0) * 100).Take(100)
                 .Select(d => new { d.Id, d.FileName, d.Kind, d.Period, d.DocumentDate, d.Supplier,
-                    d.GrossAmount, d.VatAmount, d.Currency, d.Status, d.AnalysisState, d.Revision, d.ReviewedAt, d.PostingJson })
+                    d.GrossAmount, d.VatAmount, d.Currency, d.Status, d.AnalysisState, d.Revision, d.ReviewedAt, d.PostingJson, d.PostingHintsJson, d.PostingHintState })
                 .ToListAsync(ct));
         });
 
@@ -146,6 +146,25 @@ public static class AgencyDocumentEndpoints
             return Results.File(bytes, "application/octet-stream", doc.FileName);
         });
 
+        api.MapPost("/{id:guid}/posting-hint", async (Guid org, Guid id, ReopenInput input, HttpContext http,
+            IAntiforgery csrf, TaxoraDb db, AccountingAnalyzer analyzer, CancellationToken ct) =>
+        {
+            var uid = UserId(http);
+            if (uid is null) return Results.Unauthorized();
+            if (!await csrf.IsRequestValidAsync(http)) return Results.BadRequest();
+            if (!analyzer.Enabled) return Results.StatusCode(503);
+            var agency = await WriterAgency(db, uid.Value, org, ct);
+            if (agency is null) return Results.Forbid();
+            var count = await WriterScope(db, uid.Value, org, agency.Value)
+                .Where(d => d.Id == id && d.Revision == input.Revision && d.PostingHintState == null &&
+                    d.PostingHintsJson == null && d.PostingJson == null && d.ByteLength <= 10 * 1024 * 1024 &&
+                    d.AnalysisState != "queued" && d.AnalysisState != "processing")
+                .ExecuteUpdateAsync(s => s.SetProperty(d => d.PostingHintState, "queued")
+                    .SetProperty(d => d.Revision, Guid.NewGuid()), ct);
+            return count == 1 ? Results.Ok(new { message = "Underlaget har köats för kostnadstolkning." })
+                : Results.Conflict(new { message = "Underlaget kan inte analyseras på nytt." });
+        });
+
         api.MapPost("/{id:guid}/posting", async (Guid org, Guid id, PostingInput input, HttpContext http,
             IAntiforgery csrf, TaxoraDb db, CancellationToken ct) =>
         {
@@ -160,7 +179,7 @@ public static class AgencyDocumentEndpoints
                 return Results.BadRequest(new { message = "Välj konton och ange avdragsgill moms." });
             var target = WriterScope(db, uid.Value, org, agency.Value).Where(d => d.Id == id &&
                 d.Revision == input.Revision && d.Status == "reviewed" && d.PostingJson == null &&
-                d.Period != null && d.Currency == "SEK" && (d.Kind == "receipt" || d.Kind == "invoice"));
+                d.PostingHintState != "queued" && d.PostingHintState != "processing" && d.Period != null && d.Currency == "SEK" && (d.Kind == "receipt" || d.Kind == "invoice"));
             var doc = await target.AsNoTracking().FirstOrDefaultAsync(ct);
             if (doc is null) return Results.Conflict(new { message = "Underlaget har ändrats eller stöds inte av den enkla konteringen." });
             if (doc.GrossAmount is not decimal gross || gross <= 0 || doc.VatAmount is not decimal vat ||

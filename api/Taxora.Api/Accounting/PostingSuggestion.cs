@@ -1,0 +1,26 @@
+using System.Text.Json;
+using Taxora.Api.Data;
+
+namespace Taxora.Api.Accounting;
+
+// Preliminary taxonomy -> fixed BAS example mapping. Never approve or post automatically.
+public sealed record PostingHint(string Category, string? ExpenseAccount, string? Evidence, string PaymentEvidence, string RuleVersion);
+public static class PostingSuggestion
+{
+    public static string? Build(DocumentReading reading)
+    {
+        var evidence = reading.ExpenseEvidence?.Trim();
+        if (string.IsNullOrWhiteSpace(evidence) || evidence.Length > 180 || evidence.Any(char.IsControl)) evidence = null;
+        var category = reading.ExpenseCategory ?? "unknown";
+        var account = !reading.Ambiguous && evidence is not null && reading.Kind is ("receipt" or "invoice") ? category switch
+        {
+            "fuel" => "5611", "vehicle_insurance" => "5612", "vehicle_repair" => "5613",
+            "vehicle_lease" => "5615", "congestion_tax" => "5616", "mobile_phone" => "6212",
+            "accounting_service" => "6530", _ => null
+        } : null;
+        var payment = reading.PaymentEvidence is ("card" or "cash" or "unpaid_invoice" or "bank_transfer")
+            && !reading.Ambiguous ? reading.PaymentEvidence! : "unknown";
+        return JsonSerializer.Serialize(new PostingHint(account is null ? (category == "complex" ? "complex" : "unknown") : category,
+            account, evidence, payment, "bas-example-v1"), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+    }
+}

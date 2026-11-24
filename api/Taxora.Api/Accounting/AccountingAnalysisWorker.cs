@@ -31,7 +31,7 @@ public sealed class AccountingAnalysisWorker(IServiceScopeFactory scopes, Accoun
         var doc = await db.AccountingDocuments.AsNoTracking()
             .Where(d => d.AnalysisState == "queued" && d.ExcludedAt == null && d.Status == "needs_review")
             .OrderBy(d => d.CreatedAt).FirstOrDefaultAsync(ct);
-        if (doc is null) return;
+        if (doc is null) { await RunLegacyHint(db, ct); return; }
         var claim = Guid.NewGuid();
         var count = await db.AccountingDocuments.Where(d => d.Id == doc.Id && d.AnalysisState == "queued" && d.ExcludedAt == null && d.Status == "needs_review")
             .ExecuteUpdateAsync(s => s.SetProperty(d => d.AnalysisState, "processing")
@@ -45,7 +45,9 @@ public sealed class AccountingAnalysisWorker(IServiceScopeFactory scopes, Accoun
             var bytes = await store.ReadAsync(doc.ObjectKey, timeout.Token);
             if (bytes.LongLength != doc.ByteLength || Convert.ToHexString(SHA256.HashData(bytes)) != doc.Sha256)
                 throw new InvalidDataException("Original integrity");
-            var reading = await analyzer.ReadAsync(bytes, doc.ContentType, timeout.Token);
+            var result = await analyzer.ReadAsync(bytes, doc.ContentType, timeout.Token);
+            var reading = result.Reading;
+            var hints = PostingSuggestion.Build(reading);
             var swedishNow = TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow, "Europe/Stockholm");
             var date = AccountingAnalyzer.ResolveDate(reading, DateOnly.FromDateTime(swedishNow.DateTime));
             DateOnly? period = date is {} day ? new DateOnly(day.Year, day.Month, 1) : null;
@@ -62,6 +64,8 @@ public sealed class AccountingAnalysisWorker(IServiceScopeFactory scopes, Accoun
                 .SetProperty(d => d.Kind, kind).SetProperty(d => d.Period, period).SetProperty(d => d.DocumentDate, date)
                 .SetProperty(d => d.Supplier, supplier).SetProperty(d => d.Currency, currency)
                 .SetProperty(d => d.GrossAmount, gross).SetProperty(d => d.VatAmount, vat)
+                .SetProperty(d => d.PostingHintsJson, hints).SetProperty(d => d.PostingHintState, "done")
+                .SetProperty(d => d.AIInputTokens, result.InputTokens).SetProperty(d => d.AIOutputTokens, result.OutputTokens)
                 .SetProperty(d => d.AnalysisModel, analyzer.Model).SetProperty(d => d.Revision, Guid.NewGuid()), ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
@@ -69,6 +73,44 @@ public sealed class AccountingAnalysisWorker(IServiceScopeFactory scopes, Accoun
         {
             logger.LogWarning("Accounting document analysis failed: {ErrorType}", ex.GetType().Name);
             await target.ExecuteUpdateAsync(s => s.SetProperty(d => d.AnalysisState, "failed"), ct);
+        }
+    }
+
+    // Explicitly requested old-document classification only; never overwrite reviewed metadata.
+    private async Task RunLegacyHint(TaxoraDb db, CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow;
+        await db.AccountingDocuments.Where(d => d.PostingHintState == "processing" && d.PostingHintStartedAt < now.AddMinutes(-10))
+            .ExecuteUpdateAsync(s => s.SetProperty(d => d.PostingHintState, "failed"), ct);
+        var doc = await db.AccountingDocuments.AsNoTracking().Where(d => d.PostingHintState == "queued" &&
+            d.ExcludedAt == null && d.PostingJson == null && d.AnalysisState != "queued" && d.AnalysisState != "processing")
+            .OrderBy(d => d.CreatedAt).FirstOrDefaultAsync(ct);
+        if (doc is null) return;
+        var claim = db.AccountingDocuments.Where(d => d.Id == doc.Id && d.Revision == doc.Revision && d.PostingHintState == "queued" &&
+            d.ExcludedAt == null && d.PostingJson == null);
+        if (await claim.ExecuteUpdateAsync(s => s.SetProperty(d => d.PostingHintState, "processing")
+            .SetProperty(d => d.PostingHintStartedAt, (DateTimeOffset?)now), ct) != 1) return;
+        var target = db.AccountingDocuments.Where(d => d.Id == doc.Id && d.PostingHintState == "processing" &&
+            d.ExcludedAt == null && d.PostingJson == null);
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromMinutes(2));
+            var bytes = await store.ReadAsync(doc.ObjectKey, timeout.Token);
+            if (bytes.LongLength != doc.ByteLength || Convert.ToHexString(SHA256.HashData(bytes)) != doc.Sha256)
+                throw new InvalidDataException("Original integrity");
+            var result = await analyzer.ReadAsync(bytes, doc.ContentType, timeout.Token);
+            var hints = PostingSuggestion.Build(result.Reading);
+            // Only classification and usage change. Existing manually verified values are preserved.
+            await target.ExecuteUpdateAsync(s => s.SetProperty(d => d.PostingHintsJson, hints)
+                .SetProperty(d => d.PostingHintState, "done").SetProperty(d => d.HintInputTokens, result.InputTokens)
+                .SetProperty(d => d.HintOutputTokens, result.OutputTokens).SetProperty(d => d.Revision, Guid.NewGuid()), ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex)
+        {
+            logger.LogWarning("Legacy posting hint failed: {ErrorType}", ex.GetType().Name);
+            await target.ExecuteUpdateAsync(s => s.SetProperty(d => d.PostingHintState, "failed"), ct);
         }
     }
 }

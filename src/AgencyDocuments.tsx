@@ -4,8 +4,15 @@ import type { DocumentKind } from './AccountingDocuments';
 import type { ReportDetails } from './connectionApi';
 import { reportStatus } from './MonthlyReports';
 
-type Doc = { id: string; fileName: string; kind: DocumentKind; period: string | null; documentDate: string | null; supplier: string | null; grossAmount: number | null; vatAmount: number | null; currency: string | null; status: string; analysisState: string; revision: string; reviewedAt: string | null; postingJson: string | null };
+type Doc = { id: string; fileName: string; kind: DocumentKind; period: string | null; documentDate: string | null; supplier: string | null; grossAmount: number | null; vatAmount: number | null; currency: string | null; status: string; analysisState: string; revision: string; reviewedAt: string | null; postingJson: string | null; postingHintsJson: string | null; postingHintState: string | null };
 type Review = { kind: DocumentKind; supplier: string; documentDate: string; month: string; currency: string; grossAmount: string; vatAmount: string };
+type Hint = {category:string; expenseAccount:string|null; evidence:string|null; paymentEvidence:string; ruleVersion:string};
+const hint = (d:Doc):Hint|null => {
+  try{return d.postingHintsJson?JSON.parse(d.postingHintsJson) as Hint:null;}catch{return null;}
+};
+const categoryNames:Record<string,string>={fuel:'Drivmedel',vehicle_insurance:'Bilförsäkring',vehicle_repair:'Bilservice och reparation',vehicle_lease:'Leasing',congestion_tax:'Trängselskatt',mobile_phone:'Mobiltelefon',accounting_service:'Redovisningstjänster',complex:'Komplex transaktion',unknown:'Okänd kostnadstyp'};
+const paymentNames:Record<string,string>={card:'Kortbetalning – konto ej verifierat',cash:'Kontantbetalning',unpaid_invoice:'Obetald faktura – kontrollera bokföringsmetod',bank_transfer:'Banköverföring – konto ej verifierat',unknown:'Betalningssätt saknas'};
+const hintPending=(d:Doc)=>d.postingHintState==='queued'||d.postingHintState==='processing';
 const pending = (d: Doc) => ['queued','processing'].includes(d.analysisState);
 const complete = (d: Doc) => !!d.period && !!d.documentDate && !!d.supplier && !!d.currency && d.grossAmount != null && d.vatAmount != null;
 const label = (d: Doc) => d.postingJson ? 'Kontering godkänd' : d.status === 'reviewed' ? 'Granskat' : pending(d) ? 'Analyseras' : complete(d) ? 'Ej granskat' : 'Behöver kompletteras';
@@ -37,6 +44,7 @@ function PeriodDocuments({ organizationId, month, refreshVersion, onReviewed, on
   const [deductible,setDeductible] = useState('');
   const [postingConfirmed,setPostingConfirmed] = useState(false);
   const [ordinaryExpense,setOrdinaryExpense] = useState(false);
+  const [hintReload,setHintReload]=useState(0);
   useEffect(() => {
     let live = true;
     const abort = new AbortController();
@@ -47,7 +55,8 @@ function PeriodDocuments({ organizationId, month, refreshVersion, onReviewed, on
       .catch(e => { if (live) setError(e instanceof Error ? e.message : 'Kunde inte läsa dokument.'); })
       .finally(() => { if (live) setLoading(false); });
     return () => { live = false; abort.abort(); };
-  }, [base,page,refreshVersion,month,filter]);
+  }, [base,page,refreshVersion,month,filter,hintReload]);
+  useEffect(()=>{if(busy||selected||postingDoc||reopenDoc||!docs.some(hintPending))return;const timer=window.setTimeout(()=>setHintReload(v=>v+1),4000);return()=>window.clearTimeout(timer);},[docs,busy,selected,postingDoc,reopenDoc]);
   const review = async () => {
     if (!selected || !form || !confirmed || busy) return;
     const gross = Number(form.grossAmount.replace(',','.'));
@@ -80,7 +89,10 @@ function PeriodDocuments({ organizationId, month, refreshVersion, onReviewed, on
   };
   const openPosting=(d:Doc)=>{
     setSelected(null);setForm(null);setReopenDoc(null);setPostingDoc(d);setError('');setNotice('');
-    setExpense('');setPayment('');setDeductible('');setPostingConfirmed(false);setOrdinaryExpense(false);
+    const proposal=hint(d);
+    setExpense(proposal?.expenseAccount??'');setPayment('');
+    // Full input VAT is a preliminary fuel example only; human confirms actual deduction.
+    setDeductible(proposal?.category==='fuel'&&d.currency==='SEK'&&d.vatAmount!=null&&d.vatAmount>=0?String(d.vatAmount):d.vatAmount===0?'0':'');setPostingConfirmed(false);setOrdinaryExpense(false);
   };
   const openReopen=(d:Doc)=>{setSelected(null);setForm(null);setPostingDoc(null);setReopenDoc(d);setReason('');setError('');};
   const ordinarySupported=!!postingDoc&&postingDoc.currency==='SEK'&&['receipt','invoice'].includes(postingDoc.kind)&&
@@ -98,11 +110,11 @@ function PeriodDocuments({ organizationId, month, refreshVersion, onReviewed, on
     {notice && <p role="status" className="portal-feedback">{notice}</p>}
     {loading ? <p role="status">Hämtar underlag …</p> : !docs.length ? <p>Inga underlag i detta urval.</p> : <div className="agency-table-wrap"><table className="agency-table">
       <thead><tr><th>Underlag</th><th>Datum</th><th>Belopp inkl. moms</th><th>Moms</th><th>Status</th><th>Åtgärd</th></tr></thead>
-      <tbody>{docs.map(d=><tr key={d.id}><td><strong>{d.supplier || d.fileName}</strong><span className="agency-client-contact">{kindLabels[d.kind]} · {d.fileName}</span></td>
+      <tbody>{docs.map(d=><tr key={d.id}><td><strong>{d.supplier || d.fileName}</strong><span className="agency-client-contact">{kindLabels[d.kind]} · {d.fileName}</span>{!d.postingJson&&<span className="agency-client-contact">{hintPending(d)?'AI analyserar kostnadstyp':hint(d)?.expenseAccount?hint(d)!.expenseAccount+' · '+categoryNames[hint(d)!.category]+' (förslag)':d.postingHintState==='done'?'Manuell kontering':d.postingHintState==='failed'?'AI-tolkning misslyckades – manuellt':'Kostnadstyp ej analyserad'}</span>}</td>
         <td>{d.documentDate ?? 'Datum saknas'}</td>
         <td>{money(d.grossAmount,d.currency)}</td><td>{money(d.vatAmount,d.currency)}</td><td><span className={'agency-period-status ' + (d.status === 'reviewed' ? 'is-complete' : pending(d) ? '' : 'is-pending')}>{label(d)}</span></td>
         <td><div className="agency-row-actions"><a href={base+'/'+encodeURIComponent(d.id)+'/original'} download>Ladda ned original</a>
-          {canReview(d) && <button type="button" disabled={busy} className="portal-minor-action agency-small" onClick={()=>open(d)}>{complete(d)?'Granska & kontera':'Komplettera'}</button>}{d.status==='reviewed'&&<><button type="button" className="portal-minor-action agency-small" disabled={busy} onClick={()=>openPosting(d)}>{d.postingJson?'Visa kontering':'Kontera'}</button><button type="button" className="portal-minor-action agency-small" disabled={busy} onClick={()=>openReopen(d)}>Återöppna</button></>}</div></td></tr>)}</tbody></table></div>}
+          {!pending(d)&&!d.postingJson&&!d.postingHintsJson&&!d.postingHintState&&<button type="button" className="portal-minor-action agency-small" disabled={busy} onClick={()=>void mutate(d,'posting-hint',{})}>Analysera kostnadstyp</button>}{canReview(d) && <button type="button" disabled={busy} className="portal-minor-action agency-small" onClick={()=>open(d)}>{complete(d)?'Granska & kontera':'Komplettera'}</button>}{d.status==='reviewed'&&<><button type="button" className="portal-minor-action agency-small" disabled={busy||hintPending(d)} onClick={()=>openPosting(d)}>{d.postingJson?'Visa kontering':'Kontera'}</button><button type="button" className="portal-minor-action agency-small" disabled={busy} onClick={()=>openReopen(d)}>Återöppna</button></>}</div></td></tr>)}</tbody></table></div>}
     {selected && form && <form className="agency-review-form" onSubmit={e=>{e.preventDefault();void review();}}>
       <div className="agency-portal-section-heading"><div><h3>Granska underlag</h3><p>{selected.fileName}</p></div><button type="button" className="portal-minor-action agency-small" disabled={busy} onClick={()=>{setSelected(null);setForm(null);}}>Stäng</button></div>
       <p>Jämför med originalet. Rätta endast det som inte stämmer. Originalfilen förändras inte.</p>
@@ -130,7 +142,8 @@ function PeriodDocuments({ organizationId, month, refreshVersion, onReviewed, on
       <div className="agency-portal-section-heading"><div><h3>Konteringsförslag</h3><p>{postingDoc.supplier||postingDoc.fileName} · {money(postingDoc.grossAmount,postingDoc.currency)}</p></div><button type="button" className="portal-minor-action agency-small" disabled={busy} onClick={()=>setPostingDoc(null)}>Stäng</button></div>
       <p>Uppgifterna är granskade mot originalet. <a href={base+'/'+encodeURIComponent(postingDoc.id)+'/original'} download>Ladda ned original</a></p>
       {saved?<p className="agency-period-status is-complete">Kontering godkänd – inte bokförd</p>:!ordinarySupported?<p role="status">Detta underlag kräver avancerad kontering som ännu inte stöds.</p>:<>
-        <p>Enkel kontering för vanliga kostnader i SEK. Välj konton och avdragsgill moms efter kontroll. Inga konton eller betalningssätt antas automatiskt.</p>
+        <p>Enkel kontering för vanliga kostnader i SEK. AI föreslår kostnadskonto när inköpet är tydligt. Kontrollera kontoplan, betalning och moms.</p>
+        {hint(postingDoc)?.expenseAccount?<div className="agency-period-report-detail"><strong>Automatiskt konteringsförslag · {categoryNames[hint(postingDoc)!.category]}</strong><p>{hint(postingDoc)?.evidence} · {paymentNames[hint(postingDoc)!.paymentEvidence]}</p>{hint(postingDoc)?.category==='fuel'&&<p>Moms från kvittot är förifylld som preliminärt förslag om full avdragsrätt. Ändra vid behov.</p>}</div>:<p>AI har inget säkert kostnadskonto. Kontera manuellt.</p>}
         <fieldset className="agency-review-fields" disabled={busy}>
           <label>Kostnadskonto<select value={expense} onChange={e=>{setExpense(e.target.value);setPostingConfirmed(false);}}><option value="">Välj kostnadskonto</option>{[['5611','Drivmedel'],['5612','Försäkring'],['5613','Reparation'],['5615','Leasing'],['5616','Trängselskatt'],['5619','Övriga bilkostnader'],['6212','Mobiltelefon'],['6530','Redovisningstjänster']].map(([a,b])=><option key={a} value={a}>{a} – {b}</option>)}</select></label>
           <label>Betalning / motkonto<select value={payment} onChange={e=>{setPayment(e.target.value);setPostingConfirmed(false);}}><option value="">Välj motkonto</option><option value="1930">1930 – Företagskonto</option><option value="2440">2440 – Leverantörsskulder</option></select></label>
@@ -200,7 +213,7 @@ export function AgencyDocuments({ organizationId }: { organizationId:string }) {
   const years = [...new Set([currentYear(),...periods.map(p=>p.slice(0,4))])].sort().reverse();
   const unassigned = overview?.counts.find(c=>c.period===null);
   const refresh = () => { setRefreshVersion(v=>v+1); };
-  const reviewed = () => { setNotice('Underlaget har granskats. Det är inte bokfört.');refresh(); };
+  const reviewed = () => { setNotice('Underlagen har uppdaterats. Ingen bokföring har skett.');refresh(); };
   const toggle = (month:string) => {if(!busy){setExpanded(old=>old===month?null:month);setNotice('');}};
   return <section className="agency-document-panel" aria-label="Bokföringsperioder">
     <div className="agency-portal-section-heading"><div><h3>Bokföringsunderlag</h3><p>Månadsrapporter, kvitton och fakturor samlade per period.</p></div>
