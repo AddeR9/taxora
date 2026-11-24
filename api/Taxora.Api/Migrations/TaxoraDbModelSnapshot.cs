@@ -197,6 +197,9 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
 
         modelBuilder.Entity<MonthlyReport>(b =>
         {
+            b.Property<string>("SalesPostingJson").HasColumnType("text");
+            b.Property<string>("SalesPostingHistoryJson").HasColumnType("text");
+            b.Property<Guid?>("SalesPostingRevision").HasColumnType("uuid");
                 b.Property<Guid>("Id")
                     .ValueGeneratedOnAdd()
                     .HasColumnType("uuid");

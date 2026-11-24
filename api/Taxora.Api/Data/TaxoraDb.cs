@@ -276,6 +276,9 @@ public sealed class AkarnetConnection
 
 public sealed class MonthlyReport
 {
+    public string? SalesPostingJson { get; set; }
+    public string? SalesPostingHistoryJson { get; set; }
+    public Guid? SalesPostingRevision { get; set; }
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid UserId { get; set; }
     public Guid? OrganizationId { get; set; }

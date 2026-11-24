@@ -1,0 +1,62 @@
+using System.Text.Json;
+using Taxora.Api.Connections;
+using Taxora.Api.Data;
+
+namespace Taxora.Api.Accounting;
+
+// Monthly review proposal, not a dated voucher, payout reconciliation or an SIE export.
+public sealed record SalesPostingLine(string Account, decimal Debit, decimal Credit);
+public sealed record SalesPostingSnapshot(Guid SourceDocumentId, Guid AgencyId, Guid ApprovedBy,
+    DateTimeOffset ApprovedAt, string PaymentAccount, decimal Gross, decimal Net, decimal Vat,
+    SalesPostingLine[] Lines, string RuleVersion);
+public sealed record SalesPostingView(string State, Guid? Revision, Guid? SourceDocumentId,
+    decimal? Gross, decimal? Net, decimal? Vat, SalesPostingSnapshot? Approved, string Message);
+
+public static class SalesPosting
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static readonly HashSet<string> AllowedAccounts = new() { "1580", "1680", "1510", "1930" };
+
+    public static bool IsSupported(ReportDetails details) =>
+        details.Status == "verified" && details.SourceDocumentId.HasValue &&
+        details.Summary is { PaidCount: > 0, PaidGross: > 0, PaidNet: > 0, PaidVat: > 0 } s &&
+        s.PaidGross == s.PaidNet + s.PaidVat &&
+        s.PaidGross <= 9999999999999999m &&
+        decimal.Round(s.PaidGross, 2) == s.PaidGross &&
+        decimal.Round(s.PaidNet, 2) == s.PaidNet && decimal.Round(s.PaidVat, 2) == s.PaidVat;
+
+    public static SalesPostingSnapshot? Read(MonthlyReport report) =>
+        report.SalesPostingJson is null ? null : JsonSerializer.Deserialize<SalesPostingSnapshot>(report.SalesPostingJson, Json);
+
+    public static SalesPostingView View(MonthlyReport report, ReportDetails details)
+    {
+        var approved = Read(report);
+        var summary = details.Summary;
+        var state = approved is not null
+            ? IsSupported(details) && approved.SourceDocumentId == details.SourceDocumentId &&
+                approved.Gross == summary!.PaidGross && approved.Net == summary.PaidNet && approved.Vat == summary.PaidVat &&
+                approved.RuleVersion == "akarnet-app-v1" ? "approved" : "stale"
+            : details.Status == "completed_empty" && details.SourceDocumentId.HasValue ? "empty"
+            : IsSupported(details) ? "ready" : "blocked";
+        var message = state switch {
+            "approved" => "Försäljningsförslaget är godkänt. Det är inte bokfört.",
+            "stale" => "Rapporten har ändrats eller kan inte verifieras. Återöppna och kontrollera konteringen.",
+            "empty" => "Verifierat tom rapport – ingen försäljningskontering behövs.",
+            "ready" => "Kontrollera appbetalningar, motkonto och moms innan godkännande.",
+            _ => "Försäljningen kan inte konteras automatiskt från detta underlag. Kontrollera originalet."
+        };
+        return new(state, report.SalesPostingRevision, details.SourceDocumentId,
+            summary?.PaidGross, summary?.PaidNet, summary?.PaidVat, approved, message);
+    }
+
+    public static SalesPostingSnapshot? Create(ReportDetails details, string? account, Guid user, Guid agency)
+    {
+        if (!IsSupported(details) || account is null || !AllowedAccounts.Contains(account)) return null;
+        var s = details.Summary!;
+        var lines = new SalesPostingLine[] { new(account, s.PaidGross, 0), new("3003", 0, s.PaidNet), new("2631", 0, s.PaidVat) };
+        if (lines.Sum(l => l.Debit) != lines.Sum(l => l.Credit)) return null;
+        return new(details.SourceDocumentId!.Value, agency, user, DateTimeOffset.UtcNow, account,
+            s.PaidGross, s.PaidNet, s.PaidVat, lines, "akarnet-app-v1");
+    }
+    public static string Serialize(SalesPostingSnapshot snapshot) => JsonSerializer.Serialize(snapshot, Json);
+}

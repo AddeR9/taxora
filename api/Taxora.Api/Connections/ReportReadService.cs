@@ -4,7 +4,7 @@ using Taxora.Api.Data;
 
 namespace Taxora.Api.Connections;
 
-public sealed record ReportDetails(string Status, AkarnetSummary? Summary, bool HasFile);
+public sealed record ReportDetails(string Status, AkarnetSummary? Summary, bool HasFile, Guid? SourceDocumentId = null);
 
 // Call only after verifying the caller's access to the report's organization.
 // Both portals read the same latest eligible source and the same calculator.
@@ -63,10 +63,10 @@ public static class ReportReadService
             Array.Clear(bytes);
             if (doc.ValidationStatus == "verified_empty")
                 return AkarnetReportCalculator.IsVerifiedEmptyExport(temp, doc.Sha256)
-                    ? new("completed_empty", new AkarnetSummary(0,0,0,0,0,0,0), true)
+                    ? new("completed_empty", new AkarnetSummary(0,0,0,0,0,0,0), true, doc.Id)
                     : new("pending_review", null, true);
             var summary = AkarnetReportCalculator.Calculate(temp, doc.Sha256);
-            return new("verified", summary, true);
+            return new("verified", summary, true, doc.Id);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

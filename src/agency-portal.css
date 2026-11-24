@@ -91,3 +91,17 @@
 .agency-doc-main-action:disabled,.agency-doc-secondary-actions button:disabled{opacity:.5;cursor:not-allowed}
 .agency-doc-actions a:focus-visible,.agency-doc-actions button:focus-visible{outline:3px solid #f6c844;outline-offset:2px}
 @media(max-width:660px){.agency-period-documents .agency-doc-action-cell{width:auto;min-width:0;padding-top:8px}.agency-doc-actions{gap:8px;align-items:stretch}.agency-doc-main-action{align-self:stretch;min-height:44px}.agency-doc-secondary-actions{flex-direction:row;flex-wrap:wrap;gap:4px 16px}.agency-doc-secondary-actions a,.agency-doc-secondary-actions button{min-height:44px;white-space:normal;font-size:13px}}
+
+/* Sales review remains inside the reporting-centre panel. */
+.agency-sales-workspace{border-top:1px solid #d7dde6;margin-top:12px;padding-top:14px}
+.agency-sales-heading{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:10px}
+.agency-sales-heading small{margin-bottom:5px}.agency-sales-heading strong{font-size:19px}
+.agency-sales-workspace p{font-size:13px;margin:8px 0 12px}
+.agency-sales-editor{background:#fff;border:1px solid #d7dde6;border-radius:6px;padding:14px;margin-top:12px}
+.agency-sales-select{display:grid;gap:6px;font-size:14px;font-weight:600;margin-bottom:12px}
+.agency-sales-select select{min-height:42px;max-width:100%;padding:8px;border:1px solid #aab5c3;border-radius:5px;background:#fff;color:#0c2344;font:inherit}
+.agency-sales-table{border-collapse:collapse;width:100%;font-size:13px;margin:10px 0;table-layout:auto}
+.agency-sales-table th,.agency-sales-table td{padding:10px 6px;border-bottom:1px solid #d7dde6;text-align:left}
+.agency-sales-table td:not(:first-child),.agency-sales-table th:not(:first-child){text-align:right;font-variant-numeric:tabular-nums}
+.agency-sales-table thead{background:#f5f6f7}
+@media(max-width:660px){.agency-sales-heading{grid-template-columns:1fr}.agency-sales-workspace .agency-doc-main-action{width:100%;white-space:normal;min-height:44px}.agency-sales-editor{padding:10px}.agency-sales-table td,.agency-sales-table th{padding:8px 4px}}

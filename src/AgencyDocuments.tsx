@@ -176,12 +176,16 @@ function PeriodDocuments({ organizationId, month, refreshVersion, onReviewed, on
 
 type Count = { period: string | null; total: number; reviewed: number; posted: number; analyzing: number };
 type Report = { id: string; period: string; source: string; status: string };
+type SalesLine = {account:string;debit:number;credit:number};
+type SalesView = {state:'approved'|'stale'|'empty'|'ready'|'blocked';revision:string|null;sourceDocumentId:string|null;
+  gross:number|null;net:number|null;vat:number|null;approved:{paymentAccount:string;lines:SalesLine[]}|null;message:string};
+type AgencyReportDetails = ReportDetails & {salesPosting?:SalesView|null};
 type Overview = { counts: Count[]; reports: Report[] };
 
 const currentYear = () => new Intl.DateTimeFormat('sv-SE',{year:'numeric',timeZone:'Europe/Stockholm'}).format(new Date());
 export function AgencyDocuments({ organizationId }: { organizationId:string }) {
   const [overview,setOverview] = useState<Overview|null>(null);
-  const [reportDetails,setReportDetails] = useState<Record<string,ReportDetails>>({});
+  const [reportDetails,setReportDetails] = useState<Record<string,AgencyReportDetails>>({});
   const [year,setYear] = useState(currentYear);
   const [expanded,setExpanded] = useState<string|null>(null);
   const [refreshVersion,setRefreshVersion] = useState(0);
@@ -211,7 +215,7 @@ export function AgencyDocuments({ organizationId }: { organizationId:string }) {
       while(live&&next<reports.length){
         const r=reports[next++];
         try {
-          const detail:ReportDetails=await checked(await fetch('/api/agencies/organizations/'+encodeURIComponent(organizationId)+'/documents/reports/'+encodeURIComponent(r.id)+'/details',{credentials:'include',cache:'no-store',signal:abort.signal}));
+          const detail:AgencyReportDetails=await checked(await fetch('/api/agencies/organizations/'+encodeURIComponent(organizationId)+'/documents/reports/'+encodeURIComponent(r.id)+'/details',{credentials:'include',cache:'no-store',signal:abort.signal}));
           if(live)setReportDetails(old=>({...old,[r.id]:detail}));
         } catch {if(live)setReportDetails(old=>({...old,[r.id]:{status:'pending_review',summary:null,hasFile:false}}));}
       }
@@ -261,12 +265,14 @@ export function AgencyDocuments({ organizationId }: { organizationId:string }) {
                 <div className="agency-period-report-top"><svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6"/></svg><span><strong>{r.source.toLowerCase()==='akarnet'?'Åkarnet':r.source}</strong><small>Månadsrapport · {monthLabel(month)}</small></span><span className={'agency-period-status '+(status.completed?'is-complete':'')}>{status.label}</span></div>
                 {r.source.toLowerCase()==='akarnet'&&<div className="agency-report-metrics"><span><small>Körpass</small><strong>{summary?.shiftCount??'–'}</strong></span><span><small>Totalt inkört</small><strong>{money(summary?.paidGross??null,'kr')}</strong></span><span><small>Moms (6 %)</small><strong>{money(summary?.paidVat??null,'kr')}</strong></span></div>}
                 {detail?.hasFile&&<a className="agency-report-download" href={'/api/agencies/organizations/'+encodeURIComponent(organizationId)+'/documents/reports/'+encodeURIComponent(r.id)+'/file'} download>Ladda ned Excel-underlag</a>}
+                {r.source==='akarnet'&&<SalesWorkspace key={r.id+':'+(detail?.salesPosting?.revision??'initial')+':'+(detail?.salesPosting?.sourceDocumentId??'none')}
+                  organizationId={organizationId} reportId={r.id} sales={detail?.salesPosting} busy={busy} onBusy={setBusy} onChanged={reviewed}/>} 
               </div>;
             })}
 
             <div className="agency-posting-progress"><div className="agency-period-progress"><span>{done} av {total} underlag granskade</span>{total>0&&<progress aria-label="Granskade dokument" value={done} max={total}/>}</div><div className="agency-period-progress"><span>{posted} av {total} konteringar godkända</span>{total>0&&<progress aria-label="Godkända konteringar" value={posted} max={total}/>}</div></div>
             <PeriodDocuments key={month} organizationId={organizationId} month={month} refreshVersion={refreshVersion} onReviewed={reviewed} onBusy={setBusy}/>
-            <ExportReadiness organizationId={organizationId} month={month} refreshVersion={refreshVersion} reportsReady={reports.length>0&&reports.every(reportReady)}/>
+            <ExportReadiness organizationId={organizationId} month={month} refreshVersion={refreshVersion} reportsReady={reports.length>0&&reports.every(reportReady)} salesReady={reports.length>0&&reports.every(r=>['approved','empty'].includes(reportDetails[r.id]?.salesPosting?.state??''))}/>
           </div>}
         </div>;
       })}
@@ -275,14 +281,59 @@ export function AgencyDocuments({ organizationId }: { organizationId:string }) {
   </section>;
 }
 
-function ExportReadiness({organizationId,month,refreshVersion,reportsReady}:{organizationId:string;month:string;refreshVersion:number;reportsReady:boolean}){
+function ExportReadiness({organizationId,month,refreshVersion,reportsReady,salesReady}:{organizationId:string;month:string;refreshVersion:number;reportsReady:boolean;salesReady:boolean}){
   const [gate,setGate]=useState<{canExport:boolean;count:number;reviewed:number;posted:number;unassigned:number;message:string}|null>(null);
   useEffect(()=>{let live=true;const abort=new AbortController();setGate(null);
     fetch('/api/agencies/organizations/'+encodeURIComponent(organizationId)+'/documents/export-readiness?month='+encodeURIComponent(month),{credentials:'include',cache:'no-store',signal:abort.signal}).then(checked).then(value=>{if(live)setGate(value);}).catch(()=>{if(live)setGate(null);});
     return()=>{live=false;abort.abort();};
   },[organizationId,month,refreshVersion]);
   return <section className="agency-export-panel"><h4>Bokföringsexport</h4>
-    <ul><li>{reportsReady?'✓':'○'} Månadsrapport verifierad</li><li>{gate&&gate.count===gate.reviewed?'✓':'○'} Underlag granskade</li><li>{gate&&gate.count===gate.posted?'✓':'○'} Konteringsförslag godkända</li><li>{gate&&gate.unassigned===0?'✓':'○'} Inga underlag utan månad</li><li>○ Försäljningskontering, export- och dubblettkontroller</li></ul>
+    <ul><li>{reportsReady?'✓':'○'} Månadsrapport verifierad</li><li>{gate&&gate.count===gate.reviewed?'✓':'○'} Underlag granskade</li><li>{gate&&gate.count===gate.posted?'✓':'○'} Konteringsförslag godkända</li><li>{gate&&gate.unassigned===0?'✓':'○'} Inga underlag utan månad</li><li>{salesReady?'✓':'○'} Försäljningskontering godkänd eller verifierat tom</li><li>○ Avstämning, verifikationsdatum, kontoplan, export- och dubblettkontroller</li></ul>
     <button type="button" className="portal-minor-action" disabled>Exportera SIE4</button><p>{gate?.message??'Exportspärren är aktiv.'}</p>
+  </section>;
+}
+
+const salesAccounts:Record<string,string>={'1580':'Kortfordringar','1680':'Andra kortfristiga fordringar','1510':'Kundfordringar','1930':'Företagskonto','3003':'Försäljning 6 %','2631':'Utgående moms 6 %'};
+function SalesWorkspace({organizationId,reportId,sales,busy,onBusy,onChanged}:{organizationId:string;reportId:string;sales?:SalesView|null;busy:boolean;onBusy:(value:boolean)=>void;onChanged:()=>void}){
+  const [open,setOpen]=useState(false);
+  const [account,setAccount]=useState('');
+  const [confirmed,setConfirmed]=useState(false);
+  const [reason,setReason]=useState('');
+  const [reopening,setReopening]=useState(false);
+  const [error,setError]=useState('');
+  const [saving,setSaving]=useState(false);
+  const locked=busy||saving;
+  const saved=sales?.approved;
+  const ready=sales?.state==='ready';
+  const rows:SalesLine[]=saved?.lines??(ready&&sales?.gross!=null&&sales.net!=null&&sales.vat!=null?[
+    {account:account||'Motkonto',debit:sales.gross,credit:0},{account:'3003',debit:0,credit:sales.net},{account:'2631',debit:0,credit:sales.vat}
+  ]:[]);
+  async function submit(reopen:boolean){
+    if(!sales||locked)return;
+    setSaving(true);onBusy(true);setError('');
+    try{
+      const {token}=await checked(await fetch('/api/auth/csrf',{credentials:'include',cache:'no-store'}));
+      const base='/api/agencies/organizations/'+encodeURIComponent(organizationId)+'/documents/reports/'+encodeURIComponent(reportId);
+      await checked(await fetch(base+(reopen?'/sales-reopen':'/sales-posting'),{method:'POST',credentials:'include',headers:{'Content-Type':'application/json','X-Taxora-CSRF':token},body:JSON.stringify(reopen?{revision:sales.revision,reason}:{revision:sales.revision,sourceDocumentId:sales.sourceDocumentId,paymentAccount:account,confirmed})}));
+      setOpen(false);setReopening(false);setConfirmed(false);onChanged();
+    }catch(e){setError(e instanceof Error?e.message:'Åtgärden misslyckades.');}
+    finally{setSaving(false);onBusy(false);}
+  }
+  const status=sales?.state;
+  return <section className="agency-sales-workspace" aria-label="Försäljningskontering">
+    <div className="agency-sales-heading"><div><small>Försäljning exkl. moms</small><strong>{money(sales?.net??null,'kr')}</strong></div><div><small>Försäljningskontering</small><span className={'agency-period-status '+(status==='approved'||status==='empty'?'is-complete':status==='ready'||status==='stale'?'is-pending':'')}>{status==='approved'?'Godkänd':status==='empty'?'Ingen försäljning':status==='ready'?'Förslag behöver granskas':status==='stale'?'Behöver granskas igen':sales?'Kan inte konteras':'Kontrolleras'}</span></div></div>
+    <p>{sales?.message??'Kontrollerar försäljningsunderlaget …'}</p>
+    {(ready||saved)&&<button className="agency-doc-main-action" type="button" aria-expanded={open} disabled={locked} onClick={()=>setOpen(v=>!v)}>{open?'Dölj konteringsförslag':saved?'Visa kontering':'Granska & kontera försäljning'}</button>}
+    {open&&(ready||saved)&&<div className="agency-sales-editor">
+      <h4>Sammanställning av konteringsförslag</h4><p>Verifierade appbetalningar. Beloppen är en månadssummering, inte en färdig verifikation. Bom ingår inte i appbetalningssumman.</p>
+      {ready&&<label className="agency-sales-select">Motkonto (exempel)<select value={account} disabled={locked} onChange={e=>{setAccount(e.target.value);setConfirmed(false);}}><option value="">Välj efter avstämning</option>{['1580','1680','1510','1930'].map(a=><option key={a} value={a}>{a} – {salesAccounts[a]}</option>)}</select></label>}
+      {saved&&status==='stale'&&<p role="alert">Visar tidigare godkända belopp. Återöppna för att skapa ett nytt förslag.</p>}
+      <div className="agency-table-wrap"><table className="agency-sales-table"><thead><tr><th>Konto</th><th>Debet</th><th>Kredit</th></tr></thead><tbody>{rows.map((r,i)=><tr key={i}><td>{r.account}{salesAccounts[r.account]?' – '+salesAccounts[r.account]:''}</td><td>{r.debit?money(r.debit,'kr'):'–'}</td><td>{r.credit?money(r.credit,'kr'):'–'}</td></tr>)}<tr><th>Totalt</th><th>{money(rows.reduce((sum,r)=>sum+r.debit,0),'kr')}</th><th>{money(rows.reduce((sum,r)=>sum+r.credit,0),'kr')}</th></tr></tbody></table></div>
+      {ready&&<><p>Kontrollera om beloppet är en fordran eller en faktisk inbetalning. Avgifter och utbetalningar hanteras separat.</p><label className="agency-inline-check"><input type="checkbox" checked={confirmed} disabled={locked} onChange={e=>setConfirmed(e.target.checked)}/> Jag har kontrollerat försäljning, moms, kontoplan och motkonto mot underlagen.</label>
+        <button className="agency-doc-main-action" type="button" disabled={locked||!account||!confirmed} onClick={()=>void submit(false)}>{saving?'Sparar …':'Godkänn kontering'}</button></>}
+      {saved&&!reopening&&<button className="portal-minor-action agency-small" type="button" disabled={locked} onClick={()=>setReopening(true)}>Återöppna kontering</button>}
+      {saved&&reopening&&<div><p>Tidigare godkännande sparas i historiken.</p><label>Orsak<input className="agency-posting-input" maxLength={500} value={reason} disabled={locked} onChange={e=>setReason(e.target.value)}/></label><div className="agency-row-actions"><button className="agency-doc-main-action" type="button" disabled={locked||!reason.trim()} onClick={()=>void submit(true)}>Återöppna</button><button className="portal-minor-action agency-small" type="button" disabled={locked} onClick={()=>setReopening(false)}>Avbryt</button></div></div>}
+      {error&&<p role="alert" className="portal-feedback portal-feedback-error">{error}</p>}
+    </div>}
   </section>;
 }
