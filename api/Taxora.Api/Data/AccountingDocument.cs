@@ -24,6 +24,7 @@ public sealed class AccountingDocument
     public decimal? VatAmount { get; set; }
     public string? AnalysisModel { get; set; }
     public Guid Revision { get; set; }
+    public string? ReviewBeforeJson { get; set; }
     public DateTimeOffset? ReviewedAt { get; set; }
     public Guid? ReviewedByUserId { get; set; }
     public Guid? ReviewedByAgencyId { get; set; }

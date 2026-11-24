@@ -117,6 +117,7 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
             b.Property<decimal?>("VatAmount").HasPrecision(18, 2).HasColumnType("numeric(18,2)");
             b.Property<string>("AnalysisModel").HasMaxLength(80).HasColumnType("character varying(80)");
             b.Property<Guid>("Revision").HasColumnType("uuid");
+            b.Property<string>("ReviewBeforeJson").HasColumnType("text");
             b.Property<DateTimeOffset?>("ReviewedAt").HasColumnType("timestamp with time zone");
             b.Property<Guid?>("ReviewedByUserId").HasColumnType("uuid");
             b.Property<Guid?>("ReviewedByAgencyId").HasColumnType("uuid");
