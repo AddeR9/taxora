@@ -28,11 +28,11 @@ public sealed class AkarnetCloudBrowserClient(HttpClient http, IConfiguration co
     }
 
     public async Task<string?> StartAsync(Guid grantId, Guid orgId, Guid userId,
-        string token, string device, CancellationToken ct)
+        string token, string device, int? width, int? height, CancellationToken ct)
     {
         using var req = Request(HttpMethod.Post, "/v1/sessions");
         req.Content = JsonContent.Create(new {
-            grantId, organizationId = orgId, userId, grantToken = token, device
+            grantId, organizationId = orgId, userId, grantToken = token, device, width, height
         });
         using var response = await http.SendAsync(req, ct);
         if (!response.IsSuccessStatusCode) return null;
@@ -118,11 +118,11 @@ public sealed class AkarnetCloudBrowserClient(HttpClient http, IConfiguration co
         if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
         if (!response.IsSuccessStatusCode)
             throw new HttpRequestException("browser_screenshot_temporarily_unavailable");
-        if (response.Content.Headers.ContentType?.MediaType != "image/jpeg" ||
-            response.Content.Headers.ContentLength is > 3_000_000)
+        if (response.Content.Headers.ContentType?.MediaType != "image/png" ||
+            response.Content.Headers.ContentLength is > 8_000_000)
             throw new HttpRequestException("invalid_browser_image_response");
         var bytes = await response.Content.ReadAsByteArrayAsync(ct);
-        if (bytes.Length is <= 0 or > 3_000_000)
+        if (bytes.Length is <= 0 or > 8_000_000)
             throw new HttpRequestException("invalid_browser_image_response");
         return bytes;
     }
