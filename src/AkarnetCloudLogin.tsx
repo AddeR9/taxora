@@ -6,15 +6,15 @@ import './akarnet-cloud-login.css';
 type Props = {
   sessionId: string;
   device: 'desktop' | 'mobile';
+  viewport: { width: number; height: number };
   onConnected: () => Promise<void>;
   onClose: () => void;
 };
 
-export function AkarnetCloudLogin({ sessionId, device, onConnected, onClose }: Props) {
+export function AkarnetCloudLogin({ sessionId, device, viewport, onConnected, onClose }: Props) {
   const mobile = device === 'mobile';
   const [screen, setScreen] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState('Logga in i Åkarnet-fönstret nedan.');
+  const [status, setStatus] = useState('Logga in på Åkarnet.');
   const [error, setError] = useState('');
   const browserRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLImageElement>(null);
@@ -23,71 +23,111 @@ export function AkarnetCloudLogin({ sessionId, device, onConnected, onClose }: P
   const suppressClickUntil = useRef(0);
   const urlRef = useRef<string | null>(null);
   const queue = useRef<Promise<void>>(Promise.resolve());
+  const pending = useRef(0);
+  const finished = useRef(false);
+  const callbacks = useRef({ onConnected, onClose });
+  callbacks.current = { onConnected, onClose };
 
   useEffect(() => {
     let active = true;
-    let loading = false;
-    let stopped = false;
-    let consecutiveFailures = 0;
-    const refresh = async () => {
-      if (loading || !active || stopped || document.visibilityState !== 'visible') return;
-      loading = true;
+    let timer: number | undefined;
+    let failures = 0;
+    let lastVerify = 0;
+    let verifyFailures = 0;
+    finished.current = false;
+    const tick = async () => {
+      if (!active || finished.current) return;
       try {
+        if (document.visibilityState !== 'visible' || pending.current > 0) return;
+        // Never poll the start-grant endpoint. The worker checks the actual
+        // authenticated Åkarnet page and persists the scoped session.
+        if (Date.now() - lastVerify >= 2500) {
+          lastVerify = Date.now();
+          try {
+            const result = await cloudLoginFinish(sessionId);
+            if (!active || finished.current) return;
+            verifyFailures = 0;
+            if (result.status === 'connected') {
+              finished.current = true;
+              keyboardRef.current?.blur();
+              setStatus('Åkarnet är anslutet.');
+              try { await callbacks.current.onConnected(); }
+              finally { if (active) callbacks.current.onClose(); }
+              return;
+            }
+          } catch {
+            if (!active || finished.current) return;
+            if (++verifyFailures >= 3) {
+              setError('Kunde inte verifiera anslutningen. Stäng och försök igen.');
+              return;
+            }
+          }
+        }
+        if (!active || finished.current || pending.current > 0) return;
         const blob = await cloudLoginScreen(sessionId);
-        if (!active) return;
+        if (!active || finished.current) return;
         const url = URL.createObjectURL(blob);
         if (urlRef.current) URL.revokeObjectURL(urlRef.current);
         urlRef.current = url;
         setScreen(url);
-        consecutiveFailures = 0;
-        setError('');
+        failures = 0;
+        if (!verifyFailures) setError('');
       } catch (failure) {
+        if (!active || finished.current) return;
         const code = (failure as Error & { httpStatus?: number })?.httpStatus;
-        if (code === 404 || code === 409 || code === 403) stopped = true;
-        else consecutiveFailures++;
-        if (active && (stopped || consecutiveFailures >= 3))
-          setError(failure instanceof Error ? failure.message
-            : 'Åkarnet-fönstret kunde inte visas.');
-      } finally { loading = false; }
+        if (code === 403 || code === 409) {
+          setError(failure instanceof Error ? failure.message : 'Åkarnet-fönstret kunde inte visas.');
+          finished.current = true;
+        } else if (++failures >= 3) {
+          setError('Åkarnet-fönstret kunde inte visas. Stäng och försök igen.');
+        }
+      } finally {
+        if (active && !finished.current && verifyFailures < 3)
+          timer = window.setTimeout(() => { void tick(); }, failures >= 3 ? 1500 : 400);
+      }
     };
-    void refresh();
-    const timer = window.setInterval(() => { void refresh(); }, 1400);
+    void tick();
     return () => {
       active = false;
-      window.clearInterval(timer);
+      window.clearTimeout(timer);
       if (urlRef.current) URL.revokeObjectURL(urlRef.current);
       urlRef.current = null;
-      void cloudLoginClose(sessionId).catch(() => {});
+      // Explicit cancel closes the remote browser. On unmount/connection loss
+      // the broker's existing idle/absolute expiry remains the safety net.
     };
   }, [sessionId]);
 
   const enqueue = (action: Parameters<typeof cloudLoginAction>[1]) => {
-    setError('');
-    // Keystrokes and clicks must stay in order, including a click that focuses
-    // the remote field before the local mobile keyboard starts sending text.
-    queue.current = queue.current.then(() => cloudLoginAction(sessionId, action)).catch(() => {
-      setError('Åkarnet tog inte emot kommandot. Försök igen eller återanslut.');
-    });
+    if (finished.current) return;
+    pending.current++;
+    queue.current = queue.current.then(async () => {
+      if (!finished.current) await cloudLoginAction(sessionId, action);
+    }).catch(() => {
+      if (!finished.current)
+        setError('Åkarnet tog inte emot kommandot. Försök igen eller återanslut.');
+    }).finally(() => { pending.current--; });
+  };
+
+  const cancel = () => {
+    finished.current = true;
+    keyboardRef.current?.blur();
+    void cloudLoginClose(sessionId).catch(() => {});
+    onClose();
   };
 
   const click = (event: MouseEvent<HTMLDivElement>) => {
-    if (Date.now() < suppressClickUntil.current) return;
+    if (Date.now() < suppressClickUntil.current || finished.current) return;
     const bounds = imageRef.current?.getBoundingClientRect();
-    if (!bounds || !bounds.width || !bounds.height) return;
-    const width = mobile ? 390 : 1280;
-    const height = mobile ? 844 : 720;
-    const x = Math.max(0, Math.min(width - 1,
-      Math.floor((event.clientX - bounds.left) * width / bounds.width)));
-    const y = Math.max(0, Math.min(height - 1,
-      Math.floor((event.clientY - bounds.top) * height / bounds.height)));
+    if (!bounds || !bounds.width || !bounds.height ||
+        event.clientX < bounds.left || event.clientX > bounds.right ||
+        event.clientY < bounds.top || event.clientY > bounds.bottom) return;
+    const x = Math.max(0, Math.min(viewport.width - 1,
+      Math.floor((event.clientX - bounds.left) * viewport.width / bounds.width)));
+    const y = Math.max(0, Math.min(viewport.height - 1,
+      Math.floor((event.clientY - bounds.top) * viewport.height / bounds.height)));
     enqueue({ kind: 'click', x, y });
-    if (mobile) {
-      // Focusing an actual input inside the user's tap handler (not after an
-      // await) is required for iOS/Android to show the native keyboard.
-      keyboardRef.current?.focus({ preventScroll: true });
-    } else {
-      browserRef.current?.focus();
-    }
+    if (mobile) keyboardRef.current?.focus({ preventScroll: true });
+    else browserRef.current?.focus();
   };
 
   const desktopKey = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -104,11 +144,13 @@ export function AkarnetCloudLogin({ sessionId, device, onConnected, onClose }: P
   };
 
   const mobileKey = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing) return;
     const special = new Set(['Enter', 'Backspace', 'Delete', 'Tab', 'Escape',
       'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
     if (special.has(event.key)) {
       event.preventDefault();
       enqueue({ kind: 'key', key: event.key });
+      if (event.key === 'Enter') keyboardRef.current?.blur();
     }
   };
 
@@ -126,21 +168,10 @@ export function AkarnetCloudLogin({ sessionId, device, onConnected, onClose }: P
     }
   };
 
-  const complete = async () => {
-    setBusy(true); setError('');
-    try {
-      await queue.current;
-      const result = await cloudLoginFinish(sessionId);
-      if (result.status === 'connected') {
-        setStatus('Åkarnet-kontot är verifierat.');
-        await onConnected();
-        onClose();
-      } else {
-        setStatus('Logga in på Åkarnet först och försök igen.');
-      }
-    } catch {
-      setError('Kunde inte verifiera Åkarnet. Kontrollera att rätt konto är inloggat.');
-    } finally { setBusy(false); }
+  const relay = (field: HTMLInputElement) => {
+    const value = field.value;
+    field.value = '';
+    if (value) enqueue({ kind: 'type', text: value });
   };
 
   return <div className={`akarnet-cloud-overlay ${mobile ? 'akarnet-cloud-mobile' : ''}`} role="presentation">
@@ -149,15 +180,16 @@ export function AkarnetCloudLogin({ sessionId, device, onConnected, onClose }: P
       <header className="akarnet-cloud-header">
         <div>
           <h2 id="akarnet-cloud-title">Anslut Åkarnet</h2>
-          <p>Åkarnets inloggning visas från en separat webbläsare.</p>
+          <p role="status">{status}</p>
         </div>
-        <button type="button" className="akarnet-cloud-close" onClick={onClose}
-          aria-label="Stäng Åkarnet-fönstret">Stäng</button>
+        <button type="button" className="akarnet-cloud-close" onClick={cancel}>Avbryt</button>
       </header>
-      <p role="status" className="akarnet-cloud-status">{status}</p>
       <div className="akarnet-cloud-browser" tabIndex={mobile ? -1 : 0} ref={browserRef}
         onClick={click} onKeyDown={desktopKey}
-        onTouchStart={touchBegin} onTouchEnd={touchEnd}
+        onTouchStart={touchBegin} onTouchEnd={touchEnd} onTouchCancel={() => { touchStart.current = null; }}
+        onWheel={mobile ? undefined : event => {
+          if (event.deltaY) enqueue({ kind: 'scroll', deltaY: Math.max(-1000, Math.min(1000, Math.round(event.deltaY))) });
+        }}
         onPaste={mobile ? undefined : event => {
           const value = event.clipboardData.getData('text');
           if (!value || value.length > 256) return;
@@ -169,41 +201,22 @@ export function AkarnetCloudLogin({ sessionId, device, onConnected, onClose }: P
           alt="Åkarnets aktuella webbläsarfönster" draggable={false}/>
           : <p className="akarnet-cloud-loading">Öppnar Åkarnet …</p>}
       </div>
-      {mobile ? <div className="akarnet-cloud-keyboard">
-        <label htmlFor="akarnet-remote-keyboard">Mobilens tangentbord</label>
-        <input id="akarnet-remote-keyboard" ref={keyboardRef}
-          type="password" inputMode="text" autoComplete="off"
+      {mobile && <div className="akarnet-cloud-keyboard">
+        <input ref={keyboardRef} className="akarnet-keyboard-proxy"
+          aria-label="Inmatning till valt fält i Åkarnet"
+          type="password" inputMode="text" autoComplete="off" tabIndex={-1}
           autoCorrect="off" autoCapitalize="none" spellCheck={false}
-          placeholder="Tryck här för att öppna tangentbordet"
           onInput={event => {
-            // No text is kept in React state or in the local input. It is
-            // relayed immediately to the selected Åkarnet field.
-            const value = event.currentTarget.value;
-            event.currentTarget.value = '';
-            if (value) enqueue({ kind: 'type', text: value });
+            if (!(event.nativeEvent as InputEvent).isComposing) relay(event.currentTarget);
           }}
+          onCompositionEnd={event => relay(event.currentTarget)}
           onKeyDown={mobileKey}/>
-        <div className="akarnet-cloud-keyboard-actions">
-          <button type="button" onClick={() => enqueue({ kind: 'key', key: 'Backspace' })}>Radera</button>
-          <button type="button" onClick={() => enqueue({ kind: 'key', key: 'Tab' })}>Nästa fält</button>
-          <button type="button" onClick={() => {
-            enqueue({ kind: 'key', key: 'Enter' });
-            keyboardRef.current?.blur();
-          }}>Enter</button>
-          <button type="button" onClick={() => keyboardRef.current?.blur()}>Dölj tangentbord</button>
-        </div>
-        <p>Tryck på ett fält i Åkarnet-bilden och skriv. Dra över bilden för att rulla.</p>
-      </div> : <p className="akarnet-cloud-hint">Klicka på ett fält i Åkarnet och skriv direkt med tangentbordet.</p>}
+        <button type="button" onClick={() => keyboardRef.current?.focus({ preventScroll: true })}>Tangentbord</button>
+        <button type="button" onClick={() => keyboardRef.current?.blur()}>Dölj</button>
+        <button type="button" onClick={() => { enqueue({ kind: 'key', key: 'Backspace' }); }}>Radera</button>
+      </div>}
       {error && <p role="alert" className="akarnet-cloud-error">{error}</p>}
-      <footer className="akarnet-cloud-footer">
-        <button type="button" className="portal-minor-action" onClick={onClose}>Avbryt</button>
-        <button type="button" className="portal-minor-action akarnet-cloud-confirm"
-          disabled={busy} onClick={() => { void complete(); }}>
-          {busy ? 'Verifierar …' : 'Jag har loggat in'}
-        </button>
-      </footer>
-      <p className="akarnet-cloud-hint">Staging: browser-isoleringen är ännu inte godkänd för kunddrift.
-        Använd inte riktiga kunders Åkarnet-konton.</p>
+      <p className="akarnet-cloud-hint">Fönstret stängs automatiskt när kontot har verifierats. Staging – använd inte riktiga kundkonton.</p>
     </section>
   </div>;
 }
