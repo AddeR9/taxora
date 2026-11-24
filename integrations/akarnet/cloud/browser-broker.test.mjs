@@ -5,10 +5,10 @@ import { AkarnetBrowserBroker } from './browser-broker.mjs';
 
 function fakeBroker({ grant = true, header = 'Inloggad som: owner@example.se',
   approved = true, now = () => 1000 } = {}) {
-  const effects = { saved: [], launches: 0, closed: 0, typed: [] };
+  const effects = { saved: [], launches: 0, closed: 0, typed: [], screenshotOptions: [], contexts: [] };
   const page = {
     url: () => 'https://akarnet.se/report', on: () => {}, goto: async () => {},
-    screenshot: async () => Buffer.from('frame'),
+    screenshot: async options => { effects.screenshotOptions.push(options); return Buffer.from('frame'); },
     mouse: { click: async () => {} },
     keyboard: { type: async t => effects.typed.push(t),
       insertText: async t => effects.typed.push(t), press: async () => {} },
@@ -19,10 +19,10 @@ function fakeBroker({ grant = true, header = 'Inloggad som: owner@example.se',
     browserLauncher: async () => {
       effects.launches++;
       return { close: async () => { effects.closed++; },
-        newContext: async () => ({
+        newContext: async options => { effects.contexts.push(options); return {
           route: async () => {}, newPage: async () => page,
           storageState: async () => ({ cookies: [], origins: [] })
-        }) };
+        }; } };
     },
     redeemGrant: async () => grant,
     confirmIdentity: async ({ authenticatedEmail }) =>
@@ -48,6 +48,8 @@ test('scoped interactions, verified identity, and encrypted-vault handoff', asyn
   await assert.rejects(broker.screenshot({ ...scope, userId: randomUUID() }), /session_not_found/);
   await broker.type(scope, 'private-typing');
   assert.equal((await broker.screenshot(scope)).toString(), 'frame');
+  assert.equal(effects.screenshotOptions[0].type, 'png');
+  assert.equal(effects.screenshotOptions[0].scale, 'device');
   assert.deepEqual(await broker.finish(scope), { status: 'connected' });
   assert.equal(effects.saved.length, 1);
   assert.equal(effects.saved[0].organizationId, organizationId);
@@ -191,5 +193,20 @@ test('mobile broker uses portrait viewport, real touch taps and bounded scroll',
   await broker.scroll(scope, 250);
   assert.deepEqual(calls.wheels, [[0,250]]);
   await assert.rejects(broker.scroll(scope, 1400), /invalid_input/);
+  await broker.close(scope);
+});
+
+test('automatic verification does not extend idle expiry and viewport is bounded', async () => {
+  let now = 1000;
+  const { broker, effects } = fakeBroker({ header: 'Sign in', now: () => now });
+  const organizationId = randomUUID(), userId = randomUUID();
+  const sessionId = await broker.start({ organizationId, userId, device: 'mobile', width: 412, height: 2000 });
+  const scope = { sessionId, organizationId, userId };
+  assert.deepEqual(effects.contexts[0].viewport, { width: 412, height: 844 });
+  now += 60_000;
+  assert.deepEqual(await broker.finish(scope), { status: 'login_required' });
+  now += 60_000;
+  await assert.rejects(broker.finish(scope), /session_expired/);
+  assert.equal(effects.saved.length, 0);
   await broker.close(scope);
 });
