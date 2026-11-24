@@ -118,6 +118,15 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
             b.Property<string>("AnalysisModel").HasMaxLength(80).HasColumnType("character varying(80)");
             b.Property<Guid>("Revision").HasColumnType("uuid");
             b.Property<string>("ReviewBeforeJson").HasColumnType("text");
+            b.Property<string>("PostingJson").HasColumnType("text");
+            b.Property<string>("PostingHintsJson").HasColumnType("text");
+            b.Property<string>("PostingHintState").HasColumnType("text");
+            b.Property<DateTimeOffset?>("PostingHintStartedAt").HasColumnType("timestamp with time zone");
+            b.Property<int?>("AIInputTokens").HasColumnType("integer");
+            b.Property<int?>("AIOutputTokens").HasColumnType("integer");
+            b.Property<int?>("HintInputTokens").HasColumnType("integer");
+            b.Property<int?>("HintOutputTokens").HasColumnType("integer");
+            b.Property<string>("ReviewHistoryJson").HasColumnType("text");
             b.Property<DateTimeOffset?>("ReviewedAt").HasColumnType("timestamp with time zone");
             b.Property<Guid?>("ReviewedByUserId").HasColumnType("uuid");
             b.Property<Guid?>("ReviewedByAgencyId").HasColumnType("uuid");
@@ -188,6 +197,9 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
 
         modelBuilder.Entity<MonthlyReport>(b =>
         {
+            b.Property<string>("SalesPostingJson").HasColumnType("text");
+            b.Property<string>("SalesPostingHistoryJson").HasColumnType("text");
+            b.Property<Guid?>("SalesPostingRevision").HasColumnType("uuid");
                 b.Property<Guid>("Id")
                     .ValueGeneratedOnAdd()
                     .HasColumnType("uuid");
