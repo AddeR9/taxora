@@ -164,6 +164,13 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
             entity.Property(x => x.Sha256).HasMaxLength(64);
             entity.Property(x => x.Kind).HasMaxLength(16);
             entity.Property(x => x.Status).HasMaxLength(32);
+            entity.Property(x => x.AnalysisState).HasMaxLength(24);
+            entity.Property(x => x.Supplier).HasMaxLength(250);
+            entity.Property(x => x.Currency).HasMaxLength(3);
+            entity.Property(x => x.GrossAmount).HasPrecision(18, 2);
+            entity.Property(x => x.VatAmount).HasPrecision(18, 2);
+            entity.Property(x => x.AnalysisModel).HasMaxLength(80);
+            entity.HasIndex(x => new { x.AnalysisState, x.CreatedAt });
             entity.HasIndex(x => new { x.OrganizationId, x.Sha256 }).IsUnique();
             entity.HasIndex(x => new { x.OrganizationId, x.Period });
             entity.HasIndex(x => x.ObjectKey).IsUnique();

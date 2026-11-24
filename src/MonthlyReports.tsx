@@ -84,6 +84,7 @@ export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeri
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
   const locked = useRef(true);
+  const revision = useRef(0);
   useEffect(() => {
     let active = true;
     locked.current = true; setBusy(true);
@@ -94,11 +95,26 @@ export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeri
   }, []);
   const perform = async (action: () => Promise<void>) => {
     if (locked.current) return;
-    locked.current = true; setBusy(true); setError('');
+    locked.current = true; revision.current++; setBusy(true); setError('');
     try { await action(); }
     catch (e) { setError(e instanceof Error ? e.message : 'Dokumentåtgärden misslyckades.'); }
     finally { locked.current = false; setBusy(false); }
   };
+  const pendingAnalysis = documents.some(d => d.analysisState === 'queued' || d.analysisState === 'processing');
+  useEffect(() => {
+    if (!pendingAnalysis) return;
+    let active = true; let running = false;
+    const timer = window.setInterval(async () => {
+      if (locked.current || running) return;
+      running = true; const generation = revision.current;
+      try {
+        const rows = await listDocuments();
+        if (active && !locked.current && generation === revision.current) setDocuments(rows);
+      } catch { /* keep pending UI; explicit refresh remains available */ }
+      finally { running = false; }
+    }, 4000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [pendingAnalysis]);
   const reloadDocuments = () => { void perform(async () => setDocuments(await listDocuments())); };
   const addDocuments = (files: File[]) => { void perform(async () => {
     const failed: string[] = [];
@@ -111,7 +127,7 @@ export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeri
   const updateDocument = (id: string, changes: Partial<Pick<DraftDocument, 'month' | 'kind'>>) => { void perform(async () => {
     const doc = documents.find(d => d.id === id);
     if (!doc) return;
-    const next = { ...doc, ...changes };
+    const next = { ...doc, ...changes, analysisState: 'manual' };
     await saveDocument(next); setDocuments(old => old.map(d => d.id === id ? next : d));
   }); };
   const removeDocument = (id: string) => { void perform(async () => {

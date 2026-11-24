@@ -107,6 +107,16 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
             b.Property<DateTimeOffset?>("ExcludedAt").HasColumnType("timestamp with time zone");
             b.Property<Guid?>("ExcludedByUserId").HasColumnType("uuid");
             b.HasKey("Id");
+            b.Property<string>("AnalysisState").IsRequired().HasMaxLength(24).HasColumnType("character varying(24)");
+            b.Property<DateTimeOffset?>("AnalysisStartedAt").HasColumnType("timestamp with time zone");
+            b.Property<Guid?>("AnalysisClaim").HasColumnType("uuid");
+            b.Property<DateOnly?>("DocumentDate").HasColumnType("date");
+            b.Property<string>("Supplier").HasMaxLength(250).HasColumnType("character varying(250)");
+            b.Property<string>("Currency").HasMaxLength(3).HasColumnType("character varying(3)");
+            b.Property<decimal?>("GrossAmount").HasPrecision(18, 2).HasColumnType("numeric(18,2)");
+            b.Property<decimal?>("VatAmount").HasPrecision(18, 2).HasColumnType("numeric(18,2)");
+            b.Property<string>("AnalysisModel").HasMaxLength(80).HasColumnType("character varying(80)");
+            b.HasIndex("AnalysisState", "CreatedAt");
             b.HasIndex("OrganizationId", "Sha256").IsUnique();
             b.HasIndex("OrganizationId", "Period");
             b.HasIndex("ObjectKey").IsUnique();
