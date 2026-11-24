@@ -93,7 +93,7 @@ export function createWorkerHandler({ broker, secret, hasSession, collector, rep
       const scope = { sessionId, organizationId: data.organizationId, userId: data.userId };
       if (command === 'screenshot' && req.method === 'GET') {
         const bytes = await broker.screenshot(scope);
-        return send(res, 200, bytes, 'image/jpeg');
+        return send(res, 200, bytes, 'image/png');
       }
       if (command === 'action' && req.method === 'POST') {
         if (data.kind === 'click') await broker.click(scope, { x: data.x, y: data.y });
