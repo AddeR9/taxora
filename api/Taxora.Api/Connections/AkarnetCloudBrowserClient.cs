@@ -151,6 +151,13 @@ public sealed class AkarnetCloudBrowserClient(HttpClient http, IConfiguration co
         using var req = Request(HttpMethod.Post, $"/v1/sessions/{sessionId}/finish");
         req.Content = JsonContent.Create(new { organizationId = orgId, userId });
         using var response = await http.SendAsync(req, ct);
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return "session_ended";
+        if (response.StatusCode == System.Net.HttpStatusCode.Forbidden)
+        {
+            using var failure = await response.Content.ReadFromJsonAsync<JsonDocument>(cancellationToken: ct);
+            return failure?.RootElement.TryGetProperty("message", out var reason) == true &&
+                reason.GetString() == "account_already_linked" ? "account_already_linked" : "identity_mismatch";
+        }
         if (!response.IsSuccessStatusCode) return null;
         var result = await response.Content.ReadFromJsonAsync<JsonDocument>(cancellationToken: ct);
         using (result)
