@@ -68,15 +68,19 @@ public static class AkarnetCloudLoginEndpoints
             db.AkarnetLoginGrants.Add(grant);
             await db.SaveChangesAsync(ct);
             string? sessionId = null;
+            var browserBusy = false;
             try { sessionId = await browser.StartAsync(grant.Id, orgId, userId, token,
                 input.Device == "mobile" ? "mobile" : "desktop", input.Width, input.Height, ct); }
+            catch (InvalidOperationException e) when (e.Message == "browser_busy") { browserBusy = true; }
             catch (Exception) { /* Private worker may be offline; never echo credentials. */ }
             if (sessionId is null)
             {
                 await db.AkarnetLoginGrants.Where(x => x.Id == grant.Id &&
                     x.Status == "pending")
                     .ExecuteUpdateAsync(update => update.SetProperty(x => x.Status, "revoked"), ct);
-                return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+                if (browserBusy) return Results.Conflict(new { message = "En Åkarnet-inloggning pågår redan. Försök igen om en stund." });
+                return Results.Json(new { message = "Åkarnets webbläsare kunde inte startas. Försök igen." },
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
             }
             http.Response.Headers.CacheControl = "no-store";
             return Results.Ok(new { sessionId, expiresAt = now.AddMinutes(10),
