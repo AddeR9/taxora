@@ -1,36 +1,20 @@
-.akarnet-cloud-overlay{position:fixed;inset:0;z-index:1000;background:rgba(6,20,41,.75);display:flex;align-items:center;justify-content:center;padding:16px}
-.akarnet-cloud-dialog{background:#fff;border-radius:12px;width:min(95vw,1340px);max-height:calc(100vh - 32px);overflow:auto;box-shadow:0 20px 70px #08182b50;color:#0c2344;padding:22px}
-.akarnet-cloud-header{display:flex;justify-content:space-between;align-items:flex-start;gap:18px}
-.akarnet-cloud-header h2{margin:0;font-size:1.5rem}
-.akarnet-cloud-header p{margin:6px 0 0;color:#40536d}
-.akarnet-cloud-close{border:1px solid #c6ced8;background:white;border-radius:6px;padding:8px 14px;color:#0c2344;cursor:pointer}
-.akarnet-cloud-status{margin:12px 0;color:#183353}
-.akarnet-cloud-browser{display:flex;justify-content:center;align-items:center;background:#f5f6f7;width:100%;aspect-ratio:16/9;border:2px solid #a9b9cc;outline-offset:2px;cursor:crosshair;overflow:hidden}
-.akarnet-cloud-browser:focus{outline:3px solid #f6c844}
-.akarnet-cloud-browser img{display:block;width:100%;height:100%;object-fit:fill;user-select:none;pointer-events:none}
-.akarnet-cloud-loading{color:#40536d}
-.akarnet-cloud-hint{font-size:.88rem;color:#40536d}
-.akarnet-cloud-error{color:#a21d1d;font-weight:600}
-.akarnet-cloud-footer{display:flex;justify-content:flex-end;gap:10px;margin-top:12px}
-.akarnet-cloud-confirm{background:#0c2344!important;color:white!important}
-.akarnet-cloud-keyboard{display:none}
+.akarnet-cloud-overlay{position:fixed;inset:0;z-index:1000;background:#f5f6f7;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.akarnet-cloud-dialog{box-sizing:border-box;background:#fff;width:100%;height:100%;max-width:1440px;display:flex;flex-direction:column;gap:8px;padding:12px;color:#0c2344;overflow:hidden}
+.akarnet-cloud-header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-shrink:0}
+.akarnet-cloud-header h2{margin:0;font-size:1.3rem}
+.akarnet-cloud-header p{margin:3px 0 0;color:#40536d;font-size:.9rem}
+.akarnet-cloud-close,.akarnet-cloud-keyboard button{border:1px solid #b7c5d5;background:#fff;border-radius:6px;padding:8px 12px;color:#0c2344;cursor:pointer;min-height:42px}
+.akarnet-cloud-browser{display:flex;align-items:center;justify-content:center;flex:1;min-height:0;min-width:0;background:#f5f6f7;outline-offset:2px;overflow:hidden}
+.akarnet-cloud-browser:focus-visible{outline:3px solid #f6c844}
+.akarnet-cloud-browser img{display:block;width:auto;height:auto;max-width:100%;max-height:100%;user-select:none;pointer-events:none}
+.akarnet-cloud-loading,.akarnet-cloud-hint{color:#40536d}
+.akarnet-cloud-hint{font-size:.78rem;margin:0;flex-shrink:0}
+.akarnet-cloud-error{color:#a21d1d;font-size:.85rem;margin:0;flex-shrink:0}
+.akarnet-cloud-keyboard{display:flex;gap:6px;position:relative;flex-shrink:0}
+.akarnet-keyboard-proxy{position:absolute;left:0;top:0;width:1px;height:1px;opacity:0;font-size:16px;pointer-events:none}
+.akarnet-cloud-mobile .akarnet-cloud-browser{touch-action:none}
 @media(max-width:700px){
-  .akarnet-cloud-overlay{padding:0}
-  .akarnet-cloud-dialog{width:100vw;max-width:none;height:100dvh;max-height:100dvh;padding:12px;border-radius:0;overscroll-behavior:contain}
-  .akarnet-cloud-header{gap:8px;align-items:center}
-  .akarnet-cloud-header h2{font-size:1.2rem}
-  .akarnet-cloud-header p{font-size:.82rem}
-  .akarnet-cloud-close{min-height:42px}
-  .akarnet-cloud-status{font-size:.85rem}
-  .akarnet-cloud-mobile .akarnet-cloud-browser{aspect-ratio:390/844;max-width:100%;height:auto;touch-action:none;flex-shrink:0}
-  .akarnet-cloud-mobile .akarnet-cloud-browser img{width:100%;height:100%;object-fit:fill}
-  .akarnet-cloud-mobile .akarnet-cloud-keyboard{display:block;position:sticky;bottom:68px;z-index:2;background:#fff;border:1px solid #b7c5d5;border-radius:8px;padding:8px;box-shadow:0 2px 12px rgba(12,35,68,.16);margin-top:8px}
-  .akarnet-cloud-keyboard label{font-weight:700;display:block;margin-bottom:5px}
-  .akarnet-cloud-keyboard input{box-sizing:border-box;width:100%;min-height:48px;padding:9px 12px;border-radius:6px;border:1px solid #8799b1;font-size:16px;background:#fff;color:#0c2344}
-  .akarnet-cloud-keyboard input:focus{outline:2px solid #f6c844;outline-offset:1px}
-  .akarnet-cloud-keyboard-actions{display:flex;gap:5px;margin-top:7px;flex-wrap:wrap}
-  .akarnet-cloud-keyboard-actions button{background:#f5f6f7;color:#0c2344;border:1px solid #b7c5d5;border-radius:5px;padding:8px 9px;min-height:40px;flex:1;white-space:nowrap}
-  .akarnet-cloud-keyboard p{font-size:.78rem;color:#40536d;margin:7px 0 0}
-  .akarnet-cloud-mobile .akarnet-cloud-footer{position:sticky;bottom:0;background:white;padding:8px 0;margin-top:8px;z-index:3}
-  .akarnet-cloud-mobile .akarnet-cloud-footer button{min-height:44px}
+  .akarnet-cloud-dialog{height:100dvh;padding: max(6px,env(safe-area-inset-top)) max(6px,env(safe-area-inset-right)) max(6px,env(safe-area-inset-bottom)) max(6px,env(safe-area-inset-left))}
+  .akarnet-cloud-header h2{font-size:1.1rem}
+  .akarnet-cloud-keyboard button{flex:1;padding:5px;min-height:38px}
 }
