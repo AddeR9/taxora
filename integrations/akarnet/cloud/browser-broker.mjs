@@ -163,15 +163,19 @@ export class AkarnetBrowserBroker {
     await this.#withSession(scope, s => s.page.keyboard.press(key));
   }
 
+  #hasReceipt(scope) {
+    const receipt = this.#completed.get(scope.sessionId);
+    return !!receipt && receipt.expiresAt > this.#now() &&
+      receipt.organizationId === scope.organizationId && receipt.userId === scope.userId;
+  }
+
   async finish(scope) {
     // A short-lived scoped receipt makes success recoverable if the HTTP response is lost.
-    const receipt = this.#completed.get(scope.sessionId);
-    if (receipt && receipt.expiresAt > this.#now() &&
-        receipt.organizationId === scope.organizationId && receipt.userId === scope.userId)
-      return { status: 'connected' };
+    if (this.#hasReceipt(scope)) return { status: 'connected' };
     let result;
     try {
       result = await this.#withSession(scope, async s => {
+        if (this.#hasReceipt(scope)) return { status: 'connected' };
         // External IdP text is NEVER evidence of an authenticated Åkarnet session.
         // Require completed return navigation to the genuine Åkarnet origin.
         if (!isAkarnet(s.page.url())) return { status: 'login_required' };
@@ -188,20 +192,20 @@ export class AkarnetBrowserBroker {
         const storageState = filterAkarnetSession(await s.context.storageState());
         // A trusted vault must encrypt before persisting. Never return raw state.
         await this.#save({ organizationId: s.organizationId, userId: s.userId, storageState });
+        for (const [id, receipt] of this.#completed)
+          if (receipt.expiresAt <= this.#now()) this.#completed.delete(id);
+        if (this.#completed.size >= 256) this.#completed.delete(this.#completed.keys().next().value);
+        this.#completed.set(scope.sessionId, { organizationId: scope.organizationId,
+          userId: scope.userId, expiresAt: this.#now() + 60_000 });
         return { status: 'connected' };
       }, false);
     } catch (error) {
-      await this.close(scope);
+      if (this.#hasReceipt(scope)) return { status: 'connected' };
+      if (!['session_busy', 'session_not_found', 'session_expired'].includes(error?.message))
+        await this.close(scope);
       throw error;
     }
-    if (result.status === 'connected') {
-      for (const [id, receipt] of this.#completed)
-        if (receipt.expiresAt <= this.#now()) this.#completed.delete(id);
-      if (this.#completed.size >= 256) this.#completed.delete(this.#completed.keys().next().value);
-      this.#completed.set(scope.sessionId, { organizationId: scope.organizationId,
-        userId: scope.userId, expiresAt: this.#now() + 60_000 });
-      await this.close(scope);
-    }
+    if (result.status === 'connected') await this.close(scope);
     return result;
   }
 
