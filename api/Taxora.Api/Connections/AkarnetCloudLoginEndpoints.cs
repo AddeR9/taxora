@@ -69,7 +69,7 @@ public static class AkarnetCloudLoginEndpoints
             await db.SaveChangesAsync(ct);
             string? sessionId = null;
             try { sessionId = await browser.StartAsync(grant.Id, orgId, userId, token,
-                input.Device == "mobile" ? "mobile" : "desktop", ct); }
+                input.Device == "mobile" ? "mobile" : "desktop", input.Width, input.Height, ct); }
             catch (Exception) { /* Private worker may be offline; never echo credentials. */ }
             if (sessionId is null)
             {
@@ -148,7 +148,7 @@ public static class AkarnetCloudLoginEndpoints
             Encoding.UTF8.GetByteCount(candidate) >= 32;
     }
 
-    public sealed record BrowserStartRequest(string? Device);
+    public sealed record BrowserStartRequest(string? Device, int? Width, int? Height);
 
     public sealed record RedeemAkarnetGrant(Guid GrantId, Guid OrganizationId,
         Guid UserId, string? Token);
