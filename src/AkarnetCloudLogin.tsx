@@ -60,12 +60,12 @@ export function AkarnetCloudLogin({ sessionId, device, viewport, onConnected, on
               finished.current = true;
               keyboardRef.current?.blur();
               setStatus('Åkarnet är anslutet.');
-              try { await callbacks.current.onConnected(); }
-              finally { if (active) callbacks.current.onClose(); }
+              callbacks.current.onClose();
+              await callbacks.current.onConnected();
               return;
             }
             if (result.status === 'account_already_linked') {
-              fail('Åkarnet-kontot är redan kopplat till ett annat företag i Taxora. Ingen ny anslutning sparades.');
+              fail('Åkarnet-kontot är redan kopplat till ett annat företag. Logga in med ett annat Åkarnet-konto eller kontakta support.');
               return;
             }
             if (result.status === 'identity_mismatch') {
