@@ -130,6 +130,7 @@ export function Portal({ brand, user, onLogout }: { brand: ReactNode; user: Auth
       }
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : 'Kunde inte starta anslutningen.');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
       try { setSyncRun((await getSyncActivity()).run); }
       catch { /* Preserve the actual connection error. */ }
     } finally { setPending(false); setConnecting(false); }
