@@ -35,7 +35,7 @@ public static class AkarnetCloudBrowserEndpoints
                     scope.Value.User, ct);
                 if (bytes is null) return Results.NotFound();
                 http.Response.Headers.CacheControl = "no-store, private";
-                return Results.File(bytes, "image/jpeg");
+                return Results.File(bytes, "image/png");
             }
             catch (InvalidOperationException e) when (e.Message == "login_redirect_not_allowed")
             {
@@ -88,7 +88,7 @@ public static class AkarnetCloudBrowserEndpoints
                     ? Results.Ok(new { status }) : Results.Conflict();
             }
             catch { return Results.StatusCode(503); }
-        }).RequireAuthorization().RequireRateLimiting("bridge-start");
+        }).RequireAuthorization().RequireRateLimiting("cloud-verify");
 
         group.MapPost("/close", async (HttpContext http, IAntiforgery csrf,
             IConfiguration cfg, TaxoraDb db, AkarnetCloudBrowserClient worker,
