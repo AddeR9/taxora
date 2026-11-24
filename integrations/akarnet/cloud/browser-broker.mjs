@@ -29,6 +29,7 @@ const validId = value => typeof value === 'string' &&
 export class AkarnetBrowserBroker {
   #launch; #redeem; #confirm; #save; #now; #sessions = new Map();
   #activeOrganizations = new Set(); #max; #authHosts;
+  #completed = new Map();
 
   constructor({ browserLauncher, redeemGrant, confirmIdentity, saveVerifiedSession,
     now = () => Date.now(), maxSessions = 2, allowedAuthHosts = [] }) {
@@ -45,7 +46,7 @@ export class AkarnetBrowserBroker {
     this.#now = now; this.#max = maxSessions;
   }
 
-  async start({ organizationId, userId, grantId, grantToken, device = 'desktop' }) {
+  async start({ organizationId, userId, grantId, grantToken, device = 'desktop', width, height }) {
     if (!validId(organizationId) || !validId(userId)) throw new Error('invalid_scope');
     if (device !== 'desktop' && device !== 'mobile') throw new Error('invalid_viewport');
     if (this.#sessions.size >= this.#max || this.#activeOrganizations.has(organizationId))
@@ -57,11 +58,15 @@ export class AkarnetBrowserBroker {
       if (await this.#redeem({ organizationId, userId, grantId, grantToken }) !== true)
         throw new Error('grant_not_authorized');
       browser = await this.#launch();
-      const viewport = device === 'mobile'
+      const defaults = device === 'mobile'
         ? { width: 390, height: 844 } : { width: 1280, height: 720 };
+      const viewport = {
+        width: Number.isInteger(width) ? Math.max(320, Math.min(1280, width)) : defaults.width,
+        height: Number.isInteger(height) ? Math.max(320, Math.min(844, height)) : defaults.height
+      };
       const context = await browser.newContext({
         acceptDownloads: false, viewport, isMobile: device === 'mobile',
-        hasTouch: device === 'mobile', deviceScaleFactor: 1
+        hasTouch: device === 'mobile', deviceScaleFactor: 2
       });
       // Conservative allowlist: external identity-provider redirects remain blocked
       // until their trust and login flow have been explicitly reviewed.
@@ -121,7 +126,7 @@ export class AkarnetBrowserBroker {
   // Buffer contains sensitive content: never cache, log or send to unauthenticated users.
   async screenshot(scope) {
     return this.#withSession(scope, s =>
-      s.page.screenshot({ type: 'jpeg', quality: 65, timeout: 10000 }), false);
+      s.page.screenshot({ type: 'png', scale: 'device', timeout: 10000 }), false);
   }
   async click(scope, { x, y }) {
     if (!Number.isInteger(x) || !Number.isInteger(y) ||
@@ -159,6 +164,11 @@ export class AkarnetBrowserBroker {
   }
 
   async finish(scope) {
+    // A short-lived scoped receipt makes success recoverable if the HTTP response is lost.
+    const receipt = this.#completed.get(scope.sessionId);
+    if (receipt && receipt.expiresAt > this.#now() &&
+        receipt.organizationId === scope.organizationId && receipt.userId === scope.userId)
+      return { status: 'connected' };
     let result;
     try {
       result = await this.#withSession(scope, async s => {
@@ -166,8 +176,11 @@ export class AkarnetBrowserBroker {
         // Require completed return navigation to the genuine Åkarnet origin.
         if (!isAkarnet(s.page.url())) return { status: 'login_required' };
         // Only server-observed authenticated Åkarnet header counts as identity.
-        const email = extractAuthenticatedEmail(
-          await s.page.locator('body').innerText({ timeout: 10000 }));
+        let body;
+        try { body = await s.page.locator('body').innerText({ timeout: 1000 }); }
+        catch { return { status: 'login_required' }; }
+        if (!isAkarnet(s.page.url())) return { status: 'login_required' };
+        const email = extractAuthenticatedEmail(body);
         if (!email) return { status: 'login_required' };
         if (await this.#confirm({ organizationId: s.organizationId, userId: s.userId,
           authenticatedEmail: email }) !== true)
@@ -176,12 +189,19 @@ export class AkarnetBrowserBroker {
         // A trusted vault must encrypt before persisting. Never return raw state.
         await this.#save({ organizationId: s.organizationId, userId: s.userId, storageState });
         return { status: 'connected' };
-      });
+      }, false);
     } catch (error) {
       await this.close(scope);
       throw error;
     }
-    if (result.status === 'connected') await this.close(scope);
+    if (result.status === 'connected') {
+      for (const [id, receipt] of this.#completed)
+        if (receipt.expiresAt <= this.#now()) this.#completed.delete(id);
+      if (this.#completed.size >= 256) this.#completed.delete(this.#completed.keys().next().value);
+      this.#completed.set(scope.sessionId, { organizationId: scope.organizationId,
+        userId: scope.userId, expiresAt: this.#now() + 60_000 });
+      await this.close(scope);
+    }
     return result;
   }
 
