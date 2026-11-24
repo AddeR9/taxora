@@ -1,5 +1,6 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using Taxora.Api.Email;
 
 namespace Taxora.Api.Agencies;
 
@@ -17,7 +18,7 @@ public sealed class AgencyInvitationSender(
         var body = $"{agencyName} vill ansluta ditt taxiföretag via Taxora. " +
                    $"Logga in eller skapa ett konto med den här e-postadressen och godkänn förfrågan under Redovisningsbyrå: {url}. " +
                    "Inga rapporter delas innan du själv godkänner inbjudan.";
-        await DeliverAsync(recipient, subject, body, ct);
+        await DeliverAsync(recipient, subject, body, url, ct);
     }
 
     public async Task SendAsync(string recipient, string customerEmail, CancellationToken ct)
@@ -27,10 +28,10 @@ public sealed class AgencyInvitationSender(
         var body = $"{customerEmail} har bjudit in dig som redovisningsekonom i Taxora. " +
                    $"Logga in med denna e-postadress och skapa eller öppna din byrå för att godkänna förfrågan: {url}. " +
                    "Inga bokföringsunderlag delas innan inbjudan accepterats.";
-        await DeliverAsync(recipient, subject, body, ct);
+        await DeliverAsync(recipient, subject, body, url, ct);
     }
 
-    private async Task DeliverAsync(string recipient, string subject, string body, CancellationToken ct)
+    private async Task DeliverAsync(string recipient, string subject, string body, string url, CancellationToken ct)
     {
         var key = configuration["Resend:ApiKey"];
         var from = configuration["Resend:From"];
@@ -43,7 +44,7 @@ public sealed class AgencyInvitationSender(
         }
         using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.resend.com/emails")
         {
-            Content = JsonContent.Create(new { from, to = new[] { recipient }, subject, text = body })
+            Content = JsonContent.Create(new { from, to = new[] { recipient }, subject, text = body, html = TaxoraEmailBrand.Render(subject, body, link: url), attachments = TaxoraEmailBrand.Attachments })
         };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
         using var response = await client.SendAsync(request, ct);
