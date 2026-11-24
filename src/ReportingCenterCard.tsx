@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { AkarnetState } from './connectionApi';
 import { getReportingCenters, selectReportingCenter } from './accountHubApi';
 import type { ReportingCenterProvider } from './accountHubApi';
@@ -10,13 +10,16 @@ function akarnetStatus(connection: AkarnetState | null) {
   return { label: 'Inte ansluten', tone: 'neutral' };
 }
 
+export type AkarnetFeedback = { tone: 'error' | 'success' | 'info'; message: string };
+
 export function ReportingCenterCard({
-  connection, busy, connecting, awaitingLogin, onConnectAkarnet
+  connection, busy, connecting, awaitingLogin, feedback, onConnectAkarnet
 }: {
   connection: AkarnetState | null;
   busy: boolean;
   connecting: boolean;
   awaitingLogin: boolean;
+  feedback: AkarnetFeedback | null;
   onConnectAkarnet: () => Promise<void>;
 }) {
   const [providers, setProviders] = useState<ReportingCenterProvider[]>([]);
@@ -25,6 +28,16 @@ export function ReportingCenterCard({
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const feedbackRef = useRef<HTMLParagraphElement>(null);
+
+  useEffect(() => {
+    if (!feedback || selected !== 'akarnet') return;
+    const element = feedbackRef.current;
+    if (!element) return;
+    // Restore the user's context after the full-screen login closes.
+    element.focus({ preventScroll: true });
+    element.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+  }, [feedback, selected]);
 
   useEffect(() => {
     let active = true;
@@ -86,13 +99,18 @@ export function ReportingCenterCard({
               : 'Logga in på Åkarnet för att hämta bokföringsunderlag.'}
         </p>
         {needsLogin && <button type="button" className="portal-minor-action taxora-connection-action"
-            aria-busy={connecting} disabled={busy || saving}
+            aria-busy={connecting} aria-describedby={feedback ? 'akarnet-connection-feedback' : undefined} disabled={busy || saving}
             onClick={() => { void onConnectAkarnet(); }}>
             {connecting ? 'Öppnar Åkarnet …' :
               connection?.connected ? 'Återanslut Åkarnet' : 'Anslut Åkarnet'}
           </button>}
+        {feedback && <p id="akarnet-connection-feedback" ref={feedbackRef} tabIndex={-1}
+          className={`taxora-akarnet-feedback taxora-akarnet-feedback-${feedback.tone}`}
+          role={feedback.tone === 'error' ? 'alert' : 'status'}>
+          {feedback.message}
+        </p>}
         {awaitingLogin && <p className="taxora-center-help" role="status">
-          Logga in i Chrome-fönstret. Taxora uppdaterar anslutningen automatiskt.
+          Logga in i Åkarnet. Taxora uppdaterar anslutningen automatiskt.
         </p>}
         {connection?.lastExportedAt && <p className="portal-muted">
           Senaste Excel-export: {new Date(connection.lastExportedAt).toLocaleDateString('sv-SE')}
