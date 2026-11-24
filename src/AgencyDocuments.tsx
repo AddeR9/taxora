@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { kindLabels, monthLabel } from './AccountingDocuments';
 import type { DocumentKind } from './AccountingDocuments';
+import type { ReportDetails } from './connectionApi';
+import { reportStatus } from './MonthlyReports';
 
 type Doc = { id: string; fileName: string; kind: DocumentKind; period: string | null; documentDate: string | null; supplier: string | null; grossAmount: number | null; vatAmount: number | null; currency: string | null; status: string; analysisState: string; revision: string; reviewedAt: string | null };
 type Review = { kind: DocumentKind; supplier: string; documentDate: string; month: string; currency: string; grossAmount: string; vatAmount: string };
@@ -96,11 +98,11 @@ function PeriodDocuments({ organizationId, month, refreshVersion, onReviewed, on
 type Count = { period: string | null; total: number; reviewed: number; analyzing: number };
 type Report = { id: string; period: string; source: string; status: string };
 type Overview = { counts: Count[]; reports: Report[] };
-const reportLabel = (status: string) => ({completed:'Klar',completed_empty:'Klar · 0 körningar',pending_review:'Under kontroll',failed:'Misslyckad'} as Record<string,string>)[status] ?? 'Pågår';
-const reportReady = (r:Report) => r.status === 'completed' || r.status === 'completed_empty';
+
 const currentYear = () => new Intl.DateTimeFormat('sv-SE',{year:'numeric',timeZone:'Europe/Stockholm'}).format(new Date());
 export function AgencyDocuments({ organizationId }: { organizationId:string }) {
   const [overview,setOverview] = useState<Overview|null>(null);
+  const [reportDetails,setReportDetails] = useState<Record<string,ReportDetails>>({});
   const [year,setYear] = useState(currentYear);
   const [expanded,setExpanded] = useState<string|null>(null);
   const [refreshVersion,setRefreshVersion] = useState(0);
@@ -121,6 +123,24 @@ export function AgencyDocuments({ organizationId }: { organizationId:string }) {
       .finally(()=>{if(live)setLoading(false);});
     return ()=>{live=false;abort.abort();};
   },[organizationId,refreshVersion]);
+  useEffect(()=>{
+    let live=true; const abort=new AbortController();
+    setReportDetails({});
+    const reports=overview?.reports.filter(r=>r.period.startsWith(year+'-'))??[];
+    let next=0;
+    const read=async()=>{
+      while(live&&next<reports.length){
+        const r=reports[next++];
+        try {
+          const detail:ReportDetails=await checked(await fetch('/api/agencies/organizations/'+encodeURIComponent(organizationId)+'/documents/reports/'+encodeURIComponent(r.id)+'/details',{credentials:'include',cache:'no-store',signal:abort.signal}));
+          if(live)setReportDetails(old=>({...old,[r.id]:detail}));
+        } catch {if(live)setReportDetails(old=>({...old,[r.id]:{status:'pending_review',summary:null,hasFile:false}}));}
+      }
+    };
+    void Promise.all(Array.from({length:Math.min(3,reports.length)},read));
+    return ()=>{live=false;abort.abort();};
+  },[overview,year,organizationId]);
+  const reportReady=(r:Report)=>reportStatus(reportDetails[r.id]?.status??'validating').completed;
   const periods = [...new Set([...(overview?.counts.flatMap(c=>c.period?[c.period.slice(0,7)]:[])??[]),...(overview?.reports.map(r=>r.period.slice(0,7))??[])])].sort().reverse();
   const years = [...new Set([currentYear(),...periods.map(p=>p.slice(0,4))])].sort().reverse();
   const unassigned = overview?.counts.find(c=>c.period===null);
@@ -151,13 +171,20 @@ export function AgencyDocuments({ organizationId }: { organizationId:string }) {
         return <div className="agency-period-card" key={month}>
           <button className="agency-period-toggle" type="button" disabled={busy} aria-expanded={isOpen} onClick={()=>toggle(month)}>
             <span className="agency-period-title"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4M17 3v4M3 10h18"/></svg><span><strong>{monthLabel(month)}</strong><small>{total} underlag · {done} granskade</small></span></span>
-            <span className="agency-period-header-status"><span className={'agency-period-status '+(reports.length>0&&reports.every(reportReady)?'is-complete':'')}>{reports.length===0?'Rapport saknas':reports.every(reportReady)?'Rapport klar':'Rapport ej klar'}</span><span className={'agency-period-status '+(total>0&&done===total?'is-complete':total>done?'is-pending':'')}>{total===0?'Inga dokument':done===total?'Granskade':'Pågående'}</span></span>
+            <span className="agency-period-header-status"><span className={'agency-period-status '+(reports.length>0&&reports.every(reportReady)?'is-complete':'')}>{reports.length===0?'Rapport saknas':reports.every(reportReady)?'Rapport klar':reports.some(r=>!reportDetails[r.id])?'Kontrollerar rapport':'Rapport ej klar'}</span><span className={'agency-period-status '+(total>0&&done===total?'is-complete':total>done?'is-pending':'')}>{total===0?'Inga dokument':done===total?'Granskade':'Pågående'}</span></span>
             <span className="agency-period-chevron" aria-hidden="true">{isOpen?'⌃':'⌄'}</span>
           </button>
           {isOpen && <div className="agency-period-content">
             <h4>Redovisningscentral</h4>
-            {reports.length===0?<p className="agency-portal-empty">Ingen månadsrapport för perioden.</p>:reports.map(r=><div className="agency-period-report" key={r.id}>
-              <svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6"/></svg><span><strong>{r.source.toLowerCase()==='akarnet'?'Åkarnet':r.source}</strong><small>Månadsrapport · {monthLabel(month)}</small></span><span className={'agency-period-status '+(reportReady(r)?'is-complete':'')}>{reportLabel(r.status)}</span></div>)}
+            {reports.length===0?<p className="agency-portal-empty">Ingen månadsrapport för perioden.</p>:reports.map(r=>{
+              const detail=reportDetails[r.id], summary=detail?.summary, status=reportStatus(detail?.status??'validating');
+              return <div className="agency-period-report agency-period-report-detail" key={r.id}>
+                <div className="agency-period-report-top"><svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6"/></svg><span><strong>{r.source.toLowerCase()==='akarnet'?'Åkarnet':r.source}</strong><small>Månadsrapport · {monthLabel(month)}</small></span><span className={'agency-period-status '+(status.completed?'is-complete':'')}>{status.label}</span></div>
+                {r.source.toLowerCase()==='akarnet'&&<div className="agency-report-metrics"><span><small>Körpass</small><strong>{summary?.shiftCount??'–'}</strong></span><span><small>Totalt inkört</small><strong>{money(summary?.paidGross??null,'kr')}</strong></span><span><small>Moms (6 %)</small><strong>{money(summary?.paidVat??null,'kr')}</strong></span></div>}
+                {detail?.hasFile&&<a className="agency-report-download" href={'/api/agencies/organizations/'+encodeURIComponent(organizationId)+'/documents/reports/'+encodeURIComponent(r.id)+'/file'} download>Ladda ned Excel-underlag</a>}
+              </div>;
+            })}
+
             <div className="agency-period-progress"><span>{done} av {total} underlag granskade</span>{total>0&&<progress aria-label="Granskade dokument" value={done} max={total}/>}</div>
             <PeriodDocuments key={month} organizationId={organizationId} month={month} refreshVersion={refreshVersion} onReviewed={reviewed} onBusy={setBusy}/>
           </div>}

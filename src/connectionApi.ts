@@ -8,6 +8,10 @@ export type AkarnetState = {
 };
 export type Report = { id: string; period: string; source: string; status: string; createdAt: string; hasFile: boolean };
 export type ReportSummary = { shiftCount: number; paidCount: number; paidGross: number; paidNet: number; paidVat: number; bomCount: number; bomGross: number };
+export type ReportDetails = { status: string; summary: ReportSummary | null; hasFile: boolean };
+export async function getReportDetails(id: string): Promise<ReportDetails> {
+  return decode(await fetch(`/api/account/reports/${encodeURIComponent(id)}/details`, { credentials: "include", cache: "no-store" }));
+}
 export async function getReportSummary(id: string): Promise<ReportSummary> {
   return decode(await fetch(`/api/account/reports/${encodeURIComponent(id)}/summary`, { credentials: "include", cache: "no-store" }));
 }

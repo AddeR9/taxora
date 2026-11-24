@@ -199,134 +199,52 @@ public static class ConnectionEndpoints
             }
         }).RequireRateLimiting("bridge-start");
 
-        // Private download endpoint: the report belongs to an authorized taxi organization,
-        // not the login user's personal folder. Never return a raw disk path to the client.
+        // All report reads are scoped to the caller's organization before accessing the archive.
+        static IQueryable<MonthlyReport> MemberReports(TaxoraDb db, Guid uid) =>
+            db.MonthlyReports.AsNoTracking().Where(r => r.OrganizationId != null &&
+                db.OrganizationMembers.Any(m => m.OrganizationId == r.OrganizationId && m.UserId == uid));
+
         api.MapGet("/reports/{reportId:guid}/file", async (
             Guid reportId, HttpContext http, TaxoraDb db, IWebHostEnvironment env,
             AkarnetCloudBrowserClient cloudBrowser, CancellationToken ct) =>
         {
-            var userId = Me(http);
-            if (userId is null) return Results.Unauthorized();
-            var docs = await (
-                from document in db.SourceDocuments.AsNoTracking()
-                join report in db.MonthlyReports.AsNoTracking()
-                    on document.MonthlyReportId equals report.Id
-                join membership in db.OrganizationMembers.AsNoTracking()
-                    on document.OrganizationId equals membership.OrganizationId
-                where report.Id == reportId &&
-                      report.OrganizationId == document.OrganizationId &&
-                      membership.UserId == userId.Value &&
-                      (document.ValidationStatus == "pending_review" ||
-                       document.ValidationStatus == "verified_empty")
-                orderby document.CreatedAt descending
-                select document).Take(1).ToListAsync(ct);
-            if (docs.Count == 0) return Results.NotFound();
-            var doc = docs[0];
-            if (doc.LocalStorageKey.StartsWith("cloud:", StringComparison.Ordinal))
-            {
-                // The worker is private; its encrypted report archive is only
-                // accessed after database membership has been checked here.
-                var key = doc.LocalStorageKey.Split(':');
-                if (key.Length != 3 ||
-                    !Guid.TryParseExact(key[1], "N", out var cloudOrg) ||
-                    !Guid.TryParseExact(key[2], "N", out var cloudRun) ||
-                    cloudOrg != doc.OrganizationId || cloudRun != doc.SyncRunId)
-                    return Results.NotFound();
-                byte[]? bytes;
-                try { bytes = await cloudBrowser.DownloadReportAsync(cloudOrg, cloudRun, ct); }
-                catch { return Results.StatusCode(503); }
-                if (bytes is null || bytes.LongLength != doc.ByteLength ||
-                    !Convert.ToHexString(SHA256.HashData(bytes)).Equals(doc.Sha256,
-                        StringComparison.OrdinalIgnoreCase))
-                    return Results.NotFound();
-                http.Response.Headers.CacheControl = "no-store, private";
-                var cloudMime = Path.GetExtension(doc.FileName).ToLowerInvariant() == ".xlsx"
-                    ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                    : "application/vnd.ms-excel";
-                return Results.File(bytes, cloudMime, fileDownloadName: doc.FileName,
-                    enableRangeProcessing: false);
-            }
-            if (!env.IsDevelopment()) return Results.NotFound();
-            // Find actual checked-out repo, even if dotnet is started from a subdirectory.
-            DirectoryInfo? repo = new(env.ContentRootPath);
-            while (repo is not null && !Directory.Exists(
-                Path.Combine(repo.FullName, "integrations", "akarnet")))
-                repo = repo.Parent;
-            if (repo is null) return Results.NotFound();
-            var archive = Path.GetFullPath(Path.Combine(
-                repo.FullName, ".local", "akarnet", "portal-import"));
-            var file = Path.GetFullPath(Path.Combine(repo.FullName, doc.LocalStorageKey));
-            var comparison = OperatingSystem.IsWindows()
-                ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-            if (!file.StartsWith(archive + Path.DirectorySeparatorChar, comparison) ||
-                !File.Exists(file)) return Results.NotFound();
-            var mime = Path.GetExtension(file).ToLowerInvariant() == ".xlsx"
-                ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                : "application/vnd.ms-excel";
-            return Results.File(File.OpenRead(file), mime,
-                fileDownloadName: doc.FileName, enableRangeProcessing: false);
+            var uid = Me(http);
+            if (uid is null) return Results.Unauthorized();
+            var scope = MemberReports(db, uid.Value).Where(r => r.Id == reportId);
+            var report = await scope.FirstOrDefaultAsync(ct);
+            if (report is null) return Results.NotFound();
+            return await ReportReadService.DownloadAsync(db, report, http, env, cloudBrowser, () => scope.AnyAsync(ct), ct);
         });
 
-        // Calculated from the exact, SHA-verified source document; never from browser input.
-        api.MapGet("/reports/{reportId:guid}/summary", async (
-            Guid reportId, HttpContext http, TaxoraDb db,
-            IWebHostEnvironment env, AkarnetCloudBrowserClient cloudBrowser,
-            CancellationToken ct) =>
+        api.MapGet("/reports/{reportId:guid}/details", async (
+            Guid reportId, HttpContext http, TaxoraDb db, IWebHostEnvironment env,
+            AkarnetCloudBrowserClient cloudBrowser, CancellationToken ct) =>
         {
-            var userId = Me(http);
-            if (userId is null) return Results.Unauthorized();
-            var document = await (
-                from d in db.SourceDocuments.AsNoTracking()
-                join r in db.MonthlyReports.AsNoTracking() on d.MonthlyReportId equals r.Id
-                join member in db.OrganizationMembers.AsNoTracking()
-                    on d.OrganizationId equals member.OrganizationId
-                where r.Id == reportId && member.UserId == userId.Value &&
-                    r.OrganizationId == d.OrganizationId && r.Source == "akarnet" &&
-                    d.ValidationStatus == "pending_review"
-                orderby d.CreatedAt descending
-                select d).FirstOrDefaultAsync(ct);
-            if (document is null) return Results.NotFound();
-            var cloud = document.LocalStorageKey.StartsWith("cloud:",StringComparison.Ordinal);
-            string? temporary = null;
-            try
-            {
-                var path = AkarnetReportCalculator.VerifiedPath(env, document);
-                if (cloud)
-                {
-                    var key = document.LocalStorageKey.Split(':');
-                    if (key.Length != 3 ||
-                        !Guid.TryParseExact(key[1],"N",out var orgId) ||
-                        !Guid.TryParseExact(key[2],"N",out var runId) ||
-                        orgId != document.OrganizationId || runId != document.SyncRunId)
-                        return Results.NotFound();
-                    var bytes = await cloudBrowser.DownloadReportAsync(orgId,runId,ct);
-                    if (bytes is null || bytes.LongLength != document.ByteLength ||
-                        !Convert.ToHexString(SHA256.HashData(bytes)).Equals(document.Sha256,
-                            StringComparison.OrdinalIgnoreCase))
-                        return Results.NotFound();
-                    temporary = Path.Combine(Path.GetTempPath(),
-                        "taxora-sum-"+Guid.NewGuid().ToString("N")+
-                        Path.GetExtension(document.FileName));
-                    await File.WriteAllBytesAsync(temporary,bytes,ct);
-                    Array.Clear(bytes);
-                    path = temporary;
-                }
-                else if (!env.IsDevelopment()) return Results.NotFound();
-                if (path is null) return Results.NotFound();
-                return Results.Ok(AkarnetReportCalculator.Calculate(path, document.Sha256));
-            }
-            catch (Exception ex) when (ex is InvalidDataException or IOException or
-                UnauthorizedAccessException or FormatException or OverflowException or
-                HttpRequestException)
-            {
-                return Results.UnprocessableEntity(new {
-                    message = "Underlaget kunde inte beräknas säkert. Kontrollera originalfilen."
-                });
-            }
-            finally
-            {
-                if (temporary is not null) try { File.Delete(temporary); } catch { }
-            }
+            var uid = Me(http);
+            if (uid is null) return Results.Unauthorized();
+            var scope = MemberReports(db, uid.Value).Where(r => r.Id == reportId);
+            var report = await scope.FirstOrDefaultAsync(ct);
+            if (report is null) return Results.NotFound();
+            var details = await ReportReadService.DetailsAsync(db, report, env, cloudBrowser, ct);
+            if (!await scope.AnyAsync(ct)) return Results.NotFound();
+            http.Response.Headers.CacheControl = "no-store, private";
+            return Results.Ok(details);
+        });
+
+        // Retain the existing summary contract for older clients.
+        api.MapGet("/reports/{reportId:guid}/summary", async (
+            Guid reportId, HttpContext http, TaxoraDb db, IWebHostEnvironment env,
+            AkarnetCloudBrowserClient cloudBrowser, CancellationToken ct) =>
+        {
+            var uid = Me(http);
+            if (uid is null) return Results.Unauthorized();
+            var scope = MemberReports(db, uid.Value).Where(r => r.Id == reportId && r.Source == "akarnet");
+            var report = await scope.FirstOrDefaultAsync(ct);
+            if (report is null) return Results.NotFound();
+            var details = await ReportReadService.DetailsAsync(db, report, env, cloudBrowser, ct);
+            if (!await scope.AnyAsync(ct)) return Results.NotFound();
+            http.Response.Headers.CacheControl = "no-store, private";
+            return details.Summary is null ? Results.UnprocessableEntity(new { message = "Underlaget kunde inte beräknas säkert." }) : Results.Ok(details.Summary);
         });
 
         // Read-only, authenticated status feed. A real worker (not React) will

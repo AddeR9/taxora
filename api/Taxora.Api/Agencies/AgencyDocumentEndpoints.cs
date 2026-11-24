@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.EntityFrameworkCore;
 using Taxora.Api.Accounting;
+using Taxora.Api.Connections;
 using Taxora.Api.Data;
 
 namespace Taxora.Api.Agencies;
@@ -30,6 +31,35 @@ public static class AgencyDocumentEndpoints
     public static void MapAgencyDocumentEndpoints(this WebApplication app)
     {
         var api = app.MapGroup("/api/agencies/organizations/{org:guid}/documents").RequireAuthorization();
+        // Same report service as the customer portal, with active agency authorization instead.
+        static IQueryable<MonthlyReport> AgencyReports(TaxoraDb db, Guid uid, Guid org) =>
+            db.MonthlyReports.AsNoTracking().Where(r => r.OrganizationId == org &&
+                db.AgencyClientLinks.Any(l => l.OrganizationId == org && l.Status == "active" &&
+                    db.AgencyMembers.Any(m => m.AgencyId == l.AgencyId && m.UserId == uid)));
+
+        api.MapGet("/reports/{reportId:guid}/details", async (Guid org, Guid reportId, HttpContext http,
+            TaxoraDb db, IWebHostEnvironment env, AkarnetCloudBrowserClient browser, CancellationToken ct) =>
+        {
+            var uid = UserId(http);
+            if (uid is null) return Results.Unauthorized();
+            var scope = AgencyReports(db, uid.Value, org).Where(r => r.Id == reportId);
+            var report = await scope.FirstOrDefaultAsync(ct);
+            if (report is null) return Results.NotFound();
+            var details = await ReportReadService.DetailsAsync(db, report, env, browser, ct);
+            if (!await scope.AnyAsync(ct)) return Results.NotFound();
+            http.Response.Headers.CacheControl = "no-store, private";
+            return Results.Ok(details);
+        });
+        api.MapGet("/reports/{reportId:guid}/file", async (Guid org, Guid reportId, HttpContext http,
+            TaxoraDb db, IWebHostEnvironment env, AkarnetCloudBrowserClient browser, CancellationToken ct) =>
+        {
+            var uid = UserId(http);
+            if (uid is null) return Results.Unauthorized();
+            var scope = AgencyReports(db, uid.Value, org).Where(r => r.Id == reportId);
+            var report = await scope.FirstOrDefaultAsync(ct);
+            if (report is null) return Results.NotFound();
+            return await ReportReadService.DownloadAsync(db, report, http, env, browser, () => scope.AnyAsync(ct), ct);
+        });
         api.MapGet("/periods", async (Guid org, HttpContext http, TaxoraDb db, CancellationToken ct) =>
         {
             var uid = UserId(http);
