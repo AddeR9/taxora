@@ -212,3 +212,9 @@
   .taxora-report-actions .taxora-download-month{padding:6px 5px}
   .taxora-report-actions .taxora-collect-month{padding:7px 7px!important}
 }
+
+/* Feedback belongs to the connection action, not the top of the dashboard. */
+.taxora-center-card .taxora-akarnet-feedback{margin:10px 0 0!important;padding:10px 12px;border-left:3px solid #8799b1;background:#f5f6f7;border-radius:4px;font-size:13px!important;line-height:1.5!important;color:#0c2344!important;overflow-wrap:anywhere;scroll-margin:16px}
+.taxora-center-card .taxora-akarnet-feedback-error{border-left-color:#a23530;background:#fff5f4;color:#822d20!important}
+.taxora-center-card .taxora-akarnet-feedback-success{border-left-color:#287441;background:#f1f7f2;color:#236431!important}
+.taxora-center-card .taxora-akarnet-feedback:focus{outline:2px solid #0c2344;outline-offset:2px}
