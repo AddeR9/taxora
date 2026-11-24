@@ -36,3 +36,10 @@
 .agency-request-bell{position:relative;display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;color:#0c2344;flex:0 0 auto}
 .agency-request-bell svg{width:23px;height:23px}
 .agency-request-bell-count{position:absolute;top:-6px;right:-9px;display:flex;justify-content:center;align-items:center;min-width:19px;height:19px;padding:0 5px;border-radius:12px;background:#f6c844;color:#0c2344;font-size:11px;line-height:1;font-weight:800;box-shadow:0 0 0 2px #fff}
+
+.agency-document-panel { margin-top: 24px; padding-top: 20px; border-top: 1px solid #dce2e8; }
+.agency-document-filters { display:flex; flex-wrap:wrap; gap:12px; margin: 12px 0; }
+.agency-document-filters label { display:grid; gap:4px; font-size: .875rem; }
+.agency-document-filters select { padding:8px; border:1px solid #aab5c3; border-radius:6px; background:white; color:#0c2344; }
+.agency-document-confirm { min-width:200px; max-width:300px; padding:10px 0; }
+.agency-document-panel .agency-row-actions { flex-wrap:wrap; }

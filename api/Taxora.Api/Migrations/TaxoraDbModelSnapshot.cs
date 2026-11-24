@@ -116,6 +116,12 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
             b.Property<decimal?>("GrossAmount").HasPrecision(18, 2).HasColumnType("numeric(18,2)");
             b.Property<decimal?>("VatAmount").HasPrecision(18, 2).HasColumnType("numeric(18,2)");
             b.Property<string>("AnalysisModel").HasMaxLength(80).HasColumnType("character varying(80)");
+            b.Property<Guid>("Revision").HasColumnType("uuid");
+            b.Property<DateTimeOffset?>("ReviewedAt").HasColumnType("timestamp with time zone");
+            b.Property<Guid?>("ReviewedByUserId").HasColumnType("uuid");
+            b.Property<Guid?>("ReviewedByAgencyId").HasColumnType("uuid");
+            b.HasIndex("ReviewedByUserId");
+            b.HasIndex("ReviewedByAgencyId");
             b.HasIndex("AnalysisState", "CreatedAt");
             b.HasIndex("OrganizationId", "Sha256").IsUnique();
             b.HasIndex("OrganizationId", "Period");
@@ -129,6 +135,8 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
         {
             b.HasOne<Organization>().WithMany().HasForeignKey("OrganizationId").OnDelete(DeleteBehavior.Restrict).IsRequired();
             b.HasOne<TaxoraUser>().WithMany().HasForeignKey("UploadedByUserId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+            b.HasOne<TaxoraUser>().WithMany().HasForeignKey("ReviewedByUserId").OnDelete(DeleteBehavior.Restrict);
+            b.HasOne<AccountingAgency>().WithMany().HasForeignKey("ReviewedByAgencyId").OnDelete(DeleteBehavior.Restrict);
             b.HasOne<TaxoraUser>().WithMany().HasForeignKey("ExcludedByUserId").OnDelete(DeleteBehavior.Restrict);
         });
 

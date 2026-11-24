@@ -25,7 +25,7 @@ public static class AccountingDocumentEndpoints
     private static object Dto(AccountingDocument d) => new
     {
         d.Id, d.FileName, d.ContentType, d.ByteLength, d.Kind, d.Period, d.Status, d.CreatedAt,
-        d.AnalysisState, d.DocumentDate, d.Supplier, d.Currency, d.GrossAmount, d.VatAmount
+        d.AnalysisState, d.DocumentDate, d.Supplier, d.Currency, d.GrossAmount, d.VatAmount, d.ReviewedAt
     };
 
     private static string? Detect(byte[] b)
@@ -83,7 +83,7 @@ public static class AccountingDocumentEndpoints
                 Id = id, OrganizationId = owner.Value.Organization, UploadedByUserId = owner.Value.User,
                 FileName = name, ContentType = type, Sha256 = hash, ByteLength = bytes.Length,
                 ObjectKey = $"accounting/{owner.Value.Organization:N}/{id:N}",
-                AnalysisState = analyzer.Enabled ? "queued" : "manual"
+                AnalysisState = analyzer.Enabled ? "queued" : "manual", Revision = Guid.NewGuid()
             };
             await store.PutAsync(doc.ObjectKey, bytes, type, ct);
             // On DB failure the immutable object may be orphaned. Reconcile objects out of band;
@@ -131,7 +131,7 @@ public static class AccountingDocumentEndpoints
             }
             var count = await db.AccountingDocuments.Where(d => d.Id == id && d.OrganizationId == owner.Value.Organization &&
                 d.ExcludedAt == null && d.Status == "needs_review")
-                .ExecuteUpdateAsync(s => s.SetProperty(d => d.Period, period).SetProperty(d => d.Kind, input.Kind!).SetProperty(d => d.AnalysisState, "manual"), ct);
+                .ExecuteUpdateAsync(s => s.SetProperty(d => d.Period, period).SetProperty(d => d.Kind, input.Kind!).SetProperty(d => d.AnalysisState, "manual").SetProperty(d => d.Revision, Guid.NewGuid()), ct);
             return count == 1 ? Results.NoContent() : Results.NotFound();
         });
 
@@ -144,7 +144,7 @@ public static class AccountingDocumentEndpoints
             var count = await db.AccountingDocuments.Where(d => d.Id == id && d.OrganizationId == owner.Value.Organization &&
                 d.ExcludedAt == null && d.Status == "needs_review")
                 .ExecuteUpdateAsync(s => s.SetProperty(d => d.ExcludedAt, now)
-                    .SetProperty(d => d.ExcludedByUserId, owner.Value.User).SetProperty(d => d.Status, "excluded"), ct);
+                    .SetProperty(d => d.ExcludedByUserId, owner.Value.User).SetProperty(d => d.Status, "excluded").SetProperty(d => d.Revision, Guid.NewGuid()), ct);
             return count == 1 ? Results.NoContent() : Results.NotFound();
         });
     }

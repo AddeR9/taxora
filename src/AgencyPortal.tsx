@@ -6,6 +6,7 @@ import { agencyApi } from './agencyApi';
 import type {
   AgencyClient, AgencyClientReport, AgencyInboxItem, MyAgency, OutgoingCustomerInvitation
 } from './agencyApi';
+import { AgencyDocuments } from './AgencyDocuments';
 import './dashboard.css';
 import './agency-portal.css';
 
@@ -169,10 +170,11 @@ export function AgencyPortal({ brand, user, onLogout }: {
               </table></div>}
             {activeClient && <div className="agency-reports">
               <div className="agency-portal-section-heading">
-                <h3>Rapporter för {clients.find(client => client.userId === activeClient)?.organizationName}</h3>
+                <h3>Underlag för {clients.find(client => client.userId === activeClient)?.organizationName}</h3>
                 <button type="button" className="portal-minor-action agency-small"
                   onClick={() => { setActiveClient(null); setClientReports([]); }}>Stäng</button>
               </div>
+              <h4>Månadsrapporter från redovisningscentral</h4>
               {clientReports.length === 0 ? <p className="agency-portal-empty">Kunden har inga rapporter ännu.</p> :
                 <div className="agency-table-wrap"><table className="agency-table">
                   <thead><tr><th>Månad</th><th>Källa</th><th>Status</th></tr></thead>
@@ -182,6 +184,7 @@ export function AgencyPortal({ brand, user, onLogout }: {
                     <td>{reportStatus(report.status)}</td>
                   </tr>)}</tbody>
                 </table></div>}
+              {clients.find(c => c.userId === activeClient) && <AgencyDocuments key={activeClient} organizationId={clients.find(c => c.userId === activeClient)!.organizationId}/>}
             </div>}
           </section>
           <div className="agency-portal-columns">
