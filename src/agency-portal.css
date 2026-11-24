@@ -51,3 +51,26 @@
 .agency-inline-check,.agency-document-filters .agency-inline-check{display:flex;align-items:center;gap:8px;font-size:14px;margin:8px 0}
 .agency-document-filters{align-items:end}
 @media(max-width:660px){.agency-review-fields{grid-template-columns:1fr}.agency-review-form{padding:12px}}
+
+.agency-period-toolbar{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:20px 0 12px;color:#0c2344}
+.agency-period-toolbar label,.agency-period-filter{display:flex;align-items:center;gap:8px;font-size:14px}
+.agency-period-toolbar select,.agency-period-filter select{min-height:40px;padding:7px 10px;background:#fff;border:1px solid #aab5c3;border-radius:6px;color:#0c2344;font:inherit}
+.agency-period-card{border:1px solid #d7dde6;border-radius:8px;margin-bottom:10px;background:#fff;overflow:hidden}
+.agency-period-toggle{width:100%;border:0;background:#fff;color:#0c2344;text-align:left;display:flex;align-items:center;gap:14px;padding:16px;cursor:pointer;font:inherit}
+.agency-period-toggle:hover{background:#f5f6f7}.agency-period-toggle:focus-visible{outline-offset:-4px!important}
+.agency-period-toggle>span:first-child{flex:1;min-width:0}.agency-period-title{display:flex;align-items:center;gap:12px}
+.agency-period-title svg{flex-shrink:0}.agency-period-toggle strong,.agency-period-report strong{display:block;font-size:16px}
+.agency-period-toggle small,.agency-period-report small{display:block;font-size:13px;color:#52677b;margin-top:4px}
+.agency-period-chevron{font-size:24px;line-height:1;flex-shrink:0}
+.agency-period-header-status{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+.agency-period-status{display:inline-block;color:#42566c;background:#f0f2f5;border-radius:5px;padding:5px 8px;font-size:12px;font-weight:600;line-height:1.3}
+.agency-period-status.is-complete{color:#14633b;background:#edf7f0}.agency-period-status.is-pending{color:#705000;background:#fff7de}
+.agency-period-content{padding:16px;border-top:1px solid #d7dde6}.agency-period-content h4{margin:0 0 12px;font-size:15px;color:#0c2344}
+.agency-period-report{display:flex;align-items:center;gap:12px;background:#f5f6f7;border-radius:6px;padding:14px;margin-bottom:10px;color:#0c2344}
+.agency-period-report>span:nth-child(2){flex:1;min-width:0}.agency-period-report svg{flex-shrink:0}
+.agency-period-progress{display:flex;gap:12px;align-items:center;font-size:13px;color:#52677b;margin:18px 0 12px}
+.agency-period-progress progress{flex:1;max-width:200px;height:8px;accent-color:#0c2344}
+.agency-period-documents .agency-portal-section-heading h4{margin:0}.agency-period-documents .agency-row-actions{flex-wrap:wrap}
+.agency-period-footnote{margin-top:12px!important;font-size:13px!important}
+.agency-period-attention{border-left:4px solid #f6c844}
+@media(max-width:660px){.agency-period-toggle{display:grid;grid-template-columns:1fr auto;padding:12px;gap:8px}.agency-period-toggle>.agency-period-header-status{grid-column:1;grid-row:2;justify-content:flex-start}.agency-period-chevron{grid-column:2;grid-row:1}.agency-period-content{padding:12px}.agency-period-documents .agency-table{min-width:0;display:block}.agency-period-documents .agency-table thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}.agency-period-documents .agency-table tbody{display:block}.agency-period-documents .agency-table tr{display:grid;grid-template-columns:1fr 1fr;border-bottom:1px solid #d7dde6;padding:12px 0;gap:6px}.agency-period-documents .agency-table td{display:block;padding:3px;border:0;min-width:0;overflow-wrap:anywhere}.agency-period-documents .agency-table td:first-child,.agency-period-documents .agency-table td:last-child{grid-column:1/-1}.agency-period-documents .agency-table td:nth-child(3):before{content:'Totalt: ';font-size:12px;color:#52677b}.agency-period-documents .agency-table td:nth-child(4):before{content:'Moms: ';font-size:12px;color:#52677b}}

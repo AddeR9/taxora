@@ -30,6 +30,27 @@ public static class AgencyDocumentEndpoints
     public static void MapAgencyDocumentEndpoints(this WebApplication app)
     {
         var api = app.MapGroup("/api/agencies/organizations/{org:guid}/documents").RequireAuthorization();
+        api.MapGet("/periods", async (Guid org, HttpContext http, TaxoraDb db, CancellationToken ct) =>
+        {
+            var uid = UserId(http);
+            if (uid is null) return Results.Unauthorized();
+            var links = db.AgencyClientLinks.Where(l => l.OrganizationId == org && l.Status == "active" &&
+                db.AgencyMembers.Any(m => m.AgencyId == l.AgencyId && m.UserId == uid));
+            if (!await links.AnyAsync(ct)) return Results.Forbid();
+            // Aggregate across the entire organization, not the currently displayed document page.
+            var counts = await Visible(db, uid.Value, org).AsNoTracking()
+                .GroupBy(d => d.Period)
+                .Select(g => new { Period = g.Key, Total = g.Count(), Reviewed = g.Count(d => d.Status == "reviewed"),
+                    Analyzing = g.Count(d => d.AnalysisState == "queued" || d.AnalysisState == "processing") })
+                .ToListAsync(ct);
+            var reports = await db.MonthlyReports.AsNoTracking()
+                .Where(r => r.OrganizationId == org && links.Any())
+                .OrderByDescending(r => r.Period).ThenBy(r => r.Source).ThenBy(r => r.Id)
+                .Select(r => new { r.Id, r.Period, r.Source, r.Status }).ToListAsync(ct);
+            if (!await links.AnyAsync(ct)) return Results.Forbid();
+            http.Response.Headers.CacheControl = "no-store";
+            return Results.Ok(new { counts, reports });
+        });
         api.MapGet("", async (Guid org, int? page, string? month, string? status, HttpContext http, TaxoraDb db, CancellationToken ct) =>
         {
             var uid = UserId(http);

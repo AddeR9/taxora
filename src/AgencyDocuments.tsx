@@ -15,14 +15,11 @@ async function checked(response: Response) {
   const body = await response.json().catch(() => ({}));
   throw new Error(body.message || 'Kunde inte hantera underlaget (' + response.status + ').');
 }
-export function AgencyDocuments({ organizationId }: { organizationId: string }) {
+function PeriodDocuments({ organizationId, month, refreshVersion, onReviewed, onBusy }: { organizationId: string; month: string; refreshVersion: number; onReviewed: () => void; onBusy: (busy: boolean) => void }) {
   const base = '/api/agencies/organizations/' + encodeURIComponent(organizationId) + '/documents';
   const [docs, setDocs] = useState<Doc[]>([]);
-  const [period, setPeriod] = useState('');
-  const [unassigned, setUnassigned] = useState(false);
   const [filter, setFilter] = useState('');
   const [page, setPage] = useState(0);
-  const [reload, setReload] = useState(0);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -34,13 +31,13 @@ export function AgencyDocuments({ organizationId }: { organizationId: string }) 
     let live = true;
     const abort = new AbortController();
     setLoading(true); setError(''); setDocs([]); setSelected(null); setForm(null); setConfirmed(false);
-    const params = new URLSearchParams({page:String(page), month:unassigned?'unassigned':period, status:filter});
+    const params = new URLSearchParams({page:String(page), month, status:filter});
     fetch(base + '?' + params, { credentials: 'include', cache: 'no-store', signal: abort.signal }).then(checked)
       .then(rows => { if (live) setDocs(rows as Doc[]); })
       .catch(e => { if (live) setError(e instanceof Error ? e.message : 'Kunde inte läsa dokument.'); })
       .finally(() => { if (live) setLoading(false); });
     return () => { live = false; abort.abort(); };
-  }, [base,page,reload,period,unassigned,filter]);
+  }, [base,page,refreshVersion,month,filter]);
   const review = async () => {
     if (!selected || !form || !confirmed || busy) return;
     const gross = Number(form.grossAmount.replace(',','.'));
@@ -48,34 +45,30 @@ export function AgencyDocuments({ organizationId }: { organizationId: string }) 
     if (!form.grossAmount.trim() || !form.vatAmount.trim() || !Number.isFinite(gross) || !Number.isFinite(vat)) {
       setError('Ange totalbelopp och moms från originalet.'); return;
     }
-    setBusy(true); setError(''); setNotice('');
+    setBusy(true); onBusy(true); setError(''); setNotice('');
     try {
       const { token } = await checked(await fetch('/api/auth/csrf', { credentials:'include', cache:'no-store' }));
       await checked(await fetch(base + '/' + encodeURIComponent(selected.id) + '/review', { method:'POST', credentials:'include',
         headers:{ 'Content-Type':'application/json', 'X-Taxora-CSRF':token }, body:JSON.stringify({ ...form, grossAmount:gross, vatAmount:vat, revision:selected.revision, confirmed:true }) }));
       setNotice('Underlaget har granskats. Det är inte bokfört.');
-      setReload(v => v + 1);
+      setPage(0); onReviewed();
     } catch(e) { setError(e instanceof Error ? e.message : 'Granskningen misslyckades.'); }
-    finally { setBusy(false); }
+    finally { setBusy(false); onBusy(false); }
   };
   const change = (key: keyof Review, value: string) => { setConfirmed(false); setForm(old => old ? { ...old, [key]:value } : old); };
   const open = (d:Doc) => { setSelected(d); setForm(initial(d)); setConfirmed(false); setError(''); setNotice(''); };
-  return <section className="agency-document-panel" aria-label="Kvitton och fakturor">
-    <div className="agency-portal-section-heading"><div><h3>Kvitton och fakturor</h3><p>Underlagen delas automatiskt via kundens aktiva byråkoppling.</p></div>
-      <button type="button" className="portal-minor-action agency-small" disabled={busy || loading} onClick={() => setReload(v => v+1)}>Uppdatera</button></div>
+  return <section className="agency-period-documents" aria-label={month === 'unassigned' ? 'Underlag utan månad' : 'Kvitton och fakturor'}>
+    <div className="agency-portal-section-heading">
+      <h4>{month === 'unassigned' ? 'Underlag utan månad' : 'Kvitton och fakturor'}</h4>
+      <label className="agency-period-filter">Granskning <select value={filter} disabled={busy} onChange={e=>{setFilter(e.target.value);setPage(0);}}><option value="">Alla</option><option value="pending">Ej granskade</option><option value="reviewed">Granskade</option></select></label>
+    </div>
     {error && <p role="alert" className="portal-feedback portal-feedback-error">{error}</p>}
     {notice && <p role="status" className="portal-feedback">{notice}</p>}
-    <div className="agency-document-filters">
-      <label>Månad<input type="month" value={period} disabled={busy || unassigned} onChange={e=>{setPeriod(e.target.value);setPage(0);}}/></label>
-      <label className="agency-inline-check"><input type="checkbox" checked={unassigned} disabled={busy} onChange={e=>{setUnassigned(e.target.checked);setPage(0);}}/> Utan månad</label>
-      <label>Granskning<select value={filter} disabled={busy} onChange={e=>{setFilter(e.target.value);setPage(0);}}><option value="">Alla</option><option value="pending">Inte granskade</option><option value="reviewed">Granskade</option></select></label>
-      <button type="button" disabled={busy} className="portal-minor-action agency-small" onClick={()=>{setPeriod('');setUnassigned(false);setFilter('');setPage(0);}}>Rensa filter</button>
-    </div>
     {loading ? <p role="status">Hämtar underlag …</p> : !docs.length ? <p>Inga underlag i detta urval.</p> : <div className="agency-table-wrap"><table className="agency-table">
-      <thead><tr><th>Underlag</th><th>Månad / datum</th><th>Belopp inkl. moms</th><th>Moms</th><th>Status</th><th>Åtgärd</th></tr></thead>
+      <thead><tr><th>Underlag</th><th>Datum</th><th>Belopp inkl. moms</th><th>Moms</th><th>Status</th><th>Åtgärd</th></tr></thead>
       <tbody>{docs.map(d=><tr key={d.id}><td><strong>{d.supplier || d.fileName}</strong><span className="agency-client-contact">{kindLabels[d.kind]} · {d.fileName}</span></td>
-        <td>{d.period ? monthLabel(d.period.slice(0,7)) : 'Utan månad'}<span className="agency-client-contact">{d.documentDate ?? 'Datum saknas'}</span></td>
-        <td>{money(d.grossAmount,d.currency)}</td><td>{money(d.vatAmount,d.currency)}</td><td>{label(d)}</td>
+        <td>{d.documentDate ?? 'Datum saknas'}</td>
+        <td>{money(d.grossAmount,d.currency)}</td><td>{money(d.vatAmount,d.currency)}</td><td><span className={'agency-period-status ' + (d.status === 'reviewed' ? 'is-complete' : pending(d) ? '' : 'is-pending')}>{label(d)}</span></td>
         <td><div className="agency-row-actions"><a href={base+'/'+encodeURIComponent(d.id)+'/original'} download>Ladda ned original</a>
           {canReview(d) && <button type="button" disabled={busy} className="portal-minor-action agency-small" onClick={()=>open(d)}>{complete(d)?'Granska':'Komplettera'}</button>}</div></td></tr>)}</tbody></table></div>}
     {selected && form && <form className="agency-review-form" onSubmit={e=>{e.preventDefault();void review();}}>
@@ -96,7 +89,81 @@ export function AgencyDocuments({ organizationId }: { organizationId: string }) 
       {error && <p role="alert" className="portal-feedback portal-feedback-error">{error}</p>}
       <button type="submit" className="agency-primary" disabled={busy||!confirmed}>{busy?'Sparar …':'Godkänn granskning'}</button>
     </form>}
-    <div className="agency-row-actions"><button type="button" disabled={busy||loading||page===0} onClick={()=>setPage(v=>v-1)}>Föregående</button><span>Sida {page+1}</span><button type="button" disabled={busy||loading||docs.length<100} onClick={()=>setPage(v=>v+1)}>Nästa</button></div>
-    <p className="agency-portal-empty">Granskning av underlag innebär inte att en verifikation har bokförts eller exporterats.</p>
+    {(page>0 || docs.length===100) && <div className="agency-row-actions"><button className="portal-minor-action agency-small" type="button" disabled={busy||loading||page===0} onClick={()=>setPage(v=>v-1)}>Föregående</button><span>Sida {page+1}</span><button className="portal-minor-action agency-small" type="button" disabled={busy||loading||docs.length<100} onClick={()=>setPage(v=>v+1)}>Nästa</button></div>}
+  </section>;
+}
+
+type Count = { period: string | null; total: number; reviewed: number; analyzing: number };
+type Report = { id: string; period: string; source: string; status: string };
+type Overview = { counts: Count[]; reports: Report[] };
+const reportLabel = (status: string) => ({completed:'Klar',completed_empty:'Klar · 0 körningar',pending_review:'Under kontroll',failed:'Misslyckad'} as Record<string,string>)[status] ?? 'Pågår';
+const reportReady = (r:Report) => r.status === 'completed' || r.status === 'completed_empty';
+const currentYear = () => new Intl.DateTimeFormat('sv-SE',{year:'numeric',timeZone:'Europe/Stockholm'}).format(new Date());
+export function AgencyDocuments({ organizationId }: { organizationId:string }) {
+  const [overview,setOverview] = useState<Overview|null>(null);
+  const [year,setYear] = useState(currentYear);
+  const [expanded,setExpanded] = useState<string|null>(null);
+  const [refreshVersion,setRefreshVersion] = useState(0);
+  const [loading,setLoading] = useState(true);
+  const [busy,setBusy] = useState(false);
+  const [error,setError] = useState('');
+  const [notice,setNotice] = useState('');
+  useEffect(()=>{
+    let live=true; const abort=new AbortController();
+    setLoading(true);setError('');
+    fetch('/api/agencies/organizations/'+encodeURIComponent(organizationId)+'/documents/periods',{credentials:'include',cache:'no-store',signal:abort.signal})
+      .then(checked).then((result:Overview)=>{
+        if(!live)return;
+        setOverview(result);
+        const years=[...result.counts.flatMap(c=>c.period?[c.period.slice(0,4)]:[]),...result.reports.map(r=>r.period.slice(0,4))];
+        setYear(old=>years.includes(old)||!years.length?old:[...years].sort().reverse()[0]);
+      }).catch(e=>{if(live){setOverview(null);setError(e instanceof Error?e.message:'Kunde inte läsa bokföringsperioderna.');}})
+      .finally(()=>{if(live)setLoading(false);});
+    return ()=>{live=false;abort.abort();};
+  },[organizationId,refreshVersion]);
+  const periods = [...new Set([...(overview?.counts.flatMap(c=>c.period?[c.period.slice(0,7)]:[])??[]),...(overview?.reports.map(r=>r.period.slice(0,7))??[])])].sort().reverse();
+  const years = [...new Set([currentYear(),...periods.map(p=>p.slice(0,4))])].sort().reverse();
+  const unassigned = overview?.counts.find(c=>c.period===null);
+  const refresh = () => { setRefreshVersion(v=>v+1); };
+  const reviewed = () => { setNotice('Underlaget har granskats. Det är inte bokfört.');refresh(); };
+  const toggle = (month:string) => {if(!busy){setExpanded(old=>old===month?null:month);setNotice('');}};
+  return <section className="agency-document-panel" aria-label="Bokföringsperioder">
+    <div className="agency-portal-section-heading"><div><h3>Bokföringsunderlag</h3><p>Månadsrapporter, kvitton och fakturor samlade per period.</p></div>
+      <button className="portal-minor-action agency-small" type="button" disabled={busy||loading} onClick={()=>{setNotice('');refresh();}}>Uppdatera</button>
+    </div>
+    {error && <p role="alert" className="portal-feedback portal-feedback-error">{error}</p>}
+    {notice && <p role="status" className="portal-feedback">{notice}</p>}
+    {loading && !overview && <p role="status">Hämtar bokföringsperioder …</p>}
+    {overview && <>
+      {!!unassigned?.total && <div className="agency-period-card agency-period-attention">
+        <button type="button" className="agency-period-toggle" aria-expanded={expanded==='unassigned'} disabled={busy} onClick={()=>toggle('unassigned')}>
+          <span><strong>Behöver kompletteras</strong><small>{unassigned.total} underlag utan månad{unassigned.analyzing>0?' · '+unassigned.analyzing+' analyseras':''}</small></span><span className="agency-period-chevron" aria-hidden="true">{expanded==='unassigned'?'⌃':'⌄'}</span>
+        </button>
+        {expanded==='unassigned'&&<div className="agency-period-content"><PeriodDocuments key="unassigned" organizationId={organizationId} month="unassigned" refreshVersion={refreshVersion} onReviewed={reviewed} onBusy={setBusy}/></div>}
+      </div>}
+      <div className="agency-period-toolbar"><strong>Bokföringsperioder</strong><label>År <select value={year} disabled={busy} onChange={e=>{setYear(e.target.value);setExpanded(null);setNotice('');}}>{years.map(y=><option key={y}>{y}</option>)}</select></label></div>
+      {!periods.some(p=>p.startsWith(year+'-')) && <p className="agency-portal-empty">Inga bokföringsunderlag för {year}.</p>}
+      {periods.filter(p=>p.startsWith(year+'-')).map(month=>{
+        const count=overview.counts.find(c=>c.period?.slice(0,7)===month);
+        const reports=overview.reports.filter(r=>r.period.slice(0,7)===month);
+        const total=count?.total??0, done=count?.reviewed??0;
+        const isOpen=expanded===month;
+        return <div className="agency-period-card" key={month}>
+          <button className="agency-period-toggle" type="button" disabled={busy} aria-expanded={isOpen} onClick={()=>toggle(month)}>
+            <span className="agency-period-title"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4M17 3v4M3 10h18"/></svg><span><strong>{monthLabel(month)}</strong><small>{total} underlag · {done} granskade</small></span></span>
+            <span className="agency-period-header-status"><span className={'agency-period-status '+(reports.length>0&&reports.every(reportReady)?'is-complete':'')}>{reports.length===0?'Rapport saknas':reports.every(reportReady)?'Rapport klar':'Rapport ej klar'}</span><span className={'agency-period-status '+(total>0&&done===total?'is-complete':total>done?'is-pending':'')}>{total===0?'Inga dokument':done===total?'Granskade':'Pågående'}</span></span>
+            <span className="agency-period-chevron" aria-hidden="true">{isOpen?'⌃':'⌄'}</span>
+          </button>
+          {isOpen && <div className="agency-period-content">
+            <h4>Redovisningscentral</h4>
+            {reports.length===0?<p className="agency-portal-empty">Ingen månadsrapport för perioden.</p>:reports.map(r=><div className="agency-period-report" key={r.id}>
+              <svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6"/></svg><span><strong>{r.source.toLowerCase()==='akarnet'?'Åkarnet':r.source}</strong><small>Månadsrapport · {monthLabel(month)}</small></span><span className={'agency-period-status '+(reportReady(r)?'is-complete':'')}>{reportLabel(r.status)}</span></div>)}
+            <div className="agency-period-progress"><span>{done} av {total} underlag granskade</span>{total>0&&<progress aria-label="Granskade dokument" value={done} max={total}/>}</div>
+            <PeriodDocuments key={month} organizationId={organizationId} month={month} refreshVersion={refreshVersion} onReviewed={reviewed} onBusy={setBusy}/>
+          </div>}
+        </div>;
+      })}
+      <p className="agency-period-footnote">Granskade underlag är inte bokförda eller exporterade.</p>
+    </>}
   </section>;
 }

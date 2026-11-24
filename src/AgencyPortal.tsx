@@ -4,7 +4,7 @@ import { logout } from './authApi';
 import type { AuthUser } from './authApi';
 import { agencyApi } from './agencyApi';
 import type {
-  AgencyClient, AgencyClientReport, AgencyInboxItem, MyAgency, OutgoingCustomerInvitation
+  AgencyClient, AgencyInboxItem, MyAgency, OutgoingCustomerInvitation
 } from './agencyApi';
 import { AgencyDocuments } from './AgencyDocuments';
 import './dashboard.css';
@@ -12,16 +12,6 @@ import './agency-portal.css';
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : 'Ett okänt fel uppstod.';
-}
-
-function reportStatus(status: string): string {
-  const names: Record<string, string> = {
-    completed: 'Klar',
-    completed_empty: 'Klar · 0 körningar',
-    pending_review: 'Under kontroll',
-    failed: 'Misslyckad'
-  };
-  return names[status] ?? 'Pågår';
 }
 
 /** A standalone accounting-firm workspace. Never loads taxi provider connections. */
@@ -38,7 +28,6 @@ export function AgencyPortal({ brand, user, onLogout }: {
   const [firmOrg, setFirmOrg] = useState('');
   const [inviteEmail, setInviteEmail] = useState('');
   const [activeClient, setActiveClient] = useState<string | null>(null);
-  const [clientReports, setClientReports] = useState<AgencyClientReport[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
@@ -54,7 +43,6 @@ export function AgencyPortal({ brand, user, onLogout }: {
     setOutgoing(invitations);
     setActiveClient(previous => {
       if (previous && !customerList.some(client => client.userId === previous)) {
-        setClientReports([]);
         return null;
       }
       return previous;
@@ -85,18 +73,9 @@ export function AgencyPortal({ brand, user, onLogout }: {
     }
   };
 
-  const openReports = async (customer: AgencyClient) => {
-    setBusy(true);
+  const openReports = (customer: AgencyClient) => {
     setError('');
-    try {
-      const reports = await agencyApi.reports(customer.userId);
-      setActiveClient(customer.userId);
-      setClientReports(reports);
-    } catch (cause: unknown) {
-      setError(messageOf(cause));
-    } finally {
-      setBusy(false);
-    }
+    setActiveClient(customer.userId);
   };
 
   const signOut = async () => {
@@ -163,8 +142,8 @@ export function AgencyPortal({ brand, user, onLogout }: {
                 <tbody>{clients.map(client => <tr key={client.userId}>
                   <td><strong>{client.organizationName}</strong>{client.contactName && <span className="agency-client-contact">{client.contactName}</span>}{client.organizationName !== client.email && <span className="agency-client-email">{client.email}</span>}</td>
                   <td><button type="button" className="portal-minor-action agency-small" disabled={busy}
-                    onClick={() => void openReports(client)}>
-                    {activeClient === client.userId ? 'Uppdatera underlag' : 'Visa underlag'}
+                    onClick={() => openReports(client)}>
+                    {activeClient === client.userId ? 'Visar underlag' : 'Visa underlag'}
                   </button></td>
                 </tr>)}</tbody>
               </table></div>}
@@ -172,18 +151,8 @@ export function AgencyPortal({ brand, user, onLogout }: {
               <div className="agency-portal-section-heading">
                 <h3>Underlag för {clients.find(client => client.userId === activeClient)?.organizationName}</h3>
                 <button type="button" className="portal-minor-action agency-small"
-                  onClick={() => { setActiveClient(null); setClientReports([]); }}>Stäng</button>
+                  onClick={() => { setActiveClient(null); }}>Stäng</button>
               </div>
-              <h4>Månadsrapporter från redovisningscentral</h4>
-              {clientReports.length === 0 ? <p className="agency-portal-empty">Kunden har inga rapporter ännu.</p> :
-                <div className="agency-table-wrap"><table className="agency-table">
-                  <thead><tr><th>Månad</th><th>Källa</th><th>Status</th></tr></thead>
-                  <tbody>{clientReports.map(report => <tr key={report.id}>
-                    <td>{new Date(report.period + 'T12:00:00').toLocaleDateString('sv-SE', { month: 'long', year: 'numeric' })}</td>
-                    <td>{report.source === 'akarnet' ? 'Åkarnet' : report.source}</td>
-                    <td>{reportStatus(report.status)}</td>
-                  </tr>)}</tbody>
-                </table></div>}
               {clients.find(c => c.userId === activeClient) && <AgencyDocuments key={activeClient} organizationId={clients.find(c => c.userId === activeClient)!.organizationId}/>}
             </div>}
           </section>
