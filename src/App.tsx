@@ -29,9 +29,9 @@ function Icon({ name, size = 32, className = '' }: { name: IconName; size?: numb
 function Logo({ home = "#start" }: { home?: string }) {
   return (
     <a href={home} className="logo" aria-label="Taxora – startsida">
-      <svg className="logo-mark" viewBox="0 0 70 62" aria-hidden="true">
-        <path d="M21 3h19c2.2 0 3.4 2.3 2.2 4.2L19 58H2.7c-2.1 0-3.4-2.3-2.2-4.2L18.8 5.2A3.4 3.4 0 0 1 21 3Z" fill="#0C2344" />
-        <path d="M47 29h19c2.3 0 3.5 2.4 2.1 4.3L51 58H31.7c-2.2 0-3.4-2.4-2.1-4.3l14.6-22.7A3.5 3.5 0 0 1 47 29Z" fill="#F6C844" />
+      <svg className="logo-mark" viewBox="0 0 86 64" aria-hidden="true" fill="none" strokeWidth="26" strokeLinecap="round">
+        <path d="M13 51 L34 13" stroke="currentColor" />
+        <path d="M51 51 L72 13" stroke="#F6C844" />
       </svg>
       <span>Taxora</span>
     </a>
