@@ -210,3 +210,16 @@ test('automatic verification does not extend idle expiry and viewport is bounded
   assert.equal(effects.saved.length, 0);
   await broker.close(scope);
 });
+
+test('a fresh authorized start replaces the same user abandoned browser', async () => {
+  const { broker, effects } = fakeBroker({ header: 'Sign in' });
+  const organizationId = randomUUID(), userId = randomUUID();
+  const first = await broker.start({ organizationId, userId, device: 'mobile' });
+  const second = await broker.start({ organizationId, userId, device: 'mobile', width: 412 });
+  assert.notEqual(first, second);
+  assert.equal(effects.closed, 1);
+  await assert.rejects(broker.screenshot({ sessionId: first, organizationId, userId }), /session_not_found/);
+  await assert.rejects(broker.start({ organizationId, userId: randomUUID() }), /broker_busy/);
+  assert.equal((await broker.screenshot({ sessionId: second, organizationId, userId })).toString(), 'frame');
+  await broker.closeAll();
+});
