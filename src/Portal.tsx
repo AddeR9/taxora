@@ -6,6 +6,7 @@ import type { AgencySelection } from './agencyApi';
 import { logout } from './authApi';
 import { AccountProfileCard } from './AccountProfileCard';
 import { ReportingCenterCard } from './ReportingCenterCard';
+import type { AkarnetFeedback } from './ReportingCenterCard';
 import { AkarnetCloudLogin } from './AkarnetCloudLogin';
 import type { AuthUser } from './authApi';
 import { getConnection, getReports, getNotices, getSyncActivity, startAkarnetLogin, collectAkarnetMonth, cloudLoginConfig, cloudLoginStart, collectAkarnetCloudMonth } from './connectionApi';
@@ -41,6 +42,7 @@ function StatusPill({ tone, children }: { tone: string; children: ReactNode }) {
 export function Portal({ brand, user, onLogout }: { brand: ReactNode; user: AuthUser; onLogout: () => void }) {
   const [pending, setPending] = useState(false);
   const [connecting, setConnecting] = useState(false);
+  const [akarnetFeedback, setAkarnetFeedback] = useState<AkarnetFeedback | null>(null);
   const [cloudSessionId, setCloudSessionId] = useState<string | null>(null);
   const [cloudDevice, setCloudDevice] = useState<'desktop' | 'mobile'>('desktop');
   const [cloudViewport, setCloudViewport] = useState({ width: 1280, height: 720 });
@@ -105,7 +107,7 @@ export function Portal({ brand, user, onLogout }: { brand: ReactNode; user: Auth
     };
   }, [connection?.status, syncRun?.state, syncRun?.id]);
   const connect = async () => {
-    setPending(true); setConnecting(true); setMessage(''); setError('');
+    setPending(true); setConnecting(true); setAkarnetFeedback(null); setMessage(''); setError('');
     try {
       const cloud = await cloudLoginConfig().catch(() => ({ enabled: false }));
       if (cloud.enabled) {
@@ -118,10 +120,10 @@ export function Portal({ brand, user, onLogout }: { brand: ReactNode; user: Auth
         setCloudViewport(viewport);
         setCloudDevice(device);
         setCloudSessionId(response.sessionId);
-        setMessage('Logga in i Åkarnet-fönstret som öppnas här i Taxora.');
+
       } else if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') {
         const response = await startAkarnetLogin();
-        setMessage(response.message);
+        setAkarnetFeedback({ tone: 'info', message: response.message });
         const [conn, activity] = await Promise.all([getConnection(), getSyncActivity()]);
         setConnection(conn);
         setSyncRun(activity.run);
@@ -129,8 +131,7 @@ export function Portal({ brand, user, onLogout }: { brand: ReactNode; user: Auth
         throw new Error('Åkarnets molninloggning är ännu inte aktiverad i denna miljö.');
       }
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : 'Kunde inte starta anslutningen.');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      setAkarnetFeedback({ tone: 'error', message: e instanceof Error ? e.message : 'Kunde inte starta anslutningen.' });
       try { setSyncRun((await getSyncActivity()).run); }
       catch { /* Preserve the actual connection error. */ }
     } finally { setPending(false); setConnecting(false); }
@@ -179,16 +180,18 @@ export function Portal({ brand, user, onLogout }: { brand: ReactNode; user: Auth
     {cloudSessionId && <AkarnetCloudLogin sessionId={cloudSessionId} device={cloudDevice} viewport={cloudViewport}
       onClose={() => setCloudSessionId(null)}
       onFailed={message => {
-        setMessage('');
-        setError(message);
-        window.scrollTo({ top: 0 });
+        setAkarnetFeedback({ tone: 'error', message });
       }}
       onConnected={async () => {
-        setError('');
-        setMessage("Åkarnet-kontot är verifierat och sessionen har sparats.");
-        try { setConnection(await getConnection()); }
-        catch { setMessage("Åkarnet-kontot är verifierat. Uppdatera sidan för att se anslutningsstatus."); }
-        window.scrollTo({ top: 0 });
+        try {
+          const conn = await getConnection();
+          setConnection(conn);
+          setAkarnetFeedback(conn.connected && conn.sessionSaved && conn.status !== 'reauth_required'
+            ? { tone: 'success', message: 'Åkarnet-kontot är verifierat och anslutet.' }
+            : { tone: 'info', message: 'Verifieringen är klar. Uppdatera sidan för aktuell anslutningsstatus.' });
+        } catch {
+          setAkarnetFeedback({ tone: 'info', message: 'Verifieringen är klar. Uppdatera sidan för aktuell anslutningsstatus.' });
+        }
       }}/>}
     <header className="portal-header"><div className="portal-header-inner">
       {brand}<span className="portal-header-label">Kundportal</span>
@@ -208,7 +211,7 @@ export function Portal({ brand, user, onLogout }: { brand: ReactNode; user: Auth
           <ReportingCenterCard connection={connection}
             busy={pending || pendingPeriod !== null || (!!syncRun && ['queued','awaiting_login','fetching','validating'].includes(syncRun.state))}
             connecting={connecting} awaitingLogin={syncRun?.state === 'awaiting_login'}
-            onConnectAkarnet={connect}/>
+            feedback={akarnetFeedback} onConnectAkarnet={connect}/>
           <section className="portal-panel">
             <span className="portal-step">03 · RAPPORTER</span>
             <h2>Dina bokföringsunderlag</h2>
