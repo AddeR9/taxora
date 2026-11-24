@@ -178,10 +178,17 @@ export function Portal({ brand, user, onLogout }: { brand: ReactNode; user: Auth
   return <div className="portal-shell">
     {cloudSessionId && <AkarnetCloudLogin sessionId={cloudSessionId} device={cloudDevice} viewport={cloudViewport}
       onClose={() => setCloudSessionId(null)}
+      onFailed={message => {
+        setMessage('');
+        setError(message);
+        window.scrollTo({ top: 0 });
+      }}
       onConnected={async () => {
-        const conn = await getConnection();
-        setConnection(conn);
+        setError('');
         setMessage("Åkarnet-kontot är verifierat och sessionen har sparats.");
+        try { setConnection(await getConnection()); }
+        catch { setMessage("Åkarnet-kontot är verifierat. Uppdatera sidan för att se anslutningsstatus."); }
+        window.scrollTo({ top: 0 });
       }}/>}
     <header className="portal-header"><div className="portal-header-inner">
       {brand}<span className="portal-header-label">Kundportal</span>
