@@ -31,7 +31,9 @@ public sealed class ResendEmailSender(HttpClient client, IConfiguration config) 
                 from,
                 to = new[] { to },
                 subject = "Din engångskod till Taxora",
-                text = $"Din inloggningskod till Taxora är {code}. Koden gäller i 10 minuter. Har du inte begärt koden kan du ignorera det här meddelandet."
+                text = $"Din inloggningskod till Taxora är {code}. Koden gäller i 10 minuter. Har du inte begärt koden kan du ignorera det här meddelandet.",
+                html = TaxoraEmailBrand.Render("Din engångskod till Taxora", "Koden gäller i 10 minuter. Har du inte begärt koden kan du ignorera det här meddelandet.", code: code),
+                attachments = TaxoraEmailBrand.Attachments
             })
         };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
