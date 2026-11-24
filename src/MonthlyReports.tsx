@@ -1,4 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
+import { DocumentUpload, MonthlyDocuments } from './AccountingDocuments';
+import type { DraftDocument } from './AccountingDocuments';
+import './accountingDocuments.css';
 import { getReportSummary, reportDownloadUrl } from './connectionApi';
 import type { ReportSummary } from './connectionApi';
 import type { Report, SyncRun } from './connectionApi';
@@ -74,6 +77,12 @@ export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeri
   const availableYears = [currentYear, currentYear - 1, currentYear - 2];
   const [year, setYear] = useState(currentYear);
   const [showAll, setShowAll] = useState(false);
+  const [expanded, setExpanded] = useState<string[]>([]);
+  const [documents, setDocuments] = useState<DraftDocument[]>([]);
+  const documentMonths = availableYears.flatMap(y => Array.from({ length: y === currentYear ? currentMonth : 12 }, (_, i) => `${y}-${String((y === currentYear ? currentMonth : 12) - i).padStart(2, '0')}`));
+  const addDocuments = (files: File[]) => setDocuments(old => [...old, ...files.map(file => ({ id: crypto.randomUUID(), file, month: '', kind: 'other' as const }))]);
+  const updateDocument = (id: string, changes: Partial<Pick<DraftDocument, 'month' | 'kind'>>) => setDocuments(old => old.map(doc => doc.id === id ? { ...doc, ...changes } : doc));
+  const removeDocument = (id: string) => setDocuments(old => old.filter(doc => doc.id !== id));
   const [summaries, setSummaries] = useState<Record<string, ReportSummary>>({});
   useEffect(() => {
     let cancelled = false;
@@ -99,7 +108,7 @@ export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeri
   }, [reports]);
 
   const rows = useMemo(() => {
-    const lastMonth = year === currentYear ? currentMonth - 1 : year < currentYear ? 12 : 0;
+    const lastMonth = year === currentYear ? currentMonth : year < currentYear ? 12 : 0;
     return Array.from({ length: lastMonth }, (_, i) => {
       const number = lastMonth - i;
       const date = new Date(Date.UTC(year, number - 1, 1));
@@ -108,9 +117,11 @@ export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeri
       const collecting = activeRun?.period.startsWith(key) &&
         ['queued', 'awaiting_login', 'fetching', 'validating'].includes(activeRun.state);
       const calculated = !!(report && summaries[report.id] && !collecting);
+      const ongoing = year === currentYear && number === currentMonth;
       return {
         key,
         label: monthFormatter.format(date).replace(/^./, ch => ch.toUpperCase()),
+        ongoing,
         status: calculated
           ? { label: 'Klart', tone: 'success' as const, completed: true, empty: false }
           : reportStatus(collecting ? activeRun?.state : report?.status),
@@ -120,12 +131,14 @@ export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeri
     });
   }, [year, currentMonth, currentYear, byMonth, activeRun, summaries]);
 
-  const changeYear = (next: number) => { setYear(next); setShowAll(false); };
+  const changeYear = (next: number) => { setYear(next); setShowAll(false); setExpanded([]); };
   // Older years are fully visible by default so January is always reachable.
   const visibleRows = (showAll || year < currentYear) ? rows : rows.slice(0, 6);
   const position = availableYears.indexOf(year);
 
-  return <section className="taxora-reports-card" aria-labelledby="taxora-monthly-title">
+  return <div className="taxora-accounting-workspace">
+    <DocumentUpload documents={documents} onAdd={addDocuments} onUpdate={updateDocument} onRemove={removeDocument} months={documentMonths}/>
+    <section className="taxora-reports-card" aria-labelledby="taxora-monthly-title">
     <div className="taxora-reports-heading">
       <h2 id="taxora-monthly-title">Månadsrapporter</h2>
       <div className="taxora-year-picker" aria-label="Välj rapportår">
@@ -138,47 +151,56 @@ export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeri
           disabled={position <= 0} className="taxora-year-arrow">›</button>
       </div>
     </div>
-    <div className="taxora-report-table-scroll">
-      <table className="taxora-report-table">
-        <thead><tr>
-          <th scope="col">Månad</th>
-          <th scope="col">Körpass</th>
-          <th scope="col">Totalt inkört</th>
-          <th scope="col">Moms (6 %)</th>
-          <th scope="col">Status</th>
-          <th scope="col">Underlag</th>
-        </tr></thead>
-        <tbody>
-          {visibleRows.length === 0 && <tr><td colSpan={6} className="taxora-empty-state">Inga avslutade månader för det valda året ännu.</td></tr>}
-          {visibleRows.map(row => <tr key={row.key}>
-            <th scope="row">{row.label}</th>
-            <td data-label="Körpass">{row.report && summaries[row.report.id] ? summaries[row.report.id].shiftCount : row.status.empty ? '0' : '–'}</td>
-            <td data-label="Totalt inkört">{row.report && summaries[row.report.id] ? money(summaries[row.report.id].paidGross) : row.status.empty ? '0 kr' : '–'}</td>
-            <td data-label="Moms (6 %)">{row.report && summaries[row.report.id] ? money(summaries[row.report.id].paidVat) : row.status.empty ? '0 kr' : '–'}</td>
-            <td className="taxora-mobile-status" data-label="Status"><StatusChip status={row.status}/></td>
-            <td className="taxora-mobile-actions" data-label="Underlag">
-              <div className="taxora-report-actions">
-                {row.report?.hasFile ?
-                  <a className="taxora-download-month" href={reportDownloadUrl(row.report.id)}
-                    download aria-label={`Ladda ned Excel-underlag för ${row.label}`}
-                    title="Ladda ned Excel-underlag"><MonthIcon name="download"/> Ladda ned</a> :
-                  row.status.empty ? <span className="taxora-no-report-file">Ingen fil</span> : null}
-                <button type="button" className="taxora-collect-month" disabled={
-                  pendingPeriod !== null || (!!activeRun && ['queued','awaiting_login','fetching','validating'].includes(activeRun.state))
-                } aria-busy={pendingPeriod === row.key}
-                  onClick={() => { void onCollectMonth(row.key); }}
-                  title={row.report?.hasFile ? 'Hämta om denna månad' : 'Hämta denna månad från Åkarnet'}>
-                  {row.collecting || pendingPeriod === row.key ? 'Hämtas …' : row.report?.hasFile || row.status.empty ? 'Hämta om' : 'Hämta'}
-                </button>
+    <div className="taxora-month-accordion">
+      {visibleRows.length === 0 && <p className="taxora-doc-empty">Inga månader för det valda året ännu.</p>}
+      {visibleRows.map(row => {
+        const open = expanded.includes(row.key);
+        const monthDocuments = documents.filter(doc => doc.month === row.key);
+        const summary = row.report ? summaries[row.report.id] : undefined;
+        return <article key={row.key} className="taxora-month-item">
+          <h3 className="taxora-month-heading">
+            <button type="button" className="taxora-month-toggle" aria-expanded={open} aria-controls={'taxora-month-' + row.key}
+              onClick={() => setExpanded(old => old.includes(row.key) ? old.filter(key => key !== row.key) : [...old, row.key])}>
+              <span className="taxora-month-top"><span className="taxora-month-name">{row.label}</span>
+                <span className="taxora-month-right">{row.ongoing ? <span className="taxora-chip taxora-chip-neutral">Pågående månad</span> : <StatusChip status={row.status}/>}
+                  <svg className={open ? 'taxora-month-chevron is-open' : 'taxora-month-chevron'} width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                </span>
+              </span>
+              <span className="taxora-month-metrics">
+                <span><small>Totalt inkört</small><strong>{summary ? money(summary.paidGross) : row.status.empty ? '0 kr' : '–'}</strong></span>
+                <span><small>Kostnadsunderlag</small><strong>–</strong></span>
+                <span><small>Övriga underlag</small><strong>{monthDocuments.length} st</strong></span>
+              </span>
+            </button>
+          </h3>
+          <div id={'taxora-month-' + row.key} hidden={!open} className="taxora-month-detail">
+            {open && <>
+              <div className="taxora-month-report">
+                <div className="taxora-month-report-head"><div><h4>Åkarnet</h4><p>{row.ongoing ? 'Rapporten kan hämtas när månaden är avslutad.' : 'Månadsrapport från redovisningscentralen'}</p></div>{!row.ongoing && <StatusChip status={row.status}/>}</div>
+                <div className="taxora-month-metrics">
+                  <span><small>Körpass</small><strong>{summary ? summary.shiftCount : row.status.empty ? '0' : '–'}</strong></span>
+                  <span><small>Totalt inkört</small><strong>{summary ? money(summary.paidGross) : row.status.empty ? '0 kr' : '–'}</strong></span>
+                  <span><small>Moms (6 %)</small><strong>{summary ? money(summary.paidVat) : row.status.empty ? '0 kr' : '–'}</strong></span>
+                </div>
+                {!row.ongoing && <div className="taxora-report-actions">
+                  {row.report?.hasFile ? <a className="taxora-download-month" href={reportDownloadUrl(row.report.id)} download aria-label={`Ladda ned Excel-underlag för ${row.label}`}><MonthIcon name="download"/> Ladda ned</a> : row.status.empty ? <span className="taxora-no-report-file">Ingen fil</span> : null}
+                  <button type="button" className="taxora-collect-month" disabled={pendingPeriod !== null || (!!activeRun && ['queued','awaiting_login','fetching','validating'].includes(activeRun.state))}
+                    aria-busy={pendingPeriod === row.key} onClick={() => { void onCollectMonth(row.key); }}>
+                    {row.collecting || pendingPeriod === row.key ? 'Hämtas …' : row.report?.hasFile || row.status.empty ? 'Hämta om' : 'Hämta'}
+                  </button>
+                </div>}
               </div>
-            </td>
-          </tr>)}
-        </tbody>
-      </table>
+              <div className="taxora-month-bookkeeping"><strong>Bokföringsstatus</strong><span className="taxora-chip taxora-chip-neutral">Underlag samlas in</span><small>Förhandsvisning – kontering och byrågranskning är inte aktiverade.</small></div>
+              <MonthlyDocuments documents={monthDocuments} months={documentMonths} onUpdate={updateDocument} onRemove={removeDocument}/>
+            </>}
+          </div>
+        </article>;
+      })}
     </div>
     {year === currentYear && rows.length > 6 && <button type="button" className="taxora-show-months" onClick={() => setShowAll(value => !value)}>
       {showAll ? 'Visa färre månader' : `Visa alla månader (${rows.length})`} <span aria-hidden="true">›</span>
     </button>}
-    <p className="taxora-report-hint">Du kan bläddra från januari {currentYear - 2} till senast avslutade månad. Klart betyder att Excel-underlaget har kontrollerats och nyckeltalen har räknats fram. Det innebär inte att bokföringen är godkänd. Totalt inkört visar registrerade appbetalningar. En verifierat tom månad får status Klart med 0 kr och ett sparat Excel-underlag. För äldre månader används Åkarnets Tidsintervall. Om datumkontrollerna inte kan verifieras stoppas hämtningen utan att markera månaden som klar.</p>
-  </section>;
+    <p className="taxora-report-hint">Du kan bläddra från januari {currentYear - 2} till pågående månad. Åkarnet kan hämtas för avslutade månader. Klart betyder att Excel-underlaget har kontrollerats och nyckeltalen har räknats fram. Det innebär inte att bokföringen är godkänd. Totalt inkört visar registrerade appbetalningar. En verifierat tom månad får status Klart med 0 kr och ett sparat Excel-underlag. För äldre månader används Åkarnets Tidsintervall. Om datumkontrollerna inte kan verifieras stoppas hämtningen utan att markera månaden som klar.</p>
+    </section>
+  </div>;
 }
