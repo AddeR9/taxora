@@ -52,6 +52,9 @@ test('scoped interactions, verified identity, and encrypted-vault handoff', asyn
   assert.equal(effects.saved.length, 1);
   assert.equal(effects.saved[0].organizationId, organizationId);
   assert.equal(effects.closed, 1);
+  assert.deepEqual(await broker.finish(scope), { status: 'connected' });
+  assert.equal(effects.saved.length, 1);
+  await assert.rejects(broker.finish({ ...scope, userId: randomUUID() }), /session_not_found/);
   await assert.rejects(broker.screenshot(scope), /session_not_found/);
 });
 
@@ -180,6 +183,7 @@ test('mobile broker uses portrait viewport, real touch taps and bounded scroll',
   assert.deepEqual(calls.contexts[0].viewport, {width:390,height:844});
   assert.equal(calls.contexts[0].isMobile, true);
   assert.equal(calls.contexts[0].hasTouch, true);
+  assert.equal(calls.contexts[0].deviceScaleFactor, 2);
   await broker.click(scope, {x:389,y:843});
   assert.deepEqual(calls.taps, [[389,843]]);
   await assert.rejects(broker.click(scope, {x:390,y:10}), /invalid_input/);
