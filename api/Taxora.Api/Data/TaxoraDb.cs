@@ -18,6 +18,7 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
     public DbSet<OrganizationSubscription> OrganizationSubscriptions => Set<OrganizationSubscription>();
     public DbSet<SubscriptionChange> SubscriptionChanges => Set<SubscriptionChange>();
     public DbSet<SyncRun> SyncRuns => Set<SyncRun>();
+    public DbSet<AccountingDocument> AccountingDocuments => Set<AccountingDocument>();
     public DbSet<SourceDocument> SourceDocuments => Set<SourceDocument>();
     public DbSet<AkarnetLoginGrant> AkarnetLoginGrants => Set<AkarnetLoginGrant>();
 
@@ -153,6 +154,22 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
             entity.Property(x => x.ProviderSubscriptionReference).HasMaxLength(200);
             entity.HasIndex(x => x.OrganizationId).IsUnique();
             entity.HasOne<Organization>().WithMany().HasForeignKey(x => x.OrganizationId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<AccountingDocument>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.FileName).HasMaxLength(300);
+            entity.Property(x => x.ContentType).HasMaxLength(100);
+            entity.Property(x => x.ObjectKey).HasMaxLength(400);
+            entity.Property(x => x.Sha256).HasMaxLength(64);
+            entity.Property(x => x.Kind).HasMaxLength(16);
+            entity.Property(x => x.Status).HasMaxLength(32);
+            entity.HasIndex(x => new { x.OrganizationId, x.Sha256 }).IsUnique();
+            entity.HasIndex(x => new { x.OrganizationId, x.Period });
+            entity.HasIndex(x => x.ObjectKey).IsUnique();
+            entity.HasOne<Organization>().WithMany().HasForeignKey(x => x.OrganizationId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<TaxoraUser>().WithMany().HasForeignKey(x => x.UploadedByUserId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<TaxoraUser>().WithMany().HasForeignKey(x => x.ExcludedByUserId).OnDelete(DeleteBehavior.Restrict);
         });
         modelBuilder.Entity<SourceDocument>(entity =>
         {
