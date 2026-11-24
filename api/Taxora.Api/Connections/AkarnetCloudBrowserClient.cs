@@ -28,13 +28,15 @@ public sealed class AkarnetCloudBrowserClient(HttpClient http, IConfiguration co
     }
 
     public async Task<string?> StartAsync(Guid grantId, Guid orgId, Guid userId,
-        string token, string device, CancellationToken ct)
+        string token, string device, int? width, int? height, CancellationToken ct)
     {
         using var req = Request(HttpMethod.Post, "/v1/sessions");
         req.Content = JsonContent.Create(new {
-            grantId, organizationId = orgId, userId, grantToken = token, device
+            grantId, organizationId = orgId, userId, grantToken = token, device, width, height
         });
         using var response = await http.SendAsync(req, ct);
+        if (response.StatusCode == System.Net.HttpStatusCode.Conflict)
+            throw new InvalidOperationException("browser_busy");
         if (!response.IsSuccessStatusCode) return null;
         using var json = await response.Content.ReadFromJsonAsync<JsonDocument>(cancellationToken: ct);
         if (json is null || !json.RootElement.TryGetProperty("sessionId", out var v)) return null;
@@ -118,11 +120,11 @@ public sealed class AkarnetCloudBrowserClient(HttpClient http, IConfiguration co
         if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
         if (!response.IsSuccessStatusCode)
             throw new HttpRequestException("browser_screenshot_temporarily_unavailable");
-        if (response.Content.Headers.ContentType?.MediaType != "image/jpeg" ||
-            response.Content.Headers.ContentLength is > 3_000_000)
+        if (response.Content.Headers.ContentType?.MediaType != "image/png" ||
+            response.Content.Headers.ContentLength is > 8_000_000)
             throw new HttpRequestException("invalid_browser_image_response");
         var bytes = await response.Content.ReadAsByteArrayAsync(ct);
-        if (bytes.Length is <= 0 or > 3_000_000)
+        if (bytes.Length is <= 0 or > 8_000_000)
             throw new HttpRequestException("invalid_browser_image_response");
         return bytes;
     }
@@ -149,6 +151,13 @@ public sealed class AkarnetCloudBrowserClient(HttpClient http, IConfiguration co
         using var req = Request(HttpMethod.Post, $"/v1/sessions/{sessionId}/finish");
         req.Content = JsonContent.Create(new { organizationId = orgId, userId });
         using var response = await http.SendAsync(req, ct);
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return "session_ended";
+        if (response.StatusCode == System.Net.HttpStatusCode.Forbidden)
+        {
+            using var failure = await response.Content.ReadFromJsonAsync<JsonDocument>(cancellationToken: ct);
+            return failure?.RootElement.TryGetProperty("message", out var reason) == true &&
+                reason.GetString() == "account_already_linked" ? "account_already_linked" : "identity_mismatch";
+        }
         if (!response.IsSuccessStatusCode) return null;
         var result = await response.Content.ReadFromJsonAsync<JsonDocument>(cancellationToken: ct);
         using (result)

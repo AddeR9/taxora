@@ -14,7 +14,7 @@ test('private worker requires secret for every action and never echoes typed inp
     start: async scope => { assert.equal(scope.grantId, grantId); return sessionId; },
     screenshot: async scope => {
       assert.equal(scope.organizationId, org);
-      return Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+      return Buffer.from([0x89, 0x50, 0x4e, 0x47]);
     },
     type: async (_, text) => { typed = text; },
     click: async () => {}, key: async () => {},
@@ -39,7 +39,7 @@ test('private worker requires secret for every action and never echoes typed inp
       new URLSearchParams({ organizationId: org, userId: user }), { headers });
     assert.equal(shot.status, 200);
     assert.equal(shot.headers.get('cache-control'), 'no-store, private');
-    assert.equal(shot.headers.get('content-type'), 'image/jpeg');
+    assert.equal(shot.headers.get('content-type'), 'image/png');
     const action = await fetch(base + '/v1/sessions/' + sessionId + '/action', {
       method: 'POST', headers,
       body: JSON.stringify({ organizationId: org, userId: user,

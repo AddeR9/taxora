@@ -93,7 +93,7 @@ export function createWorkerHandler({ broker, secret, hasSession, collector, rep
       const scope = { sessionId, organizationId: data.organizationId, userId: data.userId };
       if (command === 'screenshot' && req.method === 'GET') {
         const bytes = await broker.screenshot(scope);
-        return send(res, 200, bytes, 'image/jpeg');
+        return send(res, 200, bytes, 'image/png');
       }
       if (command === 'action' && req.method === 'POST') {
         if (data.kind === 'click') await broker.click(scope, { x: data.x, y: data.y });
@@ -116,11 +116,11 @@ export function createWorkerHandler({ broker, secret, hasSession, collector, rep
       const message = error?.message;
       const expected = new Set(['session_not_found', 'session_expired',
         'session_busy', 'broker_busy', 'grant_not_authorized',
-        'identity_mismatch', 'navigation_blocked', 'login_redirect_not_allowed', 'invalid_input',
+        'identity_mismatch', 'account_already_linked', 'navigation_blocked', 'login_redirect_not_allowed', 'invalid_input',
         'invalid_body']);
       const status = message === 'broker_busy' || message === 'session_busy' ? 409
         : message === 'session_not_found' || message === 'session_expired' ? 404
-        : message === 'grant_not_authorized' || message === 'identity_mismatch' ? 403
+        : message === 'grant_not_authorized' || message === 'identity_mismatch' || message === 'account_already_linked' ? 403
         : expected.has(message) ? 400 : 503;
       // NEVER log exception messages or request bodies (may include passwords).
       return send(res, status, { message: expected.has(message) ? message : 'browser_unavailable' });
@@ -143,6 +143,12 @@ async function start() {
       headers: { 'Content-Type': 'application/json', 'X-Taxora-Worker-Key': secret },
       body: JSON.stringify(payload)
     });
+    if (route === 'verify-identity' && response.status === 409) {
+      const result = await response.json().catch(() => null);
+      if (result?.code === 'account_already_linked') throw new Error('account_already_linked');
+    }
+    if (route === 'verify-identity' && !response.ok && response.status !== 403)
+      throw new Error('identity_verification_unavailable');
     return response.ok;
   }
   const { chromium } = await import('playwright');

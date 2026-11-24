@@ -4,11 +4,11 @@ import { randomUUID } from 'node:crypto';
 import { AkarnetBrowserBroker } from './browser-broker.mjs';
 
 function fakeBroker({ grant = true, header = 'Inloggad som: owner@example.se',
-  approved = true, now = () => 1000 } = {}) {
-  const effects = { saved: [], launches: 0, closed: 0, typed: [] };
+  approved = true, alreadyLinked = false, now = () => 1000 } = {}) {
+  const effects = { saved: [], launches: 0, closed: 0, typed: [], screenshotOptions: [], contexts: [] };
   const page = {
     url: () => 'https://akarnet.se/report', on: () => {}, goto: async () => {},
-    screenshot: async () => Buffer.from('frame'),
+    screenshot: async options => { effects.screenshotOptions.push(options); return Buffer.from('frame'); },
     mouse: { click: async () => {} },
     keyboard: { type: async t => effects.typed.push(t),
       insertText: async t => effects.typed.push(t), press: async () => {} },
@@ -19,14 +19,16 @@ function fakeBroker({ grant = true, header = 'Inloggad som: owner@example.se',
     browserLauncher: async () => {
       effects.launches++;
       return { close: async () => { effects.closed++; },
-        newContext: async () => ({
+        newContext: async options => { effects.contexts.push(options); return {
           route: async () => {}, newPage: async () => page,
           storageState: async () => ({ cookies: [], origins: [] })
-        }) };
+        }; } };
     },
     redeemGrant: async () => grant,
-    confirmIdentity: async ({ authenticatedEmail }) =>
-      approved && authenticatedEmail === 'owner@example.se',
+    confirmIdentity: async ({ authenticatedEmail }) => {
+      if (alreadyLinked) throw new Error('account_already_linked');
+      return approved && authenticatedEmail === 'owner@example.se';
+    },
     saveVerifiedSession: async value => { effects.saved.push(value); }
   });
   return { broker, effects };
@@ -48,10 +50,15 @@ test('scoped interactions, verified identity, and encrypted-vault handoff', asyn
   await assert.rejects(broker.screenshot({ ...scope, userId: randomUUID() }), /session_not_found/);
   await broker.type(scope, 'private-typing');
   assert.equal((await broker.screenshot(scope)).toString(), 'frame');
+  assert.equal(effects.screenshotOptions[0].type, 'png');
+  assert.equal(effects.screenshotOptions[0].scale, 'device');
   assert.deepEqual(await broker.finish(scope), { status: 'connected' });
   assert.equal(effects.saved.length, 1);
   assert.equal(effects.saved[0].organizationId, organizationId);
   assert.equal(effects.closed, 1);
+  assert.deepEqual(await broker.finish(scope), { status: 'connected' });
+  assert.equal(effects.saved.length, 1);
+  await assert.rejects(broker.finish({ ...scope, userId: randomUUID() }), /session_not_found/);
   await assert.rejects(broker.screenshot(scope), /session_not_found/);
 });
 
@@ -180,6 +187,7 @@ test('mobile broker uses portrait viewport, real touch taps and bounded scroll',
   assert.deepEqual(calls.contexts[0].viewport, {width:390,height:844});
   assert.equal(calls.contexts[0].isMobile, true);
   assert.equal(calls.contexts[0].hasTouch, true);
+  assert.equal(calls.contexts[0].deviceScaleFactor, 2);
   await broker.click(scope, {x:389,y:843});
   assert.deepEqual(calls.taps, [[389,843]]);
   await assert.rejects(broker.click(scope, {x:390,y:10}), /invalid_input/);
@@ -188,4 +196,41 @@ test('mobile broker uses portrait viewport, real touch taps and bounded scroll',
   assert.deepEqual(calls.wheels, [[0,250]]);
   await assert.rejects(broker.scroll(scope, 1400), /invalid_input/);
   await broker.close(scope);
+});
+
+test('automatic verification does not extend idle expiry and viewport is bounded', async () => {
+  let now = 1000;
+  const { broker, effects } = fakeBroker({ header: 'Sign in', now: () => now });
+  const organizationId = randomUUID(), userId = randomUUID();
+  const sessionId = await broker.start({ organizationId, userId, device: 'mobile', width: 412, height: 2000 });
+  const scope = { sessionId, organizationId, userId };
+  assert.deepEqual(effects.contexts[0].viewport, { width: 412, height: 844 });
+  now += 60_000;
+  assert.deepEqual(await broker.finish(scope), { status: 'login_required' });
+  now += 60_000;
+  await assert.rejects(broker.finish(scope), /session_expired/);
+  assert.equal(effects.saved.length, 0);
+  await broker.close(scope);
+});
+
+test('a fresh authorized start replaces the same user abandoned browser', async () => {
+  const { broker, effects } = fakeBroker({ header: 'Sign in' });
+  const organizationId = randomUUID(), userId = randomUUID();
+  const first = await broker.start({ organizationId, userId, device: 'mobile' });
+  const second = await broker.start({ organizationId, userId, device: 'mobile', width: 412 });
+  assert.notEqual(first, second);
+  assert.equal(effects.closed, 1);
+  await assert.rejects(broker.screenshot({ sessionId: first, organizationId, userId }), /session_not_found/);
+  await assert.rejects(broker.start({ organizationId, userId: randomUUID() }), /broker_busy/);
+  assert.equal((await broker.screenshot({ sessionId: second, organizationId, userId })).toString(), 'frame');
+  await broker.closeAll();
+});
+
+test('already linked identity closes the browser and never persists the session', async () => {
+  const { broker, effects } = fakeBroker({ alreadyLinked: true });
+  const organizationId = randomUUID(), userId = randomUUID();
+  const sessionId = await broker.start({ organizationId, userId });
+  await assert.rejects(broker.finish({ sessionId, organizationId, userId }), /account_already_linked/);
+  assert.equal(effects.saved.length, 0);
+  assert.equal(effects.closed, 1);
 });

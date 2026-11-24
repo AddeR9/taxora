@@ -29,6 +29,8 @@ const validId = value => typeof value === 'string' &&
 export class AkarnetBrowserBroker {
   #launch; #redeem; #confirm; #save; #now; #sessions = new Map();
   #activeOrganizations = new Set(); #max; #authHosts;
+  #completed = new Map();
+  #startingOrganizations = new Set();
 
   constructor({ browserLauncher, redeemGrant, confirmIdentity, saveVerifiedSession,
     now = () => Date.now(), maxSessions = 2, allowedAuthHosts = [] }) {
@@ -45,23 +47,51 @@ export class AkarnetBrowserBroker {
     this.#now = now; this.#max = maxSessions;
   }
 
-  async start({ organizationId, userId, grantId, grantToken, device = 'desktop' }) {
+  async start({ organizationId, userId, grantId, grantToken, device = 'desktop', width, height }) {
     if (!validId(organizationId) || !validId(userId)) throw new Error('invalid_scope');
     if (device !== 'desktop' && device !== 'mobile') throw new Error('invalid_viewport');
-    if (this.#sessions.size >= this.#max || this.#activeOrganizations.has(organizationId))
+    if (this.#startingOrganizations.has(organizationId))
       throw new Error('broker_busy');
+    const existing = [...this.#sessions.entries()].find(([, s]) => s.organizationId === organizationId);
+    // A fresh authorized start by the same operator can replace an abandoned
+    // login window. Never take over a different user's active session.
+    if (existing && (existing[1].userId !== userId || existing[1].waiting > 0))
+      throw new Error('broker_busy');
+    if (!existing && (this.#activeOrganizations.has(organizationId) ||
+        this.#activeOrganizations.size >= this.#max))
+      throw new Error('broker_busy');
+    this.#startingOrganizations.add(organizationId);
     this.#activeOrganizations.add(organizationId);
     let browser;
+    let ownsReservation = !existing;
     try {
       // MUST be atomic and persistent; an in-memory grant store is not sufficient.
       if (await this.#redeem({ organizationId, userId, grantId, grantToken }) !== true)
         throw new Error('grant_not_authorized');
+      if (existing) {
+        const [oldId, old] = existing;
+        if (old.waiting > 0) throw new Error('broker_busy');
+        if (this.#sessions.get(oldId) === old) {
+          // close() removes the old session synchronously before awaiting Chromium.
+          const closing = this.close({ sessionId: oldId, organizationId, userId });
+          this.#activeOrganizations.add(organizationId);
+          ownsReservation = true;
+          await closing;
+        } else {
+          this.#activeOrganizations.add(organizationId);
+          ownsReservation = true;
+        }
+      }
       browser = await this.#launch();
-      const viewport = device === 'mobile'
+      const defaults = device === 'mobile'
         ? { width: 390, height: 844 } : { width: 1280, height: 720 };
+      const viewport = {
+        width: Number.isInteger(width) ? Math.max(320, Math.min(1280, width)) : defaults.width,
+        height: Number.isInteger(height) ? Math.max(320, Math.min(844, height)) : defaults.height
+      };
       const context = await browser.newContext({
         acceptDownloads: false, viewport, isMobile: device === 'mobile',
-        hasTouch: device === 'mobile', deviceScaleFactor: 1
+        hasTouch: device === 'mobile', deviceScaleFactor: 2
       });
       // Conservative allowlist: external identity-provider redirects remain blocked
       // until their trust and login flow have been explicitly reviewed.
@@ -87,8 +117,10 @@ export class AkarnetBrowserBroker {
       return sessionId;
     } catch (error) {
       await browser?.close().catch(() => {});
-      this.#activeOrganizations.delete(organizationId);
+      if (ownsReservation) this.#activeOrganizations.delete(organizationId);
       throw error;
+    } finally {
+      this.#startingOrganizations.delete(organizationId);
     }
   }
 
@@ -121,7 +153,7 @@ export class AkarnetBrowserBroker {
   // Buffer contains sensitive content: never cache, log or send to unauthenticated users.
   async screenshot(scope) {
     return this.#withSession(scope, s =>
-      s.page.screenshot({ type: 'jpeg', quality: 65, timeout: 10000 }), false);
+      s.page.screenshot({ type: 'png', scale: 'device', timeout: 10000 }), false);
   }
   async click(scope, { x, y }) {
     if (!Number.isInteger(x) || !Number.isInteger(y) ||
@@ -158,16 +190,28 @@ export class AkarnetBrowserBroker {
     await this.#withSession(scope, s => s.page.keyboard.press(key));
   }
 
+  #hasReceipt(scope) {
+    const receipt = this.#completed.get(scope.sessionId);
+    return !!receipt && receipt.expiresAt > this.#now() &&
+      receipt.organizationId === scope.organizationId && receipt.userId === scope.userId;
+  }
+
   async finish(scope) {
+    // A short-lived scoped receipt makes success recoverable if the HTTP response is lost.
+    if (this.#hasReceipt(scope)) return { status: 'connected' };
     let result;
     try {
       result = await this.#withSession(scope, async s => {
+        if (this.#hasReceipt(scope)) return { status: 'connected' };
         // External IdP text is NEVER evidence of an authenticated Åkarnet session.
         // Require completed return navigation to the genuine Åkarnet origin.
         if (!isAkarnet(s.page.url())) return { status: 'login_required' };
         // Only server-observed authenticated Åkarnet header counts as identity.
-        const email = extractAuthenticatedEmail(
-          await s.page.locator('body').innerText({ timeout: 10000 }));
+        let body;
+        try { body = await s.page.locator('body').innerText({ timeout: 1000 }); }
+        catch { return { status: 'login_required' }; }
+        if (!isAkarnet(s.page.url())) return { status: 'login_required' };
+        const email = extractAuthenticatedEmail(body);
         if (!email) return { status: 'login_required' };
         if (await this.#confirm({ organizationId: s.organizationId, userId: s.userId,
           authenticatedEmail: email }) !== true)
@@ -175,10 +219,17 @@ export class AkarnetBrowserBroker {
         const storageState = filterAkarnetSession(await s.context.storageState());
         // A trusted vault must encrypt before persisting. Never return raw state.
         await this.#save({ organizationId: s.organizationId, userId: s.userId, storageState });
+        for (const [id, receipt] of this.#completed)
+          if (receipt.expiresAt <= this.#now()) this.#completed.delete(id);
+        if (this.#completed.size >= 256) this.#completed.delete(this.#completed.keys().next().value);
+        this.#completed.set(scope.sessionId, { organizationId: scope.organizationId,
+          userId: scope.userId, expiresAt: this.#now() + 60_000 });
         return { status: 'connected' };
-      });
+      }, false);
     } catch (error) {
-      await this.close(scope);
+      if (this.#hasReceipt(scope)) return { status: 'connected' };
+      if (!['session_busy', 'session_not_found', 'session_expired'].includes(error?.message))
+        await this.close(scope);
       throw error;
     }
     if (result.status === 'connected') await this.close(scope);

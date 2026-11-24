@@ -35,7 +35,7 @@ public static class AkarnetCloudBrowserEndpoints
                     scope.Value.User, ct);
                 if (bytes is null) return Results.NotFound();
                 http.Response.Headers.CacheControl = "no-store, private";
-                return Results.File(bytes, "image/jpeg");
+                return Results.File(bytes, "image/png");
             }
             catch (InvalidOperationException e) when (e.Message == "login_redirect_not_allowed")
             {
@@ -84,11 +84,12 @@ public static class AkarnetCloudBrowserEndpoints
             {
                 var status = await worker.FinishAsync(input.SessionId, scope.Value.Org,
                     scope.Value.User, ct);
-                return status is "connected" or "login_required"
-                    ? Results.Ok(new { status }) : Results.Conflict();
+                return status is "connected" or "login_required" or "account_already_linked"
+                    or "identity_mismatch" or "session_ended"
+                    ? Results.Ok(new { status }) : Results.StatusCode(503);
             }
             catch { return Results.StatusCode(503); }
-        }).RequireAuthorization().RequireRateLimiting("bridge-start");
+        }).RequireAuthorization().RequireRateLimiting("cloud-verify");
 
         group.MapPost("/close", async (HttpContext http, IAntiforgery csrf,
             IConfiguration cfg, TaxoraDb db, AkarnetCloudBrowserClient worker,
@@ -131,7 +132,8 @@ public static class AkarnetCloudBrowserEndpoints
             if (await db.ProviderConnections.AsNoTracking().AnyAsync(x =>
                 x.Provider == "akarnet" &&
                 x.ExternalIdentityFingerprint == fingerprint &&
-                x.OrganizationId != input.OrganizationId, ct)) return Results.Forbid();
+                x.OrganizationId != input.OrganizationId, ct))
+                return Results.Conflict(new { code = "account_already_linked" });
 
             var provider = await db.ProviderConnections.SingleOrDefaultAsync(x =>
                 x.OrganizationId == input.OrganizationId && x.Provider == "akarnet", ct);
