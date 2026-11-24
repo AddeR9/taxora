@@ -8,6 +8,8 @@ using Taxora.Api.Data;
 
 namespace Taxora.Api.Accounting;
 
+public sealed record AccountingDocumentUpdate(string? Month, string? Kind);
+
 public static class AccountingDocumentEndpoints
 {
     private const int MaxBytes = 25 * 1024 * 1024;
@@ -39,14 +41,15 @@ public static class AccountingDocumentEndpoints
     {
         var api = app.MapGroup("/api/accounting-documents").RequireAuthorization();
 
-        api.MapGet("", async (HttpContext http, TaxoraDb db, CancellationToken ct) =>
+        api.MapGet("", async (int? page, HttpContext http, TaxoraDb db, CancellationToken ct) =>
         {
+            if (page is < 0 or > 10000) return Results.BadRequest();
             var owner = await Owner(http, db, ct);
             if (owner is null) return Results.Forbid();
             http.Response.Headers.CacheControl = "no-store";
             var docs = await db.AccountingDocuments.AsNoTracking()
                 .Where(d => d.OrganizationId == owner.Value.Organization && d.ExcludedAt == null)
-                .OrderByDescending(d => d.CreatedAt).Take(500).ToListAsync(ct);
+                .OrderByDescending(d => d.CreatedAt).ThenBy(d => d.Id).Skip((page ?? 0) * 200).Take(200).ToListAsync(ct);
             return Results.Ok(docs.Select(Dto));
         });
 
@@ -106,6 +109,28 @@ public static class AccountingDocumentEndpoints
             http.Response.Headers.CacheControl = "no-store";
             http.Response.Headers["X-Content-Type-Options"] = "nosniff";
             return Results.File(bytes, "application/octet-stream", doc.FileName);
+        });
+
+        api.MapPut("/{id:guid}", async (Guid id, AccountingDocumentUpdate input, HttpContext http, IAntiforgery antiforgery, TaxoraDb db, CancellationToken ct) =>
+        {
+            var owner = await Owner(http, db, ct);
+            if (owner is null) return Results.Forbid();
+            if (!await antiforgery.IsRequestValidAsync(http)) return Results.BadRequest(new { message = "Uppdatera sidan och försök igen." });
+            if (input.Kind is not ("receipt" or "invoice" or "other")) return Results.BadRequest();
+            DateOnly? period = null;
+            if (!string.IsNullOrEmpty(input.Month))
+            {
+                if (!DateOnly.TryParseExact(input.Month + "-01", "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var parsed))
+                    return Results.BadRequest(new { message = "Ogiltig månad." });
+                var now = TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow, "Europe/Stockholm");
+                if (parsed.Year < now.Year - 2 || parsed > new DateOnly(now.Year, now.Month, 1))
+                    return Results.BadRequest(new { message = "Månaden är utanför tillgänglig period." });
+                period = parsed;
+            }
+            var count = await db.AccountingDocuments.Where(d => d.Id == id && d.OrganizationId == owner.Value.Organization &&
+                d.ExcludedAt == null && d.Status == "needs_review")
+                .ExecuteUpdateAsync(s => s.SetProperty(d => d.Period, period).SetProperty(d => d.Kind, input.Kind!), ct);
+            return count == 1 ? Results.NoContent() : Results.NotFound();
         });
 
         api.MapDelete("/{id:guid}", async (Guid id, HttpContext http, IAntiforgery antiforgery, TaxoraDb db, CancellationToken ct) =>

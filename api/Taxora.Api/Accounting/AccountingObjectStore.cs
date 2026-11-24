@@ -24,7 +24,7 @@ public sealed class S3AccountingObjectStore(IConfiguration configuration) : IAcc
         {
             ServiceURL = Setting("Endpoint"),
             AuthenticationRegion = Setting("Region"),
-            ForcePathStyle = true
+            ForcePathStyle = false
         });
 
     public async Task PutAsync(string key, byte[] content, string contentType, CancellationToken ct)

@@ -14,3 +14,6 @@ GET /api/accounting-documents lists up to 500 active records (pagination require
 - Confirm Railway signing configuration, private bucket and region. Configure secrets and quotas, logging without document data, pagination and orphan reconciliation. Upload before DB commit may leave orphan objects; never auto-delete when commit outcome is unclear.
 - Integrate approved React UI with real API, support list/update/period selection and reload, preserve monthly accordion and report status. Add preview (safe rendering), audit trail, restore/correction and document retention policy.
 - Agency access only through approved active links, same data source. No AI, SIE export or accounting rules yet.
+
+## Follow-up
+Staging bucket provisioned in Amsterdam with Railway secret references (no copied credentials); signing region reported as auto, virtual-host addressing. React now calls the API and supports manual month/type updates. Original download is attachment-only until safe preview is implemented. CI and real end-to-end checks still required; no migration or deployment yet. Pagination uses 200 records per page; concurrent list changes may shift page boundaries, revisit cursor pagination before production.
