@@ -13,6 +13,12 @@ namespace Taxora.Api.Agencies;
 public sealed record ReviewAccountingDocument(Guid Revision, bool Confirmed, string? Kind, string? Supplier,
     DateOnly? DocumentDate, string? Month, string? Currency, decimal? GrossAmount, decimal? VatAmount);
 
+public sealed record PostingInput(Guid Revision, string? ExpenseAccount, string? PaymentAccount, decimal? DeductibleVat, bool Confirmed);
+public sealed record ReopenInput(Guid Revision, string? Reason);
+public sealed record PostingLine(string Account, decimal Debit, decimal Credit);
+public sealed record ApprovedPosting(string ExpenseAccount, string PaymentAccount, decimal DeductibleVat,
+    PostingLine[] Lines, Guid ApprovedBy, Guid AgencyId, DateTimeOffset ApprovedAt);
+
 public static class AgencyDocumentEndpoints
 {
     // The active link and membership are checked inside every document query, including the conditional review write.
@@ -27,6 +33,20 @@ public static class AgencyDocumentEndpoints
 
     private static bool ValidAmount(decimal? value) =>
         value is decimal v && v >= -9999999999999999m && v <= 9999999999999999m && decimal.Round(v, 2) == v;
+
+    // Initial bounded scope: ordinary positive SEK expense; no loan, asset, split or reverse-charge posting.
+    private static readonly HashSet<string> ExpenseAccounts = new() { "5611", "5612", "5613", "5615", "5616", "5619", "6212", "6530" };
+    private static readonly HashSet<string> PaymentAccounts = new() { "1930", "2440" };
+
+    private static Task<Guid?> WriterAgency(TaxoraDb db, Guid uid, Guid org, CancellationToken ct) =>
+        db.AgencyClientLinks.Where(l => l.OrganizationId == org && l.Status == "active" &&
+            db.AgencyMembers.Any(m => m.AgencyId == l.AgencyId && m.UserId == uid && (m.Role == "owner" || m.Role == "admin")))
+            .Select(l => l.AgencyId).FirstOrDefaultAsync(ct);
+
+    private static IQueryable<AccountingDocument> WriterScope(TaxoraDb db, Guid uid, Guid org, Guid agency) =>
+        Visible(db, uid, org, true).Where(d => db.AgencyClientLinks.Any(l =>
+            l.OrganizationId == org && l.Status == "active" && l.AgencyId == agency &&
+            db.AgencyMembers.Any(m => m.AgencyId == agency && m.UserId == uid && (m.Role == "owner" || m.Role == "admin"))));
 
     public static void MapAgencyDocumentEndpoints(this WebApplication app)
     {
@@ -71,6 +91,7 @@ public static class AgencyDocumentEndpoints
             var counts = await Visible(db, uid.Value, org).AsNoTracking()
                 .GroupBy(d => d.Period)
                 .Select(g => new { Period = g.Key, Total = g.Count(), Reviewed = g.Count(d => d.Status == "reviewed"),
+                    Posted = g.Count(d => d.Status == "reviewed" && d.PostingJson != null),
                     Analyzing = g.Count(d => d.AnalysisState == "queued" || d.AnalysisState == "processing") })
                 .ToListAsync(ct);
             var reports = await db.MonthlyReports.AsNoTracking()
@@ -104,7 +125,7 @@ public static class AgencyDocumentEndpoints
                 .OrderByDescending(d => d.Period).ThenByDescending(d => d.CreatedAt).ThenBy(d => d.Id)
                 .Skip((page ?? 0) * 100).Take(100)
                 .Select(d => new { d.Id, d.FileName, d.Kind, d.Period, d.DocumentDate, d.Supplier,
-                    d.GrossAmount, d.VatAmount, d.Currency, d.Status, d.AnalysisState, d.Revision, d.ReviewedAt })
+                    d.GrossAmount, d.VatAmount, d.Currency, d.Status, d.AnalysisState, d.Revision, d.ReviewedAt, d.PostingJson })
                 .ToListAsync(ct));
         });
 
@@ -123,6 +144,89 @@ public static class AgencyDocumentEndpoints
             http.Response.Headers.CacheControl = "no-store";
             http.Response.Headers["X-Content-Type-Options"] = "nosniff";
             return Results.File(bytes, "application/octet-stream", doc.FileName);
+        });
+
+        api.MapPost("/{id:guid}/posting", async (Guid org, Guid id, PostingInput input, HttpContext http,
+            IAntiforgery csrf, TaxoraDb db, CancellationToken ct) =>
+        {
+            var uid = UserId(http);
+            if (uid is null) return Results.Unauthorized();
+            if (!await csrf.IsRequestValidAsync(http) || !input.Confirmed) return Results.BadRequest();
+            var agency = await WriterAgency(db, uid.Value, org, ct);
+            if (agency is null) return Results.Forbid();
+            if (input.ExpenseAccount is null || !ExpenseAccounts.Contains(input.ExpenseAccount) ||
+                input.PaymentAccount is null || !PaymentAccounts.Contains(input.PaymentAccount) ||
+                !ValidAmount(input.DeductibleVat) || input.DeductibleVat < 0)
+                return Results.BadRequest(new { message = "Välj konton och ange avdragsgill moms." });
+            var target = WriterScope(db, uid.Value, org, agency.Value).Where(d => d.Id == id &&
+                d.Revision == input.Revision && d.Status == "reviewed" && d.PostingJson == null &&
+                d.Period != null && d.Currency == "SEK" && (d.Kind == "receipt" || d.Kind == "invoice"));
+            var doc = await target.AsNoTracking().FirstOrDefaultAsync(ct);
+            if (doc is null) return Results.Conflict(new { message = "Underlaget har ändrats eller stöds inte av den enkla konteringen." });
+            if (doc.GrossAmount is not decimal gross || gross <= 0 || doc.VatAmount is not decimal vat ||
+                vat < 0 || vat > gross || input.DeductibleVat!.Value > vat || input.DeductibleVat.Value >= gross)
+                return Results.BadRequest(new { message = "Kontrollera belopp och avdragsgill moms. Avancerad kontering stöds ännu inte." });
+            var deductible = input.DeductibleVat.Value;
+            var lines = new List<PostingLine> { new(input.ExpenseAccount, gross - deductible, 0) };
+            if (deductible > 0) lines.Add(new("2641", deductible, 0));
+            lines.Add(new(input.PaymentAccount, 0, gross));
+            if (lines.Sum(l => l.Debit) != lines.Sum(l => l.Credit)) return Results.BadRequest();
+            var posting = JsonSerializer.Serialize(new ApprovedPosting(input.ExpenseAccount, input.PaymentAccount,
+                deductible, lines.ToArray(), uid.Value, agency.Value, DateTimeOffset.UtcNow), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            var count = await target.ExecuteUpdateAsync(s => s.SetProperty(d => d.PostingJson, posting)
+                .SetProperty(d => d.Revision, Guid.NewGuid()), ct);
+            return count == 1 ? Results.Ok(new { message = "Konteringsförslaget har godkänts. Det är inte bokfört." })
+                : Results.Conflict(new { message = "Underlaget har ändrats. Uppdatera listan." });
+        });
+
+        api.MapPost("/{id:guid}/reopen", async (Guid org, Guid id, ReopenInput input, HttpContext http,
+            IAntiforgery csrf, TaxoraDb db, CancellationToken ct) =>
+        {
+            var uid = UserId(http);
+            if (uid is null) return Results.Unauthorized();
+            if (!await csrf.IsRequestValidAsync(http)) return Results.BadRequest();
+            var agency = await WriterAgency(db, uid.Value, org, ct);
+            if (agency is null) return Results.Forbid();
+            var reason = input.Reason?.Trim();
+            if (string.IsNullOrWhiteSpace(reason) || reason.Length > 500 || reason.Any(char.IsControl))
+                return Results.BadRequest(new { message = "Ange varför underlaget behöver återöppnas." });
+            var target = WriterScope(db, uid.Value, org, agency.Value).Where(d => d.Id == id &&
+                d.Revision == input.Revision && d.Status == "reviewed");
+            var doc = await target.AsNoTracking().FirstOrDefaultAsync(ct);
+            if (doc is null) return Results.Conflict(new { message = "Underlaget har ändrats. Uppdatera listan." });
+            var history = doc.ReviewHistoryJson is null ? new List<JsonElement>() :
+                JsonSerializer.Deserialize<List<JsonElement>>(doc.ReviewHistoryJson) ?? new();
+            history.Add(JsonSerializer.SerializeToElement(new {
+                doc.Revision, doc.Kind, doc.Period, doc.Supplier, doc.DocumentDate, doc.Currency, doc.GrossAmount,
+                doc.VatAmount, doc.ReviewBeforeJson, doc.ReviewedAt, doc.ReviewedByUserId, doc.ReviewedByAgencyId,
+                doc.PostingJson, reopenedAt = DateTimeOffset.UtcNow, reopenedBy = uid.Value, agencyId = agency.Value, reason
+            }));
+            var audit = JsonSerializer.Serialize(history);
+            var count = await target.ExecuteUpdateAsync(s => s.SetProperty(d => d.Status, "needs_review")
+                .SetProperty(d => d.ReviewHistoryJson, audit).SetProperty(d => d.PostingJson, (string?)null)
+                .SetProperty(d => d.ReviewedAt, (DateTimeOffset?)null).SetProperty(d => d.ReviewedByUserId, (Guid?)null)
+                .SetProperty(d => d.ReviewedByAgencyId, (Guid?)null).SetProperty(d => d.Revision, Guid.NewGuid()), ct);
+            return count == 1 ? Results.Ok(new { message = "Underlaget är återöppnat. Granskning och kontering behöver godkännas på nytt." })
+                : Results.Conflict(new { message = "Underlaget har ändrats. Uppdatera listan." });
+        });
+
+        // No export endpoint until sales, account plan, period and duplicate controls are implemented.
+        // This gate is server-owned and intentionally fail-closed, even when all simple drafts are approved.
+        api.MapGet("/export-readiness", async (Guid org, string month, HttpContext http, TaxoraDb db, CancellationToken ct) =>
+        {
+            var uid = UserId(http);
+            if (uid is null) return Results.Unauthorized();
+            if (!DateOnly.TryParseExact(month + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var period))
+                return Results.BadRequest();
+            if (await WriterAgency(db, uid.Value, org, ct) is null) return Results.Forbid();
+            var documents = Visible(db, uid.Value, org).AsNoTracking();
+            var unassigned = await documents.CountAsync(d => d.Period == null, ct);
+            var count = await documents.CountAsync(d => d.Period == period, ct);
+            var reviewed = await documents.CountAsync(d => d.Period == period && d.Status == "reviewed", ct);
+            var posted = await documents.CountAsync(d => d.Period == period && d.Status == "reviewed" && d.PostingJson != null, ct);
+            http.Response.Headers.CacheControl = "no-store, private";
+            return Results.Ok(new { canExport = false, count, reviewed, posted, unassigned,
+                message = "SIE-export är ännu inte aktiverad. Försäljning, kontoplan och exportkontroller återstår." });
         });
 
         api.MapPost("/{id:guid}/review", async (Guid org, Guid id, ReviewAccountingDocument input,
