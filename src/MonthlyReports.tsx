@@ -3,8 +3,8 @@ import { DocumentUpload, MonthlyDocuments } from './AccountingDocuments';
 import type { DraftDocument } from './AccountingDocuments';
 import { listDocuments, uploadDocument, saveDocument, excludeDocument } from './accountingDocumentsApi';
 import './accountingDocuments.css';
-import { getReportSummary, reportDownloadUrl } from './connectionApi';
-import type { ReportSummary } from './connectionApi';
+import { getReportDetails, reportDownloadUrl } from './connectionApi';
+import type { ReportDetails } from './connectionApi';
 import type { Report, SyncRun } from './connectionApi';
 
 type Status = { label: string; tone: 'success' | 'warning' | 'error' | 'neutral'; completed: boolean; empty: boolean };
@@ -18,7 +18,7 @@ export function reportStatus(status?: string): Status {
       return { label: 'Klart', tone: 'success', completed: true, empty: true };
     case 'completed':
     case 'verified':
-      return { label: 'Hämtad', tone: 'success', completed: true, empty: false };
+      return { label: 'Klart', tone: 'success', completed: true, empty: false };
     case 'queued':
       return { label: 'Väntar på hämtning', tone: 'warning', completed: false, empty: false };
     case 'awaiting_login':
@@ -133,16 +133,23 @@ export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeri
   const removeDocument = (id: string) => { void perform(async () => {
     await excludeDocument(id); setDocuments(old => old.filter(d => d.id !== id));
   }); };
-  const [summaries, setSummaries] = useState<Record<string, ReportSummary>>({});
+  const [details, setDetails] = useState<Record<string, ReportDetails>>({});
   useEffect(() => {
     let cancelled = false;
-    const files = reports.filter(r => r.source.toLowerCase() === 'akarnet' && r.hasFile);
-    Promise.all(files.map(async r => {
-      try { return [r.id, await getReportSummary(r.id)] as const; }
-      catch { return null; }
-    })).then(items => {
-      if (!cancelled) setSummaries(Object.fromEntries(items.filter((x): x is readonly [string, ReportSummary] => x !== null)));
-    });
+    setDetails({});
+    const files = reports.filter(r => r.source.toLowerCase() === 'akarnet');
+    // Limit concurrent archive reads, including when old months are present.
+    let next = 0;
+    const read = async () => {
+      while (!cancelled && next < files.length) {
+        const r = files[next++];
+        try {
+          const value = await getReportDetails(r.id);
+          if (!cancelled) setDetails(old => ({...old,[r.id]:value}));
+        } catch { if (!cancelled) setDetails(old => ({...old,[r.id]:{status:'pending_review',summary:null,hasFile:false}})); }
+      }
+    };
+    void Promise.all(Array.from({length:Math.min(3,files.length)},read));
     return () => { cancelled = true; };
   }, [reports]);
   const money = (value: number) => new Intl.NumberFormat('sv-SE', { maximumFractionDigits: 2, minimumFractionDigits: 0 }).format(value) + ' kr';
@@ -166,20 +173,18 @@ export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeri
       const report = byMonth.get(key);
       const collecting = activeRun?.period.startsWith(key) &&
         ['queued', 'awaiting_login', 'fetching', 'validating'].includes(activeRun.state);
-      const calculated = !!(report && summaries[report.id] && !collecting);
+      const detail = report ? details[report.id] : undefined;
       const ongoing = year === currentYear && number === currentMonth;
       return {
         key,
         label: monthFormatter.format(date).replace(/^./, ch => ch.toUpperCase()),
         ongoing,
-        status: calculated
-          ? { label: 'Klart', tone: 'success' as const, completed: true, empty: false }
-          : reportStatus(collecting ? activeRun?.state : report?.status),
+        status: reportStatus(collecting ? activeRun?.state : detail?.status ?? (report ? 'validating' : undefined)),
         report,
         collecting,
       };
     });
-  }, [year, currentMonth, currentYear, byMonth, activeRun, summaries]);
+  }, [year, currentMonth, currentYear, byMonth, activeRun, details]);
 
   const changeYear = (next: number) => { setYear(next); setShowAll(false); setExpanded([]); };
   // Older years are fully visible by default so January is always reachable.
@@ -206,7 +211,8 @@ export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeri
       {visibleRows.map(row => {
         const open = expanded.includes(row.key);
         const monthDocuments = documents.filter(doc => doc.month === row.key);
-        const summary = row.report ? summaries[row.report.id] : undefined;
+        const detail = row.report ? details[row.report.id] : undefined;
+        const summary = row.collecting ? undefined : detail?.summary;
         return <article key={row.key} className="taxora-month-item">
           <h3 className="taxora-month-heading">
             <button type="button" className="taxora-month-toggle" aria-expanded={open} aria-controls={'taxora-month-' + row.key}
@@ -233,14 +239,14 @@ export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeri
                   <span><small>Moms (6 %)</small><strong>{summary ? money(summary.paidVat) : row.status.empty ? '0 kr' : '–'}</strong></span>
                 </div>
                 {!row.ongoing && <div className="taxora-report-actions">
-                  {row.report?.hasFile ? <a className="taxora-download-month" href={reportDownloadUrl(row.report.id)} download aria-label={`Ladda ned Excel-underlag för ${row.label}`}><MonthIcon name="download"/> Ladda ned</a> : row.status.empty ? <span className="taxora-no-report-file">Ingen fil</span> : null}
+                  {row.report && (detail?.hasFile ?? row.report.hasFile) ? <a className="taxora-download-month" href={reportDownloadUrl(row.report.id)} download aria-label={`Ladda ned Excel-underlag för ${row.label}`}><MonthIcon name="download"/> Ladda ned</a> : row.status.empty ? <span className="taxora-no-report-file">Ingen fil</span> : null}
                   <button type="button" className="taxora-collect-month" disabled={pendingPeriod !== null || (!!activeRun && ['queued','awaiting_login','fetching','validating'].includes(activeRun.state))}
                     aria-busy={pendingPeriod === row.key} onClick={() => { void onCollectMonth(row.key); }}>
                     {row.collecting || pendingPeriod === row.key ? 'Hämtas …' : row.report?.hasFile || row.status.empty ? 'Hämta om' : 'Hämta'}
                   </button>
                 </div>}
               </div>
-              <div className="taxora-month-bookkeeping"><strong>Bokföringsstatus</strong><span className="taxora-chip taxora-chip-neutral">Underlag samlas in</span><small>Förhandsvisning – kontering och byrågranskning är inte aktiverade.</small></div>
+              <div className="taxora-month-bookkeeping"><strong>Bokföringsstatus</strong><span className="taxora-chip taxora-chip-neutral">Underlag samlas in</span><small>Kontering och bokföring är ännu inte aktiverade.</small></div>
               <MonthlyDocuments documents={monthDocuments} months={documentMonths} onUpdate={updateDocument} onRemove={removeDocument} busy={busy}/>
             </>}
           </div>

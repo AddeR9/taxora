@@ -1,6 +1,6 @@
 import type { DocumentKind, DraftDocument } from './AccountingDocuments';
 
-type StoredDocument = { id: string; fileName: string; period: string | null; kind: DocumentKind; analysisState: string; supplier?: string; documentDate?: string; grossAmount?: number; vatAmount?: number; currency?: string };
+type StoredDocument = { id: string; fileName: string; period: string | null; kind: DocumentKind; analysisState: string; status: string; supplier?: string; documentDate?: string; grossAmount?: number; vatAmount?: number; currency?: string };
 const base = '/api/accounting-documents';
 async function checked(response: Response) {
   if (response.ok) return response;

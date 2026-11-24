@@ -62,7 +62,7 @@ public sealed class AccountingAnalysisWorker(IServiceScopeFactory scopes, Accoun
                 .SetProperty(d => d.Kind, kind).SetProperty(d => d.Period, period).SetProperty(d => d.DocumentDate, date)
                 .SetProperty(d => d.Supplier, supplier).SetProperty(d => d.Currency, currency)
                 .SetProperty(d => d.GrossAmount, gross).SetProperty(d => d.VatAmount, vat)
-                .SetProperty(d => d.AnalysisModel, analyzer.Model), ct);
+                .SetProperty(d => d.AnalysisModel, analyzer.Model).SetProperty(d => d.Revision, Guid.NewGuid()), ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex)

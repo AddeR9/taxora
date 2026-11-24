@@ -441,6 +441,7 @@ app.MapAkarnetCloudLoginEndpoints();
 app.MapAkarnetCloudBrowserEndpoints();
 app.MapAkarnetCloudReportEndpoints();
 app.MapAgencyEndpoints();
+app.MapAgencyDocumentEndpoints();
 app.MapProfileAndCenterEndpoints();
 app.MapAccountingDocumentEndpoints();
 

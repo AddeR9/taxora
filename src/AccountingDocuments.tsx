@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import type { DragEvent } from 'react';
 
 export type DocumentKind = 'receipt' | 'invoice' | 'other';
-export type DraftDocument = { id: string; fileName: string; month: string; kind: DocumentKind; analysisState: string; supplier?: string | null; documentDate?: string | null; grossAmount?: number | null; vatAmount?: number | null; currency?: string | null };
+export type DraftDocument = { id: string; fileName: string; month: string; kind: DocumentKind; analysisState: string; status: string; supplier?: string | null; documentDate?: string | null; grossAmount?: number | null; vatAmount?: number | null; currency?: string | null };
 export const kindLabels: Record<DocumentKind, string> = { receipt: 'Kvitto', invoice: 'Faktura', other: 'Övrigt' };
 export const monthLabel = (key: string) => {
   const [year, month] = key.split('-').map(Number);
@@ -52,7 +52,7 @@ export function DocumentUpload({ documents, onAdd, onUpdate, onRemove, months, b
       <button type="button" className="taxora-doc-link" disabled={busy} onClick={() => cameraInput.current?.click()}>Fotografera kvitto</button>
       <small>PDF, JPEG, PNG och WebP · Flera filer samtidigt · Max 25 MB per fil</small>
     </div>
-    <p className="taxora-doc-preview-note">Originalen sparas på ditt företags konto. Automatisk byrådelning är ännu inte aktiverad.</p>
+    <p className="taxora-doc-preview-note">Originalen sparas på ditt företags konto och är automatiskt tillgängliga för din anslutna redovisningsbyrå efter godkänd koppling.</p>
     {busy && <p role="status">Bearbetar underlag …</p>}
     {error && <p role="alert">{error} <button type="button" disabled={busy} onClick={onReload}>Uppdatera listan</button></p>}
     {notice && <p role="status" className="taxora-doc-notice">{notice}</p>}
@@ -92,18 +92,19 @@ export function MonthlyDocuments({ documents, months, onUpdate, onRemove, busy }
     {visible.length === 0 && <p className="taxora-doc-empty">{documents.length ? 'Inga underlag av den valda typen.' : 'Inga övriga underlag. Lägg till filer ovan.'}</p>}
     {visible.map(doc => <div className="taxora-doc-list-item" key={doc.id}>
       <div className="taxora-doc-row"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 13h6m-6 4h6"/></svg>
-        <div className="taxora-doc-file"><strong className="taxora-doc-filename">{doc.supplier || doc.fileName}</strong><small>{doc.documentDate || ""} {kindLabels[doc.kind]} · {doc.analysisState === "sorted" ? "AI-sorterat" : "Manuell placering"}</small>{doc.grossAmount != null && <small>{doc.grossAmount.toLocaleString("sv-SE")} {doc.currency || ""} · Ej granskat</small>}</div>
+        <div className="taxora-doc-file"><strong className="taxora-doc-filename">{doc.supplier || doc.fileName}</strong><small>{doc.documentDate || ""} {kindLabels[doc.kind]} · {doc.analysisState === "sorted" ? "AI-sorterat" : "Manuell placering"}</small>{doc.grossAmount != null && <small>{doc.grossAmount.toLocaleString("sv-SE")} {doc.currency || ""}</small>}</div>
         <button className="taxora-doc-more" type="button" aria-label={'Alternativ för ' + doc.fileName} aria-expanded={menu === doc.id} onClick={() => { setMenu(menu === doc.id ? null : doc.id); setEditing(null); setConfirm(null); }}>⋮</button>
       </div>
       {menu === doc.id && <div className="taxora-doc-menu">
         <DocumentFileLink id={doc.id}/>
-        <button type="button" onClick={() => setEditing(editing === doc.id ? null : doc.id)}>Korrigera uppgifter / flytta månad</button>
-        <button type="button" className="taxora-doc-remove" onClick={() => setConfirm(doc.id)}>Ta bort underlag</button>
-        {editing === doc.id && <div className="taxora-doc-edit">
+        {doc.status !== "reviewed" && <button type="button" onClick={() => setEditing(editing === doc.id ? null : doc.id)}>Korrigera uppgifter / flytta månad</button>}
+        {doc.status !== "reviewed" && <button type="button" className="taxora-doc-remove" onClick={() => setConfirm(doc.id)}>Ta bort underlag</button>}
+        {doc.status === "reviewed" && <small>Kontakta din byrå om underlaget behöver ändras.</small>}
+        {doc.status !== "reviewed" && editing === doc.id && <div className="taxora-doc-edit">
           <label>Dokumenttyp<select value={doc.kind} onChange={e => onUpdate(doc.id, { kind: e.target.value as DocumentKind })}>{Object.entries(kindLabels).map(([key,label]) => <option key={key} value={key}>{label}</option>)}</select></label>
           <label>Flytta till månad<select disabled={busy} value={doc.month} onChange={e => onUpdate(doc.id, { month: e.target.value })}><option value="">Behöver granskas</option>{months.map(month => <option key={month} value={month}>{monthLabel(month)}</option>)}</select></label>
         </div>}
-        {confirm === doc.id && <div className="taxora-doc-edit"><span>Ta bort underlaget från den aktiva listan? Originalet bevaras.</span><button type="button" onClick={() => setConfirm(null)}>Avbryt</button><button type="button" className="taxora-doc-remove" disabled={busy} onClick={() => { onRemove(doc.id); setConfirm(null); setMenu(null); }}>Bekräfta borttagning</button></div>}
+        {doc.status !== "reviewed" && confirm === doc.id && <div className="taxora-doc-edit"><span>Ta bort underlaget från den aktiva listan? Originalet bevaras.</span><button type="button" onClick={() => setConfirm(null)}>Avbryt</button><button type="button" className="taxora-doc-remove" disabled={busy} onClick={() => { onRemove(doc.id); setConfirm(null); setMenu(null); }}>Bekräfta borttagning</button></div>}
       </div>}
     </div>)}
   </div>;

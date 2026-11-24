@@ -1,0 +1,196 @@
+import { useEffect, useState } from 'react';
+import { kindLabels, monthLabel } from './AccountingDocuments';
+import type { DocumentKind } from './AccountingDocuments';
+import type { ReportDetails } from './connectionApi';
+import { reportStatus } from './MonthlyReports';
+
+type Doc = { id: string; fileName: string; kind: DocumentKind; period: string | null; documentDate: string | null; supplier: string | null; grossAmount: number | null; vatAmount: number | null; currency: string | null; status: string; analysisState: string; revision: string; reviewedAt: string | null };
+type Review = { kind: DocumentKind; supplier: string; documentDate: string; month: string; currency: string; grossAmount: string; vatAmount: string };
+const pending = (d: Doc) => ['queued','processing'].includes(d.analysisState);
+const complete = (d: Doc) => !!d.period && !!d.documentDate && !!d.supplier && !!d.currency && d.grossAmount != null && d.vatAmount != null;
+const label = (d: Doc) => d.status === 'reviewed' ? 'Granskat' : pending(d) ? 'Analyseras' : complete(d) ? 'Ej granskat' : 'Behöver kompletteras';
+const money = (value: number | null, currency: string | null) => value == null ? '–' : value.toLocaleString('sv-SE', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + ' ' + (currency ?? '');
+const canReview = (d: Doc) => d.status === 'needs_review' && !pending(d);
+const initial = (d: Doc): Review => ({ kind:d.kind, supplier:d.supplier??'', documentDate:d.documentDate??'', month:d.period?.slice(0,7)??'', currency:d.currency??'', grossAmount:d.grossAmount==null?'':String(d.grossAmount), vatAmount:d.vatAmount==null?'':String(d.vatAmount) });
+async function checked(response: Response) {
+  if (response.ok) return response.json();
+  const body = await response.json().catch(() => ({}));
+  throw new Error(body.message || 'Kunde inte hantera underlaget (' + response.status + ').');
+}
+function PeriodDocuments({ organizationId, month, refreshVersion, onReviewed, onBusy }: { organizationId: string; month: string; refreshVersion: number; onReviewed: () => void; onBusy: (busy: boolean) => void }) {
+  const base = '/api/agencies/organizations/' + encodeURIComponent(organizationId) + '/documents';
+  const [docs, setDocs] = useState<Doc[]>([]);
+  const [filter, setFilter] = useState('');
+  const [page, setPage] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [selected, setSelected] = useState<Doc | null>(null);
+  const [form, setForm] = useState<Review | null>(null);
+  const [confirmed, setConfirmed] = useState(false);
+  useEffect(() => {
+    let live = true;
+    const abort = new AbortController();
+    setLoading(true); setError(''); setDocs([]); setSelected(null); setForm(null); setConfirmed(false);
+    const params = new URLSearchParams({page:String(page), month, status:filter});
+    fetch(base + '?' + params, { credentials: 'include', cache: 'no-store', signal: abort.signal }).then(checked)
+      .then(rows => { if (live) setDocs(rows as Doc[]); })
+      .catch(e => { if (live) setError(e instanceof Error ? e.message : 'Kunde inte läsa dokument.'); })
+      .finally(() => { if (live) setLoading(false); });
+    return () => { live = false; abort.abort(); };
+  }, [base,page,refreshVersion,month,filter]);
+  const review = async () => {
+    if (!selected || !form || !confirmed || busy) return;
+    const gross = Number(form.grossAmount.replace(',','.'));
+    const vat = Number(form.vatAmount.replace(',','.'));
+    if (!form.grossAmount.trim() || !form.vatAmount.trim() || !Number.isFinite(gross) || !Number.isFinite(vat)) {
+      setError('Ange totalbelopp och moms från originalet.'); return;
+    }
+    setBusy(true); onBusy(true); setError(''); setNotice('');
+    try {
+      const { token } = await checked(await fetch('/api/auth/csrf', { credentials:'include', cache:'no-store' }));
+      await checked(await fetch(base + '/' + encodeURIComponent(selected.id) + '/review', { method:'POST', credentials:'include',
+        headers:{ 'Content-Type':'application/json', 'X-Taxora-CSRF':token }, body:JSON.stringify({ ...form, grossAmount:gross, vatAmount:vat, revision:selected.revision, confirmed:true }) }));
+      setNotice('Underlaget har granskats. Det är inte bokfört.');
+      setPage(0); onReviewed();
+    } catch(e) { setError(e instanceof Error ? e.message : 'Granskningen misslyckades.'); }
+    finally { setBusy(false); onBusy(false); }
+  };
+  const change = (key: keyof Review, value: string) => { setConfirmed(false); setForm(old => old ? { ...old, [key]:value } : old); };
+  const open = (d:Doc) => { setSelected(d); setForm(initial(d)); setConfirmed(false); setError(''); setNotice(''); };
+  return <section className="agency-period-documents" aria-label={month === 'unassigned' ? 'Underlag utan månad' : 'Kvitton och fakturor'}>
+    <div className="agency-portal-section-heading">
+      <h4>{month === 'unassigned' ? 'Underlag utan månad' : 'Kvitton och fakturor'}</h4>
+      <label className="agency-period-filter">Granskning <select value={filter} disabled={busy} onChange={e=>{setFilter(e.target.value);setPage(0);}}><option value="">Alla</option><option value="pending">Ej granskade</option><option value="reviewed">Granskade</option></select></label>
+    </div>
+    {error && <p role="alert" className="portal-feedback portal-feedback-error">{error}</p>}
+    {notice && <p role="status" className="portal-feedback">{notice}</p>}
+    {loading ? <p role="status">Hämtar underlag …</p> : !docs.length ? <p>Inga underlag i detta urval.</p> : <div className="agency-table-wrap"><table className="agency-table">
+      <thead><tr><th>Underlag</th><th>Datum</th><th>Belopp inkl. moms</th><th>Moms</th><th>Status</th><th>Åtgärd</th></tr></thead>
+      <tbody>{docs.map(d=><tr key={d.id}><td><strong>{d.supplier || d.fileName}</strong><span className="agency-client-contact">{kindLabels[d.kind]} · {d.fileName}</span></td>
+        <td>{d.documentDate ?? 'Datum saknas'}</td>
+        <td>{money(d.grossAmount,d.currency)}</td><td>{money(d.vatAmount,d.currency)}</td><td><span className={'agency-period-status ' + (d.status === 'reviewed' ? 'is-complete' : pending(d) ? '' : 'is-pending')}>{label(d)}</span></td>
+        <td><div className="agency-row-actions"><a href={base+'/'+encodeURIComponent(d.id)+'/original'} download>Ladda ned original</a>
+          {canReview(d) && <button type="button" disabled={busy} className="portal-minor-action agency-small" onClick={()=>open(d)}>{complete(d)?'Granska':'Komplettera'}</button>}</div></td></tr>)}</tbody></table></div>}
+    {selected && form && <form className="agency-review-form" onSubmit={e=>{e.preventDefault();void review();}}>
+      <div className="agency-portal-section-heading"><div><h3>Granska underlag</h3><p>{selected.fileName}</p></div><button type="button" className="portal-minor-action agency-small" disabled={busy} onClick={()=>{setSelected(null);setForm(null);}}>Stäng</button></div>
+      <p>Jämför med originalet. Rätta endast det som inte stämmer. Originalfilen förändras inte.</p>
+      <a href={base+'/'+encodeURIComponent(selected.id)+'/original'} download>Ladda ned original för kontroll</a>
+      <fieldset disabled={busy} className="agency-review-fields">
+        <label>Leverantör<input required maxLength={250} value={form.supplier} onChange={e=>change('supplier',e.target.value)}/></label>
+        <label>Dokumenttyp<select value={form.kind} onChange={e=>change('kind',e.target.value)}>{Object.entries(kindLabels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
+        <label>Dokumentdatum<input required type="date" value={form.documentDate} onChange={e=>{const value=e.target.value;setConfirmed(false);setForm(old=>old?{...old,documentDate:value,month:(!old.month||old.month===old.documentDate.slice(0,7))?value.slice(0,7):old.month}:old);}}/></label>
+        <label>Underlagsmånad<input required type="month" value={form.month} onChange={e=>change('month',e.target.value)}/></label>
+        <label>Totalt inkl. moms<input required inputMode="decimal" value={form.grossAmount} onChange={e=>change('grossAmount',e.target.value)}/></label>
+        <label>Moms enligt original<input required inputMode="decimal" value={form.vatAmount} onChange={e=>change('vatAmount',e.target.value)}/></label>
+        <label>Valuta (ISO-kod)<input required minLength={3} maxLength={3} value={form.currency} onChange={e=>change('currency',e.target.value.toUpperCase())}/></label>
+      </fieldset>
+      <label className="agency-inline-check"><input type="checkbox" checked={confirmed} disabled={busy} onChange={e=>setConfirmed(e.target.checked)}/> Jag har kontrollerat uppgifterna mot originalet.</label>
+      <p>Granskning låser underlaget mot vanliga kundändringar. Det innebär inte att underlaget är bokfört.</p>
+      {error && <p role="alert" className="portal-feedback portal-feedback-error">{error}</p>}
+      <button type="submit" className="agency-primary" disabled={busy||!confirmed}>{busy?'Sparar …':'Godkänn granskning'}</button>
+    </form>}
+    {(page>0 || docs.length===100) && <div className="agency-row-actions"><button className="portal-minor-action agency-small" type="button" disabled={busy||loading||page===0} onClick={()=>setPage(v=>v-1)}>Föregående</button><span>Sida {page+1}</span><button className="portal-minor-action agency-small" type="button" disabled={busy||loading||docs.length<100} onClick={()=>setPage(v=>v+1)}>Nästa</button></div>}
+  </section>;
+}
+
+type Count = { period: string | null; total: number; reviewed: number; analyzing: number };
+type Report = { id: string; period: string; source: string; status: string };
+type Overview = { counts: Count[]; reports: Report[] };
+
+const currentYear = () => new Intl.DateTimeFormat('sv-SE',{year:'numeric',timeZone:'Europe/Stockholm'}).format(new Date());
+export function AgencyDocuments({ organizationId }: { organizationId:string }) {
+  const [overview,setOverview] = useState<Overview|null>(null);
+  const [reportDetails,setReportDetails] = useState<Record<string,ReportDetails>>({});
+  const [year,setYear] = useState(currentYear);
+  const [expanded,setExpanded] = useState<string|null>(null);
+  const [refreshVersion,setRefreshVersion] = useState(0);
+  const [loading,setLoading] = useState(true);
+  const [busy,setBusy] = useState(false);
+  const [error,setError] = useState('');
+  const [notice,setNotice] = useState('');
+  useEffect(()=>{
+    let live=true; const abort=new AbortController();
+    setLoading(true);setError('');
+    fetch('/api/agencies/organizations/'+encodeURIComponent(organizationId)+'/documents/periods',{credentials:'include',cache:'no-store',signal:abort.signal})
+      .then(checked).then((result:Overview)=>{
+        if(!live)return;
+        setOverview(result);
+        const years=[...result.counts.flatMap(c=>c.period?[c.period.slice(0,4)]:[]),...result.reports.map(r=>r.period.slice(0,4))];
+        setYear(old=>years.includes(old)||!years.length?old:[...years].sort().reverse()[0]);
+      }).catch(e=>{if(live){setOverview(null);setError(e instanceof Error?e.message:'Kunde inte läsa bokföringsperioderna.');}})
+      .finally(()=>{if(live)setLoading(false);});
+    return ()=>{live=false;abort.abort();};
+  },[organizationId,refreshVersion]);
+  useEffect(()=>{
+    let live=true; const abort=new AbortController();
+    setReportDetails({});
+    const reports=overview?.reports.filter(r=>r.period.startsWith(year+'-'))??[];
+    let next=0;
+    const read=async()=>{
+      while(live&&next<reports.length){
+        const r=reports[next++];
+        try {
+          const detail:ReportDetails=await checked(await fetch('/api/agencies/organizations/'+encodeURIComponent(organizationId)+'/documents/reports/'+encodeURIComponent(r.id)+'/details',{credentials:'include',cache:'no-store',signal:abort.signal}));
+          if(live)setReportDetails(old=>({...old,[r.id]:detail}));
+        } catch {if(live)setReportDetails(old=>({...old,[r.id]:{status:'pending_review',summary:null,hasFile:false}}));}
+      }
+    };
+    void Promise.all(Array.from({length:Math.min(3,reports.length)},read));
+    return ()=>{live=false;abort.abort();};
+  },[overview,year,organizationId]);
+  const reportReady=(r:Report)=>reportStatus(reportDetails[r.id]?.status??'validating').completed;
+  const periods = [...new Set([...(overview?.counts.flatMap(c=>c.period?[c.period.slice(0,7)]:[])??[]),...(overview?.reports.map(r=>r.period.slice(0,7))??[])])].sort().reverse();
+  const years = [...new Set([currentYear(),...periods.map(p=>p.slice(0,4))])].sort().reverse();
+  const unassigned = overview?.counts.find(c=>c.period===null);
+  const refresh = () => { setRefreshVersion(v=>v+1); };
+  const reviewed = () => { setNotice('Underlaget har granskats. Det är inte bokfört.');refresh(); };
+  const toggle = (month:string) => {if(!busy){setExpanded(old=>old===month?null:month);setNotice('');}};
+  return <section className="agency-document-panel" aria-label="Bokföringsperioder">
+    <div className="agency-portal-section-heading"><div><h3>Bokföringsunderlag</h3><p>Månadsrapporter, kvitton och fakturor samlade per period.</p></div>
+      <button className="portal-minor-action agency-small" type="button" disabled={busy||loading} onClick={()=>{setNotice('');refresh();}}>Uppdatera</button>
+    </div>
+    {error && <p role="alert" className="portal-feedback portal-feedback-error">{error}</p>}
+    {notice && <p role="status" className="portal-feedback">{notice}</p>}
+    {loading && !overview && <p role="status">Hämtar bokföringsperioder …</p>}
+    {overview && <>
+      {!!unassigned?.total && <div className="agency-period-card agency-period-attention">
+        <button type="button" className="agency-period-toggle" aria-expanded={expanded==='unassigned'} disabled={busy} onClick={()=>toggle('unassigned')}>
+          <span><strong>Behöver kompletteras</strong><small>{unassigned.total} underlag utan månad{unassigned.analyzing>0?' · '+unassigned.analyzing+' analyseras':''}</small></span><span className="agency-period-chevron" aria-hidden="true">{expanded==='unassigned'?'⌃':'⌄'}</span>
+        </button>
+        {expanded==='unassigned'&&<div className="agency-period-content"><PeriodDocuments key="unassigned" organizationId={organizationId} month="unassigned" refreshVersion={refreshVersion} onReviewed={reviewed} onBusy={setBusy}/></div>}
+      </div>}
+      <div className="agency-period-toolbar"><strong>Bokföringsperioder</strong><label>År <select value={year} disabled={busy} onChange={e=>{setYear(e.target.value);setExpanded(null);setNotice('');}}>{years.map(y=><option key={y}>{y}</option>)}</select></label></div>
+      {!periods.some(p=>p.startsWith(year+'-')) && <p className="agency-portal-empty">Inga bokföringsunderlag för {year}.</p>}
+      {periods.filter(p=>p.startsWith(year+'-')).map(month=>{
+        const count=overview.counts.find(c=>c.period?.slice(0,7)===month);
+        const reports=overview.reports.filter(r=>r.period.slice(0,7)===month);
+        const total=count?.total??0, done=count?.reviewed??0;
+        const isOpen=expanded===month;
+        return <div className="agency-period-card" key={month}>
+          <button className="agency-period-toggle" type="button" disabled={busy} aria-expanded={isOpen} onClick={()=>toggle(month)}>
+            <span className="agency-period-title"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4M17 3v4M3 10h18"/></svg><span><strong>{monthLabel(month)}</strong><small>{total} underlag · {done} granskade</small></span></span>
+            <span className="agency-period-header-status"><span className={'agency-period-status '+(reports.length>0&&reports.every(reportReady)?'is-complete':'')}>{reports.length===0?'Rapport saknas':reports.every(reportReady)?'Rapport klar':reports.some(r=>!reportDetails[r.id])?'Kontrollerar rapport':'Rapport ej klar'}</span><span className={'agency-period-status '+(total>0&&done===total?'is-complete':total>done?'is-pending':'')}>{total===0?'Inga dokument':done===total?'Granskade':'Pågående'}</span></span>
+            <span className="agency-period-chevron" aria-hidden="true">{isOpen?'⌃':'⌄'}</span>
+          </button>
+          {isOpen && <div className="agency-period-content">
+            <h4>Redovisningscentral</h4>
+            {reports.length===0?<p className="agency-portal-empty">Ingen månadsrapport för perioden.</p>:reports.map(r=>{
+              const detail=reportDetails[r.id], summary=detail?.summary, status=reportStatus(detail?.status??'validating');
+              return <div className="agency-period-report agency-period-report-detail" key={r.id}>
+                <div className="agency-period-report-top"><svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6"/></svg><span><strong>{r.source.toLowerCase()==='akarnet'?'Åkarnet':r.source}</strong><small>Månadsrapport · {monthLabel(month)}</small></span><span className={'agency-period-status '+(status.completed?'is-complete':'')}>{status.label}</span></div>
+                {r.source.toLowerCase()==='akarnet'&&<div className="agency-report-metrics"><span><small>Körpass</small><strong>{summary?.shiftCount??'–'}</strong></span><span><small>Totalt inkört</small><strong>{money(summary?.paidGross??null,'kr')}</strong></span><span><small>Moms (6 %)</small><strong>{money(summary?.paidVat??null,'kr')}</strong></span></div>}
+                {detail?.hasFile&&<a className="agency-report-download" href={'/api/agencies/organizations/'+encodeURIComponent(organizationId)+'/documents/reports/'+encodeURIComponent(r.id)+'/file'} download>Ladda ned Excel-underlag</a>}
+              </div>;
+            })}
+
+            <div className="agency-period-progress"><span>{done} av {total} underlag granskade</span>{total>0&&<progress aria-label="Granskade dokument" value={done} max={total}/>}</div>
+            <PeriodDocuments key={month} organizationId={organizationId} month={month} refreshVersion={refreshVersion} onReviewed={reviewed} onBusy={setBusy}/>
+          </div>}
+        </div>;
+      })}
+      <p className="agency-period-footnote">Granskade underlag är inte bokförda eller exporterade.</p>
+    </>}
+  </section>;
+}

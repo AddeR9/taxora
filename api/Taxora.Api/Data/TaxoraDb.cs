@@ -176,6 +176,8 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
             entity.HasIndex(x => x.ObjectKey).IsUnique();
             entity.HasOne<Organization>().WithMany().HasForeignKey(x => x.OrganizationId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<TaxoraUser>().WithMany().HasForeignKey(x => x.UploadedByUserId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<TaxoraUser>().WithMany().HasForeignKey(x => x.ReviewedByUserId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<AccountingAgency>().WithMany().HasForeignKey(x => x.ReviewedByAgencyId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<TaxoraUser>().WithMany().HasForeignKey(x => x.ExcludedByUserId).OnDelete(DeleteBehavior.Restrict);
         });
         modelBuilder.Entity<SourceDocument>(entity =>
