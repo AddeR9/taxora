@@ -4,21 +4,23 @@ import type { DocumentKind } from './AccountingDocuments';
 import type { ReportDetails } from './connectionApi';
 import { reportStatus } from './MonthlyReports';
 
-type Doc = { id: string; fileName: string; kind: DocumentKind; period: string | null; documentDate: string | null; supplier: string | null; grossAmount: number | null; vatAmount: number | null; currency: string | null; status: string; analysisState: string; revision: string; reviewedAt: string | null; postingJson: string | null; postingHintsJson: string | null; postingHintState: string | null };
+type Doc = { id: string; fileName: string; kind: DocumentKind; period: string | null; documentDate: string | null; supplier: string | null; grossAmount: number | null; vatAmount: number | null; currency: string | null; status: string; analysisState: string; revision: string; reviewedAt: string | null; postingJson: string | null; postingHintsJson: string | null; postingHintState: string | null; postingHintStartedAt: string | null };
 type Review = { kind: DocumentKind; supplier: string; documentDate: string; month: string; currency: string; grossAmount: string; vatAmount: string };
-type Hint = {category:string; expenseAccount:string|null; evidence:string|null; paymentEvidence:string; ruleVersion:string};
+type Hint = {category:string; expenseAccount:string|null; evidence:string|null; paymentEvidence:string; ruleVersion:string;documentKind?:DocumentKind|null;isTestDocument?:boolean};
 const hint = (d:Doc):Hint|null => {
   try{return d.postingHintsJson?JSON.parse(d.postingHintsJson) as Hint:null;}catch{return null;}
 };
 const categoryNames:Record<string,string>={fuel:'Drivmedel',vehicle_insurance:'Bilförsäkring',vehicle_repair:'Bilservice och reparation',vehicle_lease:'Leasing',congestion_tax:'Trängselskatt',mobile_phone:'Mobiltelefon',accounting_service:'Redovisningstjänster',complex:'Komplex transaktion',unknown:'Okänd kostnadstyp'};
 const paymentNames:Record<string,string>={card:'Kortbetalning – konto ej verifierat',cash:'Kontantbetalning',unpaid_invoice:'Obetald faktura – kontrollera bokföringsmetod',bank_transfer:'Banköverföring – konto ej verifierat',unknown:'Betalningssätt saknas'};
+const mayAnalyzeHint=(d:Doc)=>!d.postingJson&&((!d.postingHintsJson&&!d.postingHintState)||
+  (d.postingHintState==='done'&&!d.postingHintStartedAt&&hint(d)?.ruleVersion==='bas-example-v1'&&!hint(d)?.expenseAccount));
 const hintPending=(d:Doc)=>d.postingHintState==='queued'||d.postingHintState==='processing';
 const pending = (d: Doc) => ['queued','processing'].includes(d.analysisState);
 const complete = (d: Doc) => !!d.period && !!d.documentDate && !!d.supplier && !!d.currency && d.grossAmount != null && d.vatAmount != null;
 const label = (d: Doc) => d.postingJson ? 'Kontering godkänd' : d.status === 'reviewed' ? 'Granskat' : pending(d) ? 'Analyseras' : complete(d) ? 'Ej granskat' : 'Behöver kompletteras';
 const money = (value: number | null, currency: string | null) => value == null ? '–' : value.toLocaleString('sv-SE', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + ' ' + (currency ?? '');
 const canReview = (d: Doc) => d.status === 'needs_review' && !pending(d);
-const initial = (d: Doc): Review => ({ kind:d.kind, supplier:d.supplier??'', documentDate:d.documentDate??'', month:d.period?.slice(0,7)??'', currency:d.currency??'', grossAmount:d.grossAmount==null?'':String(d.grossAmount), vatAmount:d.vatAmount==null?'':String(d.vatAmount) });
+const initial = (d: Doc): Review => ({ kind:d.kind==='other'&&hint(d)?.documentKind?hint(d)!.documentKind!:d.kind, supplier:d.supplier??'', documentDate:d.documentDate??'', month:d.period?.slice(0,7)??'', currency:d.currency??'', grossAmount:d.grossAmount==null?'':String(d.grossAmount), vatAmount:d.vatAmount==null?'':String(d.vatAmount) });
 async function checked(response: Response) {
   if (response.ok) return response.json();
   const body = await response.json().catch(() => ({}));
@@ -114,10 +116,12 @@ function PeriodDocuments({ organizationId, month, refreshVersion, onReviewed, on
         <td>{d.documentDate ?? 'Datum saknas'}</td>
         <td>{money(d.grossAmount,d.currency)}</td><td>{money(d.vatAmount,d.currency)}</td><td><span className={'agency-period-status ' + (d.status === 'reviewed' ? 'is-complete' : pending(d) ? '' : 'is-pending')}>{label(d)}</span></td>
         <td><div className="agency-row-actions"><a href={base+'/'+encodeURIComponent(d.id)+'/original'} download>Ladda ned original</a>
-          {!pending(d)&&!d.postingJson&&!d.postingHintsJson&&!d.postingHintState&&<button type="button" className="portal-minor-action agency-small" disabled={busy} onClick={()=>void mutate(d,'posting-hint',{})}>Analysera kostnadstyp</button>}{canReview(d) && <button type="button" disabled={busy} className="portal-minor-action agency-small" onClick={()=>open(d)}>{complete(d)?'Granska & kontera':'Komplettera'}</button>}{d.status==='reviewed'&&<><button type="button" className="portal-minor-action agency-small" disabled={busy||hintPending(d)} onClick={()=>openPosting(d)}>{d.postingJson?'Visa kontering':'Kontera'}</button><button type="button" className="portal-minor-action agency-small" disabled={busy} onClick={()=>openReopen(d)}>Återöppna</button></>}</div></td></tr>)}</tbody></table></div>}
+          {!pending(d)&&mayAnalyzeHint(d)&&<button type="button" className="portal-minor-action agency-small" disabled={busy} onClick={()=>void mutate(d,'posting-hint',{})} >{d.postingHintState==='done'?'Analysera igen':'Analysera kostnadstyp'}</button>}{canReview(d) && <button type="button" disabled={busy} className="portal-minor-action agency-small" onClick={()=>open(d)}>{complete(d)?'Granska & kontera':'Komplettera'}</button>}{d.status==='reviewed'&&<><button type="button" className="portal-minor-action agency-small" disabled={busy||hintPending(d)} onClick={()=>openPosting(d)}>{d.postingJson?'Visa kontering':'Kontera'}</button><button type="button" className="portal-minor-action agency-small" disabled={busy} onClick={()=>openReopen(d)}>Återöppna</button></>}</div></td></tr>)}</tbody></table></div>}
     {selected && form && <form className="agency-review-form" onSubmit={e=>{e.preventDefault();void review();}}>
       <div className="agency-portal-section-heading"><div><h3>Granska underlag</h3><p>{selected.fileName}</p></div><button type="button" className="portal-minor-action agency-small" disabled={busy} onClick={()=>{setSelected(null);setForm(null);}}>Stäng</button></div>
       <p>Jämför med originalet. Rätta endast det som inte stämmer. Originalfilen förändras inte.</p>
+      {hint(selected)?.isTestDocument&&<p><strong>Fiktiv testdata – inte ett giltigt bokföringsunderlag.</strong></p>}
+      {hint(selected)?.expenseAccount?<div className="agency-period-report"><div><strong>Automatiskt konteringsförslag · {hint(selected)!.expenseAccount} – {categoryNames[hint(selected)!.category]}</strong><p>{hint(selected)?.evidence} · {paymentNames[hint(selected)!.paymentEvidence]}</p><small>Godkänn dokumentuppgifterna före konteringen. Betalningskonto måste verifieras.</small></div></div>:<p>Inget automatiskt kostnadskonto tillgängligt. {mayAnalyzeHint(selected)?'Analysera kostnadstyp från dokumentlistan eller kontera manuellt.':'Manuell kontering behövs.'}</p>}
       <a href={base+'/'+encodeURIComponent(selected.id)+'/original'} download>Ladda ned original för kontroll</a>
       <fieldset disabled={busy} className="agency-review-fields">
         <label>Leverantör<input required maxLength={250} value={form.supplier} onChange={e=>change('supplier',e.target.value)}/></label>
@@ -140,6 +144,7 @@ function PeriodDocuments({ organizationId, month, refreshVersion, onReviewed, on
     </form>}
     {postingDoc&&<section className="agency-review-form">
       <div className="agency-portal-section-heading"><div><h3>Konteringsförslag</h3><p>{postingDoc.supplier||postingDoc.fileName} · {money(postingDoc.grossAmount,postingDoc.currency)}</p></div><button type="button" className="portal-minor-action agency-small" disabled={busy} onClick={()=>setPostingDoc(null)}>Stäng</button></div>
+      {hint(postingDoc)?.isTestDocument&&<p><strong>Fiktiv testdata – inte ett giltigt bokföringsunderlag.</strong></p>}
       <p>Uppgifterna är granskade mot originalet. <a href={base+'/'+encodeURIComponent(postingDoc.id)+'/original'} download>Ladda ned original</a></p>
       {saved?<p className="agency-period-status is-complete">Kontering godkänd – inte bokförd</p>:!ordinarySupported?<p role="status">Detta underlag kräver avancerad kontering som ännu inte stöds.</p>:<>
         <p>Enkel kontering för vanliga kostnader i SEK. AI föreslår kostnadskonto när inköpet är tydligt. Kontrollera kontoplan, betalning och moms.</p>

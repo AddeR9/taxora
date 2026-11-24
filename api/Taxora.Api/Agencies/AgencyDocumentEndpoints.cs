@@ -125,7 +125,7 @@ public static class AgencyDocumentEndpoints
                 .OrderByDescending(d => d.Period).ThenByDescending(d => d.CreatedAt).ThenBy(d => d.Id)
                 .Skip((page ?? 0) * 100).Take(100)
                 .Select(d => new { d.Id, d.FileName, d.Kind, d.Period, d.DocumentDate, d.Supplier,
-                    d.GrossAmount, d.VatAmount, d.Currency, d.Status, d.AnalysisState, d.Revision, d.ReviewedAt, d.PostingJson, d.PostingHintsJson, d.PostingHintState })
+                    d.GrossAmount, d.VatAmount, d.Currency, d.Status, d.AnalysisState, d.Revision, d.ReviewedAt, d.PostingJson, d.PostingHintsJson, d.PostingHintState, d.PostingHintStartedAt })
                 .ToListAsync(ct));
         });
 
@@ -156,8 +156,12 @@ public static class AgencyDocumentEndpoints
             var agency = await WriterAgency(db, uid.Value, org, ct);
             if (agency is null) return Results.Forbid();
             var count = await WriterScope(db, uid.Value, org, agency.Value)
-                .Where(d => d.Id == id && d.Revision == input.Revision && d.PostingHintState == null &&
-                    d.PostingHintsJson == null && d.PostingJson == null && d.ByteLength <= 10 * 1024 * 1024 &&
+                .Where(d => d.Id == id && d.Revision == input.Revision &&
+                    ((d.PostingHintState == null && d.PostingHintsJson == null) ||
+                     (d.PostingHintState == "done" && d.PostingHintStartedAt == null && d.PostingHintsJson != null &&
+                      d.PostingHintsJson.Contains("\"ruleVersion\":\"bas-example-v1\"") &&
+                      d.PostingHintsJson.Contains("\"expenseAccount\":null"))) &&
+                    d.PostingJson == null && d.ByteLength <= 10 * 1024 * 1024 &&
                     d.AnalysisState != "queued" && d.AnalysisState != "processing")
                 .ExecuteUpdateAsync(s => s.SetProperty(d => d.PostingHintState, "queued")
                     .SetProperty(d => d.Revision, Guid.NewGuid()), ct);
