@@ -23,3 +23,12 @@ if (stagingPreview) {
     root.render(<React.StrictMode><App /></React.StrictMode>);
   });
 }
+
+// Only register for production builds; never intercept the demo preview or Vite HMR.
+if (import.meta.env.PROD && !stagingPreview && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).catch(error => {
+      console.warn('Taxora PWA registration failed', error);
+    });
+  }, { once: true });
+}
