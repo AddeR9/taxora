@@ -21,8 +21,27 @@ using Microsoft.AspNetCore.HttpOverrides;
 const string LocalCookie = "TaxoraCookie";
 const string ExternalCookie = "TaxoraExternal";
 var migrateOnly = args.Contains("--migrate-only", StringComparer.Ordinal);
-var builder = WebApplication.CreateBuilder(
-    migrateOnly ? args.Where(a => a != "--migrate-only").ToArray() : args);
+var archiveCheck = args.Contains("--archive-check", StringComparer.Ordinal);
+var archiveApply = args.Contains("--archive-apply", StringComparer.Ordinal);
+if ((migrateOnly ? 1 : 0) + (archiveCheck ? 1 : 0) + (archiveApply ? 1 : 0) > 1)
+    throw new InvalidOperationException("Choose exactly one maintenance mode.");
+var builder = WebApplication.CreateBuilder(args.Where(a =>
+    a is not ("--migrate-only" or "--archive-check" or "--archive-apply")).ToArray());
+
+if (archiveCheck || archiveApply)
+{
+    var target = builder.Configuration.GetConnectionString("TaxoraDb")
+        ?? throw new InvalidOperationException("Archive database connection missing.");
+    if (archiveApply && builder.Configuration["LegacyArchive:AllowApply"] != "true")
+        throw new InvalidOperationException("Archive writes require LegacyArchive:AllowApply=true after backup and writer shutdown.");
+    var options = new DbContextOptionsBuilder<TaxoraDb>().UseNpgsql(target).Options;
+    await using var db = new TaxoraDb(options);
+    using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(2) };
+    await LegacyReportArchive.RunAsync(db, builder.Environment,
+        new AkarnetCloudBrowserClient(http, builder.Configuration),
+        new S3AccountingObjectStore(builder.Configuration), archiveApply, CancellationToken.None);
+    return;
+}
 
 // Explicit one-shot EF migrator for staging maintenance services.
 // Never auto-migrates at application startup. Must be run deliberately,
@@ -83,10 +102,6 @@ builder.Services.AddHttpClient("accounting-ai", client => client.Timeout = TimeS
 builder.Services.AddSingleton<AccountingAnalyzer>();
 builder.Services.AddHostedService<AccountingAnalysisWorker>();
 builder.Services.AddDbContext<TaxoraDb>(options => options.UseNpgsql(dbConnection));
-builder.Services.AddSingleton<LocalAkarnetBridge>();
-// Host exactly the same singleton that owns the local Playwright mutex.
-builder.Services.AddHostedService(sp => sp.GetRequiredService<LocalAkarnetBridge>());
-builder.Services.AddSingleton<LocalAkarnetSessionVault>();
 builder.Services.AddSingleton(new OtpHasher(otpSecret!));
 builder.Services.AddHttpClient<ResendEmailSender>();
 builder.Services.AddHttpClient<AgencyInvitationSender>();
@@ -175,30 +190,6 @@ if (!string.IsNullOrWhiteSpace(keysPath))
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-    options.AddPolicy("bridge-start", context => RateLimitPartition.GetFixedWindowLimiter(
-        context.User.FindFirstValue(ClaimTypes.NameIdentifier) ??
-            context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-        _ => new FixedWindowRateLimiterOptions
-        {
-            // Local MVP: repeated conflicts are handled separately by the
-            // sync lock. Don't lock a developer out for an hour while testing.
-            PermitLimit = 15, Window = TimeSpan.FromMinutes(15), QueueLimit = 0,
-            AutoReplenishment = true
-        }));
-    options.AddPolicy("cloud-verify", context => RateLimitPartition.GetFixedWindowLimiter(
-        context.User.FindFirstValue(ClaimTypes.NameIdentifier) ??
-            context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-        _ => new FixedWindowRateLimiterOptions {
-            PermitLimit = 40, Window = TimeSpan.FromMinutes(1),
-            QueueLimit = 0, AutoReplenishment = true
-        }));
-    options.AddPolicy("cloud-input", context => RateLimitPartition.GetFixedWindowLimiter(
-        context.User.FindFirstValue(ClaimTypes.NameIdentifier) ??
-            context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-        _ => new FixedWindowRateLimiterOptions {
-            PermitLimit = 300, Window = TimeSpan.FromMinutes(5),
-            QueueLimit = 0, AutoReplenishment = true
-        }));
     options.AddPolicy("email-start", context => RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions
@@ -254,6 +245,21 @@ if (app.Environment.IsDevelopment())
     await using var scope = app.Services.CreateAsyncScope();
     var db = scope.ServiceProvider.GetRequiredService<TaxoraDb>();
     await db.Database.MigrateAsync();
+}
+
+// Browser collection is retired. Close abandoned collection attempts without
+// deleting report history. Deploy only after legacy collection writers are stopped.
+await using (var scope = app.Services.CreateAsyncScope())
+{
+    var db = scope.ServiceProvider.GetRequiredService<TaxoraDb>();
+    var now = DateTimeOffset.UtcNow;
+    await db.SyncRuns.Where(x => x.Provider == "akarnet" &&
+        (x.State == "queued" || x.State == "awaiting_login" ||
+         x.State == "fetching" || x.State == "validating"))
+        .ExecuteUpdateAsync(s => s.SetProperty(x => x.State, "failed")
+            .SetProperty(x => x.FailureCode, "collection_retired")
+            .SetProperty(x => x.UpdatedAt, now)
+            .SetProperty(x => x.FinishedAt, (DateTimeOffset?)now));
 }
 
 app.MapGet("/api/health", () => Results.Ok(new { status = "ok" }));
@@ -437,9 +443,6 @@ app.MapGet("/api/auth/google/link-complete", async (HttpContext http, TaxoraDb d
 });
 
 app.MapConnectionEndpoints();
-app.MapAkarnetCloudLoginEndpoints();
-app.MapAkarnetCloudBrowserEndpoints();
-app.MapAkarnetCloudReportEndpoints();
 app.MapAgencyEndpoints();
 app.MapAgencyDocumentEndpoints();
 app.MapProfileAndCenterEndpoints();

@@ -139,9 +139,9 @@ public static class AccountProfileEndpoints
                     id = center.Id,
                     name = center.Name,
                     description = center.Description,
-                    canPrepareConnection = center.Id == "akarnet",
-                    status = center.Id == "akarnet" ? status : "not_available",
-                    connected = center.Id == "akarnet" && connected
+                    canPrepareConnection = false,
+                    status = center.Id == "akarnet" ? "manual_upload" : "not_available",
+                    connected = false
                 })
             });
         });
@@ -176,8 +176,8 @@ public static class AccountProfileEndpoints
             {
                 selectedProviderId = org.SelectedReportingCenterId,
                 message = input.ProviderId == "akarnet"
-                    ? "Åkarnet är valt. Din befintliga anslutning är oförändrad."
-                    : "Novacab är valt. Integrationen kommer senare. Eventuell Åkarnet-anslutning behålls."
+                    ? "Åkarnet är valt. Ladda upp rapporten under bokföringsunderlag."
+                    : "Novacab är valt. Stöd för rapportimport kommer senare."
             });
         }).RequireRateLimiting("profile-update");
     }

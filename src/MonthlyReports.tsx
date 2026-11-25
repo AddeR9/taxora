@@ -5,7 +5,7 @@ import { listDocuments, uploadDocument, saveDocument, excludeDocument, DocumentR
 import './accountingDocuments.css';
 import { getReportDetails, reportDownloadUrl } from './connectionApi';
 import type { ReportDetails } from './connectionApi';
-import type { Report, SyncRun } from './connectionApi';
+import type { Report } from './connectionApi';
 
 type Status = { label: string; tone: 'success' | 'warning' | 'error' | 'neutral'; completed: boolean; empty: boolean };
 
@@ -20,22 +20,22 @@ export function reportStatus(status?: string): Status {
     case 'verified':
       return { label: 'Klart', tone: 'success', completed: true, empty: false };
     case 'queued':
-      return { label: 'Väntar på hämtning', tone: 'warning', completed: false, empty: false };
+      return { label: 'Saknas', tone: 'warning', completed: false, empty: false };
     case 'awaiting_login':
     case 'reauth_required':
-      return { label: 'Kräver inloggning', tone: 'warning', completed: false, empty: false };
+      return { label: 'Saknas', tone: 'warning', completed: false, empty: false };
     case 'failed':
     case 'error':
       return { label: 'Misslyckad', tone: 'error', completed: false, empty: false };
     case 'fetching':
-      return { label: 'Hämtas', tone: 'warning', completed: false, empty: false };
+      return { label: 'Under kontroll', tone: 'warning', completed: false, empty: false };
     case 'validating':
     case 'pending_review':
     case 'downloaded':
     case 'processing':
       return { label: 'Under kontroll', tone: 'warning', completed: false, empty: false };
     default:
-      return { label: status ? 'Status okänd' : 'Inte hämtad', tone: 'neutral', completed: false, empty: false };
+      return { label: status ? 'Status okänd' : 'Saknas', tone: 'neutral', completed: false, empty: false };
   }
 }
 
@@ -62,10 +62,8 @@ export function StatusChip({ status }: { status: Status }) {
   </span>;
 }
 
-export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeriod, onReportsChanged }: {
-  reports: Report[]; activeRun?: SyncRun | null;
-  onCollectMonth: (period: string) => Promise<void>;
-  pendingPeriod: string | null;
+export function MonthlyReports({ reports, onReportsChanged }: {
+  reports: Report[];
   onReportsChanged: () => Promise<void>;
 }) {
   // Month boundaries follow Sweden, not the browser's current time zone.
@@ -206,20 +204,17 @@ export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeri
       const date = new Date(Date.UTC(year, number - 1, 1));
       const key = `${year}-${String(number).padStart(2, '0')}`;
       const report = byMonth.get(key);
-      const collecting = activeRun?.period.startsWith(key) &&
-        ['queued', 'awaiting_login', 'fetching', 'validating'].includes(activeRun.state);
       const detail = report ? details[report.id] : undefined;
       const ongoing = year === currentYear && number === currentMonth;
       return {
         key,
         label: monthFormatter.format(date).replace(/^./, ch => ch.toUpperCase()),
         ongoing,
-        status: reportStatus(collecting ? activeRun?.state : detail?.status ?? (report ? 'validating' : undefined)),
+        status: reportStatus(detail?.status ?? (report ? 'validating' : undefined)),
         report,
-        collecting,
       };
     });
-  }, [year, currentMonth, currentYear, byMonth, activeRun, details]);
+  }, [year, currentMonth, currentYear, byMonth, details]);
 
   const changeYear = (next: number) => { setYear(next); setShowAll(false); setExpanded([]); };
   // Older years are fully visible by default so January is always reachable.
@@ -247,7 +242,7 @@ export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeri
         const open = expanded.includes(row.key);
         const monthDocuments = documents.filter(doc => doc.month === row.key);
         const detail = row.report ? details[row.report.id] : undefined;
-        const summary = row.collecting ? undefined : detail?.summary;
+        const summary = detail?.summary;
         return <article key={row.key} className="taxora-month-item">
           <h3 className="taxora-month-heading">
             <button type="button" className="taxora-month-toggle" aria-expanded={open} aria-controls={'taxora-month-' + row.key}
@@ -267,18 +262,14 @@ export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeri
           <div id={'taxora-month-' + row.key} hidden={!open} className="taxora-month-detail">
             {open && <>
               <div className="taxora-month-report">
-                <div className="taxora-month-report-head"><div><h4>Åkarnet</h4><p>{row.ongoing ? 'Rapporten kan hämtas när månaden är avslutad.' : detail?.manualUpload ? 'Manuellt uppladdad Åkarnet-rapport · kontrollera hela perioden' : 'Månadsrapport från redovisningscentralen'}</p></div>{!row.ongoing && <StatusChip status={row.status}/>}</div>
-                <div className="taxora-month-metrics">
-                  <span><small>Körpass</small><strong>{summary ? summary.shiftCount : row.status.empty ? '0' : '–'}</strong></span>
+                <div className="taxora-month-report-head"><div><h4>Åkarnet</h4><p>{row.ongoing ? 'Rapporten kan laddas upp när månaden är avslutad.' : detail?.manualUpload ? 'Manuellt uppladdad Åkarnet-rapport · kontrollera hela perioden' : 'Månadsrapport från redovisningscentralen'}</p></div>{!row.ongoing && <StatusChip status={row.status}/>}</div>
+                <div className="taxora-month-metrics" style={{ gridTemplateColumns: "repeat(2, minmax(0, 1fr))" }}>
                   <span><small>Totalt inkört</small><strong>{summary ? money(summary.paidGross) : row.status.empty ? '0 kr' : '–'}</strong></span>
                   <span><small>Moms (6 %)</small><strong>{summary ? money(summary.paidVat) : row.status.empty ? '0 kr' : '–'}</strong></span>
                 </div>
                 {!row.ongoing && <div className="taxora-report-actions">
                   {row.report && (detail?.hasFile ?? row.report.hasFile) ? <a className="taxora-download-month" href={reportDownloadUrl(row.report.id)} download aria-label={`Ladda ned Excel-underlag för ${row.label}`}><MonthIcon name="download"/> {detail?.manualUpload ? "Ladda ned original" : "Ladda ned"}</a> : row.status.empty ? <span className="taxora-no-report-file">Ingen fil</span> : null}
-                  <button type="button" className="taxora-collect-month" disabled={pendingPeriod !== null || (!!activeRun && ['queued','awaiting_login','fetching','validating'].includes(activeRun.state))}
-                    aria-busy={pendingPeriod === row.key} onClick={() => { void onCollectMonth(row.key); }}>
-                    {row.collecting || pendingPeriod === row.key ? 'Hämtas …' : row.report?.hasFile || row.status.empty ? 'Hämta om' : 'Hämta'}
-                  </button>
+                  {!row.report && !row.status.empty && <span className="taxora-no-report-file">Ladda upp Excel under bokföringsunderlag ovan.</span>}
                 </div>}
               </div>
               <div className="taxora-month-bookkeeping"><strong>Bokföringsstatus</strong><span className="taxora-chip taxora-chip-neutral">Underlag samlas in</span><small>Kontering och bokföring är ännu inte aktiverade.</small></div>
@@ -291,7 +282,7 @@ export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeri
     {year === currentYear && rows.length > 6 && <button type="button" className="taxora-show-months" onClick={() => setShowAll(value => !value)}>
       {showAll ? 'Visa färre månader' : `Visa alla månader (${rows.length})`} <span aria-hidden="true">›</span>
     </button>}
-    <p className="taxora-report-hint">Du kan bläddra från januari {currentYear - 2} till pågående månad. Åkarnet kan hämtas för avslutade månader. Klart betyder att Excel-underlaget har kontrollerats och nyckeltalen har räknats fram. Det innebär inte att bokföringen är godkänd. Totalt inkört visar registrerade appbetalningar. En verifierat tom månad får status Klart med 0 kr och ett sparat Excel-underlag. För äldre månader används Åkarnets Tidsintervall. Om datumkontrollerna inte kan verifieras stoppas hämtningen utan att markera månaden som klar.</p>
+    <p className="taxora-report-hint">Du kan bläddra från januari {currentYear - 2} till pågående månad. Åkarnet-underlag kan laddas upp för avslutade månader. Klart betyder att Excel-underlaget har kontrollerats och nyckeltalen har räknats fram. Det innebär inte att bokföringen är godkänd. Totalt inkört visar registrerade appbetalningar. En verifierat tom månad får status Klart med 0 kr och ett sparat Excel-underlag.</p>
     </section>
   </div>;
 }

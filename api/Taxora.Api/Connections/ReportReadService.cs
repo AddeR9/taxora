@@ -31,6 +31,14 @@ public static class ReportReadService
                 return null;
             bytes = await store.ReadAsync(ManualAkarnetImport.ObjectKey(doc.OrganizationId, original), ct);
         }
+        else if (doc.LocalStorageKey.StartsWith(LegacyReportArchive.Prefix, StringComparison.Ordinal))
+        {
+            var key = doc.LocalStorageKey.Split(':');
+            if (key.Length != 3 || !Guid.TryParseExact(key[1], "N", out var org) ||
+                !Guid.TryParseExact(key[2], "N", out var source) || org != doc.OrganizationId ||
+                source != doc.Id || !store.IsConfigured) return null;
+            bytes = await store.ReadAsync(LegacyReportArchive.ObjectKey(org, source), ct);
+        }
         else if (doc.LocalStorageKey.StartsWith("cloud:", StringComparison.Ordinal))
         {
             var key = doc.LocalStorageKey.Split(':');
@@ -54,11 +62,6 @@ public static class ReportReadService
         IWebHostEnvironment env, AkarnetCloudBrowserClient browser, IAccountingObjectStore store, CancellationToken ct)
     {
         var doc = await LatestAsync(db, report, ct);
-        var active = await db.SyncRuns.AsNoTracking()
-            .Where(r => r.OrganizationId == report.OrganizationId && r.Provider == report.Source && r.Period == report.Period &&
-                (r.State == "queued" || r.State == "awaiting_login" || r.State == "fetching" || r.State == "validating"))
-            .OrderByDescending(r => r.CreatedAt).Select(r => r.State).FirstOrDefaultAsync(ct);
-        if (active is not null) return new(active, null, doc is not null);
         if (report.Source != "akarnet") return new(report.Status, null, doc is not null);
         var fallback = report.Status is "failed" or "error" ? report.Status : "pending_review";
         if (doc is null) return new(fallback, null, false);
