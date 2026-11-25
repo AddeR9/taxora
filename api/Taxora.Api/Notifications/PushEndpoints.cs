@@ -1,4 +1,6 @@
 using System.Net;
+using System.Globalization;
+using System.Text.Json;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
@@ -12,6 +14,7 @@ namespace Taxora.Api.Notifications;
 public sealed record PushKeys(string? P256dh, string? Auth);
 public sealed record PushInput(string? Endpoint, PushKeys? Keys);
 public sealed record PushEndpointInput(string? Endpoint);
+public sealed record MonthlyReminderInput(Guid OrganizationId, string? Month);
 
 public static class PushEndpoints
 {
@@ -95,29 +98,39 @@ public static class PushEndpoints
             return Results.Ok(new { message = "Notiser avstängda." });
         });
 
-        app.MapPost("/api/agencies/clients/{customerId:guid}/remind", async (Guid customerId, HttpContext ctx,
+        app.MapPost("/api/agencies/clients/{customerId:guid}/remind", async (Guid customerId, MonthlyReminderInput input, HttpContext ctx,
             IAntiforgery csrf, TaxoraDb db, IConfiguration config, CancellationToken ct) =>
         {
             if (!await csrf.IsRequestValidAsync(ctx) || UserId(ctx) is not Guid uid) return Results.BadRequest();
             if (!Enabled(config)) return Results.Json(new { message = "Pushnotiser är ännu inte aktiverade." }, statusCode: 503);
+            if (!DateOnly.TryParseExact(input.Month + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var period) || input.OrganizationId == Guid.Empty)
+                return Results.BadRequest(new { message = "Välj en giltig bokföringsmånad." });
             // Serialize reminders to avoid concurrent clicks bypassing the cooldown.
             await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
             var agencyId = await (from link in db.AgencyClientLinks
                 join member in db.AgencyMembers on link.AgencyId equals (Guid?)member.AgencyId
                 where link.CustomerUserId == customerId && link.Status == "active" &&
-                    link.OrganizationId != null && member.UserId == uid
+                    link.OrganizationId == input.OrganizationId && member.UserId == uid
                 select (Guid?)member.AgencyId).FirstOrDefaultAsync(ct);
             if (agencyId is null) return Results.Forbid();
+            if (await db.MonthlyReports.AnyAsync(r => r.OrganizationId == input.OrganizationId && r.Period == period, ct))
+                return Results.Conflict(new { message = "Månadsrapporten finns redan. Uppdatera perioden." });
+            if (!await db.AccountingDocuments.AnyAsync(d => d.OrganizationId == input.OrganizationId && d.Period == period && d.ExcludedAt == null, ct))
+                return Results.NotFound(new { message = "Bokföringsperioden finns inte." });
+            var agencyName = await db.AccountingAgencies.Where(a => a.Id == agencyId).Select(a => a.Name).SingleAsync(ct);
+            var monthLabel = period.ToString("MMMM yyyy", CultureInfo.GetCultureInfo("sv-SE"));
+            var payload = JsonSerializer.Serialize(new { agencyName, monthLabel, month = period.ToString("yyyy-MM", CultureInfo.InvariantCulture) });
             // Short cooldown is opt-in and only permitted behind the staging preview gate.
             var stagingTest = config.GetValue<bool>("Push:StagingTestCooldown") &&
                 !string.IsNullOrWhiteSpace(config["Staging:PreviewPassword"]);
             var cooldown = stagingTest ? TimeSpan.FromSeconds(10) : TimeSpan.FromHours(24);
             var cutoff = DateTimeOffset.UtcNow - cooldown;
-            if (await db.AgencyReminders.AnyAsync(x => x.AgencyId == agencyId && x.CustomerUserId == customerId && x.CreatedAt > cutoff, ct))
+            if (await db.AgencyReminders.AnyAsync(x => x.AgencyId == agencyId && x.CustomerUserId == customerId && x.OrganizationId == input.OrganizationId && x.Period == period && x.CreatedAt > cutoff, ct))
                 return Results.Conflict(new { message = stagingTest ? "En påminnelse har redan skickats. Försök igen efter 10 sekunder." : "En påminnelse har redan skickats det senaste dygnet." });
             var devices = await db.DevicePushSubscriptions.AsNoTracking().Where(x => x.UserId == customerId).Take(10).ToListAsync(ct);
             if (devices.Count == 0) return Results.Conflict(new { message = "Kunden har inte aktiverat notiser." });
-            db.AgencyReminders.Add(new AgencyReminder { AgencyId = agencyId.Value, CustomerUserId = customerId, SenderUserId = uid });
+            var reminder = new AgencyReminder { AgencyId = agencyId.Value, CustomerUserId = customerId, SenderUserId = uid, OrganizationId = input.OrganizationId, Period = period };
+            db.AgencyReminders.Add(reminder);
             await db.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);
             var vapid = new VapidDetails(config["Push:Subject"], config["Push:PublicKey"], config["Push:PrivateKey"]);
@@ -129,7 +142,7 @@ public static class PushEndpoints
                 if (!ValidEndpoint(device.Endpoint)) continue;
                 try
                 {
-                    await client.SendNotificationAsync(new PushSubscription(device.Endpoint, device.P256dh, device.Auth), "reminder", vapid, ct);
+                    await client.SendNotificationAsync(new PushSubscription(device.Endpoint, device.P256dh, device.Auth), payload, vapid, ct);
                     accepted++;
                 }
                 catch (WebPushException ex) when (ex.StatusCode is HttpStatusCode.Gone or HttpStatusCode.NotFound)
@@ -141,7 +154,11 @@ public static class PushEndpoints
                     app.Logger.LogWarning("Web Push transport rejected a reminder.");
                 }
             }
-            return Results.Ok(new { message = accepted > 0 ? $"Påminnelsen har skickats till {accepted} enhet(er)." : "Ingen enhet kunde ta emot påminnelsen." });
+            if (accepted == 0)
+                return Results.Json(new { message = "Ingen enhet kunde ta emot påminnelsen. Försök igen senare." }, statusCode: 502);
+            reminder.AcceptedAt = DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(new { message = $"Påminnelse för {monthLabel} skickad.", retryAt = reminder.CreatedAt + cooldown });
         }).RequireAuthorization().RequireRateLimiting("agency-invite");
     }
 }
