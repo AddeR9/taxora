@@ -1,4 +1,5 @@
 using Taxora.Api.Connections;
+using Taxora.Api.Notifications;
 using Taxora.Api.Accounting;
 using Taxora.Api.Agencies;
 using Taxora.Api.ReportingCenters;
@@ -451,6 +452,7 @@ app.MapGet("/api/auth/google/link-complete", async (HttpContext http, TaxoraDb d
 
 app.MapConnectionEndpoints();
 app.MapAgencyEndpoints();
+app.MapPushEndpoints();
 app.MapAgencyDocumentEndpoints();
 app.MapProfileAndCenterEndpoints();
 app.MapAccountingDocumentEndpoints();
