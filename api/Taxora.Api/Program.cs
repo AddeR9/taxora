@@ -21,8 +21,27 @@ using Microsoft.AspNetCore.HttpOverrides;
 const string LocalCookie = "TaxoraCookie";
 const string ExternalCookie = "TaxoraExternal";
 var migrateOnly = args.Contains("--migrate-only", StringComparer.Ordinal);
-var builder = WebApplication.CreateBuilder(
-    migrateOnly ? args.Where(a => a != "--migrate-only").ToArray() : args);
+var archiveCheck = args.Contains("--archive-check", StringComparer.Ordinal);
+var archiveApply = args.Contains("--archive-apply", StringComparer.Ordinal);
+if ((migrateOnly ? 1 : 0) + (archiveCheck ? 1 : 0) + (archiveApply ? 1 : 0) > 1)
+    throw new InvalidOperationException("Choose exactly one maintenance mode.");
+var builder = WebApplication.CreateBuilder(args.Where(a =>
+    a is not ("--migrate-only" or "--archive-check" or "--archive-apply")).ToArray());
+
+if (archiveCheck || archiveApply)
+{
+    var target = builder.Configuration.GetConnectionString("TaxoraDb")
+        ?? throw new InvalidOperationException("Archive database connection missing.");
+    if (archiveApply && builder.Configuration["LegacyArchive:AllowApply"] != "true")
+        throw new InvalidOperationException("Archive writes require LegacyArchive:AllowApply=true after backup and writer shutdown.");
+    var options = new DbContextOptionsBuilder<TaxoraDb>().UseNpgsql(target).Options;
+    await using var db = new TaxoraDb(options);
+    using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(2) };
+    await LegacyReportArchive.RunAsync(db, builder.Environment,
+        new AkarnetCloudBrowserClient(http, builder.Configuration),
+        new S3AccountingObjectStore(builder.Configuration), archiveApply, CancellationToken.None);
+    return;
+}
 
 // Explicit one-shot EF migrator for staging maintenance services.
 // Never auto-migrates at application startup. Must be run deliberately,
