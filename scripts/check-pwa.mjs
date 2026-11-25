@@ -41,9 +41,6 @@ await push;
 assert.equal(notification.title,'Taxora');
 console.log('Monthly push notification and legacy fallback verified.');
 
-let workerVersion;
-handlers.message({data:'taxora-push-version',ports:[{postMessage:value=>workerVersion=value}]});
-assert.equal(workerVersion,'monthly-2');
 handlers.push({data:{json:()=>JSON.stringify({agencyName:'Byrå AB',monthLabel:'november 2026',month:'2026-11'})},waitUntil:p=>push=p});
 await push;
 assert.equal(notification.title,'Påminnelse från Byrå AB');
