@@ -1,4 +1,4 @@
-import { pushApi, disconnectPush } from './pushApi';
+import { disconnectPush } from './pushApi';
 import { InstallAppButton } from './InstallAppButton';
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -147,7 +147,7 @@ export function AgencyPortal({ brand, user, onLogout }: {
                   <td><button type="button" className="portal-minor-action agency-small" disabled={busy}
                     onClick={() => openReports(client)}>
                     {activeClient === client.userId ? 'Visar underlag' : 'Visa underlag'}
-                  </button> <button type="button" className="portal-minor-action agency-small" disabled={busy} onClick={() => { if (window.confirm('Skicka en påminnelse till den här kunden?')) void run(() => pushApi.remind(client.userId)); }}>Påminn kund</button></td>
+                  </button></td>
                 </tr>)}</tbody>
               </table></div>}
             {activeClient && <div className="agency-reports">
@@ -156,7 +156,7 @@ export function AgencyPortal({ brand, user, onLogout }: {
                 <button type="button" className="portal-minor-action agency-small"
                   onClick={() => { setActiveClient(null); }}>Stäng</button>
               </div>
-              {clients.find(c => c.userId === activeClient) && <AgencyDocuments key={activeClient} organizationId={clients.find(c => c.userId === activeClient)!.organizationId}/>}
+              {clients.find(c => c.userId === activeClient) && <AgencyDocuments key={activeClient} customerId={activeClient} organizationId={clients.find(c => c.userId === activeClient)!.organizationId}/>}
             </div>}
           </section>
           <div className="agency-portal-columns">
