@@ -14,39 +14,28 @@ self.addEventListener('fetch', event => {
   )));
 });
 
-const PUSH_WORKER_VERSION = 'monthly-2';
-self.addEventListener('message', event => {
-  if (event.data === 'taxora-push-version') event.ports[0]?.postMessage(PUSH_WORKER_VERSION);
-});
 // Only the agency name and period are shown, never amounts or document details.
 self.addEventListener('push', event => {
   let payload = {};
-  let state = 'missing';
   if (event.data) {
     try {
       let parsed = event.data.json();
       if (typeof parsed === 'string') parsed = JSON.parse(parsed);
       if (parsed && typeof parsed === 'object') {
         payload = parsed;
-        state = 'object';
-      } else state = 'legacy';
-    } catch { state = 'invalid'; }
+      }
+    } catch { /* legacy or malformed payload: show generic reminder */ }
   }
   const month = typeof payload.month === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(payload.month) ? payload.month : '';
   const agency = typeof payload.agencyName === 'string' ? payload.agencyName.trim().slice(0, 160) : '';
   const label = month && typeof payload.monthLabel === 'string' ? payload.monthLabel.slice(0, 30) : '';
-  if (agency && label) state = 'monthly';
   const notification = self.registration.showNotification(agency ? 'Påminnelse från ' + agency : 'Taxora', {
     body: label ? 'Månadsrapport för ' + label + ' saknas. Öppna Taxora för att komplettera.' :
       'Du har en påminnelse från din redovisningsbyrå. Öppna Taxora för att se mer.',
     icon: '/taxora-192.png', tag: 'agency-reminder-' + (month || 'general'),
     data: { month }
   });
-  // Staging-only, non-identifying diagnostic; never log agency names or payloads.
-  const diagnostic = self.location.hostname === 'taxora-web-api-staging.up.railway.app'
-    ? fetch('/api/health?pushWorker=monthly-2&pushState=' + state, { cache: 'no-store', credentials: 'omit' }).catch(() => {})
-    : Promise.resolve();
-  event.waitUntil(Promise.all([notification, diagnostic]));
+  event.waitUntil(notification);
 });
 self.addEventListener('notificationclick', event => {
   event.notification.close();
