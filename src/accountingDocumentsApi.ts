@@ -27,7 +27,7 @@ export async function listDocuments(): Promise<DraftDocument[]> {
   }
   throw new Error('För många underlag för att visa hela listan.');
 }
-export type UploadResult = { reportImported: true; alreadyPresent: boolean; reportId: string; period: string } | { reportImported: false; document: DraftDocument };
+export type UploadResult = { reportImported: true; alreadyPresent: boolean; reportId: string; period: string; periods?: string[]; importedCount?: number } | { reportImported: false; document: DraftDocument };
 export async function uploadDocument(file: File): Promise<UploadResult> {
   const form = new FormData(); form.append('file', file);
   const response = await checked(await fetch(base, { method: 'POST', credentials: 'include', headers: { 'X-Taxora-CSRF': await csrf() }, body: form }));

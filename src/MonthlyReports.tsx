@@ -123,13 +123,15 @@ export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeri
     const failed: string[] = [];
     let saved = 0;
     let duplicates = 0;
-    let reportMonthKey: string | null = null;
+    const reportMonthKeys = new Set<string>();
+    let importedMonths = 0;
     for (const file of files) {
       try {
         const result = await uploadDocument(file);
         if (result.reportImported) {
-          reportMonthKey = result.period.slice(0,7);
-          if (result.alreadyPresent) duplicates++; else saved++;
+          for (const period of result.periods ?? [result.period]) reportMonthKeys.add(period.slice(0,7));
+          if (result.alreadyPresent) duplicates++;
+          else importedMonths += result.importedCount ?? 1;
         } else { setDocuments(old => [result.document, ...old]); saved++; }
       }
       catch (e) {
@@ -137,19 +139,21 @@ export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeri
         else failed.push(file.name + ': ' + (e instanceof Error ? e.message : 'Det gick inte att spara filen.'));
       }
     }
-    if (saved || duplicates) setUploadNotice([
+    if (saved || duplicates || importedMonths) setUploadNotice([
+      importedMonths ? (importedMonths === 1 ? 'Åkarnet: 1 månad importerad.' : `Åkarnet: ${importedMonths} månader importerade.`) : '',
       saved ? (saved === 1 ? '1 underlag sparat.' : saved + ' underlag sparade.') : '',
       duplicates ? (duplicates === 1 ? 'Ett underlag finns redan.' : duplicates + ' underlag finns redan.') + ' Ingen dubblett skapades.' : ''
     ].filter(Boolean).join(' '));
-    if (reportMonthKey) {
-      const key = reportMonthKey;
+    if (reportMonthKeys.size) {
+      const keys = [...reportMonthKeys].sort();
+      const key = keys[keys.length - 1];
       try {
         await onReportsChanged();
         setYear(Number(key.slice(0,4))); setShowAll(true);
-        setExpanded(old => old.includes(key) ? old : [...old, key]);
+        setExpanded(old => [...new Set([...old, ...keys])]);
       } catch { failed.push('Rapporten sparades men översikten kunde inte uppdateras. Ladda om sidan.'); }
     }
-    if (duplicates || reportMonthKey) {
+    if (duplicates || reportMonthKeys.size) {
       try { setDocuments(await listDocuments()); }
       catch { failed.push('Listan kunde inte uppdateras. Försök igen.'); }
     }
@@ -263,14 +267,14 @@ export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeri
           <div id={'taxora-month-' + row.key} hidden={!open} className="taxora-month-detail">
             {open && <>
               <div className="taxora-month-report">
-                <div className="taxora-month-report-head"><div><h4>Åkarnet</h4><p>{row.ongoing ? 'Rapporten kan hämtas när månaden är avslutad.' : detail?.manualUpload ? 'Manuellt uppladdad Åkarnet-rapport' : 'Månadsrapport från redovisningscentralen'}</p></div>{!row.ongoing && <StatusChip status={row.status}/>}</div>
+                <div className="taxora-month-report-head"><div><h4>Åkarnet</h4><p>{row.ongoing ? 'Rapporten kan hämtas när månaden är avslutad.' : detail?.manualUpload ? 'Manuellt uppladdad Åkarnet-rapport · kontrollera hela perioden' : 'Månadsrapport från redovisningscentralen'}</p></div>{!row.ongoing && <StatusChip status={row.status}/>}</div>
                 <div className="taxora-month-metrics">
                   <span><small>Körpass</small><strong>{summary ? summary.shiftCount : row.status.empty ? '0' : '–'}</strong></span>
                   <span><small>Totalt inkört</small><strong>{summary ? money(summary.paidGross) : row.status.empty ? '0 kr' : '–'}</strong></span>
                   <span><small>Moms (6 %)</small><strong>{summary ? money(summary.paidVat) : row.status.empty ? '0 kr' : '–'}</strong></span>
                 </div>
                 {!row.ongoing && <div className="taxora-report-actions">
-                  {row.report && (detail?.hasFile ?? row.report.hasFile) ? <a className="taxora-download-month" href={reportDownloadUrl(row.report.id)} download aria-label={`Ladda ned Excel-underlag för ${row.label}`}><MonthIcon name="download"/> Ladda ned</a> : row.status.empty ? <span className="taxora-no-report-file">Ingen fil</span> : null}
+                  {row.report && (detail?.hasFile ?? row.report.hasFile) ? <a className="taxora-download-month" href={reportDownloadUrl(row.report.id)} download aria-label={`Ladda ned Excel-underlag för ${row.label}`}><MonthIcon name="download"/> {detail?.manualUpload ? "Ladda ned original" : "Ladda ned"}</a> : row.status.empty ? <span className="taxora-no-report-file">Ingen fil</span> : null}
                   <button type="button" className="taxora-collect-month" disabled={pendingPeriod !== null || (!!activeRun && ['queued','awaiting_login','fetching','validating'].includes(activeRun.state))}
                     aria-busy={pendingPeriod === row.key} onClick={() => { void onCollectMonth(row.key); }}>
                     {row.collecting || pendingPeriod === row.key ? 'Hämtas …' : row.report?.hasFile || row.status.empty ? 'Hämta om' : 'Hämta'}

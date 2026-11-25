@@ -25,13 +25,13 @@ public static class ManualAkarnetImport
             : bytes.AsSpan().StartsWith(new byte[] { 0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1 });
         if (!signature) return Results.BadRequest(new { message = "Vi kunde inte läsa Excel-filen. Kontrollera filen och försök igen." });
         var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow, "Europe/Stockholm").DateTime);
-        DateOnly? candidate;
+        IReadOnlyList<DateOnly> periods;
         string? temp = null;
         try
         {
-            candidate = AkarnetReportCalculator.InspectManualUpload(bytes, xlsx, today);
-            if (candidate is not DateOnly period || period >= new DateOnly(today.Year, today.Month, 1))
-                return Results.BadRequest(new { message = "Rapporten måste avse en avslutad månad som kan identifieras från körpassen. Tomma rapporter och rapporter över flera månader behöver kontrolleras separat." });
+            periods = AkarnetReportCalculator.InspectManualPeriods(bytes, xlsx, today);
+            if (periods.Count == 0)
+                return Results.BadRequest(new { message = "Rapporten saknar körpass med identifierbar månad. Tomma perioder behöver kontrolleras separat." });
             temp = Path.Combine(Path.GetTempPath(), "taxora-manual-" + Guid.NewGuid().ToString("N") + extension);
             await File.WriteAllBytesAsync(temp, bytes, ct);
             _ = AkarnetReportCalculator.Calculate(temp, sha);
@@ -42,7 +42,6 @@ public static class ManualAkarnetImport
         }
         finally { if (temp is not null) try { File.Delete(temp); } catch { } }
 
-        var month = candidate!.Value;
         var lower = sha.ToLowerInvariant();
         try
         {
@@ -54,24 +53,28 @@ public static class ManualAkarnetImport
                 join r in db.MonthlyReports.AsNoTracking() on s.MonthlyReportId equals r.Id
                 where s.OrganizationId == org && r.OrganizationId == org && s.Sha256.ToLower() == lower
                 select new { r.Id, r.Period, s.ValidationStatus }).ToListAsync(ct);
-            if (existing.Count != 0)
-            {
-                var match = existing.FirstOrDefault(r => r.Period == month &&
-                    r.ValidationStatus == "pending_review");
-                if (match is not null)
-                    return Results.Ok(new { reportImported = true, alreadyPresent = true, reportId = match.Id, period = month });
+            if (existing.Any(r => !periods.Contains(r.Period) || r.ValidationStatus != "pending_review"))
                 return Results.Conflict(new { code = "report_period_conflict", message =
                     "Samma Excel-innehåll finns registrerat under en annan period eller status. Kontakta support innan rapporten ändras." });
-            }
-            if (await db.SyncRuns.AnyAsync(r => r.OrganizationId == org && r.Provider == "akarnet" && r.Period == month &&
-                (r.State == "queued" || r.State == "awaiting_login" || r.State == "fetching" || r.State == "validating"), ct))
-                return Results.Conflict(new { message = "En hämtning pågår för månaden. Försök igen när den är klar." });
+            var imported = existing.GroupBy(r => r.Period).ToDictionary(g => g.Key, g => g.First().Id);
+            var missing = periods.Where(p => !imported.ContainsKey(p)).ToArray();
+            if (missing.Length == 0)
+                return Results.Ok(new { reportImported = true, alreadyPresent = true,
+                    reportId = imported[periods[^1]], period = periods[^1], periods, importedCount = 0 });
 
-            var report = await db.MonthlyReports.SingleOrDefaultAsync(r => r.OrganizationId == org && r.Period == month && r.Source == "akarnet", ct);
-            if (report is not null && (report.SalesPostingJson != null ||
-                await db.SourceDocuments.AnyAsync(s => s.OrganizationId == org && s.MonthlyReportId == report.Id, ct)))
+            // Preflight every month before writing anything. An overlapping different
+            // export blocks the whole import: never silently merge or replace revenue.
+            if (await db.SyncRuns.AnyAsync(r => r.OrganizationId == org && r.Provider == "akarnet" && periods.Contains(r.Period) &&
+                (r.State == "queued" || r.State == "awaiting_login" || r.State == "fetching" || r.State == "validating"), ct))
+                return Results.Conflict(new { message = "En hämtning pågår för en av månaderna. Försök igen när den är klar." });
+
+            var reports = await db.MonthlyReports.Where(r => r.OrganizationId == org &&
+                missing.Contains(r.Period) && r.Source == "akarnet").ToDictionaryAsync(r => r.Period, ct);
+            var reportIds = reports.Values.Select(r => r.Id).ToArray();
+            if (reports.Values.Any(r => r.SalesPostingJson != null) ||
+                await db.SourceDocuments.AnyAsync(s => s.OrganizationId == org && reportIds.Contains(s.MonthlyReportId), ct))
                 return Results.Conflict(new { code = "report_period_conflict", message =
-                    "Det finns redan en annan rapport för denna månad. Den ersätts inte automatiskt; rapporterna måste jämföras först." });
+                    "Minst en månad har redan en annan rapport. Ingen månad importerades; rapporterna måste jämföras först." });
 
             // Promote a previous unreviewed manual Excel upload on explicit re-upload.
             // Preserve its original and audit history; do not count it twice.
@@ -81,22 +84,29 @@ public static class ManualAkarnetImport
                 return Results.Conflict(new { message = "Filen finns som ett tidigare granskat eller annat underlag. Kontakta support för att flytta det säkert." });
 
             var now = DateTimeOffset.UtcNow;
-            var run = new SyncRun { OrganizationId = org, Provider = "akarnet", Period = month,
-                Trigger = "manual_upload", State = "completed", CreatedAt = now, UpdatedAt = now, FinishedAt = now };
-            if (report is null)
-            {
-                report = new MonthlyReport { OrganizationId = org, UserId = user, Period = month, Source = "akarnet" };
-                db.MonthlyReports.Add(report);
-            }
-            report.Status = "pending_review";
-            var doc = new SourceDocument { OrganizationId = org, MonthlyReportId = report.Id, SyncRunId = run.Id,
-                FileName = $"akarnet_{month:yyyy-MM}_{run.Id:N}{extension}", Sha256 = lower, ByteLength = bytes.LongLength,
-                ValidationStatus = "pending_review", CreatedAt = now };
-            doc.LocalStorageKey = $"{Prefix}{org:N}:{doc.Id:N}";
-            await store.PutAsync(ObjectKey(org, doc.Id), bytes, xlsx
+            var originalId = Guid.NewGuid();
+            var originalKey = $"{Prefix}{org:N}:{originalId:N}";
+            await store.PutAsync(ObjectKey(org, originalId), bytes, xlsx
                 ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : "application/vnd.ms-excel", ct);
-            db.SyncRuns.Add(run);
-            db.SourceDocuments.Add(doc);
+            foreach (var month in missing)
+            {
+                var run = new SyncRun { OrganizationId = org, Provider = "akarnet", Period = month,
+                    Trigger = "manual_upload", State = "completed", CreatedAt = now, UpdatedAt = now, FinishedAt = now };
+                if (!reports.TryGetValue(month, out var report))
+                {
+                    report = new MonthlyReport { OrganizationId = org, UserId = user, Period = month, Source = "akarnet" };
+                    db.MonthlyReports.Add(report);
+                }
+                report.Status = "pending_review";
+                // Each period has its own source ID and approval, but shares the immutable original.
+                var doc = new SourceDocument { OrganizationId = org, MonthlyReportId = report.Id, SyncRunId = run.Id,
+                    FileName = $"akarnet_original_{periods[0]:yyyy-MM}_{periods[^1]:yyyy-MM}{extension}",
+                    Sha256 = lower, ByteLength = bytes.LongLength, ValidationStatus = "pending_review", CreatedAt = now,
+                    LocalStorageKey = originalKey };
+                db.SyncRuns.Add(run);
+                db.SourceDocuments.Add(doc);
+                imported[month] = report.Id;
+            }
             if (legacy is not null && legacy.ExcludedAt == null)
             {
                 legacy.ExcludedAt = now;
@@ -105,7 +115,8 @@ public static class ManualAkarnetImport
             }
             await db.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);
-            return Results.Ok(new { reportImported = true, alreadyPresent = false, reportId = report.Id, period = month });
+            return Results.Ok(new { reportImported = true, alreadyPresent = false,
+                reportId = imported[periods[^1]], period = periods[^1], periods, importedCount = missing.Length });
         }
         catch (Exception ex) when (ex is DbUpdateException or PostgresException)
         {

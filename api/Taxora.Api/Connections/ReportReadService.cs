@@ -25,9 +25,11 @@ public static class ReportReadService
         byte[]? bytes;
         if (ManualAkarnetImport.IsManual(doc))
         {
-            if (doc.LocalStorageKey != $"{ManualAkarnetImport.Prefix}{doc.OrganizationId:N}:{doc.Id:N}" || !store.IsConfigured)
+            var key = doc.LocalStorageKey.Split(':');
+            if (key.Length != 3 || !Guid.TryParseExact(key[1], "N", out var org) ||
+                !Guid.TryParseExact(key[2], "N", out var original) || org != doc.OrganizationId || !store.IsConfigured)
                 return null;
-            bytes = await store.ReadAsync(ManualAkarnetImport.ObjectKey(doc.OrganizationId, doc.Id), ct);
+            bytes = await store.ReadAsync(ManualAkarnetImport.ObjectKey(doc.OrganizationId, original), ct);
         }
         else if (doc.LocalStorageKey.StartsWith("cloud:", StringComparison.Ordinal))
         {
@@ -72,7 +74,8 @@ public static class ReportReadService
                 return AkarnetReportCalculator.IsVerifiedEmptyExport(temp, doc.Sha256)
                     ? new("completed_empty", new AkarnetSummary(0,0,0,0,0,0,0), true, doc.Id)
                     : new("pending_review", null, true);
-            var summary = AkarnetReportCalculator.Calculate(temp, doc.Sha256);
+            var summary = AkarnetReportCalculator.Calculate(temp, doc.Sha256,
+                ManualAkarnetImport.IsManual(doc) ? report.Period : null);
             return new("verified", summary, true, doc.Id, ManualAkarnetImport.IsManual(doc));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
