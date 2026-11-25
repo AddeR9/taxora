@@ -1,4 +1,5 @@
 using Taxora.Api.Connections;
+using Taxora.Api.Notifications;
 using Taxora.Api.Accounting;
 using Taxora.Api.Agencies;
 using Taxora.Api.ReportingCenters;
@@ -235,7 +236,7 @@ app.UseStaticFiles(new StaticFileOptions
 {
     OnPrepareResponse = context =>
     {
-        if (context.File.Name is "sw.js" or "manifest.webmanifest" or "index.html")
+        if (context.File.Name is "sw.js" or "manifest.webmanifest" or "staging.webmanifest" or "install.html" or "index.html")
             context.Context.Response.Headers.CacheControl = "no-cache, no-store, must-revalidate";
     }
 });
@@ -451,6 +452,7 @@ app.MapGet("/api/auth/google/link-complete", async (HttpContext http, TaxoraDb d
 
 app.MapConnectionEndpoints();
 app.MapAgencyEndpoints();
+app.MapPushEndpoints();
 app.MapAgencyDocumentEndpoints();
 app.MapProfileAndCenterEndpoints();
 app.MapAccountingDocumentEndpoints();

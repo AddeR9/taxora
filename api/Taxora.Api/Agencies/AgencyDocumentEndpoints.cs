@@ -146,7 +146,7 @@ public static class AgencyDocumentEndpoints
             if (report is null) return Results.NotFound();
             return await ReportReadService.DownloadAsync(db, report, http, env, browser, store, () => scope.AnyAsync(ct), ct);
         });
-        api.MapGet("/periods", async (Guid org, HttpContext http, TaxoraDb db, CancellationToken ct) =>
+        api.MapGet("/periods", async (Guid org, Guid? customerId, HttpContext http, TaxoraDb db, IConfiguration config, CancellationToken ct) =>
         {
             var uid = UserId(http);
             if (uid is null) return Results.Unauthorized();
@@ -166,7 +166,19 @@ public static class AgencyDocumentEndpoints
                 .Select(r => new { r.Id, r.Period, r.Source, r.Status }).ToListAsync(ct);
             if (!await links.AnyAsync(ct)) return Results.Forbid();
             http.Response.Headers.CacheControl = "no-store";
-            return Results.Ok(new { counts, reports });
+            var scopedLinks = links.Where(l => l.CustomerUserId == customerId && customerId != null);
+            var pushAvailable = config.GetValue<bool>("Push:Enabled") && await db.DevicePushSubscriptions.AnyAsync(s =>
+                s.UserId == customerId && scopedLinks.Any(), ct);
+            var cooldown = config.GetValue<bool>("Push:StagingTestCooldown") &&
+                !string.IsNullOrWhiteSpace(config["Staging:PreviewPassword"]) ? TimeSpan.FromSeconds(10) : TimeSpan.FromHours(24);
+            var cutoff = DateTimeOffset.UtcNow - cooldown;
+            var reminderRows = await db.AgencyReminders.AsNoTracking()
+                .Where(r => r.OrganizationId == org && r.CustomerUserId == customerId && r.Period != null &&
+                    r.AcceptedAt != null && r.CreatedAt > cutoff && scopedLinks.Any(l => l.AgencyId == r.AgencyId))
+                .Select(r => new { r.Period, r.CreatedAt }).ToListAsync(ct);
+            var reminders = reminderRows.Select(r => new { month = r.Period!.Value.ToString("yyyy-MM", System.Globalization.CultureInfo.InvariantCulture),
+                retryAt = r.CreatedAt + cooldown });
+            return Results.Ok(new { counts, reports, pushAvailable, reminders });
         });
         api.MapGet("", async (Guid org, int? page, string? month, string? status, HttpContext http, TaxoraDb db, CancellationToken ct) =>
         {

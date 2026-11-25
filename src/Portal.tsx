@@ -1,3 +1,5 @@
+import { PushSettings } from './PushSettings';
+import { disconnectPush } from './pushApi';
 import { InstallAppButton } from './InstallAppButton';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -54,7 +56,7 @@ export function Portal({ brand, user, onLogout }: { brand: ReactNode; user: Auth
 
   const signOut = async () => {
     setPending(true); setError('');
-    try { await logout(); onLogout(); }
+    try { await disconnectPush(); await logout(); onLogout(); }
     catch { setError('Kunde inte logga ut. Försök igen.'); }
     finally { setPending(false); }
   };
@@ -101,6 +103,7 @@ export function Portal({ brand, user, onLogout }: { brand: ReactNode; user: Auth
 
         </div>
 
+        <PushSettings />
         <section className="taxora-accounting-card" aria-labelledby="taxora-accounting-title">
           <div className="taxora-accounting-top">
             <h2 id="taxora-accounting-title">Redovisningsbyrå</h2>

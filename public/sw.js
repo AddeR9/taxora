@@ -13,3 +13,31 @@ self.addEventListener('fetch', event => {
     { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } }
   )));
 });
+
+// Only the agency name and period are shown, never amounts or document details.
+self.addEventListener('push', event => {
+  let payload = {};
+  if (event.data) {
+    try {
+      let parsed = event.data.json();
+      if (typeof parsed === 'string') parsed = JSON.parse(parsed);
+      if (parsed && typeof parsed === 'object') {
+        payload = parsed;
+      }
+    } catch { /* legacy or malformed payload: show generic reminder */ }
+  }
+  const month = typeof payload.month === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(payload.month) ? payload.month : '';
+  const agency = typeof payload.agencyName === 'string' ? payload.agencyName.trim().slice(0, 160) : '';
+  const label = month && typeof payload.monthLabel === 'string' ? payload.monthLabel.slice(0, 30) : '';
+  const notification = self.registration.showNotification(agency ? 'Påminnelse från ' + agency : 'Taxora', {
+    body: label ? 'Månadsrapport för ' + label + ' saknas. Öppna Taxora för att komplettera.' :
+      'Du har en påminnelse från din redovisningsbyrå. Öppna Taxora för att se mer.',
+    icon: '/taxora-192.png', tag: 'agency-reminder-' + (month || 'general'),
+    data: { month }
+  });
+  event.waitUntil(notification);
+});
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  event.waitUntil(self.clients.openWindow('/app/foretag'));
+});

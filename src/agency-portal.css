@@ -105,3 +105,14 @@
 .agency-sales-table td:not(:first-child),.agency-sales-table th:not(:first-child){text-align:right;font-variant-numeric:tabular-nums}
 .agency-sales-table thead{background:#f5f6f7}
 @media(max-width:660px){.agency-sales-heading{grid-template-columns:1fr}.agency-sales-workspace .agency-doc-main-action{width:100%;white-space:normal;min-height:44px}.agency-sales-editor{padding:10px}.agency-sales-table td,.agency-sales-table th{padding:8px 4px}}
+
+/* Period action is a sibling of the accordion button, never a nested control. */
+.agency-period-header{display:flex;align-items:center;background:#f5f6f7;gap:0}
+.agency-period-header>.agency-period-toggle{flex:1;min-width:0;background:transparent}
+.agency-period-chevron{width:20px;height:20px;flex:0 0 20px;transition:transform .15s ease;align-self:center}
+.agency-period-toggle[aria-expanded="true"] .agency-period-chevron{transform:rotate(180deg)}
+.agency-reminder-button{display:inline-flex;align-items:center;justify-content:center;gap:6px;flex-shrink:0;margin:8px 12px 8px 0;padding:8px 12px;min-height:40px;border:1px solid #aab5c3;border-radius:6px;background:#fff;color:#0c2344;font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+.agency-reminder-button:hover:not(:disabled){background:#edf1f6}.agency-reminder-button:disabled{opacity:.65;cursor:default}
+.agency-reminder-feedback{margin:0;padding:8px 16px;font-size:13px;color:#245b43;border-top:1px solid #d7dde6}.agency-reminder-feedback.is-error{color:#9c2424}
+@media(max-width:660px){.agency-period-header{flex-wrap:wrap}.agency-period-header>.agency-period-toggle{flex:1 0 100%}.agency-reminder-button{margin:0 12px 12px auto}}
+@media(prefers-reduced-motion:reduce){.agency-period-chevron{transition:none}}
