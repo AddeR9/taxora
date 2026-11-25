@@ -1,0 +1,21 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+const manifest=JSON.parse(readFileSync('dist/manifest.webmanifest','utf8'));
+assert.equal(manifest.start_url,'/portal');
+assert.equal(manifest.display,'standalone');
+for(const icon of manifest.icons.filter(i=>i.type==='image/png').concat({src:'/apple-touch-icon.png',sizes:'180x180'})){
+ const b=readFileSync('dist'+icon.src);
+ assert.equal(b.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+ const [w,h]=icon.sizes.split('x').map(Number);
+ assert.equal(b.readUInt32BE(16),w);assert.equal(b.readUInt32BE(20),h);
+}
+const handlers={};
+const self={location:{origin:'https://taxora.test'},addEventListener:(name,fn)=>handlers[name]=fn};
+runInNewContext(readFileSync('dist/sw.js','utf8'),{self,URL,Response,fetch:()=>Promise.reject(new Error('offline'))});
+for(const [path,method,mode] of [['/api/auth/me','GET','navigate'],['/api/reports','GET','cors'],['/portal','POST','navigate'],['/assets/app.js','GET','cors']]){
+ let intercepted=false;handlers.fetch({request:{url:'https://taxora.test'+path,method,mode},respondWith:()=>intercepted=true});assert.equal(intercepted,false);
+}
+let response;handlers.fetch({request:{url:'https://taxora.test/portal',method:'GET',mode:'navigate'},respondWith:p=>response=p});
+assert.equal((await response).status,503);
+console.log('PWA manifest, PNG dimensions, API bypass and offline navigation verified.');
