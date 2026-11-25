@@ -38,6 +38,9 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
             b.Property<Guid>("AgencyId").HasColumnType("uuid");
             b.Property<Guid>("CustomerUserId").HasColumnType("uuid");
             b.Property<Guid>("SenderUserId").HasColumnType("uuid");
+            b.Property<Guid?>("OrganizationId").HasColumnType("uuid");
+            b.Property<DateOnly?>("Period").HasColumnType("date");
+            b.Property<DateTimeOffset?>("AcceptedAt").HasColumnType("timestamp with time zone");
             b.Property<DateTimeOffset>("CreatedAt").HasColumnType("timestamp with time zone");
             b.HasKey("Id");
             b.HasIndex("AgencyId", "CustomerUserId", "CreatedAt");
