@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0C2344">
+<meta name="robots" content="noindex,nofollow">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/taxora-icon.svg">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<title>Installera Taxora</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f6f7;color:#0c2344;font:16px/1.55 system-ui,sans-serif}header{background:white;border-bottom:1px solid #ddd;padding:20px}header img{width:32px;vertical-align:middle;margin-right:8px}header strong{font-size:24px}main{max-width:480px;margin:32px auto;padding:24px;background:white;border:1px solid #ddd;border-radius:12px}h1{font-size:30px;line-height:1.2}button,a.action{display:block;width:100%;padding:14px;margin:14px 0;border-radius:6px;font:inherit;font-weight:600;text-align:center;text-decoration:none;cursor:pointer}button{border:0;background:#0c2344;color:white}button:disabled{opacity:.55}a.action{border:1px solid #0c2344;color:#0c2344}p{margin:16px 0}small{color:#475569}@media(max-width:520px){main{margin:16px}}
+</style>
+</head>
+<body>
+<header><img src="/taxora-icon.svg" alt=""><strong>Taxora</strong></header>
+<main>
+<small>STAGING · INSTALLATION</small>
+<h1>Installera Taxora</h1>
+<p>Samla dina bokföringsunderlag och få påminnelser från din redovisningsbyrå.</p>
+<button id="install" disabled>Kontrollerar installation …</button>
+<p id="status" role="status">Öppna sidan i din vanliga webbläsare.</p>
+<a class="action" href="/portal">Öppna Taxora</a>
+<small>Inloggning och kunduppgifter är fortsatt skyddade.</small>
+</main>
+<script>
+const button=document.getElementById('install'), status=document.getElementById('status');
+let promptEvent=null;
+const standalone=matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+if(standalone){location.replace('/portal');}
+else {
+  button.textContent='Installera app';
+  status.textContent='Om knappen inte aktiveras, öppna webbläsarens meny och välj Installera app. På iPhone använder du Dela och Lägg till på hemskärmen.';
+  addEventListener('beforeinstallprompt',event=>{event.preventDefault();promptEvent=event;button.disabled=false;status.textContent='Taxora kan nu installeras via webbläsaren.';});
+  addEventListener('appinstalled',()=>{promptEvent=null;button.disabled=true;status.textContent='Installationsbegäran klar. Öppna Taxora från hemskärmen.';});
+  button.addEventListener('click',async()=>{if(!promptEvent)return;const event=promptEvent;promptEvent=null;button.disabled=true;try{await event.prompt();const choice=await event.userChoice;status.textContent=choice.outcome==='accepted'?'Installationsbegäran accepterad. Kontrollera att Taxora finns bland dina appar.':'Installationen avbröts. Ladda om sidan för att försöka igen.';}catch{status.textContent='Installationen kunde inte startas. Använd webbläsarens meny.';}});
+  if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js',{scope:'/'}).catch(()=>{status.textContent='Appens service worker kunde inte registreras. Ladda om sidan och försök igen.';});
+}
+</script>
+</body>
+</html>
