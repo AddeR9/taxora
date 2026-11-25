@@ -1,3 +1,4 @@
+import { pushApi, disconnectPush } from './pushApi';
 import { InstallAppButton } from './InstallAppButton';
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -82,6 +83,7 @@ export function AgencyPortal({ brand, user, onLogout }: {
   const signOut = async () => {
     setBusy(true);
     try {
+      await disconnectPush();
       await logout();
       onLogout();
     } catch {
@@ -145,7 +147,7 @@ export function AgencyPortal({ brand, user, onLogout }: {
                   <td><button type="button" className="portal-minor-action agency-small" disabled={busy}
                     onClick={() => openReports(client)}>
                     {activeClient === client.userId ? 'Visar underlag' : 'Visa underlag'}
-                  </button></td>
+                  </button> <button type="button" className="portal-minor-action agency-small" disabled={busy} onClick={() => { if (window.confirm('Skicka en påminnelse till den här kunden?')) void run(() => pushApi.remind(client.userId)); }}>Påminn kund</button></td>
                 </tr>)}</tbody>
               </table></div>}
             {activeClient && <div className="agency-reports">
