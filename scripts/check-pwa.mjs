@@ -4,6 +4,13 @@ import { runInNewContext } from 'node:vm';
 const manifest=JSON.parse(readFileSync('dist/manifest.webmanifest','utf8'));
 assert.equal(manifest.start_url,'/portal');
 assert.equal(manifest.display,'standalone');
+const staging=JSON.parse(readFileSync('dist/staging.webmanifest','utf8'));
+assert.deepEqual(staging,{...manifest,start_url:'/install.html'});
+const install=readFileSync('dist/install.html','utf8');
+assert.ok(install.includes('href="/manifest.webmanifest"'));
+assert.ok(install.includes("register('/sw.js'"));
+assert.ok(install.includes("location.replace('/portal')"));
+assert.ok(!install.includes('/api/'));
 for(const icon of manifest.icons.filter(i=>i.type==='image/png').concat({src:'/apple-touch-icon.png',sizes:'180x180'})){
  const b=readFileSync('dist'+icon.src);
  assert.equal(b.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
