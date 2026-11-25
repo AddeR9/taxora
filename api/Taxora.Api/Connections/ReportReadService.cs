@@ -31,6 +31,14 @@ public static class ReportReadService
                 return null;
             bytes = await store.ReadAsync(ManualAkarnetImport.ObjectKey(doc.OrganizationId, original), ct);
         }
+        else if (doc.LocalStorageKey.StartsWith(LegacyReportArchive.Prefix, StringComparison.Ordinal))
+        {
+            var key = doc.LocalStorageKey.Split(':');
+            if (key.Length != 3 || !Guid.TryParseExact(key[1], "N", out var org) ||
+                !Guid.TryParseExact(key[2], "N", out var source) || org != doc.OrganizationId ||
+                source != doc.Id || !store.IsConfigured) return null;
+            bytes = await store.ReadAsync(LegacyReportArchive.ObjectKey(org, source), ct);
+        }
         else if (doc.LocalStorageKey.StartsWith("cloud:", StringComparison.Ordinal))
         {
             var key = doc.LocalStorageKey.Split(':');
