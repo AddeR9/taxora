@@ -18,6 +18,37 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
 
         NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+        modelBuilder.Entity<DevicePushSubscription>(b =>
+        {
+            b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+            b.Property<Guid>("UserId").HasColumnType("uuid");
+            b.Property<string>("EndpointHash").IsRequired().HasMaxLength(64).HasColumnType("character varying(64)");
+            b.Property<string>("Endpoint").IsRequired().HasMaxLength(2048).HasColumnType("character varying(2048)");
+            b.Property<string>("P256dh").IsRequired().HasMaxLength(128).HasColumnType("character varying(128)");
+            b.Property<string>("Auth").IsRequired().HasMaxLength(64).HasColumnType("character varying(64)");
+            b.Property<DateTimeOffset>("CreatedAt").HasColumnType("timestamp with time zone");
+            b.HasKey("Id");
+            b.HasIndex("EndpointHash").IsUnique();
+            b.HasIndex("UserId");
+            b.ToTable("DevicePushSubscriptions");
+        });
+        modelBuilder.Entity<AgencyReminder>(b =>
+        {
+            b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+            b.Property<Guid>("AgencyId").HasColumnType("uuid");
+            b.Property<Guid>("CustomerUserId").HasColumnType("uuid");
+            b.Property<Guid>("SenderUserId").HasColumnType("uuid");
+            b.Property<DateTimeOffset>("CreatedAt").HasColumnType("timestamp with time zone");
+            b.HasKey("Id");
+            b.HasIndex("AgencyId", "CustomerUserId", "CreatedAt");
+            b.ToTable("AgencyReminders");
+        });
+        modelBuilder.Entity<DevicePushSubscription>(b =>
+        {
+            b.HasOne<TaxoraUser>().WithMany().HasForeignKey("UserId")
+                .OnDelete(DeleteBehavior.Cascade).IsRequired();
+        });
+
         modelBuilder.Entity<TaxoraUser>(b =>
         {
                 b.Property<Guid>("Id")
