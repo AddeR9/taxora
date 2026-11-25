@@ -9,7 +9,6 @@ export function PushSettings() {
   const [active, setActive] = useState(false);
   const [busy, setBusy] = useState(true);
   const [message, setMessage] = useState('');
-  const [workerVersion, setWorkerVersion] = useState('kontrolleras');
   const supported = supportedPush();
   useEffect(() => {
     if (!supported) { setBusy(false); return; }
@@ -26,31 +25,6 @@ export function PushSettings() {
     })().catch(() => { if (alive) setMessage('Notisinställningarna kunde inte hämtas.'); })
       .finally(() => { if (alive) setBusy(false); });
     return () => { alive = false; };
-  }, [supported]);
-  useEffect(() => {
-    if (!supported || location.hostname !== 'taxora-web-api-staging.up.railway.app') return;
-    let alive = true;
-    let timer: number | undefined;
-    let port: MessagePort | undefined;
-    const check = async () => {
-      window.clearTimeout(timer);
-      port?.close();
-      const worker = (await navigator.serviceWorker.getRegistration('/'))?.active;
-      if (!alive || !worker) return;
-      const channel = new MessageChannel();
-      port = channel.port1;
-      port.onmessage = event => {
-        if (alive && event.data === 'monthly-2') setWorkerVersion('monthly-2');
-        window.clearTimeout(timer);
-        channel.port1.close();
-      };
-      timer = window.setTimeout(() => { if (alive) setWorkerVersion('äldre eller ej verifierad'); channel.port1.close(); }, 1500);
-      worker.postMessage('taxora-push-version', [channel.port2]);
-    };
-    const refresh = () => { void check().catch(() => { if (alive) setWorkerVersion('ej verifierad'); }); };
-    refresh();
-    navigator.serviceWorker.addEventListener('controllerchange', refresh);
-    return () => { alive = false; window.clearTimeout(timer); port?.close(); navigator.serviceWorker.removeEventListener('controllerchange', refresh); };
   }, [supported]);
   const toggle = async () => {
     setBusy(true); setMessage('');
@@ -78,6 +52,5 @@ export function PushSettings() {
       config?.enabled ? <button type="button" className="portal-minor-action" disabled={busy} onClick={() => void toggle()}>{active ? 'Stäng av notiser' : 'Aktivera notiser'}</button> :
       <p>{busy ? 'Kontrollerar notisstöd …' : 'Notiser är ännu inte tillgängliga.'}</p>}
     {message && <p role="status">{message}</p>}
-    {supported && location.hostname === 'taxora-web-api-staging.up.railway.app' && <small>Notisversion: {workerVersion}</small>}
   </section>;
 }
