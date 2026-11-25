@@ -1,0 +1,26 @@
+{
+  "id": "/",
+  "name": "Taxora",
+  "short_name": "Taxora",
+  "description": "Bokföringsunderlag för din taxiverksamhet",
+  "lang": "sv",
+  "start_url": "/portal",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#FFFFFF",
+  "theme_color": "#0C2344",
+  "icons": [
+    {
+      "src": "/taxora-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/taxora-maskable.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ]
+}
