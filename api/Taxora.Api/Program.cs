@@ -171,30 +171,6 @@ if (!string.IsNullOrWhiteSpace(keysPath))
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-    options.AddPolicy("bridge-start", context => RateLimitPartition.GetFixedWindowLimiter(
-        context.User.FindFirstValue(ClaimTypes.NameIdentifier) ??
-            context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-        _ => new FixedWindowRateLimiterOptions
-        {
-            // Local MVP: repeated conflicts are handled separately by the
-            // sync lock. Don't lock a developer out for an hour while testing.
-            PermitLimit = 15, Window = TimeSpan.FromMinutes(15), QueueLimit = 0,
-            AutoReplenishment = true
-        }));
-    options.AddPolicy("cloud-verify", context => RateLimitPartition.GetFixedWindowLimiter(
-        context.User.FindFirstValue(ClaimTypes.NameIdentifier) ??
-            context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-        _ => new FixedWindowRateLimiterOptions {
-            PermitLimit = 40, Window = TimeSpan.FromMinutes(1),
-            QueueLimit = 0, AutoReplenishment = true
-        }));
-    options.AddPolicy("cloud-input", context => RateLimitPartition.GetFixedWindowLimiter(
-        context.User.FindFirstValue(ClaimTypes.NameIdentifier) ??
-            context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-        _ => new FixedWindowRateLimiterOptions {
-            PermitLimit = 300, Window = TimeSpan.FromMinutes(5),
-            QueueLimit = 0, AutoReplenishment = true
-        }));
     options.AddPolicy("email-start", context => RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions
