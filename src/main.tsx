@@ -1,6 +1,7 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import './styles.css';
+import './pwaInstall';
 
 // Staging bundles are intentionally isolated from the authenticated portal:
 // no request to /api/auth/me, no login form and no live Åkarnet calls.
