@@ -30,3 +30,9 @@ dist/
 # Åkarnet local bridge files and Visual Studio machine-specific state
 .local/
 **/.vs/
+
+# Generated PWA icons
+public/taxora-192.png
+public/taxora-512.png
+public/taxora-maskable-512.png
+public/apple-touch-icon.png

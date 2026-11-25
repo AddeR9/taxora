@@ -22,6 +22,25 @@ public static class StagingPreviewGate
         app.Use(async (context, next) =>
         {
             var path = context.Request.Path.Value ?? "";
+            // Staging uses a public, data-free launch page so the Android
+            // installer can validate the start URL without Basic credentials.
+            if ((HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method)) &&
+                path == "/manifest.webmanifest")
+            {
+                context.Request.Path = "/staging.webmanifest";
+                await next();
+                return;
+            }
+            // Browser installation fetches public metadata without Basic credentials.
+            // Exact paths only; never bypass the gate for application pages or APIs.
+            if ((HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method)) &&
+                path is "/install.html" or "/taxora-icon.svg" or "/taxora-maskable.svg"
+                    or "/taxora-192.png" or "/taxora-512.png" or "/taxora-maskable-512.png"
+                    or "/apple-touch-icon.png" or "/sw.js")
+            {
+                await next();
+                return;
+            }
             if (path.Equals("/api/health", StringComparison.OrdinalIgnoreCase))
             {
                 await next();

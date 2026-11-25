@@ -1,0 +1,25 @@
+name: PWA checks
+on:
+  pull_request:
+    paths:
+      - 'public/**'
+      - 'scripts/**'
+      - 'index.html'
+      - 'src/main.tsx'
+      - 'package.json'
+      - 'Dockerfile'
+      - '.github/workflows/pwa-checks.yml'
+permissions:
+  contents: read
+jobs:
+  pwa:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: node scripts/check-pwa.mjs

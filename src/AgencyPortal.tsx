@@ -1,3 +1,5 @@
+import { disconnectPush } from './pushApi';
+import { InstallAppButton } from './InstallAppButton';
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { logout } from './authApi';
@@ -81,6 +83,7 @@ export function AgencyPortal({ brand, user, onLogout }: {
   const signOut = async () => {
     setBusy(true);
     try {
+      await disconnectPush();
       await logout();
       onLogout();
     } catch {
@@ -96,7 +99,7 @@ export function AgencyPortal({ brand, user, onLogout }: {
       <div className="portal-header-inner">
         {brand}
         <span className="portal-header-label">Byråportal</span>
-        <button className="portal-signout" type="button" disabled={busy} onClick={() => void signOut()}>Logga ut</button>
+        <div className="portal-header-actions"><InstallAppButton /><button className="portal-signout" type="button" disabled={busy} onClick={() => void signOut()}>Logga ut</button></div>
       </div>
     </header>
     <main className="portal-main agency-portal-main">
@@ -153,7 +156,7 @@ export function AgencyPortal({ brand, user, onLogout }: {
                 <button type="button" className="portal-minor-action agency-small"
                   onClick={() => { setActiveClient(null); }}>Stäng</button>
               </div>
-              {clients.find(c => c.userId === activeClient) && <AgencyDocuments key={activeClient} organizationId={clients.find(c => c.userId === activeClient)!.organizationId}/>}
+              {clients.find(c => c.userId === activeClient) && <AgencyDocuments key={activeClient} customerId={activeClient} organizationId={clients.find(c => c.userId === activeClient)!.organizationId}/>}
             </div>}
           </section>
           <div className="agency-portal-columns">

@@ -22,8 +22,28 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
     public DbSet<SourceDocument> SourceDocuments => Set<SourceDocument>();
     public DbSet<AkarnetLoginGrant> AkarnetLoginGrants => Set<AkarnetLoginGrant>();
 
+    public DbSet<DevicePushSubscription> DevicePushSubscriptions => Set<DevicePushSubscription>();
+    public DbSet<AgencyReminder> AgencyReminders => Set<AgencyReminder>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        modelBuilder.Entity<DevicePushSubscription>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+            entity.HasIndex(x => x.EndpointHash).IsUnique();
+            entity.HasIndex(x => x.UserId);
+            entity.Property(x => x.EndpointHash).HasMaxLength(64);
+            entity.Property(x => x.Endpoint).HasMaxLength(2048);
+            entity.Property(x => x.P256dh).HasMaxLength(128);
+            entity.Property(x => x.Auth).HasMaxLength(64);
+            entity.HasOne<TaxoraUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<AgencyReminder>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+            entity.HasIndex(x => new { x.AgencyId, x.CustomerUserId, x.CreatedAt });
+        });
+
         modelBuilder.Entity<TaxoraUser>(entity =>
         {
             entity.HasKey(x => x.Id);
