@@ -64,9 +64,6 @@ public static class ManualAkarnetImport
 
             // Preflight every month before writing anything. An overlapping different
             // export blocks the whole import: never silently merge or replace revenue.
-            if (await db.SyncRuns.AnyAsync(r => r.OrganizationId == org && r.Provider == "akarnet" && periods.Contains(r.Period) &&
-                (r.State == "queued" || r.State == "awaiting_login" || r.State == "fetching" || r.State == "validating"), ct))
-                return Results.Conflict(new { message = "En hämtning pågår för en av månaderna. Försök igen när den är klar." });
 
             var reports = await db.MonthlyReports.Where(r => r.OrganizationId == org &&
                 missing.Contains(r.Period) && r.Source == "akarnet").ToDictionaryAsync(r => r.Period, ct);
