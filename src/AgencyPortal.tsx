@@ -97,7 +97,7 @@ export function AgencyPortal({ brand, user, onLogout }: {
       <div className="portal-header-inner">
         {brand}
         <span className="portal-header-label">Byråportal</span>
-        <button className="portal-signout" type="button" disabled={busy} onClick={() => void signOut()}>Logga ut</button>
+        <div className="portal-header-actions"><InstallAppButton /><button className="portal-signout" type="button" disabled={busy} onClick={() => void signOut()}>Logga ut</button></div>
       </div>
     </header>
     <main className="portal-main agency-portal-main">
