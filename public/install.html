@@ -35,7 +35,7 @@ else {
   addEventListener('beforeinstallprompt',event=>{event.preventDefault();promptEvent=event;button.disabled=false;status.textContent='Taxora kan nu installeras via webbläsaren.';});
   addEventListener('appinstalled',()=>{promptEvent=null;button.disabled=true;status.textContent='Installationsbegäran klar. Öppna Taxora från hemskärmen.';});
   button.addEventListener('click',async()=>{if(!promptEvent)return;const event=promptEvent;promptEvent=null;button.disabled=true;try{await event.prompt();const choice=await event.userChoice;status.textContent=choice.outcome==='accepted'?'Installationsbegäran accepterad. Kontrollera att Taxora finns bland dina appar.':'Installationen avbröts. Ladda om sidan för att försöka igen.';}catch{status.textContent='Installationen kunde inte startas. Använd webbläsarens meny.';}});
-  if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js',{scope:'/'}).catch(()=>{status.textContent='Appens service worker kunde inte registreras. Ladda om sidan och försök igen.';});
+  if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js?rev=monthly-2',{scope:'/',updateViaCache:'none'}).catch(()=>{status.textContent='Appens service worker kunde inte registreras. Ladda om sidan och försök igen.';});
 }
 </script>
 </body>
