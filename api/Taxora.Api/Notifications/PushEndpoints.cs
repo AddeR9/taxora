@@ -108,9 +108,13 @@ public static class PushEndpoints
                     link.OrganizationId != null && member.UserId == uid
                 select (Guid?)member.AgencyId).FirstOrDefaultAsync(ct);
             if (agencyId is null) return Results.Forbid();
-            var cutoff = DateTimeOffset.UtcNow.AddHours(-24);
+            // Short cooldown is opt-in and only permitted behind the staging preview gate.
+            var stagingTest = config.GetValue<bool>("Push:StagingTestCooldown") &&
+                !string.IsNullOrWhiteSpace(config["Staging:PreviewPassword"]);
+            var cooldown = stagingTest ? TimeSpan.FromSeconds(10) : TimeSpan.FromHours(24);
+            var cutoff = DateTimeOffset.UtcNow - cooldown;
             if (await db.AgencyReminders.AnyAsync(x => x.AgencyId == agencyId && x.CustomerUserId == customerId && x.CreatedAt > cutoff, ct))
-                return Results.Conflict(new { message = "En påminnelse har redan skickats det senaste dygnet." });
+                return Results.Conflict(new { message = stagingTest ? "En påminnelse har redan skickats. Försök igen efter 10 sekunder." : "En påminnelse har redan skickats det senaste dygnet." });
             var devices = await db.DevicePushSubscriptions.AsNoTracking().Where(x => x.UserId == customerId).Take(10).ToListAsync(ct);
             if (devices.Count == 0) return Results.Conflict(new { message = "Kunden har inte aktiverat notiser." });
             db.AgencyReminders.Add(new AgencyReminder { AgencyId = agencyId.Value, CustomerUserId = customerId, SenderUserId = uid });
