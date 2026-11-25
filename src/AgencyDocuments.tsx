@@ -182,7 +182,7 @@ type SalesLine = {account:string;debit:number;credit:number};
 type SalesView = {state:'approved'|'stale'|'empty'|'ready'|'blocked';revision:string|null;sourceDocumentId:string|null;
   gross:number|null;net:number|null;vat:number|null;approved:{paymentAccount:string;lines:SalesLine[]}|null;message:string};
 type AgencyReportDetails = ReportDetails & {salesPosting?:SalesView|null};
-type Overview = { counts: Count[]; reports: Report[] };
+type Overview = { counts: Count[]; reports: Report[]; pushAvailable?:boolean; reminders?:{month:string;retryAt:string}[] };
 
 const currentYear = () => new Intl.DateTimeFormat('sv-SE',{year:'numeric',timeZone:'Europe/Stockholm'}).format(new Date());
 export function AgencyDocuments({ organizationId, customerId }: { organizationId:string; customerId:string }) {
@@ -215,7 +215,7 @@ export function AgencyDocuments({ organizationId, customerId }: { organizationId
         setOverview(result);
         setReminders(old=>{
           const next={...old};
-          for(const r of (result as Overview & {reminders?:{month:string;retryAt:string}[]}).reminders??[])next[r.month]={message:'Påminnelse skickad.',retryAt:r.retryAt};
+          for(const r of result.reminders??[])next[r.month]={message:'Påminnelse skickad.',retryAt:r.retryAt};
           return next;
         });
         const years=[...result.counts.flatMap(c=>c.period?[c.period.slice(0,4)]:[]),...result.reports.map(r=>r.period.slice(0,4))];
@@ -278,7 +278,7 @@ export function AgencyDocuments({ organizationId, customerId }: { organizationId
             <span className="agency-period-header-status"><span className={'agency-period-status '+(reports.length>0&&reports.every(reportReady)?'is-complete':'')}>{reports.length===0?'Rapport saknas':reports.every(reportReady)?'Rapport klar':reports.some(r=>!reportDetails[r.id])?'Kontrollerar rapport':'Rapport ej klar'}</span><span className={'agency-period-status '+(total>0&&done===total?'is-complete':total>done?'is-pending':'')}>{total===0?'Inga dokument':posted===total?'Kontering godkänd':done===total?'Granskade':'Pågående'}</span></span>
             <svg className="agency-period-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m6 9 6 6 6-6"/></svg>
           </button>
-          {reports.length===0&&<button type="button" className="agency-reminder-button" disabled={busy||!!sendingMonth||coolingDown||(overview as Overview & {pushAvailable?:boolean}).pushAvailable===false} onClick={()=>void remind(month)}><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>{sendingMonth===month?'Skickar …':coolingDown?'Påminnelse skickad':(overview as Overview & {pushAvailable?:boolean}).pushAvailable===false?'Notiser ej aktiverade':'Påminn kund'}</button>}
+          {reports.length===0&&<button type="button" className="agency-reminder-button" disabled={busy||!!sendingMonth||coolingDown||overview.pushAvailable===false} onClick={()=>void remind(month)}><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>{sendingMonth===month?'Skickar …':coolingDown?'Påminnelse skickad':overview.pushAvailable===false?'Notiser ej aktiverade':'Påminn kund'}</button>}
           </div>
           {reports.length===0&&reminder?.message&&<p className={'agency-reminder-feedback '+(reminder.error?'is-error':'')} role={reminder.error?'alert':'status'}>{reminder.message}</p>}
           {isOpen && <div className="agency-period-content">
