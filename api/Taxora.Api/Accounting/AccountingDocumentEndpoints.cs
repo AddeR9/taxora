@@ -28,14 +28,14 @@ public static class AccountingDocumentEndpoints
         d.AnalysisState, d.DocumentDate, d.Supplier, d.Currency, d.GrossAmount, d.VatAmount, d.ReviewedAt
     };
 
-    private static string? Detect(byte[] b)
+    private static string? Detect(byte[] b, string name)
     {
         var s = b.AsSpan();
         if (s.StartsWith("%PDF-"u8)) return "application/pdf";
         if (s.StartsWith(new byte[] { 0xff, 0xd8, 0xff })) return "image/jpeg";
         if (s.StartsWith(new byte[] { 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a })) return "image/png";
         if (s.Length >= 12 && s[..4].SequenceEqual("RIFF"u8) && s.Slice(8, 4).SequenceEqual("WEBP"u8)) return "image/webp";
-        return null;
+        return AccountingSpreadsheet.Detect(b, name);
     }
 
     public static void MapAccountingDocumentEndpoints(this WebApplication app)
@@ -72,8 +72,8 @@ public static class AccountingDocumentEndpoints
             await file.CopyToAsync(buffer, ct);
             var bytes = buffer.ToArray();
             if (bytes.Length == 0 || bytes.Length > MaxBytes) return Results.BadRequest();
-            var type = Detect(bytes);
-            if (type is null) return Results.BadRequest(new { message = "PDF, JPEG, PNG och WebP stöds i denna version." });
+            var type = Detect(bytes, name);
+            if (type is null) return Results.BadRequest(new { message = "Välj en giltig PDF-, Excel- (.xls/.xlsx) eller bildfil (JPEG, PNG, WebP)." });
             var hash = Convert.ToHexString(SHA256.HashData(bytes));
             if (await db.AccountingDocuments.AnyAsync(d => d.OrganizationId == owner.Value.Organization && d.Sha256 == hash, ct))
                 return Results.Conflict(new { message = "Underlaget har redan laddats upp." });

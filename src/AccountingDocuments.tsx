@@ -9,7 +9,7 @@ export const monthLabel = (key: string) => {
   const label = new Intl.DateTimeFormat('sv-SE', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(Date.UTC(year, month - 1, 1)));
   return label.charAt(0).toUpperCase() + label.slice(1);
 };
-const supported = /\.(pdf|jpe?g|png|webp)$/i;
+const supported = /\.(pdf|jpe?g|png|webp|xlsx?)$/i;
 
 export function DocumentUpload({ documents, onAdd, onUpdate, onRemove, months, busy, error, onReload }: {
   documents: DraftDocument[];
@@ -46,11 +46,11 @@ export function DocumentUpload({ documents, onAdd, onUpdate, onRemove, months, b
       <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M7 17H6a4 4 0 0 1-.8-7.9A6.5 6.5 0 0 1 17.8 8 4.5 4.5 0 0 1 18 17h-1M12 20V10m-4 4 4-4 4 4"/></svg>
       <strong>Dra och släpp dina underlag här</strong>
       <span>Taxora läser och sorterar underlagen automatiskt när AI-tolkning är aktiverad.</span>
-      <input ref={fileInput} type="file" hidden multiple accept=".pdf,.jpg,.jpeg,.png,.webp" onChange={event => { add(event.target.files); event.target.value = ''; }} />
+      <input ref={fileInput} type="file" hidden multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.xls,.xlsx" onChange={event => { add(event.target.files); event.target.value = ''; }} />
       <input ref={cameraInput} type="file" hidden accept="image/*" capture="environment" onChange={event => { add(event.target.files); event.target.value = ''; }} />
       <button type="button" className="taxora-doc-primary" disabled={busy} onClick={() => fileInput.current?.click()}>＋ Välj filer</button>
       <button type="button" className="taxora-doc-link" disabled={busy} onClick={() => cameraInput.current?.click()}>Fotografera kvitto</button>
-      <small>PDF, JPEG, PNG och WebP · Flera filer samtidigt · Max 25 MB per fil</small>
+      <small>PDF, Excel (.xls, .xlsx), JPEG, PNG och WebP · Flera filer samtidigt · Max 25 MB per fil</small>
     </div>
     <p className="taxora-doc-preview-note">Originalen sparas på ditt företags konto och är automatiskt tillgängliga för din anslutna redovisningsbyrå efter godkänd koppling.</p>
     {busy && <p role="status">Bearbetar underlag …</p>}
