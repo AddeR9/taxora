@@ -17,7 +17,7 @@ export const pushApi = {
   subscribe: (subscription: PushSubscription) => post<{ message: string }>('/api/account/push/subscribe', subscription.toJSON()),
   unsubscribe: (endpoint: string) => post<{ message: string }>('/api/account/push/unsubscribe', { endpoint }),
   status: (endpoint: string) => post<{ subscribed: boolean }>('/api/account/push/status', { endpoint }),
-  remind: (userId: string) => post<{ message: string }>(`/api/agencies/clients/${encodeURIComponent(userId)}/remind`, {})
+  remind: (userId: string, organizationId: string, month: string) => post<{ message: string; retryAt: string }>(`/api/agencies/clients/${encodeURIComponent(userId)}/remind`, { organizationId, month })
 };
 export function supportedPush() {
   return window.isSecureContext && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
