@@ -26,9 +26,9 @@ if (stagingPreview) {
 }
 
 // Register immediately and explicitly refresh the existing worker on foreground.
- // Do not unregister it: that would also risk losing the push subscription.
+// Do not unregister it: that would also risk losing the push subscription.
 if (import.meta.env.PROD && !stagingPreview && 'serviceWorker' in navigator) {
-  const registration = navigator.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' });
+  const registration = navigator.serviceWorker.register('/sw.js?rev=monthly-2', { scope: '/', updateViaCache: 'none' });
   let updating = false;
   let lastCheck = 0;
   const updateWorker = async () => {
