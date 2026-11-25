@@ -231,7 +231,14 @@ if (!app.Environment.IsDevelopment())
 }
 app.UseStagingPreviewGate();
 app.UseDefaultFiles();
-app.UseStaticFiles();
+app.UseStaticFiles(new StaticFileOptions
+{
+    OnPrepareResponse = context =>
+    {
+        if (context.File.Name is "sw.js" or "manifest.webmanifest" or "index.html")
+            context.Context.Response.Headers.CacheControl = "no-cache, no-store, must-revalidate";
+    }
+});
 app.UseRouting();
 app.UseRateLimiter();
 app.UseAuthentication();
