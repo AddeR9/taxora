@@ -13,3 +13,15 @@ self.addEventListener('fetch', event => {
     { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } }
   )));
 });
+
+// Only a fixed, privacy-preserving notification is shown on the lock screen.
+self.addEventListener('push', event => {
+  event.waitUntil(self.registration.showNotification('Taxora', {
+    body: 'Du har en påminnelse från din redovisningsbyrå. Öppna Taxora för att se mer.',
+    icon: '/taxora-192.png', tag: 'agency-reminder'
+  }));
+});
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  event.waitUntil(self.clients.openWindow('/app/foretag'));
+});
