@@ -83,10 +83,6 @@ builder.Services.AddHttpClient("accounting-ai", client => client.Timeout = TimeS
 builder.Services.AddSingleton<AccountingAnalyzer>();
 builder.Services.AddHostedService<AccountingAnalysisWorker>();
 builder.Services.AddDbContext<TaxoraDb>(options => options.UseNpgsql(dbConnection));
-builder.Services.AddSingleton<LocalAkarnetBridge>();
-// Host exactly the same singleton that owns the local Playwright mutex.
-builder.Services.AddHostedService(sp => sp.GetRequiredService<LocalAkarnetBridge>());
-builder.Services.AddSingleton<LocalAkarnetSessionVault>();
 builder.Services.AddSingleton(new OtpHasher(otpSecret!));
 builder.Services.AddHttpClient<ResendEmailSender>();
 builder.Services.AddHttpClient<AgencyInvitationSender>();
@@ -437,9 +433,6 @@ app.MapGet("/api/auth/google/link-complete", async (HttpContext http, TaxoraDb d
 });
 
 app.MapConnectionEndpoints();
-app.MapAkarnetCloudLoginEndpoints();
-app.MapAkarnetCloudBrowserEndpoints();
-app.MapAkarnetCloudReportEndpoints();
 app.MapAgencyEndpoints();
 app.MapAgencyDocumentEndpoints();
 app.MapProfileAndCenterEndpoints();
