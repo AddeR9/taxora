@@ -1,3 +1,4 @@
+import { pushApi } from './pushApi';
 import { useEffect, useState } from 'react';
 import { kindLabels, monthLabel } from './AccountingDocuments';
 import type { DocumentKind } from './AccountingDocuments';
@@ -184,7 +185,18 @@ type AgencyReportDetails = ReportDetails & {salesPosting?:SalesView|null};
 type Overview = { counts: Count[]; reports: Report[] };
 
 const currentYear = () => new Intl.DateTimeFormat('sv-SE',{year:'numeric',timeZone:'Europe/Stockholm'}).format(new Date());
-export function AgencyDocuments({ organizationId }: { organizationId:string }) {
+export function AgencyDocuments({ organizationId, customerId }: { organizationId:string; customerId:string }) {
+  const [reminders,setReminders] = useState<Record<string,{ message:string; retryAt?:string; error?:boolean }>>({});
+  const [sendingMonth,setSendingMonth] = useState<string|null>(null);
+  const [clock,setClock] = useState(Date.now);
+  useEffect(()=>{const timer=window.setInterval(()=>setClock(Date.now()),1000);return()=>window.clearInterval(timer);},[]);
+  const remind = async (month:string) => {
+    if(sendingMonth||!window.confirm('Skicka en påminnelse om rapport för '+monthLabel(month)+'?'))return;
+    setSendingMonth(month);
+    try { const result=await pushApi.remind(customerId,organizationId,month);setReminders(old=>({...old,[month]:result}));setClock(Date.now()); }
+    catch(e){setReminders(old=>({...old,[month]:{message:e instanceof Error?e.message:'Påminnelsen kunde inte skickas.',error:true}}));}
+    finally{setSendingMonth(null);}
+  };
   const [overview,setOverview] = useState<Overview|null>(null);
   const [reportDetails,setReportDetails] = useState<Record<string,AgencyReportDetails>>({});
   const [year,setYear] = useState(currentYear);
@@ -241,7 +253,7 @@ export function AgencyDocuments({ organizationId }: { organizationId:string }) {
     {overview && <>
       {!!unassigned?.total && <div className="agency-period-card agency-period-attention">
         <button type="button" className="agency-period-toggle" aria-expanded={expanded==='unassigned'} disabled={busy} onClick={()=>toggle('unassigned')}>
-          <span><strong>Behöver kompletteras</strong><small>{unassigned.total} underlag utan månad{unassigned.analyzing>0?' · '+unassigned.analyzing+' analyseras':''}</small></span><span className="agency-period-chevron" aria-hidden="true">{expanded==='unassigned'?'⌃':'⌄'}</span>
+          <span><strong>Behöver kompletteras</strong><small>{unassigned.total} underlag utan månad{unassigned.analyzing>0?' · '+unassigned.analyzing+' analyseras':''}</small></span><svg className="agency-period-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m6 9 6 6 6-6"/></svg>
         </button>
         {expanded==='unassigned'&&<div className="agency-period-content"><PeriodDocuments key="unassigned" organizationId={organizationId} month="unassigned" refreshVersion={refreshVersion} onReviewed={reviewed} onBusy={setBusy}/></div>}
       </div>}
@@ -252,12 +264,18 @@ export function AgencyDocuments({ organizationId }: { organizationId:string }) {
         const reports=overview.reports.filter(r=>r.period.slice(0,7)===month);
         const total=count?.total??0, done=count?.reviewed??0, posted=count?.posted??0;
         const isOpen=expanded===month;
+        const reminder=reminders[month];
+        const coolingDown=!!reminder?.retryAt&&Date.parse(reminder.retryAt)>clock;
         return <div className="agency-period-card" key={month}>
+          <div className="agency-period-header">
           <button className="agency-period-toggle" type="button" disabled={busy} aria-expanded={isOpen} onClick={()=>toggle(month)}>
             <span className="agency-period-title"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4M17 3v4M3 10h18"/></svg><span><strong>{monthLabel(month)}</strong><small>{total} underlag · {done} granskade · {posted} konterade</small></span></span>
             <span className="agency-period-header-status"><span className={'agency-period-status '+(reports.length>0&&reports.every(reportReady)?'is-complete':'')}>{reports.length===0?'Rapport saknas':reports.every(reportReady)?'Rapport klar':reports.some(r=>!reportDetails[r.id])?'Kontrollerar rapport':'Rapport ej klar'}</span><span className={'agency-period-status '+(total>0&&done===total?'is-complete':total>done?'is-pending':'')}>{total===0?'Inga dokument':posted===total?'Kontering godkänd':done===total?'Granskade':'Pågående'}</span></span>
-            <span className="agency-period-chevron" aria-hidden="true">{isOpen?'⌃':'⌄'}</span>
+            <svg className="agency-period-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m6 9 6 6 6-6"/></svg>
           </button>
+          {reports.length===0&&<button type="button" className="agency-reminder-button" disabled={busy||!!sendingMonth||coolingDown} onClick={()=>void remind(month)}><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>{sendingMonth===month?'Skickar …':coolingDown?'Påminnelse skickad':'Påminn kund'}</button>}
+          </div>
+          {reports.length===0&&reminder?.message&&<p className={'agency-reminder-feedback '+(reminder.error?'is-error':'')} role={reminder.error?'alert':'status'}>{reminder.message}</p>}
           {isOpen && <div className="agency-period-content">
             <h4>Redovisningscentral</h4>
             {reports.length===0?<p className="agency-portal-empty">Ingen månadsrapport för perioden.</p>:reports.map(r=>{
