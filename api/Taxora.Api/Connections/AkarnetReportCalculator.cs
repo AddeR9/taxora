@@ -15,6 +15,63 @@ public static class AkarnetReportCalculator
     static AkarnetReportCalculator() =>
         System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
 
+    // Manual uploads are recognized by their schema, never authenticated by their
+    // filename, company text or ServiceNumber. Period is a candidate, not proof of completeness.
+    public static DateOnly? InspectManualUpload(byte[] bytes, bool xlsx, DateOnly today)
+    {
+        if (bytes.Length == 0 || bytes.Length > 25 * 1024 * 1024)
+            throw new InvalidDataException("Invalid report size");
+        using var stream = new MemoryStream(bytes, writable: false);
+        if (xlsx)
+        {
+            using var archive = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Read, leaveOpen: true);
+            if (archive.Entries.Count > 2000 || archive.Entries.Sum(e => e.Length) > 100L * 1024 * 1024 ||
+                archive.GetEntry("xl/workbook.xml") is null)
+                throw new InvalidDataException("Unsupported workbook");
+            stream.Position = 0;
+        }
+        using var reader = ExcelReaderFactory.CreateReader(stream);
+        if (!reader.Read() || reader.FieldCount > 256 || reader.RowCount > 200000)
+            throw new InvalidDataException("Invalid workbook dimensions");
+        var headers = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < reader.FieldCount; i++)
+        {
+            var header = reader.GetValue(i)?.ToString()?.Trim();
+            if (!string.IsNullOrEmpty(header) && !headers.TryAdd(header, i))
+                throw new InvalidDataException("Duplicate header");
+        }
+        var required = new[] { "Shift", "CarRegisterNumber", "Company", "Driver",
+            "ShiftStartTime", "ShiftEndTime", "PaymentType", "Price", "VatPercent",
+            "VatNetto", "VatAmount", "VatBrutto", "Waste" };
+        if (required.Any(name => !headers.ContainsKey(name)))
+            throw new InvalidDataException("Unknown Åkarnet format");
+        DateOnly? period = null;
+        bool uncertain = false;
+        int rows = 0;
+        while (reader.Read())
+        {
+            if (++rows > 200000) throw new InvalidDataException("Too many rows");
+            if (Enumerable.Range(0, reader.FieldCount).All(i => string.IsNullOrWhiteSpace(reader.GetValue(i)?.ToString())))
+                continue;
+            foreach (var key in new[] { "ShiftStartTime", "ShiftEndTime" })
+            {
+                var value = reader.GetValue(headers[key]);
+                DateTime timestamp;
+                if (value is DateTime date) timestamp = date;
+                else if (!DateTime.TryParseExact(value?.ToString(), new[] { "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy-MM-ddTHH:mm:ss", "yyyy-MM-dd" },
+                    CultureInfo.InvariantCulture, DateTimeStyles.None, out timestamp))
+                { uncertain = true; continue; }
+                var day = DateOnly.FromDateTime(timestamp);
+                var candidate = new DateOnly(day.Year, day.Month, 1);
+                if (day > today || day.Year < today.Year - 2) uncertain = true;
+                if (period.HasValue && period.Value != candidate) uncertain = true;
+                period ??= candidate;
+            }
+        }
+        if (reader.NextResult()) throw new InvalidDataException("Unexpected additional worksheet");
+        return uncertain ? null : period;
+    }
+
     public static AkarnetSummary Calculate(string path, string expectedSha256)
     {
         using var stream = File.OpenRead(path);

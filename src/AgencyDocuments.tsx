@@ -12,14 +12,15 @@ const hint = (d:Doc):Hint|null => {
 };
 const categoryNames:Record<string,string>={fuel:'Drivmedel',vehicle_insurance:'Bilförsäkring',vehicle_repair:'Bilservice och reparation',vehicle_lease:'Leasing',congestion_tax:'Trängselskatt',mobile_phone:'Mobiltelefon',accounting_service:'Redovisningstjänster',complex:'Komplex transaktion',unknown:'Okänd kostnadstyp'};
 const paymentNames:Record<string,string>={card:'Kortbetalning – konto ej verifierat',cash:'Kontantbetalning',unpaid_invoice:'Obetald faktura – kontrollera bokföringsmetod',bank_transfer:'Banköverföring – konto ej verifierat',unknown:'Betalningssätt saknas'};
-const mayAnalyzeHint=(d:Doc)=>!d.postingJson&&((!d.postingHintsJson&&!d.postingHintState)||
+const manualReport=(d:Doc)=>d.analysisState==='manual_akarnet';
+const mayAnalyzeHint=(d:Doc)=>!manualReport(d)&&!d.postingJson&&((!d.postingHintsJson&&!d.postingHintState)||
   (d.postingHintState==='done'&&!d.postingHintStartedAt&&hint(d)?.ruleVersion==='bas-example-v1'&&!hint(d)?.expenseAccount));
 const hintPending=(d:Doc)=>d.postingHintState==='queued'||d.postingHintState==='processing';
 const pending = (d: Doc) => ['queued','processing'].includes(d.analysisState);
 const complete = (d: Doc) => !!d.period && !!d.documentDate && !!d.supplier && !!d.currency && d.grossAmount != null && d.vatAmount != null;
-const label = (d: Doc) => d.postingJson ? 'Kontering godkänd' : d.status === 'reviewed' ? 'Granskat' : pending(d) ? 'Analyseras' : complete(d) ? 'Ej granskat' : 'Behöver kompletteras';
+const label = (d: Doc) => manualReport(d) ? 'Manuell rapport – ej verifierad' : d.postingJson ? 'Kontering godkänd' : d.status === 'reviewed' ? 'Granskat' : pending(d) ? 'Analyseras' : complete(d) ? 'Ej granskat' : 'Behöver kompletteras';
 const money = (value: number | null, currency: string | null) => value == null ? '–' : value.toLocaleString('sv-SE', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + ' ' + (currency ?? '');
-const canReview = (d: Doc) => d.status === 'needs_review' && !pending(d);
+const canReview = (d: Doc) => !manualReport(d) && d.status === 'needs_review' && !pending(d);
 const initial = (d: Doc): Review => ({ kind:d.kind==='other'&&hint(d)?.documentKind?hint(d)!.documentKind!:d.kind, supplier:d.supplier??'', documentDate:d.documentDate??'', month:d.period?.slice(0,7)??'', currency:d.currency??'', grossAmount:d.grossAmount==null?'':String(d.grossAmount), vatAmount:d.vatAmount==null?'':String(d.vatAmount) });
 async function checked(response: Response) {
   if (response.ok) return response.json();
@@ -103,17 +104,17 @@ function PeriodDocuments({ organizationId, month, refreshVersion, onReviewed, on
   const validVat=!!deductible.trim()&&Number.isFinite(vat)&&vat>=0&&vat<=(postingDoc?.vatAmount??-1)&&vat<(postingDoc?.grossAmount??0)&&Math.abs(vat*100-Math.round(vat*100))<0.000001;
   const saved=postingDoc?.postingJson?JSON.parse(postingDoc.postingJson) as {lines:{account:string;debit:number;credit:number}[]}:null;
   const rows=saved?.lines??(postingDoc&&validVat?[{account:expense||'Kostnadskonto',debit:(postingDoc.grossAmount??0)-vat,credit:0},...(vat>0?[{account:'2641',debit:vat,credit:0}]:[]),{account:payment||'Motkonto',debit:0,credit:postingDoc.grossAmount??0}]:[]);
-  return <section className="agency-period-documents" aria-label={month === 'unassigned' ? 'Underlag utan månad' : 'Kvitton och fakturor'}>
+  return <section className="agency-period-documents" aria-label={month === 'unassigned' ? 'Underlag utan månad' : 'Bokföringsunderlag'}>
     <div className="agency-portal-section-heading">
-      <h4>{month === 'unassigned' ? 'Underlag utan månad' : 'Kvitton och fakturor'}</h4>
+      <h4>{month === 'unassigned' ? 'Underlag utan månad' : 'Bokföringsunderlag'}</h4>
       <label className="agency-period-filter">Granskning <select value={filter} disabled={busy} onChange={e=>{setFilter(e.target.value);setPage(0);}}><option value="">Alla</option><option value="pending">Ej granskade</option><option value="reviewed">Granskade</option></select></label>
     </div>
     {error && <p role="alert" className="portal-feedback portal-feedback-error">{error}</p>}
     {notice && <p role="status" className="portal-feedback">{notice}</p>}
     {loading ? <p role="status">Hämtar underlag …</p> : !docs.length ? <p>Inga underlag i detta urval.</p> : <div className="agency-table-wrap"><table className="agency-table">
       <thead><tr><th>Underlag</th><th>Datum</th><th>Belopp inkl. moms</th><th>Moms</th><th>Status</th><th>Åtgärd</th></tr></thead>
-      <tbody>{docs.map(d=><tr key={d.id}><td><strong>{d.supplier || d.fileName}</strong><span className="agency-client-contact">{kindLabels[d.kind]} · {d.fileName}</span>{!d.postingJson&&<span className="agency-client-contact">{hintPending(d)?'AI analyserar kostnadstyp':hint(d)?.expenseAccount?hint(d)!.expenseAccount+' · '+categoryNames[hint(d)!.category]+' (förslag)':d.postingHintState==='done'?'Manuell kontering':d.postingHintState==='failed'?'AI-tolkning misslyckades – manuellt':'Kostnadstyp ej analyserad'}</span>}</td>
-        <td>{d.documentDate ?? 'Datum saknas'}</td>
+      <tbody>{docs.map(d=><tr key={d.id}><td><strong>{d.supplier || d.fileName}</strong><span className="agency-client-contact">{manualReport(d)?"Manuellt uppladdad Åkarnet-rapport":kindLabels[d.kind]} · {d.fileName}</span>{manualReport(d)&&<span className="agency-client-contact">Ej verifierad mot Åkarnet-kontot. Får inte konteras här.</span>}{!manualReport(d)&&!d.postingJson&&<span className="agency-client-contact">{hintPending(d)?'AI analyserar kostnadstyp':hint(d)?.expenseAccount?hint(d)!.expenseAccount+' · '+categoryNames[hint(d)!.category]+' (förslag)':d.postingHintState==='done'?'Manuell kontering':d.postingHintState==='failed'?'AI-tolkning misslyckades – manuellt':'Kostnadstyp ej analyserad'}</span>}</td>
+        <td>{manualReport(d)?(d.period?monthLabel(d.period.slice(0,7))+' (preliminär)':'Period okänd'):(d.documentDate ?? 'Datum saknas')}</td>
         <td>{money(d.grossAmount,d.currency)}</td><td>{money(d.vatAmount,d.currency)}</td><td><span className={'agency-period-status ' + (d.status === 'reviewed' ? 'is-complete' : pending(d) ? '' : 'is-pending')}>{label(d)}</span></td>
         <td className="agency-doc-action-cell"><div className="agency-doc-actions">
           {canReview(d) && <button type="button" disabled={busy} className="agency-doc-main-action" onClick={()=>open(d)}>{complete(d)?'Granska & kontera':'Komplettera'}</button>}

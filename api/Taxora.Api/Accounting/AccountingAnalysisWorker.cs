@@ -83,7 +83,7 @@ public sealed class AccountingAnalysisWorker(IServiceScopeFactory scopes, Accoun
         await db.AccountingDocuments.Where(d => d.PostingHintState == "processing" && d.PostingHintStartedAt < now.AddMinutes(-10))
             .ExecuteUpdateAsync(s => s.SetProperty(d => d.PostingHintState, "failed"), ct);
         var doc = await db.AccountingDocuments.AsNoTracking().Where(d => d.PostingHintState == "queued" &&
-            d.ExcludedAt == null && d.PostingJson == null && d.AnalysisState != "queued" && d.AnalysisState != "processing")
+            d.ExcludedAt == null && d.PostingJson == null && d.AnalysisState != "queued" && d.AnalysisState != "processing" && d.AnalysisState != "manual_akarnet")
             .OrderBy(d => d.CreatedAt).FirstOrDefaultAsync(ct);
         if (doc is null) return;
         var claim = db.AccountingDocuments.Where(d => d.Id == doc.Id && d.Revision == doc.Revision && d.PostingHintState == "queued" &&

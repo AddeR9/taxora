@@ -80,6 +80,7 @@ export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeri
   const [showAll, setShowAll] = useState(false);
   const [expanded, setExpanded] = useState<string[]>([]);
   const [documents, setDocuments] = useState<DraftDocument[]>([]);
+  const [uploadNotice, setUploadNotice] = useState("");
   const documentMonths = availableYears.flatMap(y => Array.from({ length: y === currentYear ? currentMonth : 12 }, (_, i) => `${y}-${String((y === currentYear ? currentMonth : 12) - i).padStart(2, '0')}`));
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
@@ -117,11 +118,15 @@ export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeri
   }, [pendingAnalysis]);
   const reloadDocuments = () => { void perform(async () => setDocuments(await listDocuments())); };
   const addDocuments = (files: File[]) => { void perform(async () => {
+    setUploadNotice("");
     const failed: string[] = [];
+    let saved = 0;
+    let recognizedReports = 0;
     for (const file of files) {
-      try { const doc = await uploadDocument(file); setDocuments(old => [doc, ...old]); }
+      try { const doc = await uploadDocument(file); setDocuments(old => [doc, ...old]); saved++; if (doc.analysisState === "manual_akarnet") recognizedReports++; }
       catch (e) { failed.push(file.name + ': ' + (e instanceof Error ? e.message : 'Fel')); }
     }
+    if (saved) setUploadNotice((saved === 1 ? '1 underlag sparat.' : saved + ' underlag sparade.') + (recognizedReports ? ' Åkarnet-format identifierat. Manuella rapporter är inte verifierade.' : ''));
     if (failed.length) setError(failed.join(' · '));
   }); };
   const updateDocument = (id: string, changes: Partial<Pick<DraftDocument, 'month' | 'kind'>>) => { void perform(async () => {
@@ -192,7 +197,7 @@ export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeri
   const position = availableYears.indexOf(year);
 
   return <div className="taxora-accounting-workspace">
-    <DocumentUpload documents={documents} onAdd={addDocuments} onUpdate={updateDocument} onRemove={removeDocument} months={documentMonths} busy={busy} error={error} onReload={reloadDocuments}/>
+    <DocumentUpload documents={documents} onAdd={addDocuments} onUpdate={updateDocument} onRemove={removeDocument} months={documentMonths} busy={busy} error={error} uploadNotice={uploadNotice} onReload={reloadDocuments}/>
     <section className="taxora-reports-card" aria-labelledby="taxora-monthly-title">
     <div className="taxora-reports-heading">
       <h2 id="taxora-monthly-title">Månadsrapporter</h2>

@@ -226,7 +226,7 @@ public static class AgencyDocumentEndpoints
                       d.PostingHintsJson.Contains("\"ruleVersion\":\"bas-example-v1\"") &&
                       d.PostingHintsJson.Contains("\"expenseAccount\":null"))) &&
                     d.PostingJson == null && d.ByteLength <= 10 * 1024 * 1024 &&
-                    d.AnalysisState != "queued" && d.AnalysisState != "processing")
+                    d.AnalysisState != "queued" && d.AnalysisState != "processing" && d.AnalysisState != "manual_akarnet")
                 .ExecuteUpdateAsync(s => s.SetProperty(d => d.PostingHintState, "queued")
                     .SetProperty(d => d.Revision, Guid.NewGuid()), ct);
             return count == 1 ? Results.Ok(new { message = "Underlaget har köats för kostnadstolkning." })
@@ -246,7 +246,7 @@ public static class AgencyDocumentEndpoints
                 !ValidAmount(input.DeductibleVat) || input.DeductibleVat < 0)
                 return Results.BadRequest(new { message = "Välj konton och ange avdragsgill moms." });
             var target = WriterScope(db, uid.Value, org, agency.Value).Where(d => d.Id == id &&
-                d.Revision == input.Revision && d.Status == "reviewed" && d.PostingJson == null &&
+                d.Revision == input.Revision && d.Status == "reviewed" && d.AnalysisState != "manual_akarnet" && d.PostingJson == null &&
                 d.PostingHintState != "queued" && d.PostingHintState != "processing" && d.Period != null && d.Currency == "SEK" && (d.Kind == "receipt" || d.Kind == "invoice"));
             var doc = await target.AsNoTracking().FirstOrDefaultAsync(ct);
             if (doc is null) return Results.Conflict(new { message = "Underlaget har ändrats eller stöds inte av den enkla konteringen." });
@@ -343,7 +343,7 @@ public static class AgencyDocumentEndpoints
                 return Results.BadRequest(new { message = "Momsbeloppet måste stämma med totalbeloppets tecken och storlek." });
             var target = Visible(db, uid.Value, org, true).Where(d => d.Id == id &&
                 d.Revision == input.Revision && d.Status == "needs_review" &&
-                d.AnalysisState != "queued" && d.AnalysisState != "processing" &&
+                d.AnalysisState != "queued" && d.AnalysisState != "processing" && d.AnalysisState != "manual_akarnet" &&
                 db.AgencyClientLinks.Any(l => l.OrganizationId == org && l.Status == "active" && l.AgencyId == agency &&
                     db.AgencyMembers.Any(m => m.AgencyId == agency && m.UserId == uid && (m.Role == "owner" || m.Role == "admin"))));
             var before = await target.AsNoTracking().Select(d => new { d.Kind, d.Period, d.DocumentDate, d.Supplier,

@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Taxora.Api.Data;
+using Taxora.Api.Connections;
 
 namespace Taxora.Api.Accounting;
 
@@ -73,8 +74,32 @@ public static class AccountingDocumentEndpoints
             var bytes = buffer.ToArray();
             if (bytes.Length == 0 || bytes.Length > MaxBytes) return Results.BadRequest();
             var type = Detect(bytes);
-            if (type is null) return Results.BadRequest(new { message = "PDF, JPEG, PNG och WebP stöds i denna version." });
+            var extension = Path.GetExtension(name).ToLowerInvariant();
+            var manualReport = extension is ".xls" or ".xlsx";
+            DateOnly? reportPeriod = null;
             var hash = Convert.ToHexString(SHA256.HashData(bytes));
+            if (manualReport)
+            {
+                bool xlsx = extension == ".xlsx";
+                bool signature = xlsx
+                    ? bytes.AsSpan().StartsWith(new byte[] { 0x50, 0x4b, 0x03, 0x04 })
+                    : bytes.AsSpan().StartsWith(new byte[] { 0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1 });
+                if (!signature) return Results.BadRequest(new { message = "Excel-filens innehåll stämmer inte med filformatet." });
+                if (await db.SourceDocuments.AsNoTracking().AnyAsync(d => d.OrganizationId == owner.Value.Organization &&
+                    d.Sha256.ToUpper() == hash, ct))
+                    return Results.Conflict(new { message = "Rapporten finns redan bland hämtade Åkarnet-underlag. Ingen ny rapport har skapats." });
+                try
+                {
+                    var now = TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow, "Europe/Stockholm");
+                    reportPeriod = AkarnetReportCalculator.InspectManualUpload(bytes, xlsx, DateOnly.FromDateTime(now.DateTime));
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
+                {
+                    return Results.BadRequest(new { message = "Excel-filen kunde inte identifieras som ett giltigt Åkarnet-exportformat. Inget underlag har sparats." });
+                }
+                type = xlsx ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : "application/vnd.ms-excel";
+            }
+            if (type is null) return Results.BadRequest(new { message = "PDF, JPEG, PNG, WebP och Åkarnet Excel (XLS/XLSX) stöds." });
             if (await db.AccountingDocuments.AnyAsync(d => d.OrganizationId == owner.Value.Organization && d.Sha256 == hash, ct))
                 return Results.Conflict(new { message = "Underlaget har redan laddats upp." });
             var id = Guid.NewGuid();
@@ -83,7 +108,9 @@ public static class AccountingDocumentEndpoints
                 Id = id, OrganizationId = owner.Value.Organization, UploadedByUserId = owner.Value.User,
                 FileName = name, ContentType = type, Sha256 = hash, ByteLength = bytes.Length,
                 ObjectKey = $"accounting/{owner.Value.Organization:N}/{id:N}",
-                AnalysisState = analyzer.Enabled ? "queued" : "manual", Revision = Guid.NewGuid()
+                AnalysisState = manualReport ? "manual_akarnet" : analyzer.Enabled ? "queued" : "manual",
+                Period = reportPeriod, Supplier = manualReport ? "Åkarnet" : null,
+                PostingHintState = manualReport ? "not_applicable" : null, Revision = Guid.NewGuid()
             };
             await store.PutAsync(doc.ObjectKey, bytes, type, ct);
             // On DB failure the immutable object may be orphaned. Reconcile objects out of band;
@@ -130,7 +157,7 @@ public static class AccountingDocumentEndpoints
                 period = parsed;
             }
             var count = await db.AccountingDocuments.Where(d => d.Id == id && d.OrganizationId == owner.Value.Organization &&
-                d.ExcludedAt == null && d.Status == "needs_review")
+                d.ExcludedAt == null && d.Status == "needs_review" && d.AnalysisState != "manual_akarnet")
                 .ExecuteUpdateAsync(s => s.SetProperty(d => d.Period, period).SetProperty(d => d.Kind, input.Kind!).SetProperty(d => d.AnalysisState, "manual").SetProperty(d => d.Revision, Guid.NewGuid()), ct);
             return count == 1 ? Results.NoContent() : Results.NotFound();
         });
