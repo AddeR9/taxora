@@ -1,44 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
-import type { AkarnetState } from './connectionApi';
+import { useEffect, useState } from 'react';
 import { getReportingCenters, selectReportingCenter } from './accountHubApi';
 import type { ReportingCenterProvider } from './accountHubApi';
 
-function akarnetStatus(connection: AkarnetState | null) {
-  if (connection?.status === 'reauth_required') return { label: 'Kräver inloggning', tone: 'warning' };
-  if (connection?.status === 'pending_auth') return { label: 'Väntar på inloggning', tone: 'warning' };
-  if (connection?.connected) return { label: 'Konto verifierat', tone: 'success' };
-  return { label: 'Inte ansluten', tone: 'neutral' };
-}
-
-export type AkarnetFeedback = { tone: 'error' | 'success' | 'info'; message: string };
-
-export function ReportingCenterCard({
-  connection, busy, connecting, awaitingLogin, feedback, onConnectAkarnet
-}: {
-  connection: AkarnetState | null;
-  busy: boolean;
-  connecting: boolean;
-  awaitingLogin: boolean;
-  feedback: AkarnetFeedback | null;
-  onConnectAkarnet: () => Promise<void>;
-}) {
+export function ReportingCenterCard({ busy }: { busy: boolean }) {
   const [providers, setProviders] = useState<ReportingCenterProvider[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
-  const feedbackRef = useRef<HTMLParagraphElement>(null);
-
-  useEffect(() => {
-    if (!feedback || selected !== 'akarnet') return;
-    const element = feedbackRef.current;
-    if (!element) return;
-    // Restore the user's context after the full-screen login closes.
-    element.focus({ preventScroll: true });
-    element.scrollIntoView({ block: 'nearest', behavior: 'instant' });
-  }, [feedback, selected]);
-
   useEffect(() => {
     let active = true;
     getReportingCenters().then(data => {
@@ -63,17 +33,14 @@ export function ReportingCenterCard({
     } finally { setSaving(false); }
   };
 
-  const akarnet = akarnetStatus(connection);
-  const needsLogin = !connection?.sessionSaved || connection.status === 'reauth_required';
-
   return <section className="portal-panel taxora-center-card" aria-labelledby="taxora-center-heading">
     <span className="portal-step">02 · REDOVISNINGSCENTRAL</span>
-    <h2 id="taxora-center-heading">Anslut din redovisningscentral</h2>
+    <h2 id="taxora-center-heading">Välj din redovisningscentral</h2>
     {loading ? <p className="portal-muted">Hämtar centraler …</p> : <>
       <fieldset className="taxora-center-options" disabled={saving || busy}>
         <legend>Välj redovisningscentral</legend>
         {providers.map(provider => {
-          const status = provider.id === 'akarnet' ? akarnet
+          const status = provider.id === 'akarnet' ? { label: 'Filimport', tone: 'success' }
             : { label: 'Kommer senare', tone: 'neutral' };
           return <label key={provider.id}
               className={`taxora-center-option${selected === provider.id ? ' is-selected' : ''}`}>
@@ -88,40 +55,13 @@ export function ReportingCenterCard({
           </label>;
         })}
       </fieldset>
-      {selected === 'akarnet' && <>
-        <p className="taxora-center-help" role="status">
-          {connection?.sessionSaved && connection?.status !== 'reauth_required'
-            ? location.hostname !== 'localhost' && location.hostname !== '127.0.0.1'
-              ? 'Åkarnet-session sparad i staging. Automatisk molnhämtning av rapporter är ännu inte tillgänglig.'
-              : 'Åkarnet-session sparad. Inloggningen kontrolleras vid varje hämtning.'
-            : connection?.connected
-              ? 'Åkarnet-kontot är verifierat, men en ny inloggning behövs för hämtning.'
-              : 'Logga in på Åkarnet för att hämta bokföringsunderlag.'}
-        </p>
-        {needsLogin && <button type="button" className="portal-minor-action taxora-connection-action"
-            aria-busy={connecting} aria-describedby={feedback ? 'akarnet-connection-feedback' : undefined} disabled={busy || saving}
-            onClick={() => { void onConnectAkarnet(); }}>
-            {connecting ? 'Öppnar Åkarnet …' :
-              connection?.connected ? 'Återanslut Åkarnet' : 'Anslut Åkarnet'}
-          </button>}
-        {feedback && <p id="akarnet-connection-feedback" ref={feedbackRef} tabIndex={-1}
-          className={`taxora-akarnet-feedback taxora-akarnet-feedback-${feedback.tone}`}
-          role={feedback.tone === 'error' ? 'alert' : 'status'}>
-          {feedback.message}
-        </p>}
-        {awaitingLogin && <p className="taxora-center-help" role="status">
-          Logga in i Åkarnet. Taxora uppdaterar anslutningen automatiskt.
-        </p>}
-        {connection?.lastExportedAt && <p className="portal-muted">
-          Senaste Excel-export: {new Date(connection.lastExportedAt).toLocaleDateString('sv-SE')}
-        </p>}
-      </>}
+      {selected === 'akarnet' && <p className="taxora-center-help">Exportera Excel från Åkarnet och ladda upp filen under bokföringsunderlag.</p>}
       {selected === 'novacab' && <p className="taxora-center-help">
-        Novacab kan väljas, men hämtning är ännu inte tillgänglig. Din befintliga Åkarnet-koppling behålls.
+        Novacab kan väljas, men stöd för rapportimport kommer senare.
       </p>}
       {!selected && <p className="taxora-center-help">Välj central för att komma igång.</p>}
       <p className="taxora-center-footnote">
-        Valet ändrar bara vilken central du valt i Taxora. Inga befintliga sessioner eller rapporter tas bort.
+        Valet ändrar bara vilken central du valt i Taxora. Inga befintliga rapporter tas bort.
       </p>
     </>}
     {message && <p className="taxora-inline-success" role="status">{message}</p>}
