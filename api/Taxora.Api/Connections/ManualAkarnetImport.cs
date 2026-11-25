@@ -76,12 +76,18 @@ public static class ManualAkarnetImport
                 return Results.Conflict(new { code = "report_period_conflict", message =
                     "Minst en månad har redan en annan rapport. Ingen månad importerades; rapporterna måste jämföras först." });
 
-            // Promote a previous unreviewed manual Excel upload on explicit re-upload.
-            // Preserve its original and audit history; do not count it twice.
+            // Legacy imports may have been classified by AI, manually sorted or excluded.
+            // The validated incoming Åkarnet schema and identical content hash identify
+            // the old record, not the filename or the old analysis classification.
+            // Never move a document with a review/approval history automatically.
             var legacy = await db.AccountingDocuments.SingleOrDefaultAsync(d => d.OrganizationId == org && d.Sha256.ToLower() == lower, ct);
-            if (legacy is not null && (legacy.AnalysisState != "manual_akarnet" ||
-                legacy.Status != "needs_review" || legacy.PostingJson != null || legacy.ReviewedAt != null))
-                return Results.Conflict(new { message = "Filen finns som ett tidigare granskat eller annat underlag. Kontakta support för att flytta det säkert." });
+            if (legacy is not null && (legacy.PostingJson != null || legacy.ReviewedAt != null ||
+                legacy.ReviewedByAgencyId != null || legacy.ReviewedByUserId != null ||
+                legacy.ReviewBeforeJson != null || legacy.ReviewHistoryJson != null ||
+                !(legacy.Status == "needs_review" ||
+                    (legacy.Status == "excluded" && legacy.ExcludedAt != null))))
+                return Results.Conflict(new { code = "legacy_review_conflict", message =
+                    "Samma filinnehåll finns som ett tidigare granskat eller konterat underlag. Be byrån kontrollera det innan importen, så att inget räknas dubbelt." });
 
             var now = DateTimeOffset.UtcNow;
             var originalId = Guid.NewGuid();
@@ -111,6 +117,7 @@ public static class ManualAkarnetImport
             {
                 legacy.ExcludedAt = now;
                 legacy.ExcludedByUserId = user;
+                legacy.Status = "excluded";
                 legacy.Revision = Guid.NewGuid();
             }
             await db.SaveChangesAsync(ct);
