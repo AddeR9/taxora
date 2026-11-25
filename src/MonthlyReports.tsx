@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { DocumentUpload, MonthlyDocuments } from './AccountingDocuments';
 import type { DraftDocument } from './AccountingDocuments';
-import { listDocuments, uploadDocument, saveDocument, excludeDocument } from './accountingDocumentsApi';
+import { listDocuments, uploadDocument, saveDocument, excludeDocument, DocumentRequestError } from './accountingDocumentsApi';
 import './accountingDocuments.css';
 import { getReportDetails, reportDownloadUrl } from './connectionApi';
 import type { ReportDetails } from './connectionApi';
@@ -121,12 +121,22 @@ export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeri
     setUploadNotice("");
     const failed: string[] = [];
     let saved = 0;
-    let recognizedReports = 0;
+    let duplicates = 0;
     for (const file of files) {
-      try { const doc = await uploadDocument(file); setDocuments(old => [doc, ...old]); saved++; if (doc.analysisState === "manual_akarnet") recognizedReports++; }
-      catch (e) { failed.push(file.name + ': ' + (e instanceof Error ? e.message : 'Fel')); }
+      try { const doc = await uploadDocument(file); setDocuments(old => [doc, ...old]); saved++; }
+      catch (e) {
+        if (e instanceof DocumentRequestError && e.code === 'duplicate_document') duplicates++;
+        else failed.push(file.name + ': ' + (e instanceof Error ? e.message : 'Det gick inte att spara filen.'));
+      }
     }
-    if (saved) setUploadNotice((saved === 1 ? '1 underlag sparat.' : saved + ' underlag sparade.') + (recognizedReports ? ' Åkarnet-format identifierat. Manuella rapporter är inte verifierade.' : ''));
+    if (saved || duplicates) setUploadNotice([
+      saved ? (saved === 1 ? '1 underlag sparat.' : saved + ' underlag sparade.') : '',
+      duplicates ? (duplicates === 1 ? 'Ett underlag finns redan.' : duplicates + ' underlag finns redan.') + ' Ingen dubblett skapades.' : ''
+    ].filter(Boolean).join(' '));
+    if (duplicates) {
+      try { setDocuments(await listDocuments()); }
+      catch { failed.push('Listan kunde inte uppdateras. Försök igen.'); }
+    }
     if (failed.length) setError(failed.join(' · '));
   }); };
   const updateDocument = (id: string, changes: Partial<Pick<DraftDocument, 'month' | 'kind'>>) => { void perform(async () => {

@@ -48,25 +48,25 @@ export function DocumentUpload({ documents, onAdd, onUpdate, onRemove, months, b
       onDrop={drop}>
       <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M7 17H6a4 4 0 0 1-.8-7.9A6.5 6.5 0 0 1 17.8 8 4.5 4.5 0 0 1 18 17h-1M12 20V10m-4 4 4-4 4 4"/></svg>
       <strong>Dra och släpp dina underlag här</strong>
-      <span>Taxora känner igen Åkarnet-rapporter och läser kvitton och fakturor när AI-tolkning är aktiverad.</span>
+      <span>Ladda upp dina kvitton, fakturor och Åkarnet-rapporter. Taxora hjälper dig att sortera dem.</span>
       <input ref={fileInput} type="file" hidden multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.xls,.xlsx" onChange={event => { add(event.target.files); event.target.value = ''; }} />
       <input ref={cameraInput} type="file" hidden accept="image/*" capture="environment" onChange={event => { add(event.target.files); event.target.value = ''; }} />
       <button type="button" className="taxora-doc-primary" disabled={busy} onClick={() => fileInput.current?.click()}>＋ Välj filer</button>
       <button type="button" className="taxora-doc-link" disabled={busy} onClick={() => cameraInput.current?.click()}>Fotografera kvitto</button>
-      <small>PDF, JPEG, PNG, WebP och Åkarnet Excel (XLS/XLSX) · Flera filer samtidigt · Max 25 MB per fil</small>
+      <small>PDF, bilder och Åkarnet Excel · Max 25 MB per fil</small>
     </div>
-    <p className="taxora-doc-preview-note">Originalen sparas på ditt företags konto och är automatiskt tillgängliga för din anslutna redovisningsbyrå efter godkänd koppling.</p>
+    <p className="taxora-doc-preview-note">Dina underlag sparas och delas automatiskt med din anslutna redovisningsbyrå.</p>
     {busy && <p role="status">Bearbetar underlag …</p>}
-    {error && <p role="alert">{error} <button type="button" disabled={busy} onClick={onReload}>Uppdatera listan</button></p>}
+    {error && <div role="alert" className="taxora-doc-message taxora-doc-message-error"><strong>Något behöver åtgärdas</strong><span>{error}</span><button type="button" className="taxora-doc-link" disabled={busy} onClick={onReload}>Försök igen</button></div>}
     {notice && <p role="alert" className="taxora-doc-notice">{notice}</p>}
-    {!busy && !notice && uploadNotice && <p role="status" className="taxora-doc-notice">{uploadNotice}</p>}
-    {unassignedReports.length > 0 && <div className="taxora-doc-review"><h3>Manuellt uppladdade Åkarnet-rapporter</h3>{unassignedReports.map(doc => <ManualReportRow key={doc.id} doc={doc} busy={busy} onRemove={onRemove}/>)}</div>}
+    {!busy && uploadNotice && <div role="status" className="taxora-doc-message"><strong>Uppladdning</strong><span>{uploadNotice}</span></div>}
+    {unassignedReports.length > 0 && <div className="taxora-doc-review"><h3>Uppladdade Åkarnet-rapporter</h3>{unassignedReports.map(doc => <ManualReportRow key={doc.id} doc={doc} busy={busy} onRemove={onRemove}/>)}</div>}
     {grouped.length > 0 && <div className="taxora-doc-feedback"><strong>Placerade underlag</strong>{grouped.map(group => <div key={group.month}><span>{monthLabel(group.month)}</span><strong>{group.count} st</strong></div>)}</div>}
-    {processing.length > 0 && <div className="taxora-doc-feedback" role="status"><strong>{processing.length} underlag analyseras</strong><p>Du kan lämna sidan. Dokumenten placeras när analysen är klar.</p></div>}
+    {processing.length > 0 && <div className="taxora-doc-feedback" role="status"><strong>{processing.length} underlag sorteras</strong><p>Du kan lämna sidan. Vi placerar underlagen när de är klara.</p></div>}
     {unassigned.length > 0 && <div className="taxora-doc-review">
       <h3>{unassigned.length} underlag behöver din hjälp</h3><p>Komplettera bara de uppgifter som inte kunde identifieras.</p>
       {unassigned.map(doc => <div key={doc.id} className="taxora-doc-review-row">
-        <strong className="taxora-doc-filename">{doc.fileName}</strong><small>{doc.analysisState === "failed" ? "Analysen misslyckades" : doc.analysisState === "manual" ? "Inte analyserat" : "Datum eller dokumenttyp behöver kontrolleras"}</small>
+        <strong className="taxora-doc-filename">{doc.fileName}</strong><small>{doc.analysisState === "failed" ? "Vi kunde inte läsa underlaget" : doc.analysisState === "manual" ? "Uppgifter behöver kompletteras" : "Datum eller dokumenttyp behöver kontrolleras"}</small>
         <label>Dokumenttyp<select disabled={busy} value={doc.kind} onChange={e => onUpdate(doc.id, { kind: e.target.value as DocumentKind })}>{Object.entries(kindLabels).map(([key,label]) => <option value={key} key={key}>{label}</option>)}</select></label>
         <label>Månad<select disabled={busy} value="" onChange={e => onUpdate(doc.id, { month: e.target.value })}><option value="">Välj månad</option>{months.map(month => <option value={month} key={month}>{monthLabel(month)}</option>)}</select></label>
         <button type="button" className="taxora-doc-link taxora-doc-remove" disabled={busy} onClick={() => onRemove(doc.id)}>Ta bort</button>
@@ -83,9 +83,9 @@ function ManualReportRow({ doc, busy, onRemove }: { doc: DraftDocument; busy: bo
   const [confirm, setConfirm] = useState(false);
   return <div className="taxora-doc-list-item">
     <div className="taxora-doc-file"><strong className="taxora-doc-filename">{doc.fileName}</strong>
-      <small>Åkarnet · Rapportformat identifierat · Manuellt uppladdad</small>
+      <small>Åkarnet · Uppladdad rapport</small>
       <small>{doc.month ? monthLabel(doc.month) + ' (preliminär period)' : 'Rapportperiod kunde inte fastställas'}</small>
-      <small>Företagstillhörighet och fullständighet är inte verifierade. Påverkar inte inkört eller kontering.</small>
+      <small>Rapporten behöver kontrolleras innan den räknas med i bokföringen.</small>
     </div>
     <div className="taxora-doc-menu"><DocumentFileLink id={doc.id}/>
       {confirm ? <><span>Ta bort från aktiva underlag? Originalet bevaras.</span><button type="button" disabled={busy} onClick={() => setConfirm(false)}>Avbryt</button><button type="button" className="taxora-doc-remove" disabled={busy} onClick={() => onRemove(doc.id)}>Bekräfta borttagning</button></> :
@@ -106,7 +106,7 @@ export function MonthlyDocuments({ documents, months, onUpdate, onRemove, busy }
   const visible = documents.filter(doc => !manualReport(doc) && (filter === 'all' || doc.kind === filter));
   const uploadedReports = documents.filter(manualReport);
   return <div className="taxora-month-documents">
-    {uploadedReports.length > 0 && <><h3>Manuellt uppladdade Åkarnet-rapporter</h3>{uploadedReports.map(doc => <ManualReportRow key={doc.id} doc={doc} busy={busy} onRemove={onRemove}/>)}</>}
+    {uploadedReports.length > 0 && <><h3>Uppladdade Åkarnet-rapporter</h3>{uploadedReports.map(doc => <ManualReportRow key={doc.id} doc={doc} busy={busy} onRemove={onRemove}/>)}</>}
     <h3>Övriga bokföringsunderlag</h3>
     <div className="taxora-doc-filters" aria-label="Filtrera dokument">
       {([['all','Alla'],['receipt','Kvitton'],['invoice','Fakturor'],['other','Övrigt']] as const).map(([key,label]) => <button type="button" key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>{label}</button>)}
@@ -114,7 +114,7 @@ export function MonthlyDocuments({ documents, months, onUpdate, onRemove, busy }
     {visible.length === 0 && <p className="taxora-doc-empty">{documents.length ? 'Inga underlag av den valda typen.' : 'Inga övriga underlag. Lägg till filer ovan.'}</p>}
     {visible.map(doc => <div className="taxora-doc-list-item" key={doc.id}>
       <div className="taxora-doc-row"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 13h6m-6 4h6"/></svg>
-        <div className="taxora-doc-file"><strong className="taxora-doc-filename">{doc.supplier || doc.fileName}</strong><small>{doc.documentDate || ""} {kindLabels[doc.kind]} · {doc.analysisState === "sorted" ? "AI-sorterat" : "Manuell placering"}</small>{doc.grossAmount != null && <small>{doc.grossAmount.toLocaleString("sv-SE")} {doc.currency || ""}</small>}</div>
+        <div className="taxora-doc-file"><strong className="taxora-doc-filename">{doc.supplier || doc.fileName}</strong><small>{doc.documentDate || ""} {kindLabels[doc.kind]}</small>{doc.grossAmount != null && <small>{doc.grossAmount.toLocaleString("sv-SE")} {doc.currency || ""}</small>}</div>
         <button className="taxora-doc-more" type="button" aria-label={'Alternativ för ' + doc.fileName} aria-expanded={menu === doc.id} onClick={() => { setMenu(menu === doc.id ? null : doc.id); setEditing(null); setConfirm(null); }}>⋮</button>
       </div>
       {menu === doc.id && <div className="taxora-doc-menu">

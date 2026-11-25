@@ -61,10 +61,10 @@ public static class AccountingDocumentEndpoints
             var owner = await Owner(http, db, ct);
             if (owner is null) return Results.Forbid();
             if (!store.IsConfigured) return Results.StatusCode(503);
-            if (!http.Request.HasFormContentType) return Results.BadRequest(new { message = "Använd multipart/form-data." });
+            if (!http.Request.HasFormContentType) return Results.BadRequest(new { message = "Välj en fil och försök igen." });
             if (!await antiforgery.IsRequestValidAsync(http)) return Results.BadRequest(new { message = "Uppdatera sidan och försök igen." });
             var form = await http.Request.ReadFormAsync(ct);
-            if (form.Files.Count != 1) return Results.BadRequest(new { message = "Skicka en fil per anrop." });
+            if (form.Files.Count != 1) return Results.BadRequest(new { message = "Det gick inte att ladda upp filen. Försök igen." });
             var file = form.Files[0];
             if (file.Length <= 0 || file.Length > MaxBytes) return Results.BadRequest(new { message = "Max 25 MB per fil." });
             var name = Path.GetFileName(file.FileName.Replace('\\', '/'));
@@ -84,10 +84,10 @@ public static class AccountingDocumentEndpoints
                 bool signature = xlsx
                     ? bytes.AsSpan().StartsWith(new byte[] { 0x50, 0x4b, 0x03, 0x04 })
                     : bytes.AsSpan().StartsWith(new byte[] { 0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1 });
-                if (!signature) return Results.BadRequest(new { message = "Excel-filens innehåll stämmer inte med filformatet." });
+                if (!signature) return Results.BadRequest(new { message = "Vi kunde inte läsa Excel-filen. Kontrollera filen och försök igen." });
                 if (await db.SourceDocuments.AsNoTracking().AnyAsync(d => d.OrganizationId == owner.Value.Organization &&
                     d.Sha256.ToUpper() == hash, ct))
-                    return Results.Conflict(new { message = "Rapporten finns redan bland hämtade Åkarnet-underlag. Ingen ny rapport har skapats." });
+                    return Results.Conflict(new { code = "duplicate_document", message = "Rapporten finns redan bland hämtade underlag." });
                 try
                 {
                     var now = TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow, "Europe/Stockholm");
@@ -95,13 +95,13 @@ public static class AccountingDocumentEndpoints
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
                 {
-                    return Results.BadRequest(new { message = "Excel-filen kunde inte identifieras som ett giltigt Åkarnet-exportformat. Inget underlag har sparats." });
+                    return Results.BadRequest(new { message = "Vi känner inte igen rapporten från Åkarnet. Kontrollera att du har valt rätt fil." });
                 }
                 type = xlsx ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : "application/vnd.ms-excel";
             }
             if (type is null) return Results.BadRequest(new { message = "PDF, JPEG, PNG, WebP och Åkarnet Excel (XLS/XLSX) stöds." });
             if (await db.AccountingDocuments.AnyAsync(d => d.OrganizationId == owner.Value.Organization && d.Sha256 == hash, ct))
-                return Results.Conflict(new { message = "Underlaget har redan laddats upp." });
+                return Results.Conflict(new { code = "duplicate_document", message = "Underlaget finns redan. Ingen dubblett skapades." });
             var id = Guid.NewGuid();
             var doc = new AccountingDocument
             {
@@ -119,7 +119,7 @@ public static class AccountingDocumentEndpoints
             try { await db.SaveChangesAsync(ct); }
             catch (DbUpdateException e) when (e.InnerException is PostgresException p && p.SqlState == PostgresErrorCodes.UniqueViolation)
             {
-                return Results.Conflict(new { message = "Underlaget har redan laddats upp." });
+                return Results.Conflict(new { code = "duplicate_document", message = "Underlaget finns redan. Ingen dubblett skapades." });
             }
             http.Response.Headers.CacheControl = "no-store";
             return Results.Created($"/api/accounting-documents/{id}/original", Dto(doc));

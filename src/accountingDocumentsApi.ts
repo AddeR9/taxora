@@ -2,11 +2,15 @@ import type { DocumentKind, DraftDocument } from './AccountingDocuments';
 
 type StoredDocument = { id: string; fileName: string; period: string | null; kind: DocumentKind; analysisState: string; status: string; supplier?: string; documentDate?: string; grossAmount?: number; vatAmount?: number; currency?: string };
 const base = '/api/accounting-documents';
+export class DocumentRequestError extends Error {
+  constructor(message: string, public readonly code?: string) { super(message); }
+}
 async function checked(response: Response) {
   if (response.ok) return response;
-  let message = 'Dokumentåtgärden misslyckades (' + response.status + ').';
-  try { const body = await response.json(); message = body.message || body.detail || message; } catch { /* non-JSON */ }
-  throw new Error(message);
+  let message = 'Det gick inte att hantera underlaget. Försök igen.';
+  let code: string | undefined;
+  try { const body = await response.json(); if (typeof body.message === 'string') message = body.message; if (typeof body.code === 'string') code = body.code; } catch { /* non-JSON */ }
+  throw new DocumentRequestError(message, code);
 }
 async function csrf() {
   const response = await checked(await fetch('/api/auth/csrf', { credentials: 'include', cache: 'no-store' }));
