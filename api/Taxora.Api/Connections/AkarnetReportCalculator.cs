@@ -15,7 +15,84 @@ public static class AkarnetReportCalculator
     static AkarnetReportCalculator() =>
         System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
 
-    public static AkarnetSummary Calculate(string path, string expectedSha256)
+    // Manual uploads are recognized by their schema, never authenticated by their
+    // filename, company text or ServiceNumber. Period is a candidate, not proof of completeness.
+    public static DateOnly? InspectManualUpload(byte[] bytes, bool xlsx, DateOnly today)
+    {
+        var periods = InspectManualPeriods(bytes, xlsx, today);
+        return periods.Count == 1 ? periods[0] : null;
+    }
+
+    // Åkarnet exports are shift-based. Keep a shift together by its start month,
+    // including a shift that ends after midnight at a month boundary.
+    // A visible shift does not prove that its entire month was exported.
+    public static IReadOnlyList<DateOnly> InspectManualPeriods(byte[] bytes, bool xlsx, DateOnly today)
+    {
+        if (bytes.Length == 0 || bytes.Length > 25 * 1024 * 1024)
+            throw new InvalidDataException("Invalid report size");
+        using var stream = new MemoryStream(bytes, writable: false);
+        if (xlsx)
+        {
+            using var archive = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Read, leaveOpen: true);
+            if (archive.Entries.Count > 2000 || archive.Entries.Sum(e => e.Length) > 100L * 1024 * 1024 ||
+                archive.GetEntry("xl/workbook.xml") is null)
+                throw new InvalidDataException("Unsupported workbook");
+            stream.Position = 0;
+        }
+        using var reader = ExcelReaderFactory.CreateReader(stream);
+        if (!reader.Read() || reader.FieldCount > 256 || reader.RowCount > 200000)
+            throw new InvalidDataException("Invalid workbook dimensions");
+        var headers = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < reader.FieldCount; i++)
+        {
+            var header = reader.GetValue(i)?.ToString()?.Trim();
+            if (!string.IsNullOrEmpty(header) && !headers.TryAdd(header, i))
+                throw new InvalidDataException("Duplicate header");
+        }
+        var required = new[] { "Shift", "CarRegisterNumber", "Company", "Driver",
+            "ShiftStartTime", "ShiftEndTime", "PaymentType", "Price", "VatPercent",
+            "VatNetto", "VatAmount", "VatBrutto", "Waste" };
+        if (required.Any(name => !headers.ContainsKey(name)))
+            throw new InvalidDataException("Unknown Åkarnet format");
+        var periods = new SortedSet<DateOnly>();
+        var shiftPeriods = new Dictionary<string, DateOnly>(StringComparer.Ordinal);
+        var currentMonth = new DateOnly(today.Year, today.Month, 1);
+        int rows = 0;
+        while (reader.Read())
+        {
+            if (++rows > 200000) throw new InvalidDataException("Too many rows");
+            if (Enumerable.Range(0, reader.FieldCount).All(i => string.IsNullOrWhiteSpace(reader.GetValue(i)?.ToString())))
+                continue;
+            var start = ReadShiftDate(reader.GetValue(headers["ShiftStartTime"]));
+            var end = ReadShiftDate(reader.GetValue(headers["ShiftEndTime"]));
+            var day = DateOnly.FromDateTime(start);
+            var month = new DateOnly(day.Year, day.Month, 1);
+            if (month >= currentMonth || day.Year < today.Year - 2 ||
+                DateOnly.FromDateTime(end) > today || end < start)
+                throw new InvalidDataException("Invalid or unclosed shift period");
+            var shift = reader.GetValue(headers["Shift"])?.ToString()?.Trim();
+            if (string.IsNullOrWhiteSpace(shift))
+                throw new InvalidDataException("Missing shift identifier");
+            if (shiftPeriods.TryGetValue(shift, out var prior) && prior != month)
+                throw new InvalidDataException("Shift spans conflicting start months");
+            shiftPeriods[shift] = month;
+            periods.Add(month);
+        }
+        if (reader.NextResult()) throw new InvalidDataException("Unexpected additional worksheet");
+        return periods.ToArray();
+    }
+
+    private static DateTime ReadShiftDate(object? value)
+    {
+        if (value is DateTime date) return date;
+        if (DateTime.TryParseExact(value?.ToString(),
+            new[] { "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy-MM-ddTHH:mm:ss", "yyyy-MM-dd" },
+            CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed))
+            return parsed;
+        throw new InvalidDataException("Missing or invalid shift date");
+    }
+
+    public static AkarnetSummary Calculate(string path, string expectedSha256, DateOnly? period = null)
     {
         using var stream = File.OpenRead(path);
         if (stream.Length == 0 || stream.Length > 50 * 1024 * 1024)
@@ -31,7 +108,7 @@ public static class AkarnetReportCalculator
                 StringComparer.OrdinalIgnoreCase);
         var needed = new[] { "Shift", "PaymentType", "Price", "VatPercent",
             "VatNetto", "VatAmount", "VatBrutto", "Waste" };
-        if (needed.Any(name => !headers.ContainsKey(name)))
+        if (needed.Any(name => !headers.ContainsKey(name)) || (period.HasValue && !headers.ContainsKey("ShiftStartTime")))
             throw new InvalidDataException("Unknown Åkarnet format");
         object? Cell(string key) => reader.GetValue(headers[key]);
         static decimal Amount(object? val)
@@ -49,11 +126,19 @@ public static class AkarnetReportCalculator
         int paidCount = 0, bomCount = 0;
         decimal paidGross = 0, paidNet = 0, paidVat = 0, bomGross = 0;
         var shifts = new HashSet<string>(StringComparer.Ordinal);
+        bool periodFound = false;
         while (reader.Read())
         {
             // Some exports contain fully blank trailing lines.
-            if (Enumerable.Range(0, reader.FieldCount).All(i => reader.GetValue(i) is null))
+            if (Enumerable.Range(0, reader.FieldCount).All(i => reader.GetValue(i) is null ||
+                (period.HasValue && string.IsNullOrWhiteSpace(reader.GetValue(i)?.ToString()))))
                 continue;
+            if (period is DateOnly requested)
+            {
+                var start = ReadShiftDate(Cell("ShiftStartTime"));
+                if (new DateOnly(start.Year, start.Month, 1) != requested) continue;
+                periodFound = true;
+            }
             var shift = Cell("Shift")?.ToString()?.Trim();
             if (!string.IsNullOrWhiteSpace(shift)) shifts.Add(shift);
             var type = Cell("PaymentType")?.ToString()?.Trim() ?? "";
@@ -84,6 +169,7 @@ public static class AkarnetReportCalculator
             else if (price != 0 || gross != 0 || vat != 0 || net != 0 || waste != 0)
                 throw new InvalidDataException("Unknown nonzero payment type");
         }
+        if (period.HasValue && !periodFound) throw new InvalidDataException("Requested month absent from report");
         return new AkarnetSummary(shifts.Count, paidCount,
             Money(paidGross), Money(paidNet), Money(paidVat), bomCount, Money(bomGross));
     }

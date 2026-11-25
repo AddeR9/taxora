@@ -42,7 +42,9 @@ public static class SalesPosting
             "approved" => "Försäljningsförslaget är godkänt. Det är inte bokfört.",
             "stale" => "Rapporten har ändrats eller kan inte verifieras. Återöppna och kontrollera konteringen.",
             "empty" => "Verifierat tom rapport – ingen försäljningskontering behövs.",
-            "ready" => "Kontrollera appbetalningar, motkonto och moms innan godkännande.",
+            "ready" => details.ManualUpload
+                ? "Manuellt uppladdad rapport. Kontrollera företag, fullständig period, appbetalningar, motkonto och moms innan godkännande."
+                : "Kontrollera appbetalningar, motkonto och moms innan godkännande.",
             _ => "Försäljningen kan inte konteras automatiskt från detta underlag. Kontrollera originalet."
         };
         return new(state, report.SalesPostingRevision, details.SourceDocumentId,

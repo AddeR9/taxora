@@ -1,3 +1,4 @@
+using Taxora.Api.Accounting;
 using System.Security.Claims;
 using System.Net;
 using System.IO;
@@ -206,26 +207,26 @@ public static class ConnectionEndpoints
 
         api.MapGet("/reports/{reportId:guid}/file", async (
             Guid reportId, HttpContext http, TaxoraDb db, IWebHostEnvironment env,
-            AkarnetCloudBrowserClient cloudBrowser, CancellationToken ct) =>
+            AkarnetCloudBrowserClient cloudBrowser, IAccountingObjectStore store, CancellationToken ct) =>
         {
             var uid = Me(http);
             if (uid is null) return Results.Unauthorized();
             var scope = MemberReports(db, uid.Value).Where(r => r.Id == reportId);
             var report = await scope.FirstOrDefaultAsync(ct);
             if (report is null) return Results.NotFound();
-            return await ReportReadService.DownloadAsync(db, report, http, env, cloudBrowser, () => scope.AnyAsync(ct), ct);
+            return await ReportReadService.DownloadAsync(db, report, http, env, cloudBrowser, store, () => scope.AnyAsync(ct), ct);
         });
 
         api.MapGet("/reports/{reportId:guid}/details", async (
             Guid reportId, HttpContext http, TaxoraDb db, IWebHostEnvironment env,
-            AkarnetCloudBrowserClient cloudBrowser, CancellationToken ct) =>
+            AkarnetCloudBrowserClient cloudBrowser, IAccountingObjectStore store, CancellationToken ct) =>
         {
             var uid = Me(http);
             if (uid is null) return Results.Unauthorized();
             var scope = MemberReports(db, uid.Value).Where(r => r.Id == reportId);
             var report = await scope.FirstOrDefaultAsync(ct);
             if (report is null) return Results.NotFound();
-            var details = await ReportReadService.DetailsAsync(db, report, env, cloudBrowser, ct);
+            var details = await ReportReadService.DetailsAsync(db, report, env, cloudBrowser, store, ct);
             if (!await scope.AnyAsync(ct)) return Results.NotFound();
             http.Response.Headers.CacheControl = "no-store, private";
             return Results.Ok(details);
@@ -234,14 +235,14 @@ public static class ConnectionEndpoints
         // Retain the existing summary contract for older clients.
         api.MapGet("/reports/{reportId:guid}/summary", async (
             Guid reportId, HttpContext http, TaxoraDb db, IWebHostEnvironment env,
-            AkarnetCloudBrowserClient cloudBrowser, CancellationToken ct) =>
+            AkarnetCloudBrowserClient cloudBrowser, IAccountingObjectStore store, CancellationToken ct) =>
         {
             var uid = Me(http);
             if (uid is null) return Results.Unauthorized();
             var scope = MemberReports(db, uid.Value).Where(r => r.Id == reportId && r.Source == "akarnet");
             var report = await scope.FirstOrDefaultAsync(ct);
             if (report is null) return Results.NotFound();
-            var details = await ReportReadService.DetailsAsync(db, report, env, cloudBrowser, ct);
+            var details = await ReportReadService.DetailsAsync(db, report, env, cloudBrowser, store, ct);
             if (!await scope.AnyAsync(ct)) return Results.NotFound();
             http.Response.Headers.CacheControl = "no-store, private";
             return details.Summary is null ? Results.UnprocessableEntity(new { message = "Underlaget kunde inte beräknas säkert." }) : Results.Ok(details.Summary);
@@ -282,8 +283,7 @@ public static class ConnectionEndpoints
         {
             var userId = Me(http);
             if (userId is null) return Results.Unauthorized();
-            var reports = await db.MonthlyReports.AsNoTracking()
-                .Where(x => x.UserId == userId.Value)
+            var reports = await MemberReports(db, userId.Value)
                 .OrderByDescending(x => x.Period)
                 .Select(x => new { x.Id, x.Period, x.Source, x.Status, x.CreatedAt,
                     hasFile = db.SourceDocuments.Any(d => d.MonthlyReportId == x.Id &&

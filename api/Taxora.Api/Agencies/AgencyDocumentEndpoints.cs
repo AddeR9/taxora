@@ -14,7 +14,7 @@ public sealed record ReviewAccountingDocument(Guid Revision, bool Confirmed, str
     DateOnly? DocumentDate, string? Month, string? Currency, decimal? GrossAmount, decimal? VatAmount);
 
 public sealed record PostingInput(Guid Revision, string? ExpenseAccount, string? PaymentAccount, decimal? DeductibleVat, bool Confirmed);
-public sealed record SalesPostingInput(Guid? Revision, Guid SourceDocumentId, string? PaymentAccount, bool Confirmed);
+public sealed record SalesPostingInput(Guid? Revision, Guid SourceDocumentId, string? PaymentAccount, bool Confirmed, bool ManualSourceConfirmed = false);
 public sealed record SalesReopenInput(Guid? Revision, string? Reason);
 public sealed record ReopenInput(Guid Revision, string? Reason);
 public sealed record PostingLine(string Account, decimal Debit, decimal Credit);
@@ -60,22 +60,22 @@ public static class AgencyDocumentEndpoints
                     db.AgencyMembers.Any(m => m.AgencyId == l.AgencyId && m.UserId == uid)));
 
         api.MapGet("/reports/{reportId:guid}/details", async (Guid org, Guid reportId, HttpContext http,
-            TaxoraDb db, IWebHostEnvironment env, AkarnetCloudBrowserClient browser, CancellationToken ct) =>
+            TaxoraDb db, IWebHostEnvironment env, AkarnetCloudBrowserClient browser, IAccountingObjectStore store, CancellationToken ct) =>
         {
             var uid = UserId(http);
             if (uid is null) return Results.Unauthorized();
             var scope = AgencyReports(db, uid.Value, org).Where(r => r.Id == reportId);
             var report = await scope.FirstOrDefaultAsync(ct);
             if (report is null) return Results.NotFound();
-            var details = await ReportReadService.DetailsAsync(db, report, env, browser, ct);
+            var details = await ReportReadService.DetailsAsync(db, report, env, browser, store, ct);
             if (!await scope.AnyAsync(ct)) return Results.NotFound();
             http.Response.Headers.CacheControl = "no-store, private";
-            return Results.Ok(new { details.Status, details.Summary, details.HasFile,
+            return Results.Ok(new { details.Status, details.Summary, details.HasFile, details.ManualUpload,
                 salesPosting = report.Source == "akarnet" ? SalesPosting.View(report, details) : null });
         });
 
         api.MapPost("/reports/{reportId:guid}/sales-posting", async (Guid org, Guid reportId, SalesPostingInput input,
-            HttpContext http, IAntiforgery csrf, TaxoraDb db, IWebHostEnvironment env, AkarnetCloudBrowserClient browser, CancellationToken ct) =>
+            HttpContext http, IAntiforgery csrf, TaxoraDb db, IWebHostEnvironment env, AkarnetCloudBrowserClient browser, IAccountingObjectStore store, CancellationToken ct) =>
         {
             var uid = UserId(http);
             if (uid is null) return Results.Unauthorized();
@@ -88,7 +88,9 @@ public static class AgencyDocumentEndpoints
                     db.AgencyMembers.Any(m => m.AgencyId == l.AgencyId && m.UserId == uid.Value && (m.Role == "owner" || m.Role == "admin"))));
             var report = await scope.FirstOrDefaultAsync(ct);
             if (report is null) return Results.Conflict(new { message = "Rapporten har ändrats. Uppdatera perioden." });
-            var details = await ReportReadService.DetailsAsync(db, report, env, browser, ct);
+            var details = await ReportReadService.DetailsAsync(db, report, env, browser, store, ct);
+            if (details.ManualUpload && !input.ManualSourceConfirmed)
+                return Results.BadRequest(new { message = "Bekräfta rapportens företagstillhörighet och fullständighet innan kontering." });
             var snapshot = SalesPosting.Create(details, input.PaymentAccount, uid.Value, agency.Value);
             if (snapshot is null || snapshot.SourceDocumentId != input.SourceDocumentId)
                 return Results.Conflict(new { message = "Rapporten eller beloppen kan inte verifieras. Uppdatera perioden." });
@@ -135,14 +137,14 @@ public static class AgencyDocumentEndpoints
         });
 
         api.MapGet("/reports/{reportId:guid}/file", async (Guid org, Guid reportId, HttpContext http,
-            TaxoraDb db, IWebHostEnvironment env, AkarnetCloudBrowserClient browser, CancellationToken ct) =>
+            TaxoraDb db, IWebHostEnvironment env, AkarnetCloudBrowserClient browser, IAccountingObjectStore store, CancellationToken ct) =>
         {
             var uid = UserId(http);
             if (uid is null) return Results.Unauthorized();
             var scope = AgencyReports(db, uid.Value, org).Where(r => r.Id == reportId);
             var report = await scope.FirstOrDefaultAsync(ct);
             if (report is null) return Results.NotFound();
-            return await ReportReadService.DownloadAsync(db, report, http, env, browser, () => scope.AnyAsync(ct), ct);
+            return await ReportReadService.DownloadAsync(db, report, http, env, browser, store, () => scope.AnyAsync(ct), ct);
         });
         api.MapGet("/periods", async (Guid org, HttpContext http, TaxoraDb db, CancellationToken ct) =>
         {
@@ -226,7 +228,7 @@ public static class AgencyDocumentEndpoints
                       d.PostingHintsJson.Contains("\"ruleVersion\":\"bas-example-v1\"") &&
                       d.PostingHintsJson.Contains("\"expenseAccount\":null"))) &&
                     d.PostingJson == null && d.ByteLength <= 10 * 1024 * 1024 &&
-                    d.AnalysisState != "queued" && d.AnalysisState != "processing")
+                    d.AnalysisState != "queued" && d.AnalysisState != "processing" && d.AnalysisState != "manual_akarnet")
                 .ExecuteUpdateAsync(s => s.SetProperty(d => d.PostingHintState, "queued")
                     .SetProperty(d => d.Revision, Guid.NewGuid()), ct);
             return count == 1 ? Results.Ok(new { message = "Underlaget har köats för kostnadstolkning." })
@@ -246,7 +248,7 @@ public static class AgencyDocumentEndpoints
                 !ValidAmount(input.DeductibleVat) || input.DeductibleVat < 0)
                 return Results.BadRequest(new { message = "Välj konton och ange avdragsgill moms." });
             var target = WriterScope(db, uid.Value, org, agency.Value).Where(d => d.Id == id &&
-                d.Revision == input.Revision && d.Status == "reviewed" && d.PostingJson == null &&
+                d.Revision == input.Revision && d.Status == "reviewed" && d.AnalysisState != "manual_akarnet" && d.PostingJson == null &&
                 d.PostingHintState != "queued" && d.PostingHintState != "processing" && d.Period != null && d.Currency == "SEK" && (d.Kind == "receipt" || d.Kind == "invoice"));
             var doc = await target.AsNoTracking().FirstOrDefaultAsync(ct);
             if (doc is null) return Results.Conflict(new { message = "Underlaget har ändrats eller stöds inte av den enkla konteringen." });
@@ -343,7 +345,7 @@ public static class AgencyDocumentEndpoints
                 return Results.BadRequest(new { message = "Momsbeloppet måste stämma med totalbeloppets tecken och storlek." });
             var target = Visible(db, uid.Value, org, true).Where(d => d.Id == id &&
                 d.Revision == input.Revision && d.Status == "needs_review" &&
-                d.AnalysisState != "queued" && d.AnalysisState != "processing" &&
+                d.AnalysisState != "queued" && d.AnalysisState != "processing" && d.AnalysisState != "manual_akarnet" &&
                 db.AgencyClientLinks.Any(l => l.OrganizationId == org && l.Status == "active" && l.AgencyId == agency &&
                     db.AgencyMembers.Any(m => m.AgencyId == agency && m.UserId == uid && (m.Role == "owner" || m.Role == "admin"))));
             var before = await target.AsNoTracking().Select(d => new { d.Kind, d.Period, d.DocumentDate, d.Supplier,

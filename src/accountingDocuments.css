@@ -75,3 +75,9 @@
  .taxora-doc-review-row>.taxora-doc-filename{grid-column:1/-1}
 }
 @media(prefers-reduced-motion:reduce){.taxora-month-chevron{transition:none}}
+
+.taxora-doc-message{margin-top:12px;border:1px solid #d7dde6;border-radius:7px;padding:12px 14px;display:grid;gap:4px;background:#f5f6f7;color:#0c2344;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+.taxora-doc-message>strong{font-size:14px}
+.taxora-doc-message-error{border-left:3px solid #9a332e;background:#fff}
+.taxora-doc-message .taxora-doc-link{justify-self:start;padding:4px 0}
+@media(max-width:700px){.taxora-drop-area{padding:16px 10px;gap:8px}.taxora-drop-area>svg{width:28px;height:28px}.taxora-drop-area>strong{font-size:16px}.taxora-drop-area>small{font-size:12px}}

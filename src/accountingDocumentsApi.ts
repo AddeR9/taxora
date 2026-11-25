@@ -2,11 +2,15 @@ import type { DocumentKind, DraftDocument } from './AccountingDocuments';
 
 type StoredDocument = { id: string; fileName: string; period: string | null; kind: DocumentKind; analysisState: string; status: string; supplier?: string; documentDate?: string; grossAmount?: number; vatAmount?: number; currency?: string };
 const base = '/api/accounting-documents';
+export class DocumentRequestError extends Error {
+  constructor(message: string, public readonly code?: string) { super(message); }
+}
 async function checked(response: Response) {
   if (response.ok) return response;
-  let message = 'Dokumentåtgärden misslyckades (' + response.status + ').';
-  try { const body = await response.json(); message = body.message || body.detail || message; } catch { /* non-JSON */ }
-  throw new Error(message);
+  let message = 'Det gick inte att hantera underlaget. Försök igen.';
+  let code: string | undefined;
+  try { const body = await response.json(); if (typeof body.message === 'string') message = body.message; if (typeof body.code === 'string') code = body.code; } catch { /* non-JSON */ }
+  throw new DocumentRequestError(message, code);
 }
 async function csrf() {
   const response = await checked(await fetch('/api/auth/csrf', { credentials: 'include', cache: 'no-store' }));
@@ -23,10 +27,12 @@ export async function listDocuments(): Promise<DraftDocument[]> {
   }
   throw new Error('För många underlag för att visa hela listan.');
 }
-export async function uploadDocument(file: File): Promise<DraftDocument> {
+export type UploadResult = { reportImported: true; alreadyPresent: boolean; reportId: string; period: string; periods?: string[]; importedCount?: number } | { reportImported: false; document: DraftDocument };
+export async function uploadDocument(file: File): Promise<UploadResult> {
   const form = new FormData(); form.append('file', file);
   const response = await checked(await fetch(base, { method: 'POST', credentials: 'include', headers: { 'X-Taxora-CSRF': await csrf() }, body: form }));
-  return convert(await response.json() as StoredDocument);
+  const body = await response.json();
+  return body.reportImported === true ? body as Extract<UploadResult, {reportImported:true}> : {reportImported:false, document:convert(body as StoredDocument)};
 }
 export async function saveDocument(doc: DraftDocument) {
   await checked(await fetch(base + '/' + encodeURIComponent(doc.id), { method: 'PUT', credentials: 'include', headers: { 'X-Taxora-CSRF': await csrf(), 'Content-Type': 'application/json' }, body: JSON.stringify({ month: doc.month || null, kind: doc.kind }) }));

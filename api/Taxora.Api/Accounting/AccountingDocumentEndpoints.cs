@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Taxora.Api.Data;
+using Taxora.Api.Connections;
 
 namespace Taxora.Api.Accounting;
 
@@ -60,10 +61,10 @@ public static class AccountingDocumentEndpoints
             var owner = await Owner(http, db, ct);
             if (owner is null) return Results.Forbid();
             if (!store.IsConfigured) return Results.StatusCode(503);
-            if (!http.Request.HasFormContentType) return Results.BadRequest(new { message = "Använd multipart/form-data." });
+            if (!http.Request.HasFormContentType) return Results.BadRequest(new { message = "Välj en fil och försök igen." });
             if (!await antiforgery.IsRequestValidAsync(http)) return Results.BadRequest(new { message = "Uppdatera sidan och försök igen." });
             var form = await http.Request.ReadFormAsync(ct);
-            if (form.Files.Count != 1) return Results.BadRequest(new { message = "Skicka en fil per anrop." });
+            if (form.Files.Count != 1) return Results.BadRequest(new { message = "Det gick inte att ladda upp filen. Försök igen." });
             var file = form.Files[0];
             if (file.Length <= 0 || file.Length > MaxBytes) return Results.BadRequest(new { message = "Max 25 MB per fil." });
             var name = Path.GetFileName(file.FileName.Replace('\\', '/'));
@@ -73,10 +74,13 @@ public static class AccountingDocumentEndpoints
             var bytes = buffer.ToArray();
             if (bytes.Length == 0 || bytes.Length > MaxBytes) return Results.BadRequest();
             var type = Detect(bytes);
-            if (type is null) return Results.BadRequest(new { message = "PDF, JPEG, PNG och WebP stöds i denna version." });
+            var extension = Path.GetExtension(name).ToLowerInvariant();
             var hash = Convert.ToHexString(SHA256.HashData(bytes));
+            if (extension is ".xls" or ".xlsx")
+                return await ManualAkarnetImport.ImportAsync(db, store, owner.Value.User, owner.Value.Organization, bytes, extension, hash, ct);
+            if (type is null) return Results.BadRequest(new { message = "PDF, JPEG, PNG, WebP och Åkarnet Excel (XLS/XLSX) stöds." });
             if (await db.AccountingDocuments.AnyAsync(d => d.OrganizationId == owner.Value.Organization && d.Sha256 == hash, ct))
-                return Results.Conflict(new { message = "Underlaget har redan laddats upp." });
+                return Results.Conflict(new { code = "duplicate_document", message = "Underlaget finns redan. Ingen dubblett skapades." });
             var id = Guid.NewGuid();
             var doc = new AccountingDocument
             {
@@ -92,7 +96,7 @@ public static class AccountingDocumentEndpoints
             try { await db.SaveChangesAsync(ct); }
             catch (DbUpdateException e) when (e.InnerException is PostgresException p && p.SqlState == PostgresErrorCodes.UniqueViolation)
             {
-                return Results.Conflict(new { message = "Underlaget har redan laddats upp." });
+                return Results.Conflict(new { code = "duplicate_document", message = "Underlaget finns redan. Ingen dubblett skapades." });
             }
             http.Response.Headers.CacheControl = "no-store";
             return Results.Created($"/api/accounting-documents/{id}/original", Dto(doc));
@@ -130,7 +134,7 @@ public static class AccountingDocumentEndpoints
                 period = parsed;
             }
             var count = await db.AccountingDocuments.Where(d => d.Id == id && d.OrganizationId == owner.Value.Organization &&
-                d.ExcludedAt == null && d.Status == "needs_review")
+                d.ExcludedAt == null && d.Status == "needs_review" && d.AnalysisState != "manual_akarnet")
                 .ExecuteUpdateAsync(s => s.SetProperty(d => d.Period, period).SetProperty(d => d.Kind, input.Kind!).SetProperty(d => d.AnalysisState, "manual").SetProperty(d => d.Revision, Guid.NewGuid()), ct);
             return count == 1 ? Results.NoContent() : Results.NotFound();
         });

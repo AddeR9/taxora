@@ -1,10 +1,11 @@
 using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
 using Taxora.Api.Data;
+using Taxora.Api.Accounting;
 
 namespace Taxora.Api.Connections;
 
-public sealed record ReportDetails(string Status, AkarnetSummary? Summary, bool HasFile, Guid? SourceDocumentId = null);
+public sealed record ReportDetails(string Status, AkarnetSummary? Summary, bool HasFile, Guid? SourceDocumentId = null, bool ManualUpload = false);
 
 // Call only after verifying the caller's access to the report's organization.
 // Both portals read the same latest eligible source and the same calculator.
@@ -17,12 +18,20 @@ public static class ReportReadService
             .OrderByDescending(d => d.CreatedAt).ThenByDescending(d => d.Id).FirstOrDefaultAsync(ct);
 
     public static async Task<byte[]?> ReadVerifiedAsync(SourceDocument doc, IWebHostEnvironment env,
-        AkarnetCloudBrowserClient browser, CancellationToken ct)
+        AkarnetCloudBrowserClient browser, IAccountingObjectStore store, CancellationToken ct)
     {
         if (doc.ByteLength <= 0 || doc.ByteLength > 50 * 1024 * 1024 ||
             Path.GetExtension(doc.FileName).ToLowerInvariant() is not (".xls" or ".xlsx")) return null;
         byte[]? bytes;
-        if (doc.LocalStorageKey.StartsWith("cloud:", StringComparison.Ordinal))
+        if (ManualAkarnetImport.IsManual(doc))
+        {
+            var key = doc.LocalStorageKey.Split(':');
+            if (key.Length != 3 || !Guid.TryParseExact(key[1], "N", out var org) ||
+                !Guid.TryParseExact(key[2], "N", out var original) || org != doc.OrganizationId || !store.IsConfigured)
+                return null;
+            bytes = await store.ReadAsync(ManualAkarnetImport.ObjectKey(doc.OrganizationId, original), ct);
+        }
+        else if (doc.LocalStorageKey.StartsWith("cloud:", StringComparison.Ordinal))
         {
             var key = doc.LocalStorageKey.Split(':');
             if (key.Length != 3 || !Guid.TryParseExact(key[1], "N", out var org) ||
@@ -42,7 +51,7 @@ public static class ReportReadService
     }
 
     public static async Task<ReportDetails> DetailsAsync(TaxoraDb db, MonthlyReport report,
-        IWebHostEnvironment env, AkarnetCloudBrowserClient browser, CancellationToken ct)
+        IWebHostEnvironment env, AkarnetCloudBrowserClient browser, IAccountingObjectStore store, CancellationToken ct)
     {
         var doc = await LatestAsync(db, report, ct);
         var active = await db.SyncRuns.AsNoTracking()
@@ -56,7 +65,7 @@ public static class ReportReadService
         string? temp = null;
         try
         {
-            var bytes = await ReadVerifiedAsync(doc, env, browser, ct);
+            var bytes = await ReadVerifiedAsync(doc, env, browser, store, ct);
             if (bytes is null) return new(fallback, null, false);
             temp = Path.Combine(Path.GetTempPath(), "taxora-report-" + Guid.NewGuid().ToString("N") + Path.GetExtension(doc.FileName));
             await File.WriteAllBytesAsync(temp, bytes, ct);
@@ -65,8 +74,9 @@ public static class ReportReadService
                 return AkarnetReportCalculator.IsVerifiedEmptyExport(temp, doc.Sha256)
                     ? new("completed_empty", new AkarnetSummary(0,0,0,0,0,0,0), true, doc.Id)
                     : new("pending_review", null, true);
-            var summary = AkarnetReportCalculator.Calculate(temp, doc.Sha256);
-            return new("verified", summary, true, doc.Id);
+            var summary = AkarnetReportCalculator.Calculate(temp, doc.Sha256,
+                ManualAkarnetImport.IsManual(doc) ? report.Period : null);
+            return new("verified", summary, true, doc.Id, ManualAkarnetImport.IsManual(doc));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -77,12 +87,12 @@ public static class ReportReadService
     }
 
     public static async Task<IResult> DownloadAsync(TaxoraDb db, MonthlyReport report, HttpContext http,
-        IWebHostEnvironment env, AkarnetCloudBrowserClient browser, Func<Task<bool>> stillAuthorized, CancellationToken ct)
+        IWebHostEnvironment env, AkarnetCloudBrowserClient browser, IAccountingObjectStore store, Func<Task<bool>> stillAuthorized, CancellationToken ct)
     {
         var doc = await LatestAsync(db, report, ct);
         if (doc is null) return Results.NotFound();
         byte[]? bytes;
-        try { bytes = await ReadVerifiedAsync(doc, env, browser, ct); }
+        try { bytes = await ReadVerifiedAsync(doc, env, browser, store, ct); }
         catch (Exception ex) when (ex is not OperationCanceledException) { return Results.StatusCode(503); }
         if (bytes is null || !await stillAuthorized()) return Results.NotFound();
         http.Response.Headers.CacheControl = "no-store, private";
