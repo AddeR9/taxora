@@ -54,11 +54,6 @@ public static class ReportReadService
         IWebHostEnvironment env, AkarnetCloudBrowserClient browser, IAccountingObjectStore store, CancellationToken ct)
     {
         var doc = await LatestAsync(db, report, ct);
-        var active = await db.SyncRuns.AsNoTracking()
-            .Where(r => r.OrganizationId == report.OrganizationId && r.Provider == report.Source && r.Period == report.Period &&
-                (r.State == "queued" || r.State == "awaiting_login" || r.State == "fetching" || r.State == "validating"))
-            .OrderByDescending(r => r.CreatedAt).Select(r => r.State).FirstOrDefaultAsync(ct);
-        if (active is not null) return new(active, null, doc is not null);
         if (report.Source != "akarnet") return new(report.Status, null, doc is not null);
         var fallback = report.Status is "failed" or "error" ? report.Status : "pending_review";
         if (doc is null) return new(fallback, null, false);
