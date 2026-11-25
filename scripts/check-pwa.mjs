@@ -26,3 +26,17 @@ for(const [path,method,mode] of [['/api/auth/me','GET','navigate'],['/api/report
 let response;handlers.fetch({request:{url:'https://taxora.test/portal',method:'GET',mode:'navigate'},respondWith:p=>response=p});
 assert.equal((await response).status,503);
 console.log('PWA manifest, PNG dimensions, API bypass and offline navigation verified.');
+
+let notification;
+self.registration={showNotification:(title,options)=>{notification={title,...options};return Promise.resolve();}};
+let push;
+handlers.push({data:{json:()=>({agencyName:'Exempel Redovisning AB',monthLabel:'november 2026',month:'2026-11'})},waitUntil:p=>push=p});
+await push;
+assert.equal(notification.title,'Påminnelse från Exempel Redovisning AB');
+assert.ok(notification.body.includes('november 2026'));
+assert.equal(notification.tag,'agency-reminder-2026-11');
+assert.equal(notification.icon,'/taxora-192.png');
+handlers.push({data:{json:()=>{throw new Error('legacy');}},waitUntil:p=>push=p});
+await push;
+assert.equal(notification.title,'Taxora');
+console.log('Monthly push notification and legacy fallback verified.');
