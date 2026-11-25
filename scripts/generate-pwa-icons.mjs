@@ -24,7 +24,7 @@ function dist(x,y,ax,ay,bx,by) {
 }
 function icon(size, maskable=false) {
   const raw=Buffer.alloc(size*(size*3+1));
-  const scale=maskable?.65:1;
+  const scale=maskable ? 0.65 : 1;
   for(let y=0;y<size;y++) for(let x=0;x<size;x++) {
     let r=0,g=0,b=0;
     for(let sy=0;sy<4;sy++) for(let sx=0;sx<4;sx++) {
