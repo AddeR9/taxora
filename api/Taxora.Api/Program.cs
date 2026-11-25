@@ -247,6 +247,21 @@ if (app.Environment.IsDevelopment())
     await db.Database.MigrateAsync();
 }
 
+// Browser collection is retired. Close abandoned collection attempts without
+// deleting report history. Deploy only after legacy collection writers are stopped.
+await using (var scope = app.Services.CreateAsyncScope())
+{
+    var db = scope.ServiceProvider.GetRequiredService<TaxoraDb>();
+    var now = DateTimeOffset.UtcNow;
+    await db.SyncRuns.Where(x => x.Provider == "akarnet" &&
+        (x.State == "queued" || x.State == "awaiting_login" ||
+         x.State == "fetching" || x.State == "validating"))
+        .ExecuteUpdateAsync(s => s.SetProperty(x => x.State, "failed")
+            .SetProperty(x => x.FailureCode, "collection_retired")
+            .SetProperty(x => x.UpdatedAt, now)
+            .SetProperty(x => x.FinishedAt, (DateTimeOffset?)now));
+}
+
 app.MapGet("/api/health", () => Results.Ok(new { status = "ok" }));
 app.MapGet("/api/auth/config", () => Results.Ok(new { googleEnabled, emailEnabled = true }));
 app.MapGet("/api/auth/csrf", (HttpContext http, IAntiforgery antiforgery) =>
