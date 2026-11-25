@@ -223,7 +223,7 @@ export function Portal({ brand, user, onLogout }: { brand: ReactNode; user: Auth
         {syncRun && <SyncProgress run={syncRun} />}
 
         <div className="taxora-dashboard-grid">
-          <MonthlyReports reports={reports} activeRun={syncRun} pendingPeriod={pendingPeriod} onCollectMonth={collectMonth}/>
+          <MonthlyReports reports={reports} activeRun={syncRun} pendingPeriod={pendingPeriod} onCollectMonth={collectMonth} onReportsChanged={async () => setReports(await getReports())}/>
           <section className="taxora-connections-card" aria-labelledby="taxora-connections-title">
             <h2 id="taxora-connections-title">Anslutningar</h2>
             <div className="taxora-provider-row">

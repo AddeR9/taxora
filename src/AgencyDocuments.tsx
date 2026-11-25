@@ -265,9 +265,10 @@ export function AgencyDocuments({ organizationId }: { organizationId:string }) {
               return <div className="agency-period-report agency-period-report-detail" key={r.id}>
                 <div className="agency-period-report-top"><svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6"/></svg><span><strong>{r.source.toLowerCase()==='akarnet'?'Åkarnet':r.source}</strong><small>Månadsrapport · {monthLabel(month)}</small></span><span className={'agency-period-status '+(status.completed?'is-complete':'')}>{status.label}</span></div>
                 {r.source.toLowerCase()==='akarnet'&&<div className="agency-report-metrics"><span><small>Körpass</small><strong>{summary?.shiftCount??'–'}</strong></span><span><small>Totalt inkört</small><strong>{money(summary?.paidGross??null,'kr')}</strong></span><span><small>Moms (6 %)</small><strong>{money(summary?.paidVat??null,'kr')}</strong></span></div>}
-                {detail?.hasFile&&<a className="agency-report-download" href={'/api/agencies/organizations/'+encodeURIComponent(organizationId)+'/documents/reports/'+encodeURIComponent(r.id)+'/file'} download>Ladda ned Excel-underlag</a>}
+                {detail?.manualUpload&&<p>Manuellt uppladdad rapport. Kontrollera att den tillhör företaget och täcker hela månaden.</p>}
+                 {detail?.hasFile&&<a className="agency-report-download" href={'/api/agencies/organizations/'+encodeURIComponent(organizationId)+'/documents/reports/'+encodeURIComponent(r.id)+'/file'} download>Ladda ned Excel-underlag</a>}
                 {r.source==='akarnet'&&<SalesWorkspace key={r.id+':'+(detail?.salesPosting?.revision??'initial')+':'+(detail?.salesPosting?.sourceDocumentId??'none')}
-                  organizationId={organizationId} reportId={r.id} sales={detail?.salesPosting} busy={busy} onBusy={setBusy} onChanged={reviewed}/>} 
+                  organizationId={organizationId} reportId={r.id} sales={detail?.salesPosting} manualUpload={!!detail?.manualUpload} busy={busy} onBusy={setBusy} onChanged={reviewed}/>} 
               </div>;
             })}
 
@@ -295,7 +296,7 @@ function ExportReadiness({organizationId,month,refreshVersion,reportsReady,sales
 }
 
 const salesAccounts:Record<string,string>={'1580':'Kortfordringar','1680':'Andra kortfristiga fordringar','1510':'Kundfordringar','1930':'Företagskonto','3003':'Försäljning 6 %','2631':'Utgående moms 6 %'};
-function SalesWorkspace({organizationId,reportId,sales,busy,onBusy,onChanged}:{organizationId:string;reportId:string;sales?:SalesView|null;busy:boolean;onBusy:(value:boolean)=>void;onChanged:()=>void}){
+function SalesWorkspace({organizationId,reportId,sales,manualUpload,busy,onBusy,onChanged}:{organizationId:string;reportId:string;sales?:SalesView|null;manualUpload:boolean;busy:boolean;onBusy:(value:boolean)=>void;onChanged:()=>void}){
   const [open,setOpen]=useState(false);
   const [account,setAccount]=useState('');
   const [confirmed,setConfirmed]=useState(false);
@@ -315,7 +316,7 @@ function SalesWorkspace({organizationId,reportId,sales,busy,onBusy,onChanged}:{o
     try{
       const {token}=await checked(await fetch('/api/auth/csrf',{credentials:'include',cache:'no-store'}));
       const base='/api/agencies/organizations/'+encodeURIComponent(organizationId)+'/documents/reports/'+encodeURIComponent(reportId);
-      await checked(await fetch(base+(reopen?'/sales-reopen':'/sales-posting'),{method:'POST',credentials:'include',headers:{'Content-Type':'application/json','X-Taxora-CSRF':token},body:JSON.stringify(reopen?{revision:sales.revision,reason}:{revision:sales.revision,sourceDocumentId:sales.sourceDocumentId,paymentAccount:account,confirmed})}));
+      await checked(await fetch(base+(reopen?'/sales-reopen':'/sales-posting'),{method:'POST',credentials:'include',headers:{'Content-Type':'application/json','X-Taxora-CSRF':token},body:JSON.stringify(reopen?{revision:sales.revision,reason}:{revision:sales.revision,sourceDocumentId:sales.sourceDocumentId,paymentAccount:account,confirmed,manualSourceConfirmed:manualUpload&&confirmed})}));
       setOpen(false);setReopening(false);setConfirmed(false);onChanged();
     }catch(e){setError(e instanceof Error?e.message:'Åtgärden misslyckades.');}
     finally{setSaving(false);onBusy(false);}
@@ -330,7 +331,7 @@ function SalesWorkspace({organizationId,reportId,sales,busy,onBusy,onChanged}:{o
       {ready&&<label className="agency-sales-select">Motkonto (exempel)<select value={account} disabled={locked} onChange={e=>{setAccount(e.target.value);setConfirmed(false);}}><option value="">Välj efter avstämning</option>{['1580','1680','1510','1930'].map(a=><option key={a} value={a}>{a} – {salesAccounts[a]}</option>)}</select></label>}
       {saved&&status==='stale'&&<p role="alert">Visar tidigare godkända belopp. Återöppna för att skapa ett nytt förslag.</p>}
       <div className="agency-table-wrap"><table className="agency-sales-table"><thead><tr><th>Konto</th><th>Debet</th><th>Kredit</th></tr></thead><tbody>{rows.map((r,i)=><tr key={i}><td>{r.account}{salesAccounts[r.account]?' – '+salesAccounts[r.account]:''}</td><td>{r.debit?money(r.debit,'kr'):'–'}</td><td>{r.credit?money(r.credit,'kr'):'–'}</td></tr>)}<tr><th>Totalt</th><th>{money(rows.reduce((sum,r)=>sum+r.debit,0),'kr')}</th><th>{money(rows.reduce((sum,r)=>sum+r.credit,0),'kr')}</th></tr></tbody></table></div>
-      {ready&&<><p>Kontrollera om beloppet är en fordran eller en faktisk inbetalning. Avgifter och utbetalningar hanteras separat.</p><label className="agency-inline-check"><input type="checkbox" checked={confirmed} disabled={locked} onChange={e=>setConfirmed(e.target.checked)}/> Jag har kontrollerat försäljning, moms, kontoplan och motkonto mot underlagen.</label>
+      {ready&&<><p>Kontrollera om beloppet är en fordran eller en faktisk inbetalning. Avgifter och utbetalningar hanteras separat.</p><label className="agency-inline-check"><input type="checkbox" checked={confirmed} disabled={locked} onChange={e=>setConfirmed(e.target.checked)}/> {manualUpload?'Jag har kontrollerat rapportens företagstillhörighet, fullständiga period, försäljning, moms, kontoplan och motkonto.':'Jag har kontrollerat försäljning, moms, kontoplan och motkonto mot underlagen.'}</label>
         <button className="agency-doc-main-action" type="button" disabled={locked||!account||!confirmed} onClick={()=>void submit(false)}>{saving?'Sparar …':'Godkänn kontering'}</button></>}
       {saved&&!reopening&&<button className="portal-minor-action agency-small" type="button" disabled={locked} onClick={()=>setReopening(true)}>Återöppna kontering</button>}
       {saved&&reopening&&<div><p>Tidigare godkännande sparas i historiken.</p><label>Orsak<input className="agency-posting-input" maxLength={500} value={reason} disabled={locked} onChange={e=>setReason(e.target.value)}/></label><div className="agency-row-actions"><button className="agency-doc-main-action" type="button" disabled={locked||!reason.trim()} onClick={()=>void submit(true)}>Återöppna</button><button className="portal-minor-action agency-small" type="button" disabled={locked} onClick={()=>setReopening(false)}>Avbryt</button></div></div>}

@@ -238,6 +238,13 @@ public static class AkarnetCloudReportEndpoints
                 var report=await db.MonthlyReports.SingleOrDefaultAsync(x =>
                     x.OrganizationId == input.OrganizationId && x.Period == run.Period &&
                     x.Source == "akarnet",ct);
+                if (report is not null && await ManualAkarnetImport.KeepExistingManualAsync(db, input.OrganizationId, report.Id, sha, ct))
+                {
+                    run.State = "completed";
+                    run.FinishedAt = run.UpdatedAt = DateTimeOffset.UtcNow;
+                    await db.SaveChangesAsync(ct);
+                    return Results.Ok(new { accepted = true });
+                }
                 if(empty && report is not null && await db.SourceDocuments.AnyAsync(
                     x=>x.OrganizationId == input.OrganizationId &&
                     x.MonthlyReportId == report.Id &&
@@ -277,8 +284,10 @@ public static class AkarnetCloudReportEndpoints
                 UnauthorizedAccessException or FormatException or OverflowException or
                 DbUpdateException)
             {
-                run.State="failed"; run.FailureCode="invalid_report";
-                run.FinishedAt=DateTimeOffset.UtcNow;run.UpdatedAt=run.FinishedAt.Value;
+                db.ChangeTracker.Clear();
+                var failedRun = await db.SyncRuns.SingleAsync(r => r.Id == input.RunId && r.OrganizationId == input.OrganizationId, ct);
+                failedRun.State="failed"; failedRun.FailureCode=ex.Message == "conflicting_manual_report" ? "conflicting_report_data" : "invalid_report";
+                failedRun.FinishedAt=DateTimeOffset.UtcNow;failedRun.UpdatedAt=failedRun.FinishedAt.Value;
                 try { await db.SaveChangesAsync(ct); } catch { /* no false success */ }
                 return Results.UnprocessableEntity(new { message = "Rapporten kunde inte verifieras." });
             }

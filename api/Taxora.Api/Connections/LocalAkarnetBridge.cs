@@ -452,6 +452,8 @@ public sealed class LocalAkarnetBridge(
             x.OrganizationId == orgId);
         var report = await db.MonthlyReports.SingleOrDefaultAsync(x =>
             x.OrganizationId == orgId && x.Period == period && x.Source == "akarnet");
+        if (report is not null && await ManualAkarnetImport.KeepExistingManualAsync(db, orgId, report.Id, actual, CancellationToken.None))
+            return false;
         // An empty re-export must not overwrite an earlier report containing transactions.
         if (isEmpty && report is not null && await db.SourceDocuments.AnyAsync(
             x => x.OrganizationId == orgId && x.MonthlyReportId == report.Id &&

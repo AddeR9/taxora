@@ -62,10 +62,11 @@ export function StatusChip({ status }: { status: Status }) {
   </span>;
 }
 
-export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeriod }: {
+export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeriod, onReportsChanged }: {
   reports: Report[]; activeRun?: SyncRun | null;
   onCollectMonth: (period: string) => Promise<void>;
   pendingPeriod: string | null;
+  onReportsChanged: () => Promise<void>;
 }) {
   // Month boundaries follow Sweden, not the browser's current time zone.
   const currentParts = new Intl.DateTimeFormat('en-GB', {
@@ -122,8 +123,15 @@ export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeri
     const failed: string[] = [];
     let saved = 0;
     let duplicates = 0;
+    let reportMonthKey: string | null = null;
     for (const file of files) {
-      try { const doc = await uploadDocument(file); setDocuments(old => [doc, ...old]); saved++; }
+      try {
+        const result = await uploadDocument(file);
+        if (result.reportImported) {
+          reportMonthKey = result.period.slice(0,7);
+          if (result.alreadyPresent) duplicates++; else saved++;
+        } else { setDocuments(old => [result.document, ...old]); saved++; }
+      }
       catch (e) {
         if (e instanceof DocumentRequestError && e.code === 'duplicate_document') duplicates++;
         else failed.push(file.name + ': ' + (e instanceof Error ? e.message : 'Det gick inte att spara filen.'));
@@ -133,7 +141,15 @@ export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeri
       saved ? (saved === 1 ? '1 underlag sparat.' : saved + ' underlag sparade.') : '',
       duplicates ? (duplicates === 1 ? 'Ett underlag finns redan.' : duplicates + ' underlag finns redan.') + ' Ingen dubblett skapades.' : ''
     ].filter(Boolean).join(' '));
-    if (duplicates) {
+    if (reportMonthKey) {
+      const key = reportMonthKey;
+      try {
+        await onReportsChanged();
+        setYear(Number(key.slice(0,4))); setShowAll(true);
+        setExpanded(old => old.includes(key) ? old : [...old, key]);
+      } catch { failed.push('Rapporten sparades men översikten kunde inte uppdateras. Ladda om sidan.'); }
+    }
+    if (duplicates || reportMonthKey) {
       try { setDocuments(await listDocuments()); }
       catch { failed.push('Listan kunde inte uppdateras. Försök igen.'); }
     }
@@ -247,7 +263,7 @@ export function MonthlyReports({ reports, activeRun, onCollectMonth, pendingPeri
           <div id={'taxora-month-' + row.key} hidden={!open} className="taxora-month-detail">
             {open && <>
               <div className="taxora-month-report">
-                <div className="taxora-month-report-head"><div><h4>Åkarnet</h4><p>{row.ongoing ? 'Rapporten kan hämtas när månaden är avslutad.' : 'Månadsrapport från redovisningscentralen'}</p></div>{!row.ongoing && <StatusChip status={row.status}/>}</div>
+                <div className="taxora-month-report-head"><div><h4>Åkarnet</h4><p>{row.ongoing ? 'Rapporten kan hämtas när månaden är avslutad.' : detail?.manualUpload ? 'Manuellt uppladdad Åkarnet-rapport' : 'Månadsrapport från redovisningscentralen'}</p></div>{!row.ongoing && <StatusChip status={row.status}/>}</div>
                 <div className="taxora-month-metrics">
                   <span><small>Körpass</small><strong>{summary ? summary.shiftCount : row.status.empty ? '0' : '–'}</strong></span>
                   <span><small>Totalt inkört</small><strong>{summary ? money(summary.paidGross) : row.status.empty ? '0 kr' : '–'}</strong></span>

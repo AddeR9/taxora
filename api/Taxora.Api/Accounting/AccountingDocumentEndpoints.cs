@@ -75,30 +75,9 @@ public static class AccountingDocumentEndpoints
             if (bytes.Length == 0 || bytes.Length > MaxBytes) return Results.BadRequest();
             var type = Detect(bytes);
             var extension = Path.GetExtension(name).ToLowerInvariant();
-            var manualReport = extension is ".xls" or ".xlsx";
-            DateOnly? reportPeriod = null;
             var hash = Convert.ToHexString(SHA256.HashData(bytes));
-            if (manualReport)
-            {
-                bool xlsx = extension == ".xlsx";
-                bool signature = xlsx
-                    ? bytes.AsSpan().StartsWith(new byte[] { 0x50, 0x4b, 0x03, 0x04 })
-                    : bytes.AsSpan().StartsWith(new byte[] { 0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1 });
-                if (!signature) return Results.BadRequest(new { message = "Vi kunde inte läsa Excel-filen. Kontrollera filen och försök igen." });
-                if (await db.SourceDocuments.AsNoTracking().AnyAsync(d => d.OrganizationId == owner.Value.Organization &&
-                    d.Sha256.ToUpper() == hash, ct))
-                    return Results.Conflict(new { code = "duplicate_document", message = "Rapporten finns redan bland hämtade underlag." });
-                try
-                {
-                    var now = TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow, "Europe/Stockholm");
-                    reportPeriod = AkarnetReportCalculator.InspectManualUpload(bytes, xlsx, DateOnly.FromDateTime(now.DateTime));
-                }
-                catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
-                {
-                    return Results.BadRequest(new { message = "Vi känner inte igen rapporten från Åkarnet. Kontrollera att du har valt rätt fil." });
-                }
-                type = xlsx ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : "application/vnd.ms-excel";
-            }
+            if (extension is ".xls" or ".xlsx")
+                return await ManualAkarnetImport.ImportAsync(db, store, owner.Value.User, owner.Value.Organization, bytes, extension, hash, ct);
             if (type is null) return Results.BadRequest(new { message = "PDF, JPEG, PNG, WebP och Åkarnet Excel (XLS/XLSX) stöds." });
             if (await db.AccountingDocuments.AnyAsync(d => d.OrganizationId == owner.Value.Organization && d.Sha256 == hash, ct))
                 return Results.Conflict(new { code = "duplicate_document", message = "Underlaget finns redan. Ingen dubblett skapades." });
@@ -108,9 +87,7 @@ public static class AccountingDocumentEndpoints
                 Id = id, OrganizationId = owner.Value.Organization, UploadedByUserId = owner.Value.User,
                 FileName = name, ContentType = type, Sha256 = hash, ByteLength = bytes.Length,
                 ObjectKey = $"accounting/{owner.Value.Organization:N}/{id:N}",
-                AnalysisState = manualReport ? "manual_akarnet" : analyzer.Enabled ? "queued" : "manual",
-                Period = reportPeriod, Supplier = manualReport ? "Åkarnet" : null,
-                PostingHintState = manualReport ? "not_applicable" : null, Revision = Guid.NewGuid()
+                AnalysisState = analyzer.Enabled ? "queued" : "manual", Revision = Guid.NewGuid()
             };
             await store.PutAsync(doc.ObjectKey, bytes, type, ct);
             // On DB failure the immutable object may be orphaned. Reconcile objects out of band;
