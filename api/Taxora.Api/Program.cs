@@ -236,7 +236,7 @@ app.UseStaticFiles(new StaticFileOptions
 {
     OnPrepareResponse = context =>
     {
-        if (context.File.Name is "sw.js" or "manifest.webmanifest" or "index.html")
+        if (context.File.Name is "sw.js" or "manifest.webmanifest" or "staging.webmanifest" or "install.html" or "index.html")
             context.Context.Response.Headers.CacheControl = "no-cache, no-store, must-revalidate";
     }
 });
