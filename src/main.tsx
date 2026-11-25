@@ -25,11 +25,28 @@ if (stagingPreview) {
   });
 }
 
-// Only register for production builds; never intercept the demo preview or Vite HMR.
+// Register immediately and explicitly refresh the existing worker on foreground.
+ // Do not unregister it: that would also risk losing the push subscription.
 if (import.meta.env.PROD && !stagingPreview && 'serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).catch(error => {
-      console.warn('Taxora PWA registration failed', error);
-    });
-  }, { once: true });
+  const registration = navigator.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' });
+  let updating = false;
+  let lastCheck = 0;
+  const updateWorker = async () => {
+    if (updating || Date.now() - lastCheck < 5000) return;
+    updating = true;
+    lastCheck = Date.now();
+    try {
+      await (await registration).update();
+    } catch (error) {
+      console.warn('Taxora PWA update failed', error);
+    } finally {
+      updating = false;
+    }
+  };
+  void updateWorker();
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') void updateWorker();
+  });
+  window.addEventListener('pageshow', () => void updateWorker());
+  window.addEventListener('online', () => void updateWorker());
 }
