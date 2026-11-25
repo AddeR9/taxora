@@ -14,11 +14,18 @@ self.addEventListener('fetch', event => {
   )));
 });
 
-// Only a fixed, privacy-preserving notification is shown on the lock screen.
+// Only the agency name and period are shown, never amounts or document details.
 self.addEventListener('push', event => {
-  event.waitUntil(self.registration.showNotification('Taxora', {
-    body: 'Du har en påminnelse från din redovisningsbyrå. Öppna Taxora för att se mer.',
-    icon: '/taxora-192.png', tag: 'agency-reminder'
+  let payload = {};
+  try { payload = event.data?.json() || {}; } catch { /* old reminder payload */ }
+  const month = typeof payload.month === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(payload.month) ? payload.month : '';
+  const agency = typeof payload.agencyName === 'string' ? payload.agencyName.trim().slice(0, 160) : '';
+  const label = month && typeof payload.monthLabel === 'string' ? payload.monthLabel.slice(0, 30) : '';
+  event.waitUntil(self.registration.showNotification(agency ? 'Påminnelse från ' + agency : 'Taxora', {
+    body: label ? 'Månadsrapport för ' + label + ' saknas. Öppna Taxora för att komplettera.' :
+      'Du har en påminnelse från din redovisningsbyrå. Öppna Taxora för att se mer.',
+    icon: '/taxora-192.png', tag: 'agency-reminder-' + (month || 'general'),
+    data: { month }
   }));
 });
 self.addEventListener('notificationclick', event => {
