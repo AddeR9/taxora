@@ -270,17 +270,7 @@ await using (var scope = app.Services.CreateAsyncScope())
             .SetProperty(x => x.FinishedAt, (DateTimeOffset?)now));
 }
 
-app.MapGet("/api/health", (HttpContext http, IConfiguration config) =>
-{
-    if (!string.IsNullOrWhiteSpace(config["Staging:PreviewPassword"]) &&
-        http.Request.Query["pushWorker"] == "monthly-2")
-    {
-        var state = http.Request.Query["pushState"].ToString();
-        if (state is "missing" or "object" or "legacy" or "invalid" or "monthly")
-            app.Logger.LogInformation("Staging push worker monthly-2 payload state: {State}", state);
-    }
-    return Results.Ok(new { status = "ok" });
-});
+app.MapGet("/api/health", () => Results.Ok(new { status = "ok" }));
 app.MapGet("/api/auth/config", () => Results.Ok(new { googleEnabled, emailEnabled = true }));
 app.MapGet("/api/auth/csrf", (HttpContext http, IAntiforgery antiforgery) =>
 {
