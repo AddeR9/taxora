@@ -1,3 +1,4 @@
+import { InstallAppButton } from './InstallAppButton';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { CustomerAgencyManager } from './CustomerAgencyManager';
@@ -72,7 +73,7 @@ export function Portal({ brand, user, onLogout }: { brand: ReactNode; user: Auth
   return <div className="portal-shell">
     <header className="portal-header"><div className="portal-header-inner">
       {brand}<span className="portal-header-label">Kundportal</span>
-      <button type="button" className="portal-signout" onClick={signOut} disabled={pending}>Logga ut</button>
+      <div className="portal-header-actions"><InstallAppButton /><button type="button" className="portal-signout" onClick={signOut} disabled={pending}>Logga ut</button></div>
     </div></header>
     <main className="portal-main taxora-dashboard">
       <span className="eyebrow">MIN ÖVERSIKT</span>
