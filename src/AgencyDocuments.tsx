@@ -185,7 +185,7 @@ type AgencyReportDetails = ReportDetails & {salesPosting?:SalesView|null};
 type Overview = { counts: Count[]; reports: Report[]; pushAvailable?:boolean; reminders?:{month:string;retryAt:string}[] };
 
 const currentYear = () => new Intl.DateTimeFormat('sv-SE',{year:'numeric',timeZone:'Europe/Stockholm'}).format(new Date());
-export function AgencyDocuments({ organizationId, customerId }: { organizationId:string; customerId:string }) {
+export function AgencyDocuments({ organizationId, customerId, initialMonth }: { organizationId:string; customerId:string; initialMonth?:string }) {
   const [reminders,setReminders] = useState<Record<string,{ message:string; retryAt?:string; error?:boolean }>>({});
   const [sendingMonth,setSendingMonth] = useState<string|null>(null);
   const [clock,setClock] = useState(Date.now);
@@ -199,8 +199,8 @@ export function AgencyDocuments({ organizationId, customerId }: { organizationId
   };
   const [overview,setOverview] = useState<Overview|null>(null);
   const [reportDetails,setReportDetails] = useState<Record<string,AgencyReportDetails>>({});
-  const [year,setYear] = useState(currentYear);
-  const [expanded,setExpanded] = useState<string|null>(null);
+  const [year,setYear] = useState(()=>initialMonth?.slice(0,4)??currentYear());
+  const [expanded,setExpanded] = useState<string|null>(initialMonth??null);
   const [refreshVersion,setRefreshVersion] = useState(0);
   const [loading,setLoading] = useState(true);
   const [busy,setBusy] = useState(false);
@@ -219,11 +219,11 @@ export function AgencyDocuments({ organizationId, customerId }: { organizationId
           return next;
         });
         const years=[...result.counts.flatMap(c=>c.period?[c.period.slice(0,4)]:[]),...result.reports.map(r=>r.period.slice(0,4))];
-        setYear(old=>years.includes(old)||!years.length?old:[...years].sort().reverse()[0]);
+        setYear(old=>initialMonth||years.includes(old)||!years.length?old:[...years].sort().reverse()[0]);
       }).catch(e=>{if(live){setOverview(null);setError(e instanceof Error?e.message:'Kunde inte läsa bokföringsperioderna.');}})
       .finally(()=>{if(live)setLoading(false);});
     return ()=>{live=false;abort.abort();};
-  },[organizationId,customerId,refreshVersion]);
+  },[organizationId,customerId,refreshVersion,initialMonth]);
   useEffect(()=>{
     let live=true; const abort=new AbortController();
     setReportDetails({});
@@ -242,7 +242,7 @@ export function AgencyDocuments({ organizationId, customerId }: { organizationId
     return ()=>{live=false;abort.abort();};
   },[overview,year,organizationId]);
   const reportReady=(r:Report)=>reportStatus(reportDetails[r.id]?.status??'validating').completed;
-  const periods = [...new Set([...(overview?.counts.flatMap(c=>c.period?[c.period.slice(0,7)]:[])??[]),...(overview?.reports.map(r=>r.period.slice(0,7))??[])])].sort().reverse();
+  const periods = [...new Set([...(initialMonth?[initialMonth]:[]),...(overview?.counts.flatMap(c=>c.period?[c.period.slice(0,7)]:[])??[]),...(overview?.reports.map(r=>r.period.slice(0,7))??[])])].sort().reverse();
   const years = [...new Set([currentYear(),...periods.map(p=>p.slice(0,4))])].sort().reverse();
   const unassigned = overview?.counts.find(c=>c.period===null);
   const refresh = () => { setRefreshVersion(v=>v+1); };
