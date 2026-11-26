@@ -27,7 +27,9 @@ export function AgencyPdfPreview({blob,fileName,onRetry}:{blob:Blob;fileName:str
         const bytes=new Uint8Array(await blob.arrayBuffer());
         if(!active)return;
         pdfjs.GlobalWorkerOptions.workerSrc=workerUrl;
-        task=pdfjs.getDocument({data:bytes,isEvalSupported:false,enableXfa:false,useSystemFonts:true,stopAtErrors:false});
+        const assets=new URL('/pdfjs-assets/',window.location.origin).href;
+        task=pdfjs.getDocument({data:bytes,enableXfa:false,useSystemFonts:true,stopAtErrors:false,
+          cMapUrl:assets+'cmaps/',standardFontDataUrl:assets+'standard_fonts/',wasmUrl:assets+'wasm/',iccUrl:assets+'iccs/'});
         const pdf=await task.promise;
         if(active)setDocument(pdf);
       }catch(e){if(active)setError(e instanceof Error&&e.name==='PasswordException'?'PDF-filen är lösenordsskyddad.':'PDF-filen kunde inte läsas i Taxora.');}
