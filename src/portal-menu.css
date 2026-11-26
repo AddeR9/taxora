@@ -39,3 +39,7 @@
 .taxora-push-nudge p{margin:4px 0 0;font-size:13px;color:#526275;line-height:1.4}
 .taxora-push-nudge .portal-minor-action{flex-shrink:0}
 @media(max-width:560px){.taxora-account-dialog{margin:8px auto auto;max-height:calc(100dvh - 16px)}.taxora-account-dialog-inner{padding:16px}.taxora-header-tools{gap:2px}.taxora-header-tools .taxora-header-icon{width:44px}.taxora-push-nudge{display:grid;grid-template-columns:24px 1fr 44px;gap:8px;padding:12px}.taxora-push-nudge>.portal-minor-action{grid-column:2;grid-row:2;justify-self:start}.taxora-push-nudge>.taxora-header-icon{grid-column:3;grid-row:1}.taxora-menu-list button small{max-width:85px}.taxora-header-tools+*{min-width:0}}
+
+.taxora-single-summary{grid-template-columns:1fr!important}
+.taxora-account-dialog .taxora-profile-form{margin-top:0}
+.taxora-notice-list>.portal-minor-action{margin-bottom:10px}
