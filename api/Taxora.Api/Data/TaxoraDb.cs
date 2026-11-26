@@ -24,9 +24,28 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
 
     public DbSet<DevicePushSubscription> DevicePushSubscriptions => Set<DevicePushSubscription>();
     public DbSet<AgencyReminder> AgencyReminders => Set<AgencyReminder>();
+    public DbSet<AgencyNotice> AgencyNotices => Set<AgencyNotice>();
+    public DbSet<AgencyNoticePreference> AgencyNoticePreferences => Set<AgencyNoticePreference>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        modelBuilder.Entity<AgencyNotice>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+            entity.HasIndex(x => new { x.UserId, x.LinkId, x.Kind, x.SourceId }).IsUnique();
+            entity.HasIndex(x => new { x.UserId, x.GroupKey, x.ObservedAt });
+            entity.HasIndex(x => x.CreatedAt);
+            entity.HasIndex(x => x.ObservedAt).HasFilter("\"PushHandledAt\" IS NULL");
+            entity.Property(x => x.Kind).HasMaxLength(24);
+            entity.Property(x => x.GroupKey).HasMaxLength(128);
+            entity.HasOne<TaxoraUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<AgencyClientLink>().WithMany().HasForeignKey(x => x.LinkId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<AgencyNoticePreference>(entity =>
+        {
+            entity.HasKey(x => x.UserId);
+            entity.HasOne<TaxoraUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
         modelBuilder.Entity<DevicePushSubscription>(entity =>
         {
             entity.HasKey(x => x.Id);
@@ -368,4 +387,27 @@ public sealed class AkarnetLoginGrant
     public DateTimeOffset IssuedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset ExpiresAt { get; set; }
     public DateTimeOffset? ConsumedAt { get; set; }
+}
+
+public sealed class AgencyNotice
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid UserId { get; set; }
+    public Guid LinkId { get; set; }
+    public Guid SourceId { get; set; }
+    public required string Kind { get; set; }
+    public required string GroupKey { get; set; }
+    public DateOnly? Period { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset ObservedAt { get; set; }
+    public DateTimeOffset? ReadAt { get; set; }
+    public DateTimeOffset? PushHandledAt { get; set; }
+}
+
+public sealed class AgencyNoticePreference
+{
+    public Guid UserId { get; set; }
+    public bool Requests { get; set; } = true;
+    public bool Reports { get; set; } = true;
+    public bool Documents { get; set; }
 }
