@@ -35,6 +35,7 @@ export function PeriodDocuments({ organizationId, month, refreshVersion, onRevie
   const openedTarget=useRef(false);
   const reviewForm=useRef<HTMLFormElement>(null);
   const focusedTarget=useRef(false);
+  const reviewSubmitting=useRef(false);
   const [docs, setDocs] = useState<Doc[]>([]);
   const [filter, setFilter] = useState('');
   const [page, setPage] = useState(0);
@@ -84,12 +85,13 @@ export function PeriodDocuments({ organizationId, month, refreshVersion, onRevie
     }
   },[initialDocumentId,selected]);
   const review = async () => {
-    if (!selected || !form || !confirmed || busy) return;
+    if (!selected || !form || !confirmed || busy || reviewSubmitting.current) return;
     const gross = Number(form.grossAmount.replace(',','.'));
     const vat = Number(form.vatAmount.replace(',','.'));
     if (!form.grossAmount.trim() || !form.vatAmount.trim() || !Number.isFinite(gross) || !Number.isFinite(vat)) {
       setError('Ange totalbelopp och moms från originalet.'); return;
     }
+    reviewSubmitting.current=true;
     setBusy(true); onBusy(true); setError(''); setNotice('');
     try {
       const { token } = await checked(await fetch('/api/auth/csrf', { credentials:'include', cache:'no-store' }));
@@ -98,7 +100,7 @@ export function PeriodDocuments({ organizationId, month, refreshVersion, onRevie
       setNotice('Underlaget har granskats. Det är inte bokfört.');
       setPage(0); onReviewed();
     } catch(e) { setError(e instanceof Error ? e.message : 'Granskningen misslyckades.'); }
-    finally { setBusy(false); onBusy(false); }
+    finally { reviewSubmitting.current=false;setBusy(false); onBusy(false); }
   };
   const change = (key: keyof Review, value: string) => { setConfirmed(false); setForm(old => old ? { ...old, [key]:value } : old); };
   const open = (d:Doc) => { setPostingDoc(null);setReopenDoc(null);setSelected(d); setForm(initial(d)); setConfirmed(false); setError(''); setNotice(''); };
@@ -165,7 +167,7 @@ export function PeriodDocuments({ organizationId, month, refreshVersion, onRevie
       <label className="agency-inline-check"><input type="checkbox" checked={confirmed} disabled={busy} onChange={e=>setConfirmed(e.target.checked)}/> Jag har kontrollerat uppgifterna mot originalet.</label>
       <p>Granskning kan återöppnas av byrån. Därefter kan konteringsförslaget godkännas.</p>
       {error && <p role="alert" className="portal-feedback portal-feedback-error">{error}</p>}
-      <div className="agency-review-actions">{queueMode&&<button type="button" className="portal-minor-action" disabled={busy} onClick={onSkip}>Hoppa över</button>}<button type="submit" className="agency-primary" disabled={busy||!confirmed}>{busy?'Sparar …':queueMode?'Godkänn och nästa':'Godkänn granskning'}</button></div>
+      <div className="agency-review-actions">{queueMode&&<button type="button" className="portal-minor-action" disabled={busy} onClick={()=>{if(reviewSubmitting.current)return;if(JSON.stringify(form)!==JSON.stringify(initial(selected))&&!window.confirm('Hoppa över och förkasta osparade ändringar?'))return;onSkip?.();}}>Hoppa över</button>}<button type="submit" className="agency-primary" disabled={busy||!confirmed}>{busy?'Sparar …':queueMode?'Godkänn och nästa':'Godkänn granskning'}</button></div>
       </div></div>
     </form>}
     {queueMode&&!loading&&!selected&&<button className="portal-minor-action" type="button" disabled={busy} onClick={onSkip}>Gå vidare utan att godkänna</button>}
