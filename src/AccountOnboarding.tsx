@@ -5,6 +5,7 @@ import type { AccountProfile, ProfilePortal } from './accountHubApi';
 import { ProfileForm, useProfileLanguage } from './AccountProfileCard';
 import { logout } from './authApi';
 import { PushSettings, usePushSettings } from './PushSettings';
+import { disconnectPush } from './pushApi';
 import './dashboard.css';
 import './onboarding.css';
 
@@ -13,6 +14,7 @@ export function AccountOnboarding({ brand, portal, userId, onLogout, children }:
 }) {
   const [profile, setProfile] = useState<AccountProfile | null>(null);
   const [offerPush, setOfferPush] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [signingOut, setSigningOut] = useState(false);
@@ -29,7 +31,7 @@ export function AccountOnboarding({ brand, portal, userId, onLogout, children }:
   if (profile?.complete && !offerPush) return <>{children(profile)}</>;
   const signOut = async () => {
     setSigningOut(true); setLogoutError(false);
-    try { await logout(); onLogout(); }
+    try { if (offerPush) await disconnectPush(); await logout(); onLogout(); }
     catch { setLogoutError(true); setSigningOut(false); }
   };
   return <div className="portal-shell taxora-onboarding">
@@ -37,23 +39,24 @@ export function AccountOnboarding({ brand, portal, userId, onLogout, children }:
       <div className="taxora-onboarding-brand">{brand}</div>
       <div className="portal-header-actions">
         <button type="button" className="portal-signout" onClick={toggle} aria-label={language === 'sv' ? 'English' : 'Svenska'}>{language === 'sv' ? 'EN' : 'SV'}</button>
-        <button type="button" className="portal-signout" disabled={signingOut || offerPush} onClick={() => void signOut()}>{t.logout}</button>
+        <button type="button" className="portal-signout" disabled={signingOut || pushBusy} onClick={() => void signOut()}>{t.logout}</button>
       </div>
     </div></header>
     <main className="taxora-onboarding-main">
       <section className="portal-panel taxora-onboarding-panel" aria-labelledby="onboarding-heading">
         {!offerPush && <><h1 id="onboarding-heading">{t.heading}</h1><p className="portal-intro">{t.intro}</p></>}
         {logoutError && <p role="alert" className="taxora-inline-error">{t.error}</p>}
-        {offerPush ? <NotificationOnboarding userId={userId} language={language} onContinue={() => setOfferPush(false)}/> : failed ? <><p role="alert">{t.failed}</p><button className="portal-minor-action" onClick={() => setAttempt(n => n + 1)}>{t.retry}</button></> :
-          profile ? <ProfileForm profile={profile} portal={portal} onboarding language={language} onSaved={saved => { setProfile(saved); if (saved.complete && portal === 'taxi') setOfferPush(true); }}/> :
+        {offerPush ? <NotificationOnboarding userId={userId} language={language} onBusyChange={setPushBusy} onContinue={() => setOfferPush(false)}/> : failed ? <><p role="alert">{t.failed}</p><button className="portal-minor-action" onClick={() => setAttempt(n => n + 1)}>{t.retry}</button></> :
+          profile ? <ProfileForm profile={profile} portal={portal} onboarding language={language} onSaved={saved => { setProfile(saved); if (saved.complete && portal === 'taxi') { setPushBusy(true); setOfferPush(true); } }}/> :
           <p role="status" className="portal-muted">{t.loading}</p>}
       </section>
     </main>
   </div>;
 }
 
-function NotificationOnboarding({ userId, language, onContinue }: { userId: string; language: 'sv' | 'en'; onContinue: () => void }) {
+function NotificationOnboarding({ userId, language, onContinue, onBusyChange }: { userId: string; language: 'sv' | 'en'; onContinue: () => void; onBusyChange: (busy: boolean) => void }) {
   const state = usePushSettings(userId);
+  useEffect(() => { onBusyChange(state.busy); }, [state.busy, onBusyChange]);
   const sv = language === 'sv';
   return <>
     <div className="taxora-push-intro">
