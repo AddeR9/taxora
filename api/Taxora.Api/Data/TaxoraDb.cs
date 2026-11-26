@@ -44,6 +44,7 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
         modelBuilder.Entity<AgencyNoticePreference>(entity =>
         {
             entity.HasKey(x => x.UserId);
+            entity.Property(x => x.UserId).ValueGeneratedNever();
             entity.HasOne<TaxoraUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
         });
         modelBuilder.Entity<DevicePushSubscription>(entity =>
