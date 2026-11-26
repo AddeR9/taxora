@@ -9,6 +9,9 @@ import type {
   AgencyClient, AgencyInboxItem, MyAgency, OutgoingCustomerInvitation
 } from './agencyApi';
 import { AgencyDocuments } from './AgencyDocuments';
+import { AgencyReviewQueue, defaultQueueFilters } from './AgencyReviewQueue';
+import type { QueueFilters } from './AgencyReviewQueue';
+import type { ReviewQueueRow } from './agencyApi';
 import { AgencyMonthlyRegister, agencyMonths, agencyMonthLabel } from './AgencyMonthlyRegister';
 import type { CustomerFilter } from './AgencyMonthlyRegister';
 import { AccountProfileCard } from './AccountProfileCard';
@@ -17,11 +20,12 @@ import './dashboard.css';
 import './agency-portal.css';
 import './portal-menu.css';
 
-type Workspace = 'overview' | 'clients' | 'requests' | 'invitations';
+type Workspace = 'overview' | 'clients' | 'review' | 'requests' | 'invitations';
 type MenuPanel = 'menu' | 'account' | 'firm' | 'support';
 const workspaceEntries: { id: Workspace; label: string; icon: string }[] = [
   {id:'overview',label:'Översikt',icon:'overview'},
   {id:'clients',label:'Mina kunder',icon:'clients'},
+  {id:'review',label:'Att granska',icon:'review'},
   {id:'requests',label:'Förfrågningar',icon:'bell'},
   {id:'invitations',label:'Inbjudningar',icon:'send'},
 ];
@@ -45,6 +49,9 @@ export function AgencyPortal({ brand, user, onLogout, initialProfile }: {
   const [firmOrg, setFirmOrg] = useState(initialProfile.organizationNumber ?? '');
   const [inviteEmail, setInviteEmail] = useState('');
   const [activeClient, setActiveClient] = useState<string | null>(null);
+  const [queueFilters,setQueueFilters]=useState<QueueFilters>(defaultQueueFilters);
+  const [queueTarget,setQueueTarget]=useState<ReviewQueueRow|null>(null);
+  const [queueCount,setQueueCount]=useState<number|null>(null);
   const [month,setMonth] = useState(()=>agencyMonths()[0]);
   const [query,setQuery] = useState('');
   const [filter,setFilter] = useState<CustomerFilter>('all');
@@ -105,17 +112,25 @@ export function AgencyPortal({ brand, user, onLogout, initialProfile }: {
   const navigate = (next: Workspace) => {
     setWorkspace(next);
     setActiveClient(null);
+    setQueueTarget(null);
     closeMenu();
     requestAnimationFrame(() => mainHeading.current?.focus());
   };
 
   const openReports = (customer: AgencyClient) => {
     setWorkspace('clients');
+    setQueueTarget(null);
     setError('');
     setActiveClient(customer.userId);
     requestAnimationFrame(() => mainHeading.current?.focus());
   };
 
+  const openQueueRow=(row:ReviewQueueRow)=>{
+    setQueueTarget(row);
+    setWorkspace('review');
+    setError('');
+    requestAnimationFrame(()=>mainHeading.current?.focus());
+  };
   const signOut = async () => {
     setBusy(true);
     try {
@@ -130,10 +145,20 @@ export function AgencyPortal({ brand, user, onLogout, initialProfile }: {
 
   const firm = agencies[0];
 
+  useEffect(()=>{
+    if(!firm){setQueueCount(null);return;}
+    let active=true;
+    const refreshCount=()=>{void agencyApi.reviewQueue('all','all','',0)
+      .then(data=>{if(active)setQueueCount(data.summary.documents+data.summary.report);})
+      .catch(()=>{if(active)setQueueCount(null);});};
+    refreshCount();
+    const timer=window.setInterval(refreshCount,60000);
+    return()=>{active=false;window.clearInterval(timer);};
+  },[firm?.id,workspace,queueTarget,activeClient,clients]);
   const selectedClient = clients.find(client => client.userId === activeClient);
-  const heading = !firm ? 'Byråöversikt' : selectedClient && workspace === 'clients' ? selectedClient.organizationName : workspace === 'overview' ? 'Byråöversikt' : workspaceEntries.find(item => item.id === workspace)?.label;
+  const heading = !firm ? 'Byråöversikt' : selectedClient && workspace === 'clients' ? selectedClient.organizationName : workspace === 'review' && queueTarget ? queueTarget.customerName : workspace === 'overview' ? 'Byråöversikt' : workspaceEntries.find(item => item.id === workspace)?.label;
   const menuHeading = {menu:'Meny',account:'Kontouppgifter',firm:'Byråuppgifter',support:'Hjälp och support'}[menuPanel];
-  const navItems = workspaceEntries.map(item => <button key={item.id} type="button" className="agency-workspace-link" aria-current={workspace === item.id ? 'page' : undefined} onClick={() => navigate(item.id)}><AgencyIcon name={item.icon}/><span>{item.label}</span>{item.id==='requests'&&inbox.length>0&&<span className="agency-workspace-count">{inbox.length}</span>}</button>);
+  const navItems = workspaceEntries.map(item => <button key={item.id} type="button" className="agency-workspace-link" aria-current={workspace === item.id ? 'page' : undefined} onClick={() => navigate(item.id)}><AgencyIcon name={item.icon}/><span>{item.label}</span>{item.id==='requests'&&inbox.length>0&&<span className="agency-workspace-count">{inbox.length}</span>}{item.id==='review'&&queueCount!==null&&queueCount>0&&<span className="agency-workspace-count">{queueCount}</span>}</button>);
 
   return <div className="portal-shell agency-portal-shell agency-workspace">
     <header className="portal-header">
@@ -155,6 +180,7 @@ export function AgencyPortal({ brand, user, onLogout, initialProfile }: {
       <main className="portal-main agency-portal-main agency-workspace-main">
         <span className="eyebrow">REDOVISNINGSBYRÅ</span>
         {selectedClient&&workspace==='clients'&&<button type="button" className="agency-workspace-back" onClick={()=>navigate('clients')}><AgencyIcon name="back"/> Alla kunder</button>}
+        {workspace==='review'&&queueTarget&&<button type="button" className="agency-workspace-back" onClick={()=>navigate('review')}><AgencyIcon name="back"/> Tillbaka till granskningskön</button>}
         <h1 ref={mainHeading} tabIndex={-1}>{heading}</h1>
         <p className="portal-intro">{selectedClient&&workspace==='clients'?'Bokföringsunderlag och granskning · '+agencyMonthLabel(month):firm?firm.name:'Registrera din redovisningsbyrå för att komma igång.'}</p>
         {notice&&<p className="portal-feedback" role="status">{notice}</p>}
@@ -178,6 +204,7 @@ export function AgencyPortal({ brand, user, onLogout, initialProfile }: {
           {(workspace==='overview'||workspace==='clients')&&!selectedClient&&<AgencyMonthlyRegister clients={clients} month={month} onMonth={setMonth} query={query} onQuery={setQuery} filter={filter} onFilter={setFilter} preview={workspace==='overview'} onOpen={openReports} onInvite={()=>navigate('invitations')} onAll={()=>navigate('clients')}/>}
           {workspace==='overview'&&<div className="agency-month-shortcuts"><button type="button" className="agency-workspace-link" onClick={()=>navigate('requests')}><AgencyIcon name="bell"/><span>Nya förfrågningar</span><strong>{inbox.length}</strong><AgencyIcon name="chevron"/></button><button type="button" className="agency-workspace-link" onClick={()=>navigate('invitations')}><AgencyIcon name="send"/><span>Skickade inbjudningar</span><strong>{outgoing.length}</strong><AgencyIcon name="chevron"/></button></div>}
           {workspace==='clients'&&selectedClient&&<section className="agency-portal-panel agency-workspace-panel"><AgencyDocuments key={selectedClient.organizationId+':'+month} customerId={selectedClient.userId} organizationId={selectedClient.organizationId} initialMonth={month}/></section>}
+          {workspace==='review'&&(queueTarget?<section className="agency-portal-panel agency-workspace-panel"><AgencyDocuments key={queueTarget.kind+':'+queueTarget.id} customerId={queueTarget.customerId} organizationId={queueTarget.organizationId} initialMonth={queueTarget.period?.slice(0,7)??'unassigned'} initialDocumentId={queueTarget.kind==='report'?undefined:queueTarget.id}/></section>:<AgencyReviewQueue filters={queueFilters} onFilters={setQueueFilters} onOpen={openQueueRow}/>)}
           {workspace==='requests'&&<section className="agency-portal-panel" aria-labelledby="inbox-heading">
               <h2 id="inbox-heading" className="agency-inbox-heading">Förfrågningar
                 {inbox.length > 0 && <span className="agency-request-bell" role="img" aria-label={`${inbox.length} nya förfrågningar`}>
@@ -267,6 +294,7 @@ function AgencyIcon({ name }: { name: string }) {
     overview: <><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></>,
     clients: <><circle cx="9" cy="8" r="3"/><path d="M3 21v-2a6 6 0 0 1 12 0v2M16 5a3 3 0 0 1 0 6m2 3a5 5 0 0 1 3 5v2"/></>,
     send: <><path d="m22 2-7 20-4-9-9-4 20-7ZM11 13 22 2"/></>,
+    review: <><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V2h6v2M9 12l2 2 4-4M9 18h6"/></>,
     menu: <path d="M4 6h16M4 12h16M4 18h16"/>,
     bell: <><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></>,
     account: <><circle cx="12" cy="8" r="3"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/></>,
