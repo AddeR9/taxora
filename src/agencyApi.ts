@@ -1,3 +1,4 @@
+export type AgencyMonthRow = { organizationId: string; reportState: 'missing' | 'received' | 'failed' | 'pending'; reportCount: number; receivedCount: number; total: number; reviewed: number; posted: number; analyzing: number; toReview: number };
 export type DirectoryAgency = { id: string; name: string; organizationNumber: string };
 export type MyAgency = { id: string; name: string; directoryStatus: 'pending_review' | 'approved'; role: string };
 export type AgencySelection = {
@@ -34,6 +35,7 @@ export const agencyApi = {
   selection: () => get<AgencySelection>('/api/account/agency'),
   mine: () => get<MyAgency[]>('/api/agencies/mine'),
   inbox: () => get<AgencyInboxItem[]>('/api/agencies/inbox'),
+  monthlyOverview: (month: string) => get<AgencyMonthRow[]>('/api/agencies/clients/monthly-overview?month=' + encodeURIComponent(month)),
   clients: () => get<AgencyClient[]>('/api/agencies/clients'),
   outgoing: () => get<OutgoingCustomerInvitation[]>('/api/agencies/outgoing-invitations'),
   inviteCustomer: (agencyId: string, email: string) => post<{ message: string }>(`/api/agencies/${encodeURIComponent(agencyId)}/invite-customer`, { email }),
