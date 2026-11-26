@@ -180,7 +180,7 @@ public static class AgencyDocumentEndpoints
                 retryAt = r.CreatedAt + cooldown });
             return Results.Ok(new { counts, reports, pushAvailable, reminders });
         });
-        api.MapGet("", async (Guid org, int? page, string? month, string? status, HttpContext http, TaxoraDb db, CancellationToken ct) =>
+        api.MapGet("", async (Guid org, int? page, string? month, string? status, Guid? documentId, HttpContext http, TaxoraDb db, CancellationToken ct) =>
         {
             var uid = UserId(http);
             if (uid is null) return Results.Unauthorized();
@@ -189,6 +189,7 @@ public static class AgencyDocumentEndpoints
                 db.AgencyMembers.Any(m => m.AgencyId == l.AgencyId && m.UserId == uid), ct)) return Results.Forbid();
             http.Response.Headers.CacheControl = "no-store";
             var query = Visible(db, uid.Value, org).AsNoTracking();
+            if (documentId.HasValue) query = query.Where(d => d.Id == documentId.Value);
             if (month == "unassigned") query = query.Where(d => d.Period == null);
             else if (!string.IsNullOrEmpty(month))
             {
