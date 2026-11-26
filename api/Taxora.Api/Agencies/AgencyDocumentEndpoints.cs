@@ -186,7 +186,7 @@ public static class AgencyDocumentEndpoints
             if (uid is null) return Results.Unauthorized();
             if (page is < 0 or > 10000) return Results.BadRequest();
             if (!await db.AgencyClientLinks.AnyAsync(l => l.OrganizationId == org && l.Status == "active" &&
-                db.AgencyMembers.Any(m => m.AgencyId == l.AgencyId && m.UserId == uid), ct)) return Results.Forbid();
+                db.AgencyMembers.Any(m => m.AgencyId == l.AgencyId && m.UserId == uid), ct)) return Results.StatusCode(StatusCodes.Status403Forbidden);
             http.Response.Headers.CacheControl = "no-store";
             var query = Visible(db, uid.Value, org).AsNoTracking();
             if (documentId.HasValue) query = query.Where(d => d.Id == documentId.Value);
