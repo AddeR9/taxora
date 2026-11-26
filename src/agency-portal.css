@@ -289,8 +289,9 @@
 .agency-original-canvas img{display:block;max-width:100%;height:auto;background:white}
 .agency-original-canvas img[style]{position:absolute;top:50%;left:50%;max-width:none}
 .agency-original-message{padding:20px;text-align:center;color:#52677b}
-.agency-original-pdf object{width:100%;height:clamp(320px,64vh,760px);display:block;border:0}
-.agency-original-pdf>p{font-size:12px;padding:0 12px;color:#52677b}
+.agency-pdf-stage canvas{display:block;background:white;margin:0 auto;max-width:none;box-shadow:0 1px 5px #0002}
+.agency-pdf-stage canvas[hidden]{display:none}
+.agency-pdf-stage{overscroll-behavior:contain}
 .agency-original-preview :focus-visible{outline:2px solid #0c2344;outline-offset:2px}
 .agency-review-finished{padding:24px;text-align:center}
 @media(max-width:1150px){.agency-review-split{grid-template-columns:minmax(0,1fr)}}
