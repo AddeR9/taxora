@@ -25,7 +25,7 @@ def session(email):
         except urllib.error.HTTPError as response:
             actual, body = response.code, response.read()
         assert actual == status, (path, actual, status, body)
-        return json.loads(body)
+        return json.loads(body) if body else None
     request("/api/auth/email/start", "POST", {"email": email})
     codes = re.findall(r"Taxora verification code for " + re.escape(email) + r": ([0-9]{6})", LOG.read_text())
     assert codes, "No local development login code"
