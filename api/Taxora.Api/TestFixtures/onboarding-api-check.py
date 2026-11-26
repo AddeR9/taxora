@@ -4,6 +4,7 @@ import json
 import pathlib
 import re
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -40,6 +41,7 @@ for portal, email in [("taxi", "onboarding-taxi@example.test"), ("agency", "onbo
     assert initial["email"] == email
     assert request("/api/agencies/clients", status=403)["code"] == "profile_incomplete"
     assert request("/api/agencies/review-queue", status=403)["code"] == "profile_incomplete"
+    assert request("/api/agencies/notifications", status=403)["code"] == "profile_incomplete"
     assert request("/api/agencies/clients/monthly-overview?month=2026-10", status=403)["code"] == "profile_incomplete"
     assert request("/api/account/reporting-centers", status=403)["code"] == "profile_incomplete"
     request("/api/agencies/mine")
@@ -68,10 +70,17 @@ for portal, email in [("taxi", "onboarding-taxi@example.test"), ("agency", "onbo
         assert request(overview) == []
         request("/api/agencies/clients/monthly-overview?month=2026-13", status=400)
         request("/api/agencies/clients/monthly-overview", status=400)
+        notices = "/api/agencies/notifications"
+        assert request(notices)["rows"] == []
+        request(notices + "?page=-1", status=400)
         firms = request("/api/agencies/mine")
         if not firms:
             request("/api/agencies/create", "POST", {"name": "Testbyrå", "organizationNumber": "556016-0680"})
             firms = request("/api/agencies/mine")
+        assert request(notices + "/preferences") == {"requests": True, "reports": True, "documents": False}
+        prefs = {"requests": False, "reports": True, "documents": True}
+        assert request(notices + "/preferences", "POST", prefs) == prefs
+        assert request(notices + "/preferences") == prefs
         customer_email = "monthly-overview-customer@example.test"
         customer = session(customer_email)
         customer("/api/account/profile?portal=taxi", "PUT", data)
@@ -102,6 +111,27 @@ for portal, email in [("taxi", "onboarding-taxi@example.test"), ("agency", "onbo
         request(original, status=404)
         assert request(queue) == empty_queue
         assert request(overview) == []  # revocation takes effect immediately
+        # An incoming email-addressed request generates a durable account-specific notification.
+        customer(notices + "/preferences", status=403)
+        customer("/api/account/agency/invite-email", "POST", {"email": email})
+        for _ in range(80):
+            feed = request(notices + "?unread=true")
+            if feed["rows"]:
+                break
+            time.sleep(1)
+        assert feed["unreadCount"] == 1 and len(feed["rows"]) == 1, feed
+        notice = feed["rows"][0]
+        assert notice["kind"] == "request" and notice["count"] == 1
+        other = customer(notices)
+        assert other["rows"] == [] and other["unreadCount"] == 0
+        assert customer(notices + "/read", "POST", {"groupKey": notice["groupKey"], "through": feed["through"]})["count"] == 0
+        assert request(notices + "/read", "POST", {"through": feed["through"]})["count"] == 1
+        assert request(notices + "?unread=true")["unreadCount"] == 0
+        history = request(notices + "?unread=false")
+        assert len(history["rows"]) == 1 and history["rows"][0]["unreadCount"] == 0
+        assert request(notices + "/read", "POST", {"through": history["through"]})["count"] == 0
+        customer("/api/account/agency/revoke", "POST")
+        assert request(notices + "?unread=false")["rows"] == []
         customer("/api/auth/logout", "POST")
     else:
         request("/api/account/reporting-centers")
