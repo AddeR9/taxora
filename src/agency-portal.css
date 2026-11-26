@@ -256,3 +256,49 @@
   .agency-queue-table td:nth-child(4)::before{content:'Mottaget'}
   .agency-queue-table .agency-workspace-open{width:100%;justify-content:space-between}
 }
+
+/* Focused review workspace: original on the left, source fields on the right. */
+.agency-review-session{min-width:0}
+.agency-review-progress{display:grid;grid-template-columns:1fr auto;align-items:start;gap:12px;padding:14px 16px;background:#f5f6f7;border:1px solid #d7dde6;border-radius:8px;margin-bottom:16px}
+.agency-review-progress strong,.agency-review-progress small,.agency-review-customer strong,.agency-review-customer small{display:block}
+.agency-review-progress small,.agency-review-customer small{color:#52677b;font-size:12px;margin-top:4px;overflow-wrap:anywhere}
+.agency-review-progress>div:nth-child(2){text-align:right}
+.agency-review-progress progress{grid-column:1/-1;width:100%;height:8px;accent-color:#0c2344}
+.agency-review-customer{padding:10px 0 16px;border-bottom:1px solid #d7dde6;margin-bottom:12px}
+.agency-review-session .agency-review-form{margin:0;padding:0;border:0;background:transparent}
+.agency-review-split{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);align-items:start;gap:20px;margin-top:16px}
+.agency-review-editor{min-width:0}
+.agency-review-editor .agency-review-fields{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.agency-review-editor .agency-review-fields label:first-child{grid-column:1/-1}
+.agency-review-editor .agency-review-fields input,.agency-review-editor .agency-review-fields select{width:100%;min-width:0;box-sizing:border-box}
+.agency-review-editor .agency-period-report{display:block;overflow-wrap:anywhere}
+.agency-review-actions{display:flex;justify-content:flex-end;align-items:center;gap:12px;flex-wrap:wrap;padding-top:12px}
+.agency-review-actions .agency-primary{min-height:44px}
+.agency-original-preview{border:1px solid #d7dde6;border-radius:8px;background:#fff;min-width:0;overflow:hidden}
+.agency-original-header{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid #d7dde6}
+.agency-original-header>div{min-width:0}
+.agency-original-header strong,.agency-original-header small{display:block;overflow-wrap:anywhere}
+.agency-original-header small{font-size:12px;color:#52677b;margin-top:4px}
+.agency-original-header a{flex-shrink:0;font-size:12px}
+.agency-original-tools{display:flex;justify-content:center;align-items:center;gap:8px;flex-wrap:wrap;padding:8px;background:#f5f6f7;border-bottom:1px solid #d7dde6}
+.agency-original-tools button{min-width:40px;min-height:40px;padding:6px 10px;background:white;border:1px solid #aab5c3;border-radius:5px;color:#0c2344;font:inherit;font-weight:600;cursor:pointer}
+.agency-original-tools button:disabled{opacity:.5;cursor:default}
+.agency-original-tools span{font-size:13px;font-variant-numeric:tabular-nums}
+.agency-original-stage{height:clamp(300px,62vh,740px);overflow:auto;background:#e8ebef;padding:12px;box-sizing:border-box}
+.agency-original-canvas{position:relative;margin:0 auto}
+.agency-original-canvas img{display:block;max-width:100%;height:auto;background:white}
+.agency-original-canvas img[style]{position:absolute;top:50%;left:50%;max-width:none}
+.agency-original-message{padding:20px;text-align:center;color:#52677b}
+.agency-original-pdf object{width:100%;height:clamp(320px,64vh,760px);display:block;border:0}
+.agency-original-pdf>p{font-size:12px;padding:0 12px;color:#52677b}
+.agency-original-preview :focus-visible{outline:2px solid #0c2344;outline-offset:2px}
+.agency-review-finished{padding:24px;text-align:center}
+@media(max-width:1150px){.agency-review-split{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){
+  .agency-review-progress{grid-template-columns:1fr;padding:12px}
+  .agency-review-progress>div:nth-child(2){text-align:left}
+  .agency-review-editor .agency-review-fields{grid-template-columns:minmax(0,1fr)}
+  .agency-original-stage{height:50vh}
+  .agency-review-actions{align-items:stretch;flex-direction:column-reverse}
+  .agency-review-actions button{width:100%}
+}
