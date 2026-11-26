@@ -26,6 +26,15 @@ self.addEventListener('push', event => {
       }
     } catch { /* legacy or malformed payload: show generic reminder */ }
   }
+  if (payload.type === 'agency_notice') {
+    const title = payload.kind === 'request' ? 'Ny kundförfrågan' : payload.kind === 'report' ? 'Ny månadsrapport' : 'Nya bokföringsunderlag';
+    event.waitUntil(self.registration.showNotification(title, {
+      body: 'Öppna Taxora för att se händelsen i byråportalen.',
+      icon: '/taxora-192.png', tag: 'agency-' + String(payload.groupKey || 'notice').slice(0,128),
+      data: { agency: true }
+    }));
+    return;
+  }
   const month = typeof payload.month === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(payload.month) ? payload.month : '';
   const agency = typeof payload.agencyName === 'string' ? payload.agencyName.trim().slice(0, 160) : '';
   const label = month && typeof payload.monthLabel === 'string' ? payload.monthLabel.slice(0, 30) : '';
@@ -39,5 +48,5 @@ self.addEventListener('push', event => {
 });
 self.addEventListener('notificationclick', event => {
   event.notification.close();
-  event.waitUntil(self.clients.openWindow('/app/foretag'));
+  event.waitUntil(self.clients.openWindow(event.notification.data?.agency ? '/app/byra?notices=1' : '/app/foretag'));
 });
