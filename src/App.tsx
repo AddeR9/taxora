@@ -131,10 +131,10 @@ function App() {
     const signOut = () => { setUser(null); setPreferredPortal('/app/foretag'); navigate('/'); };
     const isAgency = route === '/app/byra' || (route === '/portal' && preferredPortal === '/app/byra');
     return <AccountOnboarding key={user.id + (isAgency ? ':agency' : ':taxi')} brand={<Logo home="/" />}
-      portal={isAgency ? 'agency' : 'taxi'} onLogout={signOut}>
+      portal={isAgency ? 'agency' : 'taxi'} userId={user.id} onLogout={signOut}>
       {profile => isAgency
         ? <AgencyPortal brand={<Logo home="/" />} user={user} onLogout={signOut} initialProfile={profile}/>
-        : <Portal brand={<Logo home="/" />} user={user} onLogout={signOut}/>}
+        : <Portal brand={<Logo home="/" />} user={user} onLogout={signOut} initialProfile={profile}/>}
     </AccountOnboarding>;
   }
 

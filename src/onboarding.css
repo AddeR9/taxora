@@ -10,3 +10,10 @@
 .taxora-onboarding-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .taxora-onboarding-brand{pointer-events:none}
 @media(max-width:420px){.taxora-onboarding-form .taxora-profile-fields{grid-template-columns:1fr}}
+
+.taxora-push-intro{text-align:center}
+.taxora-push-illustration{display:grid;place-items:center;border-radius:50%;width:64px;height:64px;margin:0 auto 20px;color:#0c2344;background:#edf1f6}
+.taxora-push-onboarding-controls{margin-top:20px;text-align:center}
+.taxora-push-onboarding-controls p{font-size:14px;line-height:1.5;color:#405168}
+.taxora-push-skip{display:block;margin:16px auto 0;padding:10px 20px;min-height:44px;background:transparent;border:0;color:#405168;font:inherit;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+.taxora-push-skip:disabled{opacity:.5;cursor:not-allowed}

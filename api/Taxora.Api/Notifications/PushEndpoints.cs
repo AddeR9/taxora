@@ -157,6 +157,7 @@ public static class PushEndpoints
             if (accepted == 0)
                 return Results.Json(new { message = "Ingen enhet kunde ta emot påminnelsen. Försök igen senare." }, statusCode: 502);
             reminder.AcceptedAt = DateTimeOffset.UtcNow;
+            db.ReportNotices.Add(new ReportNotice { UserId = customerId, Message = $"Påminnelse från {agencyName}: Månadsrapport för {monthLabel} saknas. Öppna Taxora för att komplettera." });
             await db.SaveChangesAsync(ct);
             return Results.Ok(new { message = $"Påminnelse för {monthLabel} skickad.", retryAt = reminder.CreatedAt + cooldown });
         }).RequireAuthorization().RequireRateLimiting("agency-invite");

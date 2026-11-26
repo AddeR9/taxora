@@ -45,6 +45,11 @@ export async function getSyncActivity(): Promise<SyncActivity> {
 export async function getNotices(): Promise<Notice[]> {
   return decode(await fetch('/api/account/notifications', { credentials: 'include', cache: 'no-store' }));
 }
+export async function markNoticesRead(ids: string[]): Promise<{ readAt: string }> {
+  const csrf = await csrfToken();
+  return decode(await fetch('/api/account/notifications/read', { method: 'POST', credentials: 'include',
+    headers: { 'Content-Type': 'application/json', 'X-Taxora-CSRF': csrf }, body: JSON.stringify(ids) }));
+}
 export function reportDownloadUrl(reportId: string): string {
   return `/api/account/reports/${encodeURIComponent(reportId)}/file`;
 }
