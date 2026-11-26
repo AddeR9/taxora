@@ -36,3 +36,6 @@ public/taxora-192.png
 public/taxora-512.png
 public/taxora-maskable-512.png
 public/apple-touch-icon.png
+
+# Generated local PDF.js assets
+public/pdfjs-assets/
