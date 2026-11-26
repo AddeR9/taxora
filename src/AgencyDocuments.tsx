@@ -4,6 +4,7 @@ import { kindLabels, monthLabel } from './AccountingDocuments';
 import type { DocumentKind } from './AccountingDocuments';
 import type { ReportDetails } from './connectionApi';
 import { reportStatus } from './MonthlyReports';
+import { AgencyOriginalPreview } from './AgencyOriginalPreview';
 
 type Doc = { id: string; fileName: string; kind: DocumentKind; period: string | null; documentDate: string | null; supplier: string | null; grossAmount: number | null; vatAmount: number | null; currency: string | null; status: string; analysisState: string; revision: string; reviewedAt: string | null; postingJson: string | null; postingHintsJson: string | null; postingHintState: string | null; postingHintStartedAt: string | null };
 type Review = { kind: DocumentKind; supplier: string; documentDate: string; month: string; currency: string; grossAmount: string; vatAmount: string };
@@ -28,12 +29,13 @@ async function checked(response: Response) {
   const body = await response.json().catch(() => ({}));
   throw new Error(body.message || 'Kunde inte hantera underlaget (' + response.status + ').');
 }
-function PeriodDocuments({ organizationId, month, refreshVersion, onReviewed, onBusy, initialDocumentId }: { organizationId: string; month: string; refreshVersion: number; onReviewed: () => void; onBusy: (busy: boolean) => void; initialDocumentId?: string }) {
+export function PeriodDocuments({ organizationId, month, refreshVersion, onReviewed, onBusy, initialDocumentId, queueMode=false, onSkip }: { organizationId: string; month: string; refreshVersion: number; onReviewed: () => void; onBusy: (busy: boolean) => void; initialDocumentId?: string; queueMode?:boolean; onSkip?:()=>void }) {
   const base = '/api/agencies/organizations/' + encodeURIComponent(organizationId) + '/documents';
   const [targetId,setTargetId]=useState(initialDocumentId);
   const openedTarget=useRef(false);
   const reviewForm=useRef<HTMLFormElement>(null);
   const focusedTarget=useRef(false);
+  const reviewSubmitting=useRef(false);
   const [docs, setDocs] = useState<Doc[]>([]);
   const [filter, setFilter] = useState('');
   const [page, setPage] = useState(0);
@@ -83,12 +85,13 @@ function PeriodDocuments({ organizationId, month, refreshVersion, onReviewed, on
     }
   },[initialDocumentId,selected]);
   const review = async () => {
-    if (!selected || !form || !confirmed || busy) return;
+    if (!selected || !form || !confirmed || busy || reviewSubmitting.current) return;
     const gross = Number(form.grossAmount.replace(',','.'));
     const vat = Number(form.vatAmount.replace(',','.'));
     if (!form.grossAmount.trim() || !form.vatAmount.trim() || !Number.isFinite(gross) || !Number.isFinite(vat)) {
       setError('Ange totalbelopp och moms från originalet.'); return;
     }
+    reviewSubmitting.current=true;
     setBusy(true); onBusy(true); setError(''); setNotice('');
     try {
       const { token } = await checked(await fetch('/api/auth/csrf', { credentials:'include', cache:'no-store' }));
@@ -97,7 +100,7 @@ function PeriodDocuments({ organizationId, month, refreshVersion, onReviewed, on
       setNotice('Underlaget har granskats. Det är inte bokfört.');
       setPage(0); onReviewed();
     } catch(e) { setError(e instanceof Error ? e.message : 'Granskningen misslyckades.'); }
-    finally { setBusy(false); onBusy(false); }
+    finally { reviewSubmitting.current=false;setBusy(false); onBusy(false); }
   };
   const change = (key: keyof Review, value: string) => { setConfirmed(false); setForm(old => old ? { ...old, [key]:value } : old); };
   const open = (d:Doc) => { setPostingDoc(null);setReopenDoc(null);setSelected(d); setForm(initial(d)); setConfirmed(false); setError(''); setNotice(''); };
@@ -127,13 +130,13 @@ function PeriodDocuments({ organizationId, month, refreshVersion, onReviewed, on
   const saved=postingDoc?.postingJson?JSON.parse(postingDoc.postingJson) as {lines:{account:string;debit:number;credit:number}[]}:null;
   const rows=saved?.lines??(postingDoc&&validVat?[{account:expense||'Kostnadskonto',debit:(postingDoc.grossAmount??0)-vat,credit:0},...(vat>0?[{account:'2641',debit:vat,credit:0}]:[]),{account:payment||'Motkonto',debit:0,credit:postingDoc.grossAmount??0}]:[]);
   return <section className="agency-period-documents" aria-label={month === 'unassigned' ? 'Underlag utan månad' : 'Bokföringsunderlag'}>
-    <div className="agency-portal-section-heading">
+    {!queueMode&&<div className="agency-portal-section-heading">
       <h4>{month === 'unassigned' ? 'Underlag utan månad' : 'Bokföringsunderlag'}</h4>
       {targetId?<button type="button" className="portal-minor-action" disabled={busy} onClick={()=>{setTargetId(undefined);setPage(0);}}>Visa alla underlag i perioden</button>:<label className="agency-period-filter">Granskning <select value={filter} disabled={busy} onChange={e=>{setFilter(e.target.value);setPage(0);}}><option value="">Alla</option><option value="pending">Ej granskade</option><option value="reviewed">Granskade</option></select></label>}
-    </div>
+    </div>}
     {error && <p role="alert" className="portal-feedback portal-feedback-error">{error}</p>}
     {notice && <p role="status" className="portal-feedback">{notice}</p>}
-    {loading ? <p role="status">Hämtar underlag …</p> : !docs.length ? <p>Inga underlag i detta urval.</p> : <div className="agency-table-wrap"><table className="agency-table">
+    {loading ? <p role="status">Hämtar underlag …</p> : queueMode ? (!selected&&<p>Underlaget kan inte längre granskas i denna vy.</p>) : !docs.length ? <p>Inga underlag i detta urval.</p> : <div className="agency-table-wrap"><table className="agency-table">
       <thead><tr><th>Underlag</th><th>Datum</th><th>Belopp inkl. moms</th><th>Moms</th><th>Status</th><th>Åtgärd</th></tr></thead>
       <tbody>{docs.map(d=><tr key={d.id}><td><strong>{d.supplier || d.fileName}</strong><span className="agency-client-contact">{manualReport(d)?"Manuellt uppladdad Åkarnet-rapport":kindLabels[d.kind]} · {d.fileName}</span>{manualReport(d)&&<span className="agency-client-contact">Ej verifierad mot Åkarnet-kontot. Får inte konteras här.</span>}{!manualReport(d)&&!d.postingJson&&<span className="agency-client-contact">{hintPending(d)?'AI analyserar kostnadstyp':hint(d)?.expenseAccount?hint(d)!.expenseAccount+' · '+categoryNames[hint(d)!.category]+' (förslag)':d.postingHintState==='done'?'Manuell kontering':d.postingHintState==='failed'?'AI-tolkning misslyckades – manuellt':'Kostnadstyp ej analyserad'}</span>}</td>
         <td>{manualReport(d)?(d.period?monthLabel(d.period.slice(0,7))+' (preliminär)':'Period okänd'):(d.documentDate ?? 'Datum saknas')}</td>
@@ -147,11 +150,11 @@ function PeriodDocuments({ organizationId, month, refreshVersion, onReviewed, on
             {!pending(d)&&mayAnalyzeHint(d)&&<button type="button" disabled={busy} onClick={()=>void mutate(d,'posting-hint',{})}>{d.postingHintState==='done'?'Analysera igen':'Analysera kostnadstyp'}</button>}
           </div></div></td></tr>)}</tbody></table></div>}
     {selected && form && <form ref={reviewForm} tabIndex={-1} className="agency-review-form" onSubmit={e=>{e.preventDefault();void review();}}>
-      <div className="agency-portal-section-heading"><div><h3>Granska underlag</h3><p>{selected.fileName}</p></div><button type="button" className="portal-minor-action agency-small" disabled={busy} onClick={()=>{setSelected(null);setForm(null);}}>Stäng</button></div>
+      <div className="agency-portal-section-heading"><div><h3>Granska underlag</h3><p>{selected.fileName}</p></div>{!queueMode&&<button type="button" className="portal-minor-action agency-small" disabled={busy} onClick={()=>{setSelected(null);setForm(null);}}>Stäng</button>}</div>
       <p>Jämför med originalet. Rätta endast det som inte stämmer. Originalfilen förändras inte.</p>
+      <div className="agency-review-split"><AgencyOriginalPreview key={selected.id} url={base+'/'+encodeURIComponent(selected.id)+'/original'} fileName={selected.fileName}/><div className="agency-review-editor">
       {hint(selected)?.isTestDocument&&<p><strong>Fiktiv testdata – inte ett giltigt bokföringsunderlag.</strong></p>}
       {hint(selected)?.expenseAccount?<div className="agency-period-report"><div><strong>Automatiskt konteringsförslag · {hint(selected)!.expenseAccount} – {categoryNames[hint(selected)!.category]}</strong><p>{hint(selected)?.evidence} · {paymentNames[hint(selected)!.paymentEvidence]}</p><small>Godkänn dokumentuppgifterna före konteringen. Betalningskonto måste verifieras.</small></div></div>:<p>Inget automatiskt kostnadskonto tillgängligt. {mayAnalyzeHint(selected)?'Analysera kostnadstyp från dokumentlistan eller kontera manuellt.':'Manuell kontering behövs.'}</p>}
-      <a href={base+'/'+encodeURIComponent(selected.id)+'/original'} download>Ladda ned original för kontroll</a>
       <fieldset disabled={busy} className="agency-review-fields">
         <label>Leverantör<input required maxLength={250} value={form.supplier} onChange={e=>change('supplier',e.target.value)}/></label>
         <label>Dokumenttyp<select value={form.kind} onChange={e=>change('kind',e.target.value)}>{Object.entries(kindLabels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
@@ -164,8 +167,10 @@ function PeriodDocuments({ organizationId, month, refreshVersion, onReviewed, on
       <label className="agency-inline-check"><input type="checkbox" checked={confirmed} disabled={busy} onChange={e=>setConfirmed(e.target.checked)}/> Jag har kontrollerat uppgifterna mot originalet.</label>
       <p>Granskning kan återöppnas av byrån. Därefter kan konteringsförslaget godkännas.</p>
       {error && <p role="alert" className="portal-feedback portal-feedback-error">{error}</p>}
-      <button type="submit" className="agency-primary" disabled={busy||!confirmed}>{busy?'Sparar …':'Godkänn granskning'}</button>
+      <div className="agency-review-actions">{queueMode&&<button type="button" className="portal-minor-action" disabled={busy} onClick={()=>{if(reviewSubmitting.current)return;if(JSON.stringify(form)!==JSON.stringify(initial(selected))&&!window.confirm('Hoppa över och förkasta osparade ändringar?'))return;onSkip?.();}}>Hoppa över</button>}<button type="submit" className="agency-primary" disabled={busy||!confirmed}>{busy?'Sparar …':queueMode?'Godkänn och nästa':'Godkänn granskning'}</button></div>
+      </div></div>
     </form>}
+    {queueMode&&!loading&&!selected&&<button className="portal-minor-action" type="button" disabled={busy} onClick={onSkip}>Gå vidare utan att godkänna</button>}
     {reopenDoc&&<form className="agency-review-form" onSubmit={e=>{e.preventDefault();void mutate(reopenDoc,'reopen',{reason});}}>
       <h3>Återöppna underlag</h3><p>Granskning och eventuell kontering återställs. Tidigare uppgifter bevaras i historiken.</p>
       <label>Orsak<input className="agency-posting-input" required maxLength={500} value={reason} onChange={e=>setReason(e.target.value)} disabled={busy}/></label>
@@ -193,7 +198,7 @@ function PeriodDocuments({ organizationId, month, refreshVersion, onReviewed, on
       </>}
       {saved&&<button className="portal-minor-action" type="button" disabled={busy} onClick={()=>openReopen(postingDoc)}>Återöppna underlag</button>}
     </section>}
-    {(page>0 || docs.length===100) && <div className="agency-row-actions"><button className="portal-minor-action agency-small" type="button" disabled={busy||loading||page===0} onClick={()=>setPage(v=>v-1)}>Föregående</button><span>Sida {page+1}</span><button className="portal-minor-action agency-small" type="button" disabled={busy||loading||docs.length<100} onClick={()=>setPage(v=>v+1)}>Nästa</button></div>}
+    {!queueMode&&(page>0 || docs.length===100) && <div className="agency-row-actions"><button className="portal-minor-action agency-small" type="button" disabled={busy||loading||page===0} onClick={()=>setPage(v=>v-1)}>Föregående</button><span>Sida {page+1}</span><button className="portal-minor-action agency-small" type="button" disabled={busy||loading||docs.length<100} onClick={()=>setPage(v=>v+1)}>Nästa</button></div>}
   </section>;
 }
 

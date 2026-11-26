@@ -10,6 +10,7 @@ import type {
 } from './agencyApi';
 import { AgencyDocuments } from './AgencyDocuments';
 import { AgencyReviewQueue, defaultQueueFilters } from './AgencyReviewQueue';
+import { AgencyQueueReviewSession } from './AgencyQueueReviewSession';
 import type { QueueFilters } from './AgencyReviewQueue';
 import type { ReviewQueueRow } from './agencyApi';
 import { AgencyMonthlyRegister, agencyMonths, agencyMonthLabel } from './AgencyMonthlyRegister';
@@ -51,6 +52,10 @@ export function AgencyPortal({ brand, user, onLogout, initialProfile }: {
   const [activeClient, setActiveClient] = useState<string | null>(null);
   const [queueFilters,setQueueFilters]=useState<QueueFilters>(defaultQueueFilters);
   const [queueTarget,setQueueTarget]=useState<ReviewQueueRow|null>(null);
+  const [queueTotal,setQueueTotal]=useState(0);
+  const [reviewBusy,setReviewBusy]=useState(false);
+  const [queueRevision,setQueueRevision]=useState(0);
+  const queueChanged=useCallback(()=>setQueueRevision(v=>v+1),[]);
   const [queueCount,setQueueCount]=useState<number|null>(null);
   const [month,setMonth] = useState(()=>agencyMonths()[0]);
   const [query,setQuery] = useState('');
@@ -110,6 +115,7 @@ export function AgencyPortal({ brand, user, onLogout, initialProfile }: {
     if (!dialog.current?.open) dialog.current?.showModal();
   };
   const navigate = (next: Workspace) => {
+    if(reviewBusy)return;
     setWorkspace(next);
     setActiveClient(null);
     setQueueTarget(null);
@@ -125,13 +131,15 @@ export function AgencyPortal({ brand, user, onLogout, initialProfile }: {
     requestAnimationFrame(() => mainHeading.current?.focus());
   };
 
-  const openQueueRow=(row:ReviewQueueRow)=>{
+  const openQueueRow=(row:ReviewQueueRow,total:number)=>{
+    setQueueTotal(total);
     setQueueTarget(row);
     setWorkspace('review');
     setError('');
     requestAnimationFrame(()=>mainHeading.current?.focus());
   };
   const signOut = async () => {
+    if(reviewBusy)return;
     setBusy(true);
     try {
       await disconnectPush();
@@ -154,11 +162,11 @@ export function AgencyPortal({ brand, user, onLogout, initialProfile }: {
     refreshCount();
     const timer=window.setInterval(refreshCount,60000);
     return()=>{active=false;window.clearInterval(timer);};
-  },[firm?.id,workspace,queueTarget,activeClient,clients]);
+  },[firm?.id,workspace,queueTarget,activeClient,clients,queueRevision]);
   const selectedClient = clients.find(client => client.userId === activeClient);
-  const heading = !firm ? 'Byråöversikt' : selectedClient && workspace === 'clients' ? selectedClient.organizationName : workspace === 'review' && queueTarget ? queueTarget.customerName : workspace === 'overview' ? 'Byråöversikt' : workspaceEntries.find(item => item.id === workspace)?.label;
+  const heading = !firm ? 'Byråöversikt' : selectedClient && workspace === 'clients' ? selectedClient.organizationName : workspace === 'review' && queueTarget ? (queueTarget.kind==='report'?queueTarget.customerName:'Granska underlag') : workspace === 'overview' ? 'Byråöversikt' : workspaceEntries.find(item => item.id === workspace)?.label;
   const menuHeading = {menu:'Meny',account:'Kontouppgifter',firm:'Byråuppgifter',support:'Hjälp och support'}[menuPanel];
-  const navItems = workspaceEntries.map(item => <button key={item.id} type="button" className="agency-workspace-link" aria-current={workspace === item.id ? 'page' : undefined} onClick={() => navigate(item.id)}><AgencyIcon name={item.icon}/><span>{item.label}</span>{item.id==='requests'&&inbox.length>0&&<span className="agency-workspace-count">{inbox.length}</span>}{item.id==='review'&&queueCount!==null&&queueCount>0&&<span className="agency-workspace-count">{queueCount}</span>}</button>);
+  const navItems = workspaceEntries.map(item => <button key={item.id} type="button" className="agency-workspace-link" disabled={reviewBusy} aria-current={workspace === item.id ? 'page' : undefined} onClick={() => navigate(item.id)}><AgencyIcon name={item.icon}/><span>{item.label}</span>{item.id==='requests'&&inbox.length>0&&<span className="agency-workspace-count">{inbox.length}</span>}{item.id==='review'&&queueCount!==null&&queueCount>0&&<span className="agency-workspace-count">{queueCount}</span>}</button>);
 
   return <div className="portal-shell agency-portal-shell agency-workspace">
     <header className="portal-header">
@@ -180,7 +188,7 @@ export function AgencyPortal({ brand, user, onLogout, initialProfile }: {
       <main className="portal-main agency-portal-main agency-workspace-main">
         <span className="eyebrow">REDOVISNINGSBYRÅ</span>
         {selectedClient&&workspace==='clients'&&<button type="button" className="agency-workspace-back" onClick={()=>navigate('clients')}><AgencyIcon name="back"/> Alla kunder</button>}
-        {workspace==='review'&&queueTarget&&<button type="button" className="agency-workspace-back" onClick={()=>navigate('review')}><AgencyIcon name="back"/> Tillbaka till granskningskön</button>}
+        {workspace==='review'&&queueTarget&&<button type="button" className="agency-workspace-back" disabled={reviewBusy} onClick={()=>navigate('review')}><AgencyIcon name="back"/> Tillbaka till granskningskön</button>}
         <h1 ref={mainHeading} tabIndex={-1}>{heading}</h1>
         <p className="portal-intro">{selectedClient&&workspace==='clients'?'Bokföringsunderlag och granskning · '+agencyMonthLabel(month):firm?firm.name:'Registrera din redovisningsbyrå för att komma igång.'}</p>
         {notice&&<p className="portal-feedback" role="status">{notice}</p>}
@@ -204,7 +212,7 @@ export function AgencyPortal({ brand, user, onLogout, initialProfile }: {
           {(workspace==='overview'||workspace==='clients')&&!selectedClient&&<AgencyMonthlyRegister clients={clients} month={month} onMonth={setMonth} query={query} onQuery={setQuery} filter={filter} onFilter={setFilter} preview={workspace==='overview'} onOpen={openReports} onInvite={()=>navigate('invitations')} onAll={()=>navigate('clients')}/>}
           {workspace==='overview'&&<div className="agency-month-shortcuts"><button type="button" className="agency-workspace-link" onClick={()=>navigate('requests')}><AgencyIcon name="bell"/><span>Nya förfrågningar</span><strong>{inbox.length}</strong><AgencyIcon name="chevron"/></button><button type="button" className="agency-workspace-link" onClick={()=>navigate('invitations')}><AgencyIcon name="send"/><span>Skickade inbjudningar</span><strong>{outgoing.length}</strong><AgencyIcon name="chevron"/></button></div>}
           {workspace==='clients'&&selectedClient&&<section className="agency-portal-panel agency-workspace-panel"><AgencyDocuments key={selectedClient.organizationId+':'+month} customerId={selectedClient.userId} organizationId={selectedClient.organizationId} initialMonth={month}/></section>}
-          {workspace==='review'&&(queueTarget?<section className="agency-portal-panel agency-workspace-panel"><AgencyDocuments key={queueTarget.kind+':'+queueTarget.id} customerId={queueTarget.customerId} organizationId={queueTarget.organizationId} initialMonth={queueTarget.period?.slice(0,7)??'unassigned'} initialDocumentId={queueTarget.kind==='report'?undefined:queueTarget.id}/></section>:<AgencyReviewQueue filters={queueFilters} onFilters={setQueueFilters} onOpen={openQueueRow}/>)}
+          {workspace==='review'&&(queueTarget?(queueTarget.kind==='report'?<section className="agency-portal-panel agency-workspace-panel"><AgencyDocuments key={queueTarget.id} customerId={queueTarget.customerId} organizationId={queueTarget.organizationId} initialMonth={queueTarget.period?.slice(0,7)??'unassigned'}/></section>:<AgencyQueueReviewSession key={queueTarget.id} initialRow={queueTarget} initialTotal={queueTotal} filters={queueFilters} onExit={()=>navigate('review')} onBusy={setReviewBusy} onChanged={queueChanged}/>):<AgencyReviewQueue filters={queueFilters} onFilters={setQueueFilters} onOpen={openQueueRow}/>)}
           {workspace==='requests'&&<section className="agency-portal-panel" aria-labelledby="inbox-heading">
               <h2 id="inbox-heading" className="agency-inbox-heading">Förfrågningar
                 {inbox.length > 0 && <span className="agency-request-bell" role="img" aria-label={`${inbox.length} nya förfrågningar`}>
@@ -279,7 +287,7 @@ export function AgencyPortal({ brand, user, onLogout, initialProfile }: {
             {firm&&<button type="button" onClick={()=>setMenuPanel('firm')}><AgencyIcon name="agency"/><span>Byråuppgifter</span><AgencyIcon name="chevron"/></button>}
             <button type="button" onClick={()=>setMenuPanel('support')}><AgencyIcon name="support"/><span>Hjälp och support</span><AgencyIcon name="chevron"/></button>
           </nav>
-          <div className="taxora-menu-footer"><InstallAppButton/><button type="button" className="taxora-menu-logout" disabled={busy} onClick={()=>void signOut()}><AgencyIcon name="logout"/>{busy?'Vänta …':'Logga ut'}</button>{error&&<p role="alert">{error}</p>}</div>
+          <div className="taxora-menu-footer"><InstallAppButton/><button type="button" className="taxora-menu-logout" disabled={busy||reviewBusy} onClick={()=>void signOut()}><AgencyIcon name="logout"/>{busy?'Vänta …':'Logga ut'}</button>{error&&<p role="alert">{error}</p>}</div>
         </>}
         {menuPanel==='account'&&<AccountProfileCard email={user.email} portal="agency"/>}
         {menuPanel==='firm'&&firm&&<section className="agency-workspace-firm-details"><strong>{firm.name}</strong><p>{firm.directoryStatus==='approved'?'Godkänd för Taxoras byråkatalog':'Kataloggranskning pågår. Du kan redan bjuda in befintliga kunder.'}</p></section>}

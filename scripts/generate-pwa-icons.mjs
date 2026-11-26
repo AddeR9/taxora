@@ -1,5 +1,5 @@
 import { deflateSync } from 'node:zlib';
-import { writeFileSync } from 'node:fs';
+import { writeFileSync, cpSync, mkdirSync, rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 const dir = fileURLToPath(new URL('../public/', import.meta.url));
 function crc32(bytes) {
@@ -43,3 +43,12 @@ function icon(size, maskable=false) {
 for(const [name,size,mask] of [['taxora-192.png',192,false],['taxora-512.png',512,false],['taxora-maskable-512.png',512,true],['apple-touch-icon.png',180,false]]) {
   writeFileSync(dir+name,icon(size,mask));
 }
+
+// PDF.js assets are generated from the pinned local package, never fetched from a CDN.
+const pdfAssets = new URL('../public/pdfjs-assets/', import.meta.url);
+rmSync(pdfAssets, { recursive: true, force: true });
+mkdirSync(pdfAssets, { recursive: true });
+for (const name of ['cmaps', 'standard_fonts', 'wasm', 'iccs']) {
+  cpSync(new URL('../node_modules/pdfjs-dist/' + name, import.meta.url), new URL(name, pdfAssets), { recursive: true });
+}
+cpSync(new URL('../node_modules/pdfjs-dist/LICENSE', import.meta.url), new URL('LICENSE', pdfAssets));
