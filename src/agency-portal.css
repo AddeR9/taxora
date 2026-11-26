@@ -116,3 +116,69 @@
 .agency-reminder-feedback{margin:0;padding:8px 16px;font-size:13px;color:#245b43;border-top:1px solid #d7dde6}.agency-reminder-feedback.is-error{color:#9c2424}
 @media(max-width:660px){.agency-period-header{flex-wrap:wrap}.agency-period-header>.agency-period-toggle{flex:1 0 100%}.agency-reminder-button{margin:0 12px 12px auto}}
 @media(prefers-reduced-motion:reduce){.agency-period-chevron{transition:none}}
+
+/* The agency workspace has its own navigation; the taxi portal is unaffected. */
+.agency-workspace{min-height:100dvh;background:#f5f6f7;color:#0c2344}
+.agency-workspace .portal-header{background:#fff}
+.agency-workspace .portal-header-inner{max-width:1440px}
+.agency-workspace-layout{display:grid;grid-template-columns:244px minmax(0,1fr);max-width:1440px;margin:0 auto;min-height:calc(100dvh - 80px)}
+.agency-workspace-layout:not(:has(.agency-workspace-sidebar)){display:block}
+.agency-workspace-sidebar{min-width:0;background:#fff;border-right:1px solid #d7dde6;padding:24px 14px;display:flex;flex-direction:column;gap:22px}
+.agency-workspace-firm{display:flex;align-items:center;gap:12px;padding:4px 6px 20px;border-bottom:1px solid #d7dde6;overflow-wrap:anywhere}
+.agency-workspace-firm>div{min-width:0}
+.agency-workspace-firm strong{display:block;font-size:14px;line-height:1.4}
+.agency-workspace-firm small{display:block;color:#52677b;font-size:12px;margin-top:4px}
+.agency-workspace-nav,.agency-workspace-sidebar-footer{display:grid;gap:4px}
+.agency-workspace-sidebar-footer{border-top:1px solid #d7dde6;padding-top:16px}
+.agency-workspace-nav-label{font-size:11px;font-weight:700;letter-spacing:.06em;color:#52677b;padding:0 10px 8px}
+.agency-workspace-link{width:100%;min-height:46px;display:flex;align-items:center;gap:10px;text-align:left;color:#0c2344;background:transparent;border:0;border-radius:6px;padding:10px;font:inherit;font-size:14px;font-weight:600;cursor:pointer;box-sizing:border-box}
+.agency-workspace-link>svg{flex-shrink:0;width:20px;height:20px}
+.agency-workspace-link>span:first-of-type{flex:1;min-width:0}
+.agency-workspace-link:hover{background:#f0f3f7}
+.agency-workspace-link[aria-current=page]{color:#fff;background:#0c2344}
+.agency-workspace-count{display:inline-flex;align-items:center;justify-content:center;min-width:24px;height:24px;padding:0 5px;box-sizing:border-box;background:#f6c844;color:#0c2344;border-radius:99px;font-size:12px;font-weight:700}
+.agency-workspace-main.portal-main{width:100%;max-width:none;min-width:0;margin:0;padding:32px clamp(18px,3vw,40px) 48px;box-sizing:border-box}
+.agency-workspace-layout:not(:has(.agency-workspace-sidebar)) .agency-workspace-main{max-width:920px;margin:auto}
+.agency-workspace-main h1{overflow-wrap:anywhere;margin-bottom:8px}
+.agency-workspace-main h1:focus{outline:none}
+.agency-workspace-main .portal-intro{margin-bottom:24px}
+.agency-workspace-main .agency-portal-stats{gap:14px;margin:0 0 22px}
+.agency-workspace-stat{display:block;text-align:left;font:inherit;color:#0c2344;cursor:pointer;min-width:0;min-height:136px;padding:18px 20px;border-left:3px solid #f6c844}
+.agency-workspace-stat:hover{border-color:#9eacbc;background:#fcfcfd;border-left-color:#f6c844}
+.agency-workspace-stat .agency-workspace-stat-title,.agency-workspace-stat .agency-workspace-stat-action{display:flex;align-items:center;gap:8px;justify-content:space-between}
+.agency-workspace-stat-title svg{width:20px;flex-shrink:0;color:#52677b}
+.agency-workspace-stat .agency-workspace-stat-action{justify-content:flex-start;font-size:12px;margin-top:9px;color:#52677b}
+.agency-workspace-stat-action svg{width:15px;height:15px}
+.agency-workspace-main .agency-portal-panel{margin-top:0}
+.agency-workspace-main .agency-workspace-panel .agency-document-panel{margin:0;padding:0;border:0}
+.agency-workspace-client-table td:last-child{text-align:right}
+.agency-workspace-open{display:inline-flex;gap:6px;align-items:center;justify-content:center;min-height:44px;padding:8px 12px;border:1px solid #d7dde6;border-radius:6px;background:#fff;color:#0c2344;font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+.agency-workspace-open:hover{background:#f5f6f7}
+.agency-workspace-open svg{width:17px;height:17px}
+.agency-workspace-all{margin-top:16px}
+.agency-workspace-back{display:flex;align-items:center;gap:5px;padding:8px 0;border:0;background:transparent;color:#0c2344;cursor:pointer;font:inherit;font-size:14px;margin:8px 0}
+.agency-workspace-back svg{width:18px}
+.agency-workspace-mobile-nav{display:none}
+.agency-workspace-firm-details p{color:#52677b;line-height:1.5}
+.agency-workspace button:focus-visible{outline:3px solid #0c2344;outline-offset:2px}
+.agency-workspace-link[aria-current=page]:focus-visible{outline:3px solid #f6c844;outline-offset:2px}
+.agency-workspace button:disabled{cursor:not-allowed;opacity:.65}
+@media(max-width:900px){
+  .agency-workspace-layout{display:block}
+  .agency-workspace-sidebar{display:none}
+  .agency-workspace-mobile-nav{display:grid;padding:16px 0 8px;border-bottom:1px solid #d7dde6}
+  .agency-workspace-main.portal-main{padding:24px 18px 40px;max-width:1000px;margin:0 auto}
+}
+@media(max-width:600px){
+  .agency-workspace-main.portal-main{padding:20px 14px 32px}
+  .agency-workspace-main .agency-portal-stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .agency-workspace-main .agency-workspace-stat{padding:12px;min-height:112px}
+  .agency-workspace-main .agency-workspace-stat:first-child{grid-column:1/-1}
+  .agency-workspace-stat .agency-workspace-stat-title{font-size:12px}
+  .agency-workspace-main .agency-workspace-client-table{min-width:0;width:100%;table-layout:fixed}
+  .agency-workspace-client-table th,.agency-workspace-client-table td{overflow-wrap:anywhere}
+  .agency-workspace-client-table th:last-child,.agency-workspace-client-table td:last-child{width:116px}
+  .agency-workspace-open{padding:6px;white-space:normal;font-size:12px}
+  .agency-workspace-open svg{flex-shrink:0;width:14px}
+  .agency-workspace .portal-header-label{display:none}
+}

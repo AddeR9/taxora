@@ -1,6 +1,6 @@
 import { disconnectPush } from './pushApi';
 import { InstallAppButton } from './InstallAppButton';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { logout } from './authApi';
 import type { AuthUser } from './authApi';
@@ -13,6 +13,16 @@ import { AccountProfileCard } from './AccountProfileCard';
 import type { AccountProfile } from './accountHubApi';
 import './dashboard.css';
 import './agency-portal.css';
+import './portal-menu.css';
+
+type Workspace = 'overview' | 'clients' | 'requests' | 'invitations';
+type MenuPanel = 'menu' | 'account' | 'firm' | 'support';
+const workspaceEntries: { id: Workspace; label: string; icon: string }[] = [
+  {id:'overview',label:'Översikt',icon:'overview'},
+  {id:'clients',label:'Mina kunder',icon:'clients'},
+  {id:'requests',label:'Förfrågningar',icon:'bell'},
+  {id:'invitations',label:'Inbjudningar',icon:'send'},
+];
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : 'Ett okänt fel uppstod.';
@@ -33,6 +43,10 @@ export function AgencyPortal({ brand, user, onLogout, initialProfile }: {
   const [firmOrg, setFirmOrg] = useState(initialProfile.organizationNumber ?? '');
   const [inviteEmail, setInviteEmail] = useState('');
   const [activeClient, setActiveClient] = useState<string | null>(null);
+  const [workspace, setWorkspace] = useState<Workspace>('overview');
+  const [menuPanel, setMenuPanel] = useState<MenuPanel>('menu');
+  const dialog = useRef<HTMLDialogElement>(null);
+  const mainHeading = useRef<HTMLHeadingElement>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
@@ -78,9 +92,23 @@ export function AgencyPortal({ brand, user, onLogout, initialProfile }: {
     }
   };
 
+  const closeMenu = () => dialog.current?.close();
+  const openMenu = (panel: MenuPanel = 'menu') => {
+    setMenuPanel(panel);
+    if (!dialog.current?.open) dialog.current?.showModal();
+  };
+  const navigate = (next: Workspace) => {
+    setWorkspace(next);
+    setActiveClient(null);
+    closeMenu();
+    requestAnimationFrame(() => mainHeading.current?.focus());
+  };
+
   const openReports = (customer: AgencyClient) => {
+    setWorkspace('clients');
     setError('');
     setActiveClient(customer.userId);
+    requestAnimationFrame(() => mainHeading.current?.focus());
   };
 
   const signOut = async () => {
@@ -97,25 +125,51 @@ export function AgencyPortal({ brand, user, onLogout, initialProfile }: {
 
   const firm = agencies[0];
 
-  return <div className="portal-shell agency-portal-shell">
+  const selectedClient = clients.find(client => client.userId === activeClient);
+  const heading = !firm ? 'Byråöversikt' : selectedClient && workspace === 'clients' ? selectedClient.organizationName : workspace === 'overview' ? 'Byråöversikt' : workspaceEntries.find(item => item.id === workspace)?.label;
+  const menuHeading = {menu:'Meny',account:'Kontouppgifter',firm:'Byråuppgifter',support:'Hjälp och support'}[menuPanel];
+  const navItems = workspaceEntries.map(item => <button key={item.id} type="button" className="agency-workspace-link" aria-current={workspace === item.id ? 'page' : undefined} onClick={() => navigate(item.id)}><AgencyIcon name={item.icon}/><span>{item.label}</span>{item.id==='requests'&&inbox.length>0&&<span className="agency-workspace-count">{inbox.length}</span>}</button>);
+
+  const clientList = (preview: boolean) => <section className="agency-portal-panel agency-workspace-panel" aria-labelledby="my-clients-title">
+    <div className="agency-portal-section-heading">
+      <div><h2 id="my-clients-title">{preview?'Mina taxikunder':'Anslutna taxikunder'}</h2><p>Se bokföringsunderlag för företag som godkänt kopplingen.</p></div>
+      <button type="button" className="agency-primary" onClick={() => navigate('invitations')}>+ Bjud in kund</button>
+    </div>
+    {clients.length===0 ? <p className="agency-portal-empty">Inga anslutna taxikunder ännu.</p> : <div className="agency-table-wrap"><table className="agency-table agency-workspace-client-table">
+      <thead><tr><th>Kund</th><th>Underlag</th></tr></thead>
+      <tbody>{(preview?clients.slice(0,5):clients).map(client => <tr key={client.userId}>
+        <td><strong>{client.organizationName}</strong>{client.contactName&&<span className="agency-client-contact">{client.contactName}</span>}{client.organizationName!==client.email&&<span className="agency-client-email">{client.email}</span>}</td>
+        <td><button type="button" className="agency-workspace-open" disabled={busy} onClick={()=>openReports(client)}>Visa underlag <AgencyIcon name="chevron"/></button></td>
+      </tr>)}</tbody>
+    </table></div>}
+    {preview&&clients.length>0&&<button type="button" className="portal-minor-action agency-workspace-all" onClick={()=>navigate('clients')}>Visa alla kunder ({clients.length})</button>}
+  </section>;
+
+  return <div className="portal-shell agency-portal-shell agency-workspace">
     <header className="portal-header">
       <div className="portal-header-inner">
         {brand}
         <span className="portal-header-label">Byråportal</span>
-        <div className="portal-header-actions"><InstallAppButton /><button className="portal-signout" type="button" disabled={busy} onClick={() => void signOut()}>Logga ut</button></div>
+        <div className="portal-header-actions taxora-header-tools">
+          {firm&&<button type="button" className="taxora-header-icon" aria-label={'Kundförfrågningar ('+inbox.length+')'} onClick={()=>navigate('requests')}><AgencyIcon name="bell"/>{inbox.length>0&&<span className="taxora-unread" aria-hidden="true">{inbox.length>99?'99+':inbox.length}</span>}</button>}
+          <button type="button" className="taxora-header-icon" aria-label="Öppna meny" aria-haspopup="dialog" onClick={()=>openMenu()}><AgencyIcon name="menu"/></button>
+        </div>
       </div>
     </header>
-    <main className="portal-main agency-portal-main">
-      <span className="eyebrow">REDOVISNINGSBYRÅ</span>
-      <h1>Byråöversikt</h1>
-      <p className="portal-intro">{firm ? firm.name : 'Registrera din redovisningsbyrå för att komma igång.'}
-        <span className="taxora-signed-in">Inloggad som <strong>{user.email}</strong></span>
-      </p>
-      {notice && <p className="portal-feedback" role="status">{notice}</p>}
-      {error && <p className="portal-feedback portal-feedback-error" role="alert">{error}</p>}
-      <AccountProfileCard email={user.email} portal="agency"/>
-      {loading ? <p className="taxora-loading">Hämtar byråuppgifter …</p> : <>
-        {!firm ? <section className="agency-portal-panel" aria-labelledby="register-firm-title">
+    <div className="agency-workspace-layout">
+      {firm&&<aside className="agency-workspace-sidebar">
+        <div className="agency-workspace-firm"><span className="taxora-menu-avatar"><AgencyIcon name="agency"/></span><div><strong>{firm.name}</strong><small>Redovisningsbyrå</small></div></div>
+        <nav aria-label="Arbetsyta" className="agency-workspace-nav"><span className="agency-workspace-nav-label">ARBETSYTA</span>{navItems}</nav>
+        <div className="agency-workspace-sidebar-footer"><button type="button" className="agency-workspace-link" onClick={()=>openMenu('account')}><AgencyIcon name="account"/><span>Kontouppgifter</span></button><button type="button" className="agency-workspace-link" onClick={()=>openMenu('firm')}><AgencyIcon name="agency"/><span>Byråuppgifter</span></button></div>
+      </aside>}
+      <main className="portal-main agency-portal-main agency-workspace-main">
+        <span className="eyebrow">REDOVISNINGSBYRÅ</span>
+        {selectedClient&&workspace==='clients'&&<button type="button" className="agency-workspace-back" onClick={()=>navigate('clients')}><AgencyIcon name="back"/> Alla kunder</button>}
+        <h1 ref={mainHeading} tabIndex={-1}>{heading}</h1>
+        <p className="portal-intro">{selectedClient&&workspace==='clients'?'Bokföringsunderlag och granskning':firm?firm.name:'Registrera din redovisningsbyrå för att komma igång.'}</p>
+        {notice&&<p className="portal-feedback" role="status">{notice}</p>}
+        {error&&<p className="portal-feedback portal-feedback-error" role="alert">{error}</p>}
+        {loading ? <p className="taxora-loading" role="status">Hämtar byråuppgifter …</p> : !firm ? <section className="agency-portal-panel" aria-labelledby="register-firm-title">
           <h2 id="register-firm-title">Registrera din redovisningsbyrå</h2>
           <p>Byrån kan ta emot kundförfrågningar direkt. Kataloglistning kräver separat granskning.</p>
           <form className="agency-form" onSubmit={event => {
@@ -131,40 +185,14 @@ export function AgencyPortal({ brand, user, onLogout, initialProfile }: {
             <button className="agency-primary" type="submit" disabled={busy}>Skapa byråprofil</button>
           </form>
         </section> : <>
-          <div className="agency-portal-stats" aria-label="Byråns översikt">
-            <div className="agency-portal-stat"><span>Mina taxikunder</span><strong>{clients.length}</strong></div>
-            <div className="agency-portal-stat"><span>Nya förfrågningar</span><strong>{inbox.length}</strong></div>
-            <div className="agency-portal-stat"><span>Skickade inbjudningar</span><strong>{outgoing.length}</strong></div>
-          </div>
-          <section className="agency-portal-panel" aria-labelledby="my-clients-title">
-            <div className="agency-portal-section-heading">
-              <div>
-                <h2 id="my-clients-title">Mina taxikunder</h2>
-                <p>Se bokföringsunderlag för företag som godkänt kopplingen.</p>
-              </div>
+          {workspace==='overview'&&<>
+            <div className="agency-portal-stats" aria-label="Byråns översikt">
+              {([{label:'Mina taxikunder',value:clients.length,target:'clients',icon:'clients'},{label:'Nya förfrågningar',value:inbox.length,target:'requests',icon:'bell'},{label:'Skickade inbjudningar',value:outgoing.length,target:'invitations',icon:'send'}] as const).map(stat=><button key={stat.target} type="button" className="agency-portal-stat agency-workspace-stat" onClick={()=>navigate(stat.target)}><span className="agency-workspace-stat-title">{stat.label}<AgencyIcon name={stat.icon}/></span><strong>{stat.value}</strong><span className="agency-workspace-stat-action">Visa <AgencyIcon name="chevron"/></span></button>)}
             </div>
-            {clients.length === 0 ? <p className="agency-portal-empty">Inga anslutna taxikunder ännu.</p> :
-              <div className="agency-table-wrap"><table className="agency-table">
-                <thead><tr><th>Kund</th><th>Underlag</th></tr></thead>
-                <tbody>{clients.map(client => <tr key={client.userId}>
-                  <td><strong>{client.organizationName}</strong>{client.contactName && <span className="agency-client-contact">{client.contactName}</span>}{client.organizationName !== client.email && <span className="agency-client-email">{client.email}</span>}</td>
-                  <td><button type="button" className="portal-minor-action agency-small" disabled={busy}
-                    onClick={() => openReports(client)}>
-                    {activeClient === client.userId ? 'Visar underlag' : 'Visa underlag'}
-                  </button></td>
-                </tr>)}</tbody>
-              </table></div>}
-            {activeClient && <div className="agency-reports">
-              <div className="agency-portal-section-heading">
-                <h3>Underlag för {clients.find(client => client.userId === activeClient)?.organizationName}</h3>
-                <button type="button" className="portal-minor-action agency-small"
-                  onClick={() => { setActiveClient(null); }}>Stäng</button>
-              </div>
-              {clients.find(c => c.userId === activeClient) && <AgencyDocuments key={activeClient} customerId={activeClient} organizationId={clients.find(c => c.userId === activeClient)!.organizationId}/>}
-            </div>}
-          </section>
-          <div className="agency-portal-columns">
-            <section className="agency-portal-panel" aria-labelledby="inbox-heading">
+            {clientList(true)}
+          </>}
+          {workspace==='clients'&&(selectedClient?<section className="agency-portal-panel agency-workspace-panel"><AgencyDocuments key={selectedClient.userId} customerId={selectedClient.userId} organizationId={selectedClient.organizationId}/></section>:clientList(false))}
+          {workspace==='requests'&&<section className="agency-portal-panel" aria-labelledby="inbox-heading">
               <h2 id="inbox-heading" className="agency-inbox-heading">Förfrågningar
                 {inbox.length > 0 && <span className="agency-request-bell" role="img" aria-label={`${inbox.length} nya förfrågningar`}>
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -194,8 +222,8 @@ export function AgencyPortal({ brand, user, onLogout, initialProfile }: {
                     </div></td>
                   </tr>)}</tbody>
                 </table></div>}
-            </section>
-            <section className="agency-portal-panel" aria-labelledby="invite-heading">
+            </section>}
+          {workspace==='invitations'&&<section className="agency-portal-panel" aria-labelledby="invite-heading">
               <h2 id="invite-heading">Bjud in taxiföretag</h2>
               <p>Skicka en inbjudan via e-post. Kunden måste själv logga in och godkänna innan rapporter delas.</p>
               <form className="agency-form" onSubmit={event => {
@@ -219,13 +247,51 @@ export function AgencyPortal({ brand, user, onLogout, initialProfile }: {
                   </tr>)}</tbody>
                 </table></div>
               </div>}
-            </section>
-          </div>
-          <p className="agency-portal-directory-note"><strong>{firm.name}</strong> · {firm.directoryStatus === 'approved'
-            ? 'Godkänd för Taxoras byråkatalog'
-            : 'Kataloggranskning pågår. Du kan redan bjuda in befintliga kunder.'}</p>
+            </section>}
         </>}
-      </>}
-    </main>
+      </main>
+    </div>
+    <dialog ref={dialog} className="taxora-account-dialog" aria-labelledby="agency-menu-title" onClick={event=>{if(event.target===event.currentTarget)closeMenu();}}>
+      <div className="taxora-account-dialog-inner">
+        <div className="taxora-account-dialog-head">
+          {menuPanel!=='menu'&&<button type="button" className="taxora-header-icon" aria-label="Tillbaka" onClick={()=>setMenuPanel('menu')}><AgencyIcon name="back"/></button>}
+          <h2 id="agency-menu-title">{menuHeading}</h2>
+          <button type="button" className="taxora-header-icon" aria-label="Stäng" onClick={closeMenu}><AgencyIcon name="close"/></button>
+        </div>
+        {menuPanel==='menu'&&<>
+          <div className="taxora-menu-identity"><span className="taxora-menu-avatar"><AgencyIcon name="agency"/></span><div><strong>{firm?.name||initialProfile.companyName}</strong><p>{user.email}</p><small>Redovisningsbyrå</small></div></div>
+          {firm&&<nav className="agency-workspace-mobile-nav agency-workspace-nav" aria-label="Arbetsyta"><span className="agency-workspace-nav-label">ARBETSYTA</span>{navItems}</nav>}
+          <nav className="taxora-menu-list" aria-label="Kontoinställningar">
+            <button type="button" onClick={()=>setMenuPanel('account')}><AgencyIcon name="account"/><span>Kontouppgifter</span><AgencyIcon name="chevron"/></button>
+            {firm&&<button type="button" onClick={()=>setMenuPanel('firm')}><AgencyIcon name="agency"/><span>Byråuppgifter</span><AgencyIcon name="chevron"/></button>}
+            <button type="button" onClick={()=>setMenuPanel('support')}><AgencyIcon name="support"/><span>Hjälp och support</span><AgencyIcon name="chevron"/></button>
+          </nav>
+          <div className="taxora-menu-footer"><InstallAppButton/><button type="button" className="taxora-menu-logout" disabled={busy} onClick={()=>void signOut()}><AgencyIcon name="logout"/>{busy?'Vänta …':'Logga ut'}</button>{error&&<p role="alert">{error}</p>}</div>
+        </>}
+        {menuPanel==='account'&&<AccountProfileCard email={user.email} portal="agency"/>}
+        {menuPanel==='firm'&&firm&&<section className="agency-workspace-firm-details"><strong>{firm.name}</strong><p>{firm.directoryStatus==='approved'?'Godkänd för Taxoras byråkatalog':'Kataloggranskning pågår. Du kan redan bjuda in befintliga kunder.'}</p></section>}
+        {menuPanel==='support'&&<div><p>Hitta svar på vanliga frågor om Taxora.</p><a href="/#support" target="_blank" rel="noopener noreferrer" className="portal-minor-action">Vanliga frågor och support</a></div>}
+      </div>
+    </dialog>
   </div>;
+}
+
+function AgencyIcon({ name }: { name: string }) {
+  const paths: Record<string, ReactNode> = {
+    overview: <><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></>,
+    clients: <><circle cx="9" cy="8" r="3"/><path d="M3 21v-2a6 6 0 0 1 12 0v2M16 5a3 3 0 0 1 0 6m2 3a5 5 0 0 1 3 5v2"/></>,
+    send: <><path d="m22 2-7 20-4-9-9-4 20-7ZM11 13 22 2"/></>,
+    menu: <path d="M4 6h16M4 12h16M4 18h16"/>,
+    bell: <><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></>,
+    account: <><circle cx="12" cy="8" r="3"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/></>,
+    center: <><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 8h10M7 12h10M7 16h5"/></>,
+    agency: <><path d="M4 21V5l8-2 8 2v16M2 21h20M8 8h1m6 0h1M8 12h1m6 0h1M10 21v-5h4v5"/></>,
+    language: <><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c4 4 4 14 0 18-4-4-4-14 0-18Z"/></>,
+    support: <><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4 3c-1 .5-1 1-1 2m0 3h.01"/></>,
+    logout: <path d="M10 4H4v16h6m-1-8h12m-4-4 4 4-4 4"/>,
+    close: <path d="m6 6 12 12M18 6 6 18"/>,
+    back: <path d="m14 6-6 6 6 6"/>,
+    chevron: <path d="m9 6 6 6-6 6"/>
+  };
+  return <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
 }
