@@ -18,6 +18,36 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
 
         NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+        modelBuilder.Entity<AgencyNotice>(b =>
+        {
+            b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+            b.Property<Guid>("UserId").HasColumnType("uuid");
+            b.Property<Guid>("LinkId").HasColumnType("uuid");
+            b.Property<Guid>("SourceId").HasColumnType("uuid");
+            b.Property<string>("Kind").IsRequired().HasMaxLength(24).HasColumnType("character varying(24)");
+            b.Property<string>("GroupKey").IsRequired().HasMaxLength(128).HasColumnType("character varying(128)");
+            b.Property<DateOnly?>("Period").HasColumnType("date");
+            b.Property<DateTimeOffset>("CreatedAt").HasColumnType("timestamp with time zone");
+            b.Property<DateTimeOffset>("ObservedAt").HasColumnType("timestamp with time zone");
+            b.Property<DateTimeOffset?>("ReadAt").HasColumnType("timestamp with time zone");
+            b.Property<DateTimeOffset?>("PushHandledAt").HasColumnType("timestamp with time zone");
+            b.HasKey("Id");
+            b.HasIndex("UserId", "LinkId", "Kind", "SourceId").IsUnique();
+            b.HasIndex("UserId", "GroupKey", "ObservedAt");
+            b.HasIndex("CreatedAt");
+            b.HasIndex("ObservedAt").HasFilter("\"PushHandledAt\" IS NULL");
+            b.HasIndex("LinkId");
+            b.ToTable("AgencyNotices");
+        });
+        modelBuilder.Entity<AgencyNoticePreference>(b =>
+        {
+            b.Property<Guid>("UserId").ValueGeneratedOnAdd().HasColumnType("uuid");
+            b.Property<bool>("Requests").HasColumnType("boolean");
+            b.Property<bool>("Reports").HasColumnType("boolean");
+            b.Property<bool>("Documents").HasColumnType("boolean");
+            b.HasKey("UserId");
+            b.ToTable("AgencyNoticePreferences");
+        });
         modelBuilder.Entity<DevicePushSubscription>(b =>
         {
             b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
@@ -854,5 +884,14 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
                 .IsRequired();
         });
 
+        modelBuilder.Entity<AgencyNotice>(b =>
+        {
+            b.HasOne<TaxoraUser>().WithMany().HasForeignKey("UserId").OnDelete(DeleteBehavior.Cascade).IsRequired();
+            b.HasOne<AgencyClientLink>().WithMany().HasForeignKey("LinkId").OnDelete(DeleteBehavior.Cascade).IsRequired();
+        });
+        modelBuilder.Entity<AgencyNoticePreference>(b =>
+        {
+            b.HasOne<TaxoraUser>().WithMany().HasForeignKey("UserId").OnDelete(DeleteBehavior.Cascade).IsRequired();
+        });
     }
 }
