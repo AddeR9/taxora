@@ -12,7 +12,7 @@ import type { AccountProfile } from './accountHubApi';
 import './portal-menu.css';
 import { ReportingCenterCard } from './ReportingCenterCard';
 import type { AuthUser } from './authApi';
-import { getReports, getNotices } from './connectionApi';
+import { getReports, getNotices, markNoticesRead } from './connectionApi';
 import type { Report, Notice } from './connectionApi';
 import { MonthlyReports, StatusChip, reportStatus } from './MonthlyReports';
 import './dashboard.css';
@@ -46,6 +46,18 @@ export function Portal({ brand, user, onLogout, initialProfile }: { brand: React
   };
   const closePanel = () => dialog.current?.close();
   const unread = notices.filter(notice => !notice.readAt).length;
+  const [reading, setReading] = useState(false);
+  const [readError, setReadError] = useState(false);
+  const readNotices = async () => {
+    const ids = notices.filter(notice => !notice.readAt).map(notice => notice.id);
+    if (!ids.length || reading) return;
+    setReading(true); setReadError(false);
+    try {
+      const { readAt } = await markNoticesRead(ids);
+      setNotices(previous => previous.map(notice => ids.includes(notice.id) ? { ...notice, readAt: notice.readAt ?? readAt } : notice));
+    } catch { setReadError(true); }
+    finally { setReading(false); }
+  };
   const entries: { panel: Panel; icon: string; title: string; detail?: string }[] = [
     { panel: 'account', icon: 'account', title: sv ? 'Kontouppgifter' : 'Account details' },
     { panel: 'center', icon: 'center', title: sv ? 'Redovisningscentral' : 'Reporting centre' },
@@ -128,9 +140,9 @@ export function Portal({ brand, user, onLogout, initialProfile }: { brand: React
         <button className="taxora-header-icon" type="button" onClick={() => setHideNudge(true)} aria-label={sv ? 'Dölj påminnelsen' : 'Dismiss reminder'}><MenuIcon name="close"/></button>
       </section>}
       {loading ? <p className="taxora-loading">Hämtar kontouppgifter …</p> : <>
-        <div className="portal-panels taxora-summary-cards">
+        <div className="portal-panels taxora-summary-cards taxora-single-summary">
           <section className="portal-panel">
-            <span className="portal-step">03 · RAPPORTER</span>
+            <span className="portal-step">RAPPORTER</span>
             <h2>Dina bokföringsunderlag</h2>
             <StatusChip status={latestReportStatus}/>
             <p className="portal-muted">Senast avslutade månad: {latestClosed.toLocaleDateString('sv-SE', { month: 'long', year: 'numeric' })}</p>
@@ -177,7 +189,7 @@ export function Portal({ brand, user, onLogout, initialProfile }: { brand: React
         {panel === 'push' && <PushSettings state={push} language={language}/>}
         {panel === 'language' && <div className="taxora-language-options"><button type="button" aria-pressed={sv} onClick={() => { if (!sv) toggleLanguage(); }}>Svenska {sv && '✓'}</button><button type="button" aria-pressed={!sv} onClick={() => { if (sv) toggleLanguage(); }}>English {!sv && '✓'}</button></div>}
         {panel === 'support' && <div className="taxora-support-content"><p>{sv ? 'Hitta svar på vanliga frågor om Taxora.' : 'Find answers to common questions about Taxora.'}</p><a href="/#support" target="_blank" rel="noopener noreferrer" className="portal-minor-action">{sv ? 'Vanliga frågor och support' : 'FAQ and support'}</a></div>}
-        {panel === 'notices' && <div className="taxora-notice-list">{notices.length === 0 ? <p>{sv ? 'Du har inga meddelanden just nu.' : 'You have no messages right now.'}</p> : notices.map(notice => <article key={notice.id} className={notice.readAt ? '' : 'taxora-notice-unread'}><p>{notice.message}</p><time dateTime={notice.createdAt}>{new Date(notice.createdAt).toLocaleString(sv ? 'sv-SE' : 'en-GB')}</time></article>)}</div>}
+        {panel === 'notices' && <div className="taxora-notice-list">{unread > 0 && <button type="button" className="portal-minor-action" onClick={() => void readNotices()} disabled={reading}>{sv ? 'Markera alla som lästa' : 'Mark all as read'}</button>}{readError && <p role="alert">{sv ? 'Kunde inte uppdatera lässtatus. Försök igen.' : 'Could not update read status. Try again.'}</p>}{notices.length === 0 ? <p>{sv ? 'Du har inga meddelanden just nu.' : 'You have no messages right now.'}</p> : notices.map(notice => <article key={notice.id} className={notice.readAt ? '' : 'taxora-notice-unread'}><p>{notice.message}</p><time dateTime={notice.createdAt}>{new Date(notice.createdAt).toLocaleString(sv ? 'sv-SE' : 'en-GB')}</time></article>)}</div>}
       </div>
     </dialog>
   </div>;
