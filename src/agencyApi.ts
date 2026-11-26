@@ -1,3 +1,6 @@
+export type AgencyNotice={groupKey:string;kind:'documents'|'report'|'request';period:string|null;count:number;unreadCount:number;createdAt:string;customerName:string;organizationId:string|null;customerId:string|null;linkStatus:string};
+export type AgencyNoticePage={through:string;unreadCount:number;total:number;rows:AgencyNotice[]};
+export type AgencyNoticePreferences={requests:boolean;reports:boolean;documents:boolean};
 export type ReviewQueueKind = 'all' | 'receipt' | 'invoice' | 'other' | 'report';
 export type ReviewQueueRow = { id:string; organizationId:string; customerId:string; customerName:string; kind:string; period:string|null; fileName:string; supplier:string|null; grossAmount:number|null; currency:string|null; createdAt:string };
 export type ReviewQueuePage = { summary:{receipt:number;invoice:number;other:number;report:number;documents:number}; total:number; rows:ReviewQueueRow[] };
@@ -34,6 +37,10 @@ async function post<T>(url: string, body: unknown = {}): Promise<T> {
   }));
 }
 export const agencyApi = {
+  notifications: (unread=true,page=0) => get<AgencyNoticePage>('/api/agencies/notifications?'+new URLSearchParams({unread:String(unread),page:String(page)})),
+  readNotifications: (through:string,groupKey:string|null=null) => post<{count:number}>('/api/agencies/notifications/read',{through,groupKey}),
+  noticePreferences: () => get<AgencyNoticePreferences>('/api/agencies/notifications/preferences'),
+  saveNoticePreferences: (value:AgencyNoticePreferences) => post<AgencyNoticePreferences>('/api/agencies/notifications/preferences',value),
   directory: () => get<DirectoryAgency[]>('/api/agencies/directory'),
   selection: () => get<AgencySelection>('/api/account/agency'),
   mine: () => get<MyAgency[]>('/api/agencies/mine'),
