@@ -1,3 +1,6 @@
+export type ReviewQueueKind = 'all' | 'receipt' | 'invoice' | 'other' | 'report';
+export type ReviewQueueRow = { id:string; organizationId:string; customerId:string; customerName:string; kind:string; period:string|null; fileName:string; supplier:string|null; grossAmount:number|null; currency:string|null; createdAt:string };
+export type ReviewQueuePage = { summary:{receipt:number;invoice:number;other:number;report:number;documents:number}; total:number; rows:ReviewQueueRow[] };
 export type AgencyMonthRow = { organizationId: string; reportState: 'missing' | 'received' | 'failed' | 'pending'; reportCount: number; receivedCount: number; total: number; reviewed: number; posted: number; analyzing: number; toReview: number };
 export type DirectoryAgency = { id: string; name: string; organizationNumber: string };
 export type MyAgency = { id: string; name: string; directoryStatus: 'pending_review' | 'approved'; role: string };
@@ -35,6 +38,8 @@ export const agencyApi = {
   selection: () => get<AgencySelection>('/api/account/agency'),
   mine: () => get<MyAgency[]>('/api/agencies/mine'),
   inbox: () => get<AgencyInboxItem[]>('/api/agencies/inbox'),
+  reviewQueue: (month: string, kind: ReviewQueueKind, search: string, page: number) =>
+    get<ReviewQueuePage>('/api/agencies/review-queue?' + new URLSearchParams({month,kind,search,page:String(page)})),
   monthlyOverview: (month: string) => get<AgencyMonthRow[]>('/api/agencies/clients/monthly-overview?month=' + encodeURIComponent(month)),
   clients: () => get<AgencyClient[]>('/api/agencies/clients'),
   outgoing: () => get<OutgoingCustomerInvitation[]>('/api/agencies/outgoing-invitations'),
