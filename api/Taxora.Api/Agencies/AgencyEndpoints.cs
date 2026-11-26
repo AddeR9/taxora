@@ -481,6 +481,92 @@ public static class AgencyEndpoints
             }));
         });
 
+        // Only work that the caller may actually review is included. Never fetch originals in the queue.
+        agency.MapGet("/review-queue", async (string? month, string? kind, string? search, int? page,
+            HttpContext ctx, TaxoraDb db, CancellationToken ct) =>
+        {
+            var uid = CurrentUser(ctx);
+            if (uid is null) return Results.Unauthorized();
+            if (page is < 0 or > 10000 || search?.Length > 160 ||
+                kind is not (null or "all" or "receipt" or "invoice" or "other" or "report"))
+                return Results.BadRequest();
+            DateOnly? period = null;
+            if (month is not (null or "all" or "unassigned"))
+            {
+                if (!DateOnly.TryParseExact(month + "-01", "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None, out var parsed) || parsed.Year < 2000)
+                    return Results.BadRequest();
+                period = parsed;
+            }
+            var scope = db.AgencyClientLinks.AsNoTracking()
+                .Where(l => l.Status == "active" && l.OrganizationId != null && l.CustomerUserId != null &&
+                    db.AgencyMembers.Any(m => m.UserId == uid && m.AgencyId == l.AgencyId &&
+                        (m.Role == "owner" || m.Role == "admin")));
+            var customers = from l in scope
+                            join org in db.Organizations.AsNoTracking() on l.OrganizationId equals (Guid?)org.Id
+                            join u in db.Users.AsNoTracking() on l.CustomerUserId equals (Guid?)u.Id
+                            select new { OrganizationId = org.Id, CustomerId = u.Id, Name = org.DisplayName, u.Email };
+            var docs = from d in db.AccountingDocuments.AsNoTracking()
+                       join c in customers on d.OrganizationId equals c.OrganizationId
+                       where d.ExcludedAt == null && d.Status == "needs_review" &&
+                           d.AnalysisState != "queued" && d.AnalysisState != "processing" && d.AnalysisState != "manual_akarnet"
+                       select new { d, c };
+            var reports = from r in db.MonthlyReports.AsNoTracking()
+                          join c in customers on r.OrganizationId equals (Guid?)c.OrganizationId
+                          where r.Source == "akarnet" && r.SalesPostingJson == null &&
+                            db.SourceDocuments.Where(d => d.OrganizationId == r.OrganizationId &&
+                                d.MonthlyReportId == r.Id &&
+                                (d.ValidationStatus == "pending_review" || d.ValidationStatus == "verified_empty"))
+                                .OrderByDescending(d => d.CreatedAt).ThenByDescending(d => d.Id)
+                                .Select(d => d.ValidationStatus).FirstOrDefault() == "pending_review"
+                          select new { r, c };
+            if (month == "unassigned")
+            {
+                docs = docs.Where(x => x.d.Period == null);
+                reports = reports.Where(x => false);
+            }
+            else if (period.HasValue)
+            {
+                docs = docs.Where(x => x.d.Period == period);
+                reports = reports.Where(x => x.r.Period == period.Value);
+            }
+            var needle = search?.Trim().ToLowerInvariant();
+            if (!string.IsNullOrEmpty(needle))
+            {
+                docs = docs.Where(x => x.c.Name.ToLower().Contains(needle) || x.c.Email.ToLower().Contains(needle) ||
+                    x.d.FileName.ToLower().Contains(needle) || (x.d.Supplier != null && x.d.Supplier.ToLower().Contains(needle)));
+                reports = reports.Where(x => x.c.Name.ToLower().Contains(needle) || x.c.Email.ToLower().Contains(needle) ||
+                    x.r.Source.ToLower().Contains(needle));
+            }
+            var counts = await docs.GroupBy(x => x.d.Kind).Select(g => new { Kind = g.Key, Count = g.Count() }).ToListAsync(ct);
+            var reportCount = await reports.CountAsync(ct);
+            var receipt = counts.Where(x => x.Kind == "receipt").Sum(x => x.Count);
+            var invoice = counts.Where(x => x.Kind == "invoice").Sum(x => x.Count);
+            var other = counts.Where(x => x.Kind != "receipt" && x.Kind != "invoice").Sum(x => x.Count);
+            var summary = new { receipt, invoice, other, report = reportCount, documents = receipt + invoice + other };
+            var offset = (page ?? 0) * 25;
+            ctx.Response.Headers.CacheControl = "no-store, private";
+            if (kind == "report")
+            {
+                var rows = await reports.OrderBy(x => x.r.CreatedAt).ThenBy(x => x.r.Id).Skip(offset).Take(25)
+                    .Select(x => new { id = x.r.Id, organizationId = x.c.OrganizationId, customerId = x.c.CustomerId,
+                        customerName = x.c.Name, kind = "report", period = (DateOnly?)x.r.Period,
+                        fileName = x.r.Source, supplier = (string?)null, grossAmount = (decimal?)null,
+                        currency = (string?)null, createdAt = x.r.CreatedAt })
+                    .ToListAsync(ct);
+                return Results.Ok(new { summary, total = reportCount, rows });
+            }
+            if (kind == "other") docs = docs.Where(x => x.d.Kind != "receipt" && x.d.Kind != "invoice");
+            else if (kind is "receipt" or "invoice") docs = docs.Where(x => x.d.Kind == kind);
+            var total = kind == "receipt" ? receipt : kind == "invoice" ? invoice : kind == "other" ? other : summary.documents;
+            var documentRows = await docs.OrderBy(x => x.d.CreatedAt).ThenBy(x => x.d.Id).Skip(offset).Take(25)
+                .Select(x => new { id = x.d.Id, organizationId = x.c.OrganizationId, customerId = x.c.CustomerId,
+                    customerName = x.c.Name, kind = x.d.Kind, period = x.d.Period, fileName = x.d.FileName,
+                    supplier = x.d.Supplier, grossAmount = x.d.GrossAmount, currency = x.d.Currency, createdAt = x.d.CreatedAt })
+                .ToListAsync(ct);
+            return Results.Ok(new { summary, total, rows = documentRows });
+        });
+
         agency.MapGet("/clients/{customerId:guid}/reports", async (Guid customerId,
             HttpContext ctx, TaxoraDb db, CancellationToken ct) =>
         {

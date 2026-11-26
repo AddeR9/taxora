@@ -180,15 +180,16 @@ public static class AgencyDocumentEndpoints
                 retryAt = r.CreatedAt + cooldown });
             return Results.Ok(new { counts, reports, pushAvailable, reminders });
         });
-        api.MapGet("", async (Guid org, int? page, string? month, string? status, HttpContext http, TaxoraDb db, CancellationToken ct) =>
+        api.MapGet("", async (Guid org, int? page, string? month, string? status, Guid? documentId, HttpContext http, TaxoraDb db, CancellationToken ct) =>
         {
             var uid = UserId(http);
             if (uid is null) return Results.Unauthorized();
             if (page is < 0 or > 10000) return Results.BadRequest();
             if (!await db.AgencyClientLinks.AnyAsync(l => l.OrganizationId == org && l.Status == "active" &&
-                db.AgencyMembers.Any(m => m.AgencyId == l.AgencyId && m.UserId == uid), ct)) return Results.Forbid();
+                db.AgencyMembers.Any(m => m.AgencyId == l.AgencyId && m.UserId == uid), ct)) return Results.StatusCode(StatusCodes.Status403Forbidden);
             http.Response.Headers.CacheControl = "no-store";
             var query = Visible(db, uid.Value, org).AsNoTracking();
+            if (documentId.HasValue) query = query.Where(d => d.Id == documentId.Value);
             if (month == "unassigned") query = query.Where(d => d.Period == null);
             else if (!string.IsNullOrEmpty(month))
             {

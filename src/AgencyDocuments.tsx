@@ -1,5 +1,5 @@
 import { pushApi } from './pushApi';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { kindLabels, monthLabel } from './AccountingDocuments';
 import type { DocumentKind } from './AccountingDocuments';
 import type { ReportDetails } from './connectionApi';
@@ -28,8 +28,12 @@ async function checked(response: Response) {
   const body = await response.json().catch(() => ({}));
   throw new Error(body.message || 'Kunde inte hantera underlaget (' + response.status + ').');
 }
-function PeriodDocuments({ organizationId, month, refreshVersion, onReviewed, onBusy }: { organizationId: string; month: string; refreshVersion: number; onReviewed: () => void; onBusy: (busy: boolean) => void }) {
+function PeriodDocuments({ organizationId, month, refreshVersion, onReviewed, onBusy, initialDocumentId }: { organizationId: string; month: string; refreshVersion: number; onReviewed: () => void; onBusy: (busy: boolean) => void; initialDocumentId?: string }) {
   const base = '/api/agencies/organizations/' + encodeURIComponent(organizationId) + '/documents';
+  const [targetId,setTargetId]=useState(initialDocumentId);
+  const openedTarget=useRef(false);
+  const reviewForm=useRef<HTMLFormElement>(null);
+  const focusedTarget=useRef(false);
   const [docs, setDocs] = useState<Doc[]>([]);
   const [filter, setFilter] = useState('');
   const [page, setPage] = useState(0);
@@ -54,13 +58,30 @@ function PeriodDocuments({ organizationId, month, refreshVersion, onReviewed, on
     const abort = new AbortController();
     setLoading(true); setError(''); setDocs([]); setSelected(null); setForm(null); setConfirmed(false); setPostingDoc(null); setReopenDoc(null);
     const params = new URLSearchParams({page:String(page), month, status:filter});
+    if(targetId)params.set('documentId',targetId);
     fetch(base + '?' + params, { credentials: 'include', cache: 'no-store', signal: abort.signal }).then(checked)
-      .then(rows => { if (live) setDocs(rows as Doc[]); })
+      .then(rows => {
+        if (!live) return;
+        const documents=rows as Doc[];
+        setDocs(documents);
+        if(targetId&&!openedTarget.current){
+          const target=documents.find(d=>d.id===targetId);
+          if(target&&canReview(target)){openedTarget.current=true;setSelected(target);setForm(initial(target));}
+          else {openedTarget.current=true;setNotice('Underlaget har ändrats eller kan inte längre granskas. Återgå till kön för aktuella uppgifter.');}
+        }
+      })
       .catch(e => { if (live) setError(e instanceof Error ? e.message : 'Kunde inte läsa dokument.'); })
       .finally(() => { if (live) setLoading(false); });
     return () => { live = false; abort.abort(); };
-  }, [base,page,refreshVersion,month,filter,hintReload]);
+  }, [base,page,refreshVersion,month,filter,hintReload,targetId]);
   useEffect(()=>{if(busy||selected||postingDoc||reopenDoc||!docs.some(hintPending))return;const timer=window.setTimeout(()=>setHintReload(v=>v+1),4000);return()=>window.clearTimeout(timer);},[docs,busy,selected,postingDoc,reopenDoc]);
+  useEffect(()=>{
+    if(initialDocumentId&&selected?.id===initialDocumentId&&!focusedTarget.current){
+      focusedTarget.current=true;
+      reviewForm.current?.focus();
+      reviewForm.current?.scrollIntoView({block:'start'});
+    }
+  },[initialDocumentId,selected]);
   const review = async () => {
     if (!selected || !form || !confirmed || busy) return;
     const gross = Number(form.grossAmount.replace(',','.'));
@@ -108,7 +129,7 @@ function PeriodDocuments({ organizationId, month, refreshVersion, onReviewed, on
   return <section className="agency-period-documents" aria-label={month === 'unassigned' ? 'Underlag utan månad' : 'Bokföringsunderlag'}>
     <div className="agency-portal-section-heading">
       <h4>{month === 'unassigned' ? 'Underlag utan månad' : 'Bokföringsunderlag'}</h4>
-      <label className="agency-period-filter">Granskning <select value={filter} disabled={busy} onChange={e=>{setFilter(e.target.value);setPage(0);}}><option value="">Alla</option><option value="pending">Ej granskade</option><option value="reviewed">Granskade</option></select></label>
+      {targetId?<button type="button" className="portal-minor-action" disabled={busy} onClick={()=>{setTargetId(undefined);setPage(0);}}>Visa alla underlag i perioden</button>:<label className="agency-period-filter">Granskning <select value={filter} disabled={busy} onChange={e=>{setFilter(e.target.value);setPage(0);}}><option value="">Alla</option><option value="pending">Ej granskade</option><option value="reviewed">Granskade</option></select></label>}
     </div>
     {error && <p role="alert" className="portal-feedback portal-feedback-error">{error}</p>}
     {notice && <p role="status" className="portal-feedback">{notice}</p>}
@@ -125,7 +146,7 @@ function PeriodDocuments({ organizationId, month, refreshVersion, onReviewed, on
             {d.status==='reviewed'&&<button type="button" disabled={busy} onClick={()=>openReopen(d)}><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 1 2.6 6.4M3 5v7h7"/></svg>Återöppna</button>}
             {!pending(d)&&mayAnalyzeHint(d)&&<button type="button" disabled={busy} onClick={()=>void mutate(d,'posting-hint',{})}>{d.postingHintState==='done'?'Analysera igen':'Analysera kostnadstyp'}</button>}
           </div></div></td></tr>)}</tbody></table></div>}
-    {selected && form && <form className="agency-review-form" onSubmit={e=>{e.preventDefault();void review();}}>
+    {selected && form && <form ref={reviewForm} tabIndex={-1} className="agency-review-form" onSubmit={e=>{e.preventDefault();void review();}}>
       <div className="agency-portal-section-heading"><div><h3>Granska underlag</h3><p>{selected.fileName}</p></div><button type="button" className="portal-minor-action agency-small" disabled={busy} onClick={()=>{setSelected(null);setForm(null);}}>Stäng</button></div>
       <p>Jämför med originalet. Rätta endast det som inte stämmer. Originalfilen förändras inte.</p>
       {hint(selected)?.isTestDocument&&<p><strong>Fiktiv testdata – inte ett giltigt bokföringsunderlag.</strong></p>}
@@ -185,7 +206,7 @@ type AgencyReportDetails = ReportDetails & {salesPosting?:SalesView|null};
 type Overview = { counts: Count[]; reports: Report[]; pushAvailable?:boolean; reminders?:{month:string;retryAt:string}[] };
 
 const currentYear = () => new Intl.DateTimeFormat('sv-SE',{year:'numeric',timeZone:'Europe/Stockholm'}).format(new Date());
-export function AgencyDocuments({ organizationId, customerId, initialMonth }: { organizationId:string; customerId:string; initialMonth?:string }) {
+export function AgencyDocuments({ organizationId, customerId, initialMonth, initialDocumentId }: { organizationId:string; customerId:string; initialMonth?:string; initialDocumentId?:string }) {
   const [reminders,setReminders] = useState<Record<string,{ message:string; retryAt?:string; error?:boolean }>>({});
   const [sendingMonth,setSendingMonth] = useState<string|null>(null);
   const [clock,setClock] = useState(Date.now);
@@ -199,7 +220,7 @@ export function AgencyDocuments({ organizationId, customerId, initialMonth }: { 
   };
   const [overview,setOverview] = useState<Overview|null>(null);
   const [reportDetails,setReportDetails] = useState<Record<string,AgencyReportDetails>>({});
-  const [year,setYear] = useState(()=>initialMonth?.slice(0,4)??currentYear());
+  const [year,setYear] = useState(()=>initialMonth&&initialMonth!=='unassigned'?initialMonth.slice(0,4):currentYear());
   const [expanded,setExpanded] = useState<string|null>(initialMonth??null);
   const [refreshVersion,setRefreshVersion] = useState(0);
   const [loading,setLoading] = useState(true);
@@ -242,7 +263,7 @@ export function AgencyDocuments({ organizationId, customerId, initialMonth }: { 
     return ()=>{live=false;abort.abort();};
   },[overview,year,organizationId]);
   const reportReady=(r:Report)=>reportStatus(reportDetails[r.id]?.status??'validating').completed;
-  const periods = [...new Set([...(initialMonth?[initialMonth]:[]),...(overview?.counts.flatMap(c=>c.period?[c.period.slice(0,7)]:[])??[]),...(overview?.reports.map(r=>r.period.slice(0,7))??[])])].sort().reverse();
+  const periods = [...new Set([...(initialMonth&&initialMonth!=='unassigned'?[initialMonth]:[]),...(overview?.counts.flatMap(c=>c.period?[c.period.slice(0,7)]:[])??[]),...(overview?.reports.map(r=>r.period.slice(0,7))??[])])].sort().reverse();
   const years = [...new Set([currentYear(),...periods.map(p=>p.slice(0,4))])].sort().reverse();
   const unassigned = overview?.counts.find(c=>c.period===null);
   const refresh = () => { setRefreshVersion(v=>v+1); };
@@ -256,11 +277,11 @@ export function AgencyDocuments({ organizationId, customerId, initialMonth }: { 
     {notice && <p role="status" className="portal-feedback">{notice}</p>}
     {loading && !overview && <p role="status">Hämtar bokföringsperioder …</p>}
     {overview && <>
-      {!!unassigned?.total && <div className="agency-period-card agency-period-attention">
+      {(!!unassigned?.total||initialMonth==='unassigned') && <div className="agency-period-card agency-period-attention">
         <button type="button" className="agency-period-toggle" aria-expanded={expanded==='unassigned'} disabled={busy} onClick={()=>toggle('unassigned')}>
-          <span><strong>Behöver kompletteras</strong><small>{unassigned.total} underlag utan månad{unassigned.analyzing>0?' · '+unassigned.analyzing+' analyseras':''}</small></span><svg className="agency-period-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+          <span><strong>Behöver kompletteras</strong><small>{unassigned?.total??0} underlag utan månad{(unassigned?.analyzing??0)>0?' · '+unassigned?.analyzing+' analyseras':''}</small></span><svg className="agency-period-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m6 9 6 6 6-6"/></svg>
         </button>
-        {expanded==='unassigned'&&<div className="agency-period-content"><PeriodDocuments key="unassigned" organizationId={organizationId} month="unassigned" refreshVersion={refreshVersion} onReviewed={reviewed} onBusy={setBusy}/></div>}
+        {expanded==='unassigned'&&<div className="agency-period-content"><PeriodDocuments key="unassigned" organizationId={organizationId} month="unassigned" initialDocumentId={initialMonth==='unassigned'?initialDocumentId:undefined} refreshVersion={refreshVersion} onReviewed={reviewed} onBusy={setBusy}/></div>}
       </div>}
       <div className="agency-period-toolbar"><strong>Bokföringsperioder</strong><label>År <select value={year} disabled={busy} onChange={e=>{setYear(e.target.value);setExpanded(null);setNotice('');}}>{years.map(y=><option key={y}>{y}</option>)}</select></label></div>
       {!periods.some(p=>p.startsWith(year+'-')) && <p className="agency-portal-empty">Inga bokföringsunderlag för {year}.</p>}
@@ -296,7 +317,7 @@ export function AgencyDocuments({ organizationId, customerId, initialMonth }: { 
             })}
 
             <div className="agency-posting-progress"><div className="agency-period-progress"><span>{done} av {total} underlag granskade</span>{total>0&&<progress aria-label="Granskade dokument" value={done} max={total}/>}</div><div className="agency-period-progress"><span>{posted} av {total} konteringar godkända</span>{total>0&&<progress aria-label="Godkända konteringar" value={posted} max={total}/>}</div></div>
-            <PeriodDocuments key={month} organizationId={organizationId} month={month} refreshVersion={refreshVersion} onReviewed={reviewed} onBusy={setBusy}/>
+            <PeriodDocuments key={month} organizationId={organizationId} month={month} initialDocumentId={initialMonth===month?initialDocumentId:undefined} refreshVersion={refreshVersion} onReviewed={reviewed} onBusy={setBusy}/>
             <ExportReadiness organizationId={organizationId} month={month} refreshVersion={refreshVersion} reportsReady={reports.length>0&&reports.every(reportReady)} salesReady={reports.length>0&&reports.every(r=>['approved','empty'].includes(reportDetails[r.id]?.salesPosting?.state??''))}/>
           </div>}
         </div>;

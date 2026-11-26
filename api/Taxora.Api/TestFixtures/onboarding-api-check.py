@@ -39,6 +39,7 @@ for portal, email in [("taxi", "onboarding-taxi@example.test"), ("agency", "onbo
     assert not initial["complete"]
     assert initial["email"] == email
     assert request("/api/agencies/clients", status=403)["code"] == "profile_incomplete"
+    assert request("/api/agencies/review-queue", status=403)["code"] == "profile_incomplete"
     assert request("/api/agencies/clients/monthly-overview?month=2026-10", status=403)["code"] == "profile_incomplete"
     assert request("/api/account/reporting-centers", status=403)["code"] == "profile_incomplete"
     request("/api/agencies/mine")
@@ -57,6 +58,13 @@ for portal, email in [("taxi", "onboarding-taxi@example.test"), ("agency", "onbo
         # Agency onboarding must not provision an unrelated taxi organization.
         assert not request("/api/account/profile?portal=taxi")["complete"]
         overview = "/api/agencies/clients/monthly-overview?month=2026-10"
+        queue = "/api/agencies/review-queue"
+        empty_queue = {"summary": {"receipt": 0, "invoice": 0, "other": 0, "report": 0, "documents": 0}, "total": 0, "rows": []}
+        assert request(queue) == empty_queue
+        assert request(queue + "?kind=report&month=unassigned") == empty_queue
+        request(queue + "?month=2026-13", status=400)
+        request(queue + "?kind=invalid", status=400)
+        request(queue + "?page=-1", status=400)
         assert request(overview) == []
         request("/api/agencies/clients/monthly-overview?month=2026-13", status=400)
         request("/api/agencies/clients/monthly-overview", status=400)
@@ -70,6 +78,7 @@ for portal, email in [("taxi", "onboarding-taxi@example.test"), ("agency", "onbo
         assert customer(overview) == []
         request("/api/agencies/" + firms[0]["id"] + "/invite-customer", "POST", {"email": customer_email})
         assert request(overview) == []  # pending links cannot disclose data
+        assert request(queue) == empty_queue
         invitations = customer("/api/account/agency/invitations")
         assert len(invitations) == 1
         customer("/api/account/agency/invitations/" + invitations[0]["id"] + "/accept", "POST")
@@ -80,7 +89,14 @@ for portal, email in [("taxi", "onboarding-taxi@example.test"), ("agency", "onbo
                          "reportCount": 0, "receivedCount": 0, "total": 0, "reviewed": 0, "posted": 0,
                          "analyzing": 0, "toReview": 0}], rows
         assert customer(overview) == []
+        assert request(queue) == empty_queue
+        assert customer(queue) == empty_queue
+        exact = "/api/agencies/organizations/" + clients[0]["organizationId"] + "/documents?documentId=00000000-0000-0000-0000-000000000001"
+        assert request(exact) == []
+        customer(exact, status=403)
         customer("/api/account/agency/revoke", "POST")
+        request(exact, status=403)
+        assert request(queue) == empty_queue
         assert request(overview) == []  # revocation takes effect immediately
         customer("/api/auth/logout", "POST")
     else:
