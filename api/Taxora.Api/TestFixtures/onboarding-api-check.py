@@ -39,6 +39,7 @@ for portal, email in [("taxi", "onboarding-taxi@example.test"), ("agency", "onbo
     assert not initial["complete"]
     assert initial["email"] == email
     assert request("/api/agencies/clients", status=403)["code"] == "profile_incomplete"
+    assert request("/api/agencies/clients/monthly-overview?month=2026-10", status=403)["code"] == "profile_incomplete"
     assert request("/api/account/reporting-centers", status=403)["code"] == "profile_incomplete"
     request("/api/agencies/mine")
     data = {"companyName": "Testbolag", "firstName": "Test", "lastName": "Person", "phoneNumber": "", "organizationNumber": ""}
@@ -55,6 +56,33 @@ for portal, email in [("taxi", "onboarding-taxi@example.test"), ("agency", "onbo
     if portal == "agency":
         # Agency onboarding must not provision an unrelated taxi organization.
         assert not request("/api/account/profile?portal=taxi")["complete"]
+        overview = "/api/agencies/clients/monthly-overview?month=2026-10"
+        assert request(overview) == []
+        request("/api/agencies/clients/monthly-overview?month=2026-13", status=400)
+        request("/api/agencies/clients/monthly-overview", status=400)
+        firms = request("/api/agencies/mine")
+        if not firms:
+            request("/api/agencies/create", "POST", {"name": "Testbyrå", "organizationNumber": "556016-0680"})
+            firms = request("/api/agencies/mine")
+        customer_email = "monthly-overview-customer@example.test"
+        customer = session(customer_email)
+        customer("/api/account/profile?portal=taxi", "PUT", data)
+        assert customer(overview) == []
+        request("/api/agencies/" + firms[0]["id"] + "/invite-customer", "POST", {"email": customer_email})
+        assert request(overview) == []  # pending links cannot disclose data
+        invitations = customer("/api/account/agency/invitations")
+        assert len(invitations) == 1
+        customer("/api/account/agency/invitations/" + invitations[0]["id"] + "/accept", "POST")
+        clients = request("/api/agencies/clients")
+        assert len(clients) == 1
+        rows = request(overview)
+        assert rows == [{"organizationId": clients[0]["organizationId"], "reportState": "missing",
+                         "reportCount": 0, "receivedCount": 0, "total": 0, "reviewed": 0, "posted": 0,
+                         "analyzing": 0, "toReview": 0}], rows
+        assert customer(overview) == []
+        customer("/api/account/agency/revoke", "POST")
+        assert request(overview) == []  # revocation takes effect immediately
+        customer("/api/auth/logout", "POST")
     else:
         request("/api/account/reporting-centers")
         assert request("/api/account/notifications") == []
