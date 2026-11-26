@@ -37,7 +37,7 @@ export function AccountOnboarding({ brand, portal, userId, onLogout, children }:
       <div className="taxora-onboarding-brand">{brand}</div>
       <div className="portal-header-actions">
         <button type="button" className="portal-signout" onClick={toggle} aria-label={language === 'sv' ? 'English' : 'Svenska'}>{language === 'sv' ? 'EN' : 'SV'}</button>
-        <button type="button" className="portal-signout" disabled={signingOut} onClick={() => void signOut()}>{t.logout}</button>
+        <button type="button" className="portal-signout" disabled={signingOut || offerPush} onClick={() => void signOut()}>{t.logout}</button>
       </div>
     </div></header>
     <main className="taxora-onboarding-main">
