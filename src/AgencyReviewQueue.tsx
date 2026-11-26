@@ -8,7 +8,7 @@ const labels:Record<ReviewQueueKind,string>={all:'Alla dokument',receipt:'Kvitto
 const dateFormat=new Intl.DateTimeFormat('sv-SE',{dateStyle:'medium',timeZone:'Europe/Stockholm'});
 const periodLabel=(period:string|null)=>period?agencyMonthLabel(period.slice(0,7)):'Månad saknas';
 export function AgencyReviewQueue({filters,onFilters,onOpen}:{
-  filters:QueueFilters;onFilters:(value:QueueFilters)=>void;onOpen:(row:ReviewQueueRow)=>void;
+  filters:QueueFilters;onFilters:(value:QueueFilters)=>void;onOpen:(row:ReviewQueueRow,total:number)=>void;
 }){
   const {month,kind,search,page}=filters;
   const [snapshot,setSnapshot]=useState<{key:string;data:ReviewQueuePage}|null>(null);
@@ -49,7 +49,7 @@ export function AgencyReviewQueue({filters,onFilters,onOpen}:{
         {data.rows.length===0?<p className="agency-portal-empty">{data.total>0?'Inga uppgifter på denna sida. Gå tillbaka till föregående sida.':'Inget att hantera i detta urval.'}</p>:<div className="agency-table-wrap"><table className="agency-table agency-queue-table"><thead><tr><th>Kund / underlag</th><th>Period</th><th>Belopp</th><th>Mottaget</th><th>Åtgärd</th></tr></thead><tbody>{data.rows.map(row=><tr key={row.kind+':'+row.id}>
           <td><strong>{row.customerName}</strong><span className="agency-client-contact">{row.kind==='report'?'Åkarnet · Månadsrapport':(row.kind==='receipt'?'Kvitto':row.kind==='invoice'?'Faktura':'Övrigt')+' · '+(row.supplier||row.fileName)}</span>{row.kind!=='report'&&row.supplier&&<span className="agency-client-email">{row.fileName}</span>}</td>
           <td>{periodLabel(row.period)}</td><td>{row.grossAmount==null?'–':row.grossAmount.toLocaleString('sv-SE',{minimumFractionDigits:2,maximumFractionDigits:2})+' '+(row.currency??'')}</td><td>{dateFormat.format(new Date(row.createdAt))}</td>
-          <td><button type="button" className="agency-workspace-open" onClick={()=>onOpen(row)}>{row.kind==='report'?'Kontrollera':'Granska'} <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button></td>
+          <td><button type="button" className="agency-workspace-open" onClick={()=>onOpen(row,data.total)}>{row.kind==='report'?'Kontrollera':'Granska'} <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button></td>
         </tr>)}</tbody></table></div>}
         {(page>0||data.total>25)&&<div className="agency-customer-pagination"><button type="button" className="portal-minor-action" disabled={page===0} onClick={()=>update({page:page-1})}>Föregående</button><span>Sida {page+1} av {Math.max(1,Math.ceil(data.total/25))}</span><button type="button" className="portal-minor-action" disabled={(page+1)*25>=data.total} onClick={()=>update({page:page+1})}>Nästa</button></div>}
       </>}
