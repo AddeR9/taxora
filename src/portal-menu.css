@@ -1,0 +1,41 @@
+.taxora-header-tools{display:flex;align-items:center;gap:6px}
+.taxora-header-icon{position:relative;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;width:44px;height:44px;border:1px solid transparent;border-radius:8px;background:transparent;color:#0c2344;cursor:pointer}
+.taxora-header-icon:hover{background:#f5f6f7;border-color:#d7dde6}
+.taxora-header-icon:focus-visible,.taxora-menu-list button:focus-visible,.taxora-menu-logout:focus-visible,.taxora-language-options button:focus-visible{outline:3px solid #0c2344;outline-offset:2px}
+.taxora-unread{position:absolute;top:1px;right:0;border:2px solid white;background:#b42318;color:white;border-radius:99px;font-size:10px;font-weight:700;min-width:18px;height:18px;display:grid;place-items:center;padding:0 3px;box-sizing:border-box}
+.taxora-account-dialog{border:1px solid #d7dde6;border-radius:12px;padding:0;box-shadow:0 12px 48px #0c234426;color:#0c2344;width:min(440px,calc(100% - 24px));max-width:calc(100% - 24px);max-height:calc(100dvh - 40px);margin:16px max(12px,calc((100vw - 1180px)/2)) auto auto;overflow:auto;box-sizing:border-box}
+.taxora-account-dialog::backdrop{background:#0c23443d}
+.taxora-account-dialog-inner{padding:20px;min-width:0}
+.taxora-account-dialog-head{display:flex;align-items:center;gap:8px;margin-bottom:16px}
+.taxora-account-dialog-head h2{font-size:20px;line-height:1.25;margin:0;flex:1;min-width:0}
+.taxora-menu-identity{display:flex;gap:12px;align-items:center;padding:12px 0 20px;border-bottom:1px solid #d7dde6;overflow-wrap:anywhere}
+.taxora-menu-identity p,.taxora-menu-identity small{margin:4px 0;color:#526275;font-size:13px}
+.taxora-menu-avatar{display:grid;place-items:center;width:44px;height:44px;border-radius:50%;background:#f0f3f7;flex-shrink:0}
+.taxora-menu-list{display:grid;padding:8px 0}
+.taxora-menu-list button,.taxora-menu-logout{width:100%;min-height:48px;background:transparent;border:0;border-radius:7px;display:flex;align-items:center;gap:12px;text-align:left;color:#0c2344;font:inherit;padding:10px 6px;cursor:pointer}
+.taxora-menu-list button:hover,.taxora-menu-logout:hover{background:#f5f6f7}
+.taxora-menu-list button span{flex:1;font-weight:600;min-width:0}
+.taxora-menu-list button small{font-size:12px;color:#526275;text-align:right}
+.taxora-menu-list button svg:last-child{width:16px;color:#64748b;flex-shrink:0}
+.taxora-menu-footer{border-top:1px solid #d7dde6;padding-top:12px;display:grid;gap:8px}
+.taxora-menu-logout:disabled{opacity:.55;cursor:not-allowed}
+.taxora-menu-footer .portal-install{justify-content:center}
+.taxora-account-dialog .portal-panel,.taxora-account-dialog .taxora-accounting-card{box-shadow:none;border:0;padding:0;margin:0;min-width:0}
+.taxora-account-dialog .taxora-accounting-top{display:block;padding:0}
+.taxora-account-dialog .taxora-accounting-top>h2{display:none}
+.taxora-account-dialog .taxora-accounting-manage{padding:12px 0 0}
+.taxora-account-dialog .taxora-accounting-summary{margin:0}
+.taxora-language-options{display:grid;gap:8px}
+.taxora-language-options button{background:white;border:1px solid #d7dde6;border-radius:7px;padding:12px;text-align:left;color:#0c2344;font:inherit;cursor:pointer}
+.taxora-language-options button[aria-pressed=true]{border-color:#0c2344;font-weight:700;background:#f5f6f7}
+.taxora-notice-list article{border-bottom:1px solid #d7dde6;padding:12px 8px;overflow-wrap:anywhere}
+.taxora-notice-list article:last-child{border:0}
+.taxora-notice-list article p{margin:0 0 8px;line-height:1.45}
+.taxora-notice-list time{font-size:12px;color:#526275}
+.taxora-notice-list .taxora-notice-unread{border-left:3px solid #f6c844;background:#f5f6f7}
+.taxora-push-nudge{display:flex;align-items:center;gap:12px;background:#fff;border:1px solid #d7dde6;border-left:3px solid #f6c844;border-radius:8px;padding:12px 16px;margin:0 0 20px;color:#0c2344}
+.taxora-push-nudge>svg{flex-shrink:0}
+.taxora-push-nudge>div{flex:1;min-width:0}
+.taxora-push-nudge p{margin:4px 0 0;font-size:13px;color:#526275;line-height:1.4}
+.taxora-push-nudge .portal-minor-action{flex-shrink:0}
+@media(max-width:560px){.taxora-account-dialog{margin:8px auto auto;max-height:calc(100dvh - 16px)}.taxora-account-dialog-inner{padding:16px}.taxora-header-tools{gap:2px}.taxora-header-tools .taxora-header-icon{width:44px}.taxora-push-nudge{display:grid;grid-template-columns:24px 1fr 44px;gap:8px;padding:12px}.taxora-push-nudge>.portal-minor-action{grid-column:2;grid-row:2;justify-self:start}.taxora-push-nudge>.taxora-header-icon{grid-column:3;grid-row:1}.taxora-menu-list button small{max-width:85px}.taxora-header-tools+*{min-width:0}}
