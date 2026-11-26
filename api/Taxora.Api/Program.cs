@@ -102,6 +102,7 @@ builder.Services.AddSingleton<IAccountingObjectStore, S3AccountingObjectStore>()
 builder.Services.AddHttpClient("accounting-ai", client => client.Timeout = TimeSpan.FromSeconds(90));
 builder.Services.AddSingleton<AccountingAnalyzer>();
 builder.Services.AddHostedService<AccountingAnalysisWorker>();
+builder.Services.AddHostedService<AgencyNoticeWorker>();
 builder.Services.AddDbContext<TaxoraDb>(options => options.UseNpgsql(dbConnection));
 builder.Services.AddSingleton(new OtpHasher(otpSecret!));
 builder.Services.AddHttpClient<ResendEmailSender>();
@@ -479,6 +480,7 @@ app.MapGet("/api/auth/google/link-complete", async (HttpContext http, TaxoraDb d
 app.MapConnectionEndpoints();
 app.MapAgencyEndpoints();
 app.MapPushEndpoints();
+app.MapAgencyNoticeEndpoints();
 app.MapAgencyDocumentEndpoints();
 app.MapProfileAndCenterEndpoints();
 app.MapAccountingDocumentEndpoints();

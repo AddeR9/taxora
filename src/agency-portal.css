@@ -303,3 +303,29 @@
   .agency-review-actions{align-items:stretch;flex-direction:column-reverse}
   .agency-review-actions button{width:100%}
 }
+
+/* Agency notice feed follows the existing Taxora account dialog. */
+.agency-notice-panel{min-width:0}
+.agency-notice-tabs{display:grid;grid-template-columns:1fr 1fr;border:1px solid #d7dde6;border-radius:8px;overflow:hidden}
+.agency-notice-tabs button{font:inherit;background:white;color:#0c2344;border:0;padding:12px;min-height:44px;cursor:pointer}
+.agency-notice-tabs button[aria-pressed=true]{background:#0c2344;color:white;font-weight:600}
+.agency-notice-toolbar{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin:12px 0}
+.agency-notice-list{list-style:none;padding:0;margin:0}
+.agency-notice-list li{border-bottom:1px solid #d7dde6}
+.agency-notice-list button{display:flex;gap:12px;align-items:flex-start;text-align:left;width:100%;padding:14px 8px;min-height:64px;border:0;border-left:3px solid transparent;border-radius:4px;background:white;color:#0c2344;font:inherit;cursor:pointer}
+.agency-notice-list button:hover{background:#f5f6f7}
+.agency-notice-list button.is-unread{border-left-color:#f6c844;background:#f5f6f7}
+.agency-notice-symbol{width:36px;height:36px;background:#e8edf3;border-radius:7px;display:grid;place-items:center;flex-shrink:0;font-size:20px}
+.agency-notice-content{flex:1;min-width:0;display:grid;gap:4px;overflow-wrap:anywhere}
+.agency-notice-content span{font-size:13px}
+.agency-notice-content small,.agency-notice-retention{font-size:12px;color:#526275}
+.agency-notice-dot{width:8px;height:8px;border-radius:50%;background:#0c2344;flex-shrink:0;margin-top:8px}
+.agency-notice-empty{text-align:center;padding:24px 12px;color:#526275}
+.agency-notice-retention{display:block;margin:16px 0}
+.agency-notice-choices{border:0;padding:0;margin:16px 0;display:grid;gap:0;min-width:0}
+.agency-notice-choices label{display:flex;align-items:center;gap:12px;justify-content:space-between;padding:14px 0;border-bottom:1px solid #d7dde6}
+.agency-notice-choices label span{min-width:0}
+.agency-notice-choices small{display:block;color:#526275;font-size:12px;margin-top:4px}
+.agency-notice-choices input{width:22px;height:22px;accent-color:#0c2344;flex-shrink:0}
+.agency-notice-panel button:focus-visible,.agency-notice-settings button:focus-visible,.agency-notice-choices input:focus-visible{outline:2px solid #0c2344;outline-offset:2px}
+.agency-notice-panel button:disabled{opacity:.55;cursor:not-allowed}

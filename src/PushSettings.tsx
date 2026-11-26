@@ -86,13 +86,13 @@ export function usePushSettings(userId: string) {
   };
   return { supported, active, busy, permission, config, message, toggle, retry: () => setAttempt(n => n + 1) };
 }
-export function PushSettings({ state, language = 'sv', onboarding = false, onEnabled }: {
-  state: ReturnType<typeof usePushSettings>; language?: Language; onboarding?: boolean; onEnabled?: () => void;
+export function PushSettings({ state, language = 'sv', onboarding = false, onEnabled, audience = 'taxi' }: {
+  state: ReturnType<typeof usePushSettings>; language?: Language; onboarding?: boolean; onEnabled?: () => void; audience?: 'taxi' | 'agency';
 }) {
   const t = copy[language];
   const { supported, active, busy, permission, config, message, toggle, retry } = state;
   return <section className={onboarding ? 'taxora-push-onboarding-controls' : 'portal-panel'} aria-label={t.title}>
-    {!onboarding && <><h2>{t.title}</h2><p>{t.intro}</p></>}
+    {!onboarding && <><h2>{t.title}</h2><p>{audience==='agency'?'Få valda kundhändelser även när Taxora är stängd.':t.intro}</p></>}
     {!supported ? <><p>{t.unsupported}</p><InstallAppButton/></> :
       permission === 'denied' && !active ? <><p role="status">{t.blocked}</p><button type="button" className="portal-minor-action" disabled={busy} onClick={retry}>{t.retry}</button></> :
       config?.enabled ? <button type="button" className={onboarding ? 'button button-primary taxora-onboarding-submit' : 'portal-minor-action'} disabled={busy} onClick={async () => { if (await toggle()) onEnabled?.(); }}>{busy ? t.loading : active ? t.disable : t.activate}</button> :

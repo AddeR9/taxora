@@ -22,7 +22,7 @@ public static class PushEndpoints
         Guid.TryParse(ctx.User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
     private static string Hash(string endpoint) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(endpoint)));
-    private static bool ValidEndpoint(string? endpoint)
+    internal static bool ValidEndpoint(string? endpoint)
     {
         if (endpoint is null || endpoint.Length > 2048 ||
             !Uri.TryCreate(endpoint, UriKind.Absolute, out var uri) ||
@@ -35,7 +35,7 @@ public static class PushEndpoints
             host == "wns.windows.com" || host.EndsWith(".notify.windows.com", StringComparison.Ordinal) ||
             host == "push.samsungosp.com" || host.EndsWith(".push.samsungosp.com", StringComparison.Ordinal);
     }
-    private static bool Enabled(IConfiguration config) =>
+    internal static bool Enabled(IConfiguration config) =>
         config.GetValue<bool>("Push:Enabled") &&
         !string.IsNullOrWhiteSpace(config["Push:PublicKey"]) &&
         !string.IsNullOrWhiteSpace(config["Push:PrivateKey"]) &&
