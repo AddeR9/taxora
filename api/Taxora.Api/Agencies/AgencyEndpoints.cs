@@ -514,11 +514,11 @@ public static class AgencyEndpoints
             var reports = from r in db.MonthlyReports.AsNoTracking()
                           join c in customers on r.OrganizationId equals (Guid?)c.OrganizationId
                           where r.Source == "akarnet" && r.SalesPostingJson == null &&
-                            db.SourceDocuments.Any(d => d.OrganizationId == r.OrganizationId &&
-                                d.MonthlyReportId == r.Id && d.ValidationStatus == "pending_review" &&
-                                !db.SourceDocuments.Any(newer => newer.OrganizationId == d.OrganizationId &&
-                                    newer.MonthlyReportId == r.Id && newer.ValidationStatus == "verified_empty" &&
-                                    newer.CreatedAt >= d.CreatedAt))
+                            db.SourceDocuments.Where(d => d.OrganizationId == r.OrganizationId &&
+                                d.MonthlyReportId == r.Id &&
+                                (d.ValidationStatus == "pending_review" || d.ValidationStatus == "verified_empty"))
+                                .OrderByDescending(d => d.CreatedAt).ThenByDescending(d => d.Id)
+                                .Select(d => d.ValidationStatus).FirstOrDefault() == "pending_review"
                           select new { r, c };
             if (month == "unassigned")
             {
