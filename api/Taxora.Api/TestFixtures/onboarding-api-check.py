@@ -93,9 +93,13 @@ for portal, email in [("taxi", "onboarding-taxi@example.test"), ("agency", "onbo
         assert customer(queue) == empty_queue
         exact = "/api/agencies/organizations/" + clients[0]["organizationId"] + "/documents?documentId=00000000-0000-0000-0000-000000000001"
         assert request(exact) == []
+        original = "/api/agencies/organizations/" + clients[0]["organizationId"] + "/documents/00000000-0000-0000-0000-000000000001/original"
+        request(original, status=404)
+        customer(original, status=404)
         customer(exact, status=403)
         customer("/api/account/agency/revoke", "POST")
         request(exact, status=403)
+        request(original, status=404)
         assert request(queue) == empty_queue
         assert request(overview) == []  # revocation takes effect immediately
         customer("/api/auth/logout", "POST")
