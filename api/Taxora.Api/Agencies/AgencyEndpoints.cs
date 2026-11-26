@@ -433,6 +433,54 @@ public static class AgencyEndpoints
             }));
         });
 
+        // One bounded-period overview for all organizations the signed-in accountant can access.
+        // A stored source is evidence of receipt, not a live verification of the file or completed bookkeeping.
+        agency.MapGet("/clients/monthly-overview", async (string? month, HttpContext ctx, TaxoraDb db, CancellationToken ct) =>
+        {
+            var uid = CurrentUser(ctx);
+            if (uid is null) return Results.Unauthorized();
+            if (!DateOnly.TryParseExact(month + "-01", "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None, out var period) || period.Year < 2000)
+                return Results.BadRequest(new { message = "Ange en giltig månad (ÅÅÅÅ-MM)." });
+            var authorized = db.AgencyClientLinks.AsNoTracking()
+                .Where(l => l.Status == "active" && l.OrganizationId != null && l.CustomerUserId != null &&
+                    db.AgencyMembers.Any(m => m.UserId == uid && m.AgencyId == l.AgencyId))
+                .Select(l => l.OrganizationId!.Value).Distinct();
+            var counts = await db.AccountingDocuments.AsNoTracking()
+                .Where(d => authorized.Contains(d.OrganizationId) && d.Period == period && d.ExcludedAt == null)
+                .GroupBy(d => d.OrganizationId)
+                .Select(g => new { OrganizationId = g.Key, Total = g.Count(),
+                    Reviewed = g.Count(d => d.Status == "reviewed"),
+                    Posted = g.Count(d => d.Status == "reviewed" && d.PostingJson != null),
+                    Analyzing = g.Count(d => d.AnalysisState == "queued" || d.AnalysisState == "processing"),
+                    ToReview = g.Count(d => d.Status == "needs_review" && d.AnalysisState != "queued" &&
+                        d.AnalysisState != "processing" && d.AnalysisState != "manual_akarnet") })
+                .ToDictionaryAsync(x => x.OrganizationId, ct);
+            var reportRows = await db.MonthlyReports.AsNoTracking()
+                .Where(r => r.OrganizationId != null && authorized.Contains(r.OrganizationId.Value) && r.Period == period)
+                .Select(r => new { OrganizationId = r.OrganizationId!.Value, r.Status,
+                    HasSource = db.SourceDocuments.Any(d => d.MonthlyReportId == r.Id &&
+                        d.OrganizationId == r.OrganizationId &&
+                        (d.ValidationStatus == "pending_review" || d.ValidationStatus == "verified_empty")) })
+                .ToListAsync(ct);
+            var reports = reportRows.ToLookup(r => r.OrganizationId);
+            // Re-evaluate access before returning; revoked or pending links never produce a row.
+            var organizations = await authorized.ToListAsync(ct);
+            ctx.Response.Headers.CacheControl = "no-store, private";
+            return Results.Ok(organizations.Select(org =>
+            {
+                var c = counts.GetValueOrDefault(org);
+                var rows = reports[org].ToArray();
+                var received = rows.Count(r => r.HasSource);
+                var reportState = rows.Length == 0 ? "missing" :
+                    received == rows.Length ? "received" :
+                    rows.Any(r => !r.HasSource && (r.Status == "failed" || r.Status == "error")) ? "failed" : "pending";
+                return new { organizationId = org, reportState, reportCount = rows.Length, receivedCount = received,
+                    total = c?.Total ?? 0, reviewed = c?.Reviewed ?? 0, posted = c?.Posted ?? 0,
+                    analyzing = c?.Analyzing ?? 0, toReview = c?.ToReview ?? 0 };
+            }));
+        });
+
         agency.MapGet("/clients/{customerId:guid}/reports", async (Guid customerId,
             HttpContext ctx, TaxoraDb db, CancellationToken ct) =>
         {
