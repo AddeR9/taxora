@@ -1,4 +1,7 @@
 import { disconnectPush } from './pushApi';
+import { usePushSettings } from './PushSettings';
+import { AgencyNoticeList, AgencyNoticeSettings, useAgencyNotices } from './AgencyNotifications';
+import type { AgencyNotice } from './agencyApi';
 import { InstallAppButton } from './InstallAppButton';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -22,7 +25,7 @@ import './agency-portal.css';
 import './portal-menu.css';
 
 type Workspace = 'overview' | 'clients' | 'review' | 'requests' | 'invitations';
-type MenuPanel = 'menu' | 'account' | 'firm' | 'support';
+type MenuPanel = 'menu' | 'account' | 'firm' | 'support' | 'notifications' | 'notice-settings';
 const workspaceEntries: { id: Workspace; label: string; icon: string }[] = [
   {id:'overview',label:'Översikt',icon:'overview'},
   {id:'clients',label:'Mina kunder',icon:'clients'},
@@ -152,6 +155,17 @@ export function AgencyPortal({ brand, user, onLogout, initialProfile }: {
   };
 
   const firm = agencies[0];
+  const push=usePushSettings(user.id);
+  const notices=useAgencyNotices(!!firm);
+  const openNotice=(n:AgencyNotice)=>{
+    if(reviewBusy)return;
+    if(n.kind==='request'){navigate('requests');void refresh().catch(()=>{});return;}
+    const client=clients.find(c=>c.organizationId===n.organizationId);
+    if(!client){navigate('clients');void refresh().catch(()=>{});return;}
+    if(n.kind==='report'&&n.period){setMonth(n.period.slice(0,7));openReports(client);closeMenu();return;}
+    setQueueFilters({...defaultQueueFilters,search:client.email});navigate('review');
+  };
+  useEffect(()=>{if(firm&&new URLSearchParams(window.location.search).get('notices')==='1'){setMenuPanel('notifications');dialog.current?.showModal();window.history.replaceState(null,'',window.location.pathname);}},[firm?.id]);
 
   useEffect(()=>{
     if(!firm){setQueueCount(null);return;}
@@ -165,7 +179,7 @@ export function AgencyPortal({ brand, user, onLogout, initialProfile }: {
   },[firm?.id,workspace,queueTarget,activeClient,clients,queueRevision]);
   const selectedClient = clients.find(client => client.userId === activeClient);
   const heading = !firm ? 'Byråöversikt' : selectedClient && workspace === 'clients' ? selectedClient.organizationName : workspace === 'review' && queueTarget ? (queueTarget.kind==='report'?queueTarget.customerName:'Granska underlag') : workspace === 'overview' ? 'Byråöversikt' : workspaceEntries.find(item => item.id === workspace)?.label;
-  const menuHeading = {menu:'Meny',account:'Kontouppgifter',firm:'Byråuppgifter',support:'Hjälp och support'}[menuPanel];
+  const menuHeading = {menu:'Meny',account:'Kontouppgifter',firm:'Byråuppgifter',support:'Hjälp och support',notifications:'Notiser','notice-settings':'Notisinställningar'}[menuPanel];
   const navItems = workspaceEntries.map(item => <button key={item.id} type="button" className="agency-workspace-link" disabled={reviewBusy} aria-current={workspace === item.id ? 'page' : undefined} onClick={() => navigate(item.id)}><AgencyIcon name={item.icon}/><span>{item.label}</span>{item.id==='requests'&&inbox.length>0&&<span className="agency-workspace-count">{inbox.length}</span>}{item.id==='review'&&queueCount!==null&&queueCount>0&&<span className="agency-workspace-count">{queueCount}</span>}</button>);
 
   return <div className="portal-shell agency-portal-shell agency-workspace">
@@ -174,7 +188,7 @@ export function AgencyPortal({ brand, user, onLogout, initialProfile }: {
         {brand}
         <span className="portal-header-label">Byråportal</span>
         <div className="portal-header-actions taxora-header-tools">
-          {firm&&<button type="button" className="taxora-header-icon" aria-label={'Kundförfrågningar ('+inbox.length+')'} onClick={()=>navigate('requests')}><AgencyIcon name="bell"/>{inbox.length>0&&<span className="taxora-unread" aria-hidden="true">{inbox.length>99?'99+':inbox.length}</span>}</button>}
+          {firm&&<button type="button" className="taxora-header-icon" aria-label={'Notiser ('+(notices.unreadCount??'okänt antal')+' olästa)'} aria-haspopup="dialog" disabled={reviewBusy} onClick={()=>openMenu('notifications')}><AgencyIcon name="bell"/>{!!notices.unreadCount&&<span className="taxora-unread" aria-hidden="true">{notices.unreadCount>99?'99+':notices.unreadCount}</span>}</button>}
           <button type="button" className="taxora-header-icon" aria-label="Öppna meny" aria-haspopup="dialog" onClick={()=>openMenu()}><AgencyIcon name="menu"/></button>
         </div>
       </div>
@@ -285,10 +299,13 @@ export function AgencyPortal({ brand, user, onLogout, initialProfile }: {
           <nav className="taxora-menu-list" aria-label="Kontoinställningar">
             <button type="button" onClick={()=>setMenuPanel('account')}><AgencyIcon name="account"/><span>Kontouppgifter</span><AgencyIcon name="chevron"/></button>
             {firm&&<button type="button" onClick={()=>setMenuPanel('firm')}><AgencyIcon name="agency"/><span>Byråuppgifter</span><AgencyIcon name="chevron"/></button>}
+            {firm&&<button type="button" onClick={()=>setMenuPanel('notice-settings')}><AgencyIcon name="bell"/><span>Notisinställningar</span><AgencyIcon name="chevron"/></button>}
             <button type="button" onClick={()=>setMenuPanel('support')}><AgencyIcon name="support"/><span>Hjälp och support</span><AgencyIcon name="chevron"/></button>
           </nav>
           <div className="taxora-menu-footer"><InstallAppButton/><button type="button" className="taxora-menu-logout" disabled={busy||reviewBusy} onClick={()=>void signOut()}><AgencyIcon name="logout"/>{busy?'Vänta …':'Logga ut'}</button>{error&&<p role="alert">{error}</p>}</div>
         </>}
+        {menuPanel==='notifications'&&firm&&<><AgencyNoticeList onOpen={openNotice} onChanged={notices.refresh}/><button type="button" className="portal-minor-action" onClick={()=>setMenuPanel('notice-settings')}>Notisinställningar</button></>}
+        {menuPanel==='notice-settings'&&firm&&<AgencyNoticeSettings push={push}/>}
         {menuPanel==='account'&&<AccountProfileCard email={user.email} portal="agency"/>}
         {menuPanel==='firm'&&firm&&<section className="agency-workspace-firm-details"><strong>{firm.name}</strong><p>{firm.directoryStatus==='approved'?'Godkänd för Taxoras byråkatalog':'Kataloggranskning pågår. Du kan redan bjuda in befintliga kunder.'}</p></section>}
         {menuPanel==='support'&&<div><p>Hitta svar på vanliga frågor om Taxora.</p><a href="/#support" target="_blank" rel="noopener noreferrer" className="portal-minor-action">Vanliga frågor och support</a></div>}
