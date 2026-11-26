@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { AgencyPdfPreview } from './AgencyPdfPreview';
 
 // Only inert raster formats and PDF are previewed. Never inject uploaded HTML or SVG.
 async function previewType(blob:Blob):Promise<string|null>{
@@ -10,8 +11,9 @@ async function previewType(blob:Blob):Promise<string|null>{
   if(starts([0x52,0x49,0x46,0x46])&&b[8]===0x57&&b[9]===0x45&&b[10]===0x42&&b[11]===0x50)return 'image/webp';
   return null;
 }
+type Preview={type:'pdf';blob:Blob}|{type:'image';url:string};
 export function AgencyOriginalPreview({url,fileName}:{url:string;fileName:string}){
-  const [preview,setPreview]=useState<{url:string;type:string}|null>(null);
+  const [preview,setPreview]=useState<Preview|null>(null);
   const [error,setError]=useState('');
   const [loading,setLoading]=useState(true);
   const [zoom,setZoom]=useState(1);
@@ -33,8 +35,9 @@ export function AgencyOriginalPreview({url,fileName}:{url:string;fileName:string
         const type=await previewType(blob);
         if(!live)return;
         if(!type){setError('Det här filformatet kan inte förhandsvisas. Ladda ned originalet för kontroll.');return;}
+        if(type==='application/pdf'){setPreview({type:'pdf',blob});return;}
         objectUrl=URL.createObjectURL(new Blob([blob],{type}));
-        setPreview({url:objectUrl,type});
+        setPreview({type:'image',url:objectUrl});
       }catch(e){if(live)setError(e instanceof Error?e.message:'Originalet kunde inte visas.');}
       finally{if(live)setLoading(false);}
     })();
@@ -47,7 +50,7 @@ export function AgencyOriginalPreview({url,fileName}:{url:string;fileName:string
     const observer=new ResizeObserver(update);observer.observe(node);
     return()=>observer.disconnect();
   },[preview]);
-  const isImage=preview?.type.startsWith('image/');
+  const isImage=preview?.type==='image';
   const swapped=rotation%180!==0;
   const fit=dimensions.width?Math.min(1,viewport/(swapped?dimensions.height:dimensions.width)):1;
   const w=dimensions.width*fit*zoom,h=dimensions.height*fit*zoom;
@@ -62,11 +65,11 @@ export function AgencyOriginalPreview({url,fileName}:{url:string;fileName:string
     </div>}
     {loading&&<p role="status" className="agency-original-message">Hämtar original …</p>}
     {error&&<div className="agency-original-message"><p role="status">{error}</p><button className="portal-minor-action" type="button" onClick={()=>setAttempt(a=>a+1)}>Försök igen</button></div>}
-    {preview&&isImage&&<div ref={stage} className="agency-original-stage" tabIndex={0} aria-label="Rullningsbar originalbild">
+    {preview?.type==='image'&&<div ref={stage} className="agency-original-stage" tabIndex={0} aria-label="Rullningsbar originalbild">
       <div className="agency-original-canvas" style={w&&h?{width:swapped?h:w,height:swapped?w:h}:undefined}>
         <img src={preview.url} alt={'Original: '+fileName} onLoad={e=>setDimensions({width:e.currentTarget.naturalWidth,height:e.currentTarget.naturalHeight})} onError={()=>{setError('Bilden kunde inte visas. Ladda ned originalet.');setPreview(null);}} style={w&&h?{width:w,height:h,transform:'translate(-50%, -50%) rotate('+rotation+'deg)'}:undefined}/>
       </div>
     </div>}
-    {preview?.type==='application/pdf'&&<div className="agency-original-pdf"><object data={preview.url} type="application/pdf" aria-label={'Original: '+fileName}><p>PDF-förhandsvisning stöds inte här. Ladda ned originalet.</p></object><p><a href={preview.url} target="_blank" rel="noopener noreferrer">Öppna PDF i ny flik</a> · Använd webbläsarens PDF-verktyg för zoom och rotation.</p></div>}
+    {preview?.type==='pdf'&&<AgencyPdfPreview blob={preview.blob} fileName={fileName} onRetry={()=>setAttempt(a=>a+1)}/>}
   </section>;
 }
