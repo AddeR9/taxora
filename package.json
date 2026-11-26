@@ -10,6 +10,7 @@
     "build:staging": "node scripts/generate-pwa-icons.mjs && tsc -b && vite build --mode staging"
   },
   "dependencies": {
+    "pdfjs-dist": "6.5.438",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },
