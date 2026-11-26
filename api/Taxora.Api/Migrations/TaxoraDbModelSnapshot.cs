@@ -41,7 +41,7 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
         });
         modelBuilder.Entity<AgencyNoticePreference>(b =>
         {
-            b.Property<Guid>("UserId").ValueGeneratedOnAdd().HasColumnType("uuid");
+            b.Property<Guid>("UserId").ValueGeneratedNever().HasColumnType("uuid");
             b.Property<bool>("Requests").HasColumnType("boolean");
             b.Property<bool>("Reports").HasColumnType("boolean");
             b.Property<bool>("Documents").HasColumnType("boolean");
