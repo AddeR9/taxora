@@ -246,6 +246,32 @@ app.UseAuthentication();
 app.UseAuthorization();
 app.UseAntiforgery();
 
+// Authentication is not sufficient for access to business data. Keep only the
+// login, profile and minimal portal-role discovery endpoints available until complete.
+app.Use(async (context, next) =>
+{
+    var path = context.Request.Path;
+    if (context.User.Identity?.IsAuthenticated == true &&
+        path.StartsWithSegments("/api") &&
+        !path.StartsWithSegments("/api/auth") &&
+        !string.Equals(path.Value, "/api/health", StringComparison.OrdinalIgnoreCase) &&
+        !string.Equals(path.Value, "/api/account/profile", StringComparison.OrdinalIgnoreCase) &&
+        !string.Equals(path.Value, "/api/agencies/mine", StringComparison.OrdinalIgnoreCase) &&
+        Guid.TryParse(context.User.FindFirstValue(ClaimTypes.NameIdentifier), out var profileUserId))
+    {
+        var db = context.RequestServices.GetRequiredService<TaxoraDb>();
+        var profileUser = await db.Users.AsNoTracking().FirstOrDefaultAsync(x => x.Id == profileUserId, context.RequestAborted);
+        if (profileUser is null || !AccountProfileEndpoints.IsComplete(profileUser))
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            context.Response.Headers.CacheControl = "no-store";
+            await context.Response.WriteAsJsonAsync(new { code = "profile_incomplete", message = "Komplettera dina kontouppgifter innan du fortsätter." });
+            return;
+        }
+    }
+    await next(context);
+});
+
 // Apply tracked migrations automatically only in local Development.
 // Production deployments must run migrations explicitly after a database backup.
 if (app.Environment.IsDevelopment())

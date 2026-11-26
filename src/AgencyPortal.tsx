@@ -9,6 +9,8 @@ import type {
   AgencyClient, AgencyInboxItem, MyAgency, OutgoingCustomerInvitation
 } from './agencyApi';
 import { AgencyDocuments } from './AgencyDocuments';
+import { AccountProfileCard } from './AccountProfileCard';
+import type { AccountProfile } from './accountHubApi';
 import './dashboard.css';
 import './agency-portal.css';
 
@@ -17,17 +19,18 @@ function messageOf(error: unknown): string {
 }
 
 /** A standalone accounting-firm workspace. Never loads taxi provider connections. */
-export function AgencyPortal({ brand, user, onLogout }: {
+export function AgencyPortal({ brand, user, onLogout, initialProfile }: {
   brand: ReactNode;
   user: AuthUser;
   onLogout: () => void;
+  initialProfile: AccountProfile;
 }) {
   const [agencies, setAgencies] = useState<MyAgency[]>([]);
   const [inbox, setInbox] = useState<AgencyInboxItem[]>([]);
   const [clients, setClients] = useState<AgencyClient[]>([]);
   const [outgoing, setOutgoing] = useState<OutgoingCustomerInvitation[]>([]);
-  const [firmName, setFirmName] = useState('');
-  const [firmOrg, setFirmOrg] = useState('');
+  const [firmName, setFirmName] = useState(initialProfile.companyName);
+  const [firmOrg, setFirmOrg] = useState(initialProfile.organizationNumber ?? '');
   const [inviteEmail, setInviteEmail] = useState('');
   const [activeClient, setActiveClient] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -110,6 +113,7 @@ export function AgencyPortal({ brand, user, onLogout }: {
       </p>
       {notice && <p className="portal-feedback" role="status">{notice}</p>}
       {error && <p className="portal-feedback portal-feedback-error" role="alert">{error}</p>}
+      <AccountProfileCard email={user.email} portal="agency"/>
       {loading ? <p className="taxora-loading">Hämtar byråuppgifter …</p> : <>
         {!firm ? <section className="agency-portal-panel" aria-labelledby="register-firm-title">
           <h2 id="register-firm-title">Registrera din redovisningsbyrå</h2>
