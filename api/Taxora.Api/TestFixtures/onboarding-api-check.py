@@ -57,6 +57,11 @@ for portal, email in [("taxi", "onboarding-taxi@example.test"), ("agency", "onbo
         assert not request("/api/account/profile?portal=taxi")["complete"]
     else:
         request("/api/account/reporting-centers")
+        assert request("/api/account/notifications") == []
+        missing_id = "00000000-0000-0000-0000-000000000001"
+        assert request("/api/account/notifications/read", "POST", [missing_id])["readAt"]
+        request("/api/account/notifications/read", "POST", [missing_id] * 31, status=400)
+        assert request("/api/account/notifications") == []
     request("/api/auth/logout", "POST")
     assert not request("/api/auth/me")["authenticated"]
 
