@@ -75,13 +75,13 @@ public static class AccountProfileEndpoints
             http.Response.Headers.CacheControl = "no-store";
             if (http.Request.Query["portal"] == "agency")
             {
-                var firms = await (from member in db.AgencyMembers.AsNoTracking()
-                    join firm in db.AccountingAgencies.AsNoTracking() on member.AgencyId equals firm.Id
-                    where member.UserId == userId.Value
-                    select new { firm.Name, firm.OrganizationNumber }).Take(2).ToListAsync(ct);
+                var firms = await (from agencyMember in db.AgencyMembers.AsNoTracking()
+                    join agencyFirm in db.AccountingAgencies.AsNoTracking() on agencyMember.AgencyId equals agencyFirm.Id
+                    where agencyMember.UserId == userId.Value
+                    select new { agencyFirm.Name, agencyFirm.OrganizationNumber }).Take(2).ToListAsync(ct);
                 var firm = firms.Count == 1 ? firms[0] : null;
                 return Results.Ok(Profile(user, user.ProfileCompanyName ?? firm?.Name,
-                    user.ProfileOrganizationNumber ?? firm?.OrganizationNumber, true, IsComplete(user)));
+                    user.ProfileCompanyName is null ? firm?.OrganizationNumber : user.ProfileOrganizationNumber, true, IsComplete(user)));
             }
 
             var memberships = await Memberships(db, userId.Value, ct);
@@ -107,7 +107,7 @@ public static class AccountProfileEndpoints
             if (userId is null) return Results.Unauthorized();
             if (!ValidText(input.CompanyName, 160) || input.CompanyName!.Trim() == Placeholder ||
                 !ValidText(input.FirstName, 80) || !ValidText(input.LastName, 80) ||
-                !ValidPhone(input.PhoneNumber) || !ValidOrganizationNumber(input.OrganizationNumber))
+                !ValidPhone(input.PhoneNumber))
                 return Results.BadRequest(new { message = "Kontrollera företagsnamn, förnamn, efternamn, telefonnummer och eventuellt organisationsnummer." });
 
             var user = await db.Users.FirstOrDefaultAsync(x => x.Id == userId.Value, ct);
@@ -116,6 +116,8 @@ public static class AccountProfileEndpoints
             var number = string.IsNullOrWhiteSpace(input.OrganizationNumber) ? null : input.OrganizationNumber.Trim();
             var isAgency = http.Request.Query["portal"] == "agency";
             var canEdit = true;
+            if (isAgency && !ValidOrganizationNumber(number))
+                return Results.BadRequest(new { message = "Kontrollera organisationsnumret." });
             if (!isAgency)
             {
                 var orgId = await TaxiOrganizationProvisioning.EnsureSingleOrganizationAsync(db, userId.Value, ct);
@@ -130,6 +132,8 @@ public static class AccountProfileEndpoints
                     m.OrganizationId == orgId.Value && (m.Role == "owner" || m.Role == "admin"), ct);
                 if (canEdit)
                 {
+                    if (!ValidOrganizationNumber(number))
+                        return Results.BadRequest(new { message = "Kontrollera organisationsnumret." });
                     org.DisplayName = company;
                     org.OrganizationNumber = number;
                 }

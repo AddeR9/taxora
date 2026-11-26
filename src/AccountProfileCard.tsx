@@ -42,9 +42,9 @@ export function ProfileForm({ profile, portal, onboarding = false, language, onS
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const validText = (value: string) => Boolean(value.trim()) && !/[\x00-\x1f\x7f]/.test(value);
-  const valid = [companyName, firstName, lastName].every(validText) &&
-    /^\+?[0-9]{7,15}$/.test(phoneNumber.replace(/[ ()-]/g, '')) &&
-    (!profile.canEditCompany || validOrg(organizationNumber));
+  const validPhone = /^\+?[0-9]{7,15}$/.test(phoneNumber.replace(/[ ()-]/g, ''));
+  const validNumber = !profile.canEditCompany || validOrg(organizationNumber);
+  const valid = [companyName, firstName, lastName].every(validText) && validPhone && validNumber;
 
   const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -70,6 +70,8 @@ export function ProfileForm({ profile, portal, onboarding = false, language, onS
       <label className="taxora-company-field"><span>{t.org}</span><input inputMode="numeric" maxLength={24} placeholder="XXXXXX-XXXX" value={organizationNumber} onChange={e => setOrganizationNumber(e.target.value)} readOnly={!profile.canEditCompany} disabled={saving}/></label>
       <label className="taxora-company-field"><span>{t.email}</span><input type="email" value={profile.email} readOnly/></label>
     </div>
+    {phoneNumber.trim() && !validPhone && <p className="taxora-inline-error" role="status">{language === 'sv' ? 'Ange ett giltigt telefonnummer (7–15 siffror).' : 'Enter a valid phone number (7–15 digits).'}</p>}
+    {!validNumber && <p className="taxora-inline-error" role="status">{language === 'sv' ? 'Kontrollera organisationsnumret eller lämna fältet tomt.' : 'Check the organisation number or leave it blank.'}</p>}
     <button type="submit" className={onboarding ? 'button button-primary taxora-onboarding-submit' : 'portal-minor-action'} disabled={saving || !valid}>{saving ? t.saving : onboarding ? t.next : t.save}</button>
     {notice && !onboarding && <p className="taxora-inline-success" role="status">{notice}</p>}
     {error && <p className="taxora-inline-error" role="alert">{error}</p>}

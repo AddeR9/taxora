@@ -254,6 +254,7 @@ app.Use(async (context, next) =>
     if (context.User.Identity?.IsAuthenticated == true &&
         path.StartsWithSegments("/api") &&
         !path.StartsWithSegments("/api/auth") &&
+        !string.Equals(path.Value, "/api/health", StringComparison.OrdinalIgnoreCase) &&
         !string.Equals(path.Value, "/api/account/profile", StringComparison.OrdinalIgnoreCase) &&
         !string.Equals(path.Value, "/api/agencies/mine", StringComparison.OrdinalIgnoreCase) &&
         Guid.TryParse(context.User.FindFirstValue(ClaimTypes.NameIdentifier), out var profileUserId))
