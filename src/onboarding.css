@@ -1,0 +1,12 @@
+.taxora-onboarding-main{max-width:580px;margin:0 auto;padding:clamp(24px,5vw,64px) 16px}
+.taxora-onboarding-panel{padding:clamp(20px,5vw,40px);width:100%;box-sizing:border-box}
+.taxora-onboarding-panel h1{font-size:clamp(1.45rem,4vw,2rem);color:#0C2344;line-height:1.2;margin:0 0 12px}
+.taxora-onboarding-form .taxora-profile-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.taxora-onboarding-form .taxora-company-field{grid-column:1/-1}
+.taxora-onboarding-form input{width:100%;box-sizing:border-box;min-width:0;font-size:16px}
+.taxora-onboarding-form input[readonly]{background:#F5F6F7}
+.taxora-onboarding-submit{width:100%;margin-top:12px}
+.taxora-onboarding-submit:disabled{opacity:.55;cursor:not-allowed}
+.taxora-onboarding-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.taxora-onboarding-brand{pointer-events:none}
+@media(max-width:420px){.taxora-onboarding-form .taxora-profile-fields{grid-template-columns:1fr}}

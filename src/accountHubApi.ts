@@ -3,6 +3,10 @@ export type AccountProfile = {
   companyName: string;
   firstName: string | null;
   lastName: string | null;
+  phoneNumber: string | null;
+  organizationNumber: string | null;
+  canEditCompany: boolean;
+  complete: boolean;
 };
 
 export type ReportingCenterProvider = {
@@ -32,15 +36,18 @@ async function csrfToken(): Promise<string> {
   return result.token;
 }
 
-export async function getAccountProfile(): Promise<AccountProfile> {
-  return parse(await fetch('/api/account/profile', { credentials: 'include', cache: 'no-store' }));
+export type ProfilePortal = 'taxi' | 'agency';
+export type ProfileInput = { companyName: string; firstName: string; lastName: string; phoneNumber: string; organizationNumber: string };
+
+export async function getAccountProfile(portal: ProfilePortal = 'taxi'): Promise<AccountProfile> {
+  return parse(await fetch(`/api/account/profile?portal=${portal}`, { credentials: 'include', cache: 'no-store' }));
 }
 
-export async function saveAccountProfile(companyName: string, firstName: string, lastName: string): Promise<AccountProfile> {
-  return parse(await fetch('/api/account/profile', {
+export async function saveAccountProfile(input: ProfileInput, portal: ProfilePortal = 'taxi'): Promise<AccountProfile> {
+  return parse(await fetch(`/api/account/profile?portal=${portal}`, {
     method: 'PUT', credentials: 'include',
     headers: { 'Content-Type': 'application/json', 'X-Taxora-CSRF': await csrfToken() },
-    body: JSON.stringify({ companyName, firstName, lastName })
+    body: JSON.stringify(input)
   }));
 }
 

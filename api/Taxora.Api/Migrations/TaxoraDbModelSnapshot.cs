@@ -80,6 +80,10 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
                     .HasMaxLength(80)
                     .HasColumnType("character varying(80)");
 
+                b.Property<string>("PhoneNumber").HasMaxLength(32).HasColumnType("character varying(32)");
+                b.Property<string>("ProfileCompanyName").HasMaxLength(160).HasColumnType("character varying(160)");
+                b.Property<string>("ProfileOrganizationNumber").HasMaxLength(24).HasColumnType("character varying(24)");
+
 
 
                 b.Property<DateTimeOffset>("CreatedAt")

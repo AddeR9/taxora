@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { AuthDialog } from './AuthDialog';
 import { Portal } from './Portal';
 import { AgencyPortal } from './AgencyPortal';
+import { AccountOnboarding } from './AccountOnboarding';
 import { agencyApi } from './agencyApi';
 import { loadMe } from './authApi';
 import type { AuthUser } from './authApi';
@@ -128,9 +129,13 @@ function App() {
   }
   if (accountRoute && user) {
     const signOut = () => { setUser(null); setPreferredPortal('/app/foretag'); navigate('/'); };
-    return route === '/app/byra' || (route === '/portal' && preferredPortal === '/app/byra')
-      ? <AgencyPortal brand={<Logo home="/" />} user={user} onLogout={signOut} />
-      : <Portal brand={<Logo home="/" />} user={user} onLogout={signOut} />;
+    const isAgency = route === '/app/byra' || (route === '/portal' && preferredPortal === '/app/byra');
+    return <AccountOnboarding key={user.id + (isAgency ? ':agency' : ':taxi')} brand={<Logo home="/" />}
+      portal={isAgency ? 'agency' : 'taxi'} onLogout={signOut}>
+      {profile => isAgency
+        ? <AgencyPortal brand={<Logo home="/" />} user={user} onLogout={signOut} initialProfile={profile}/>
+        : <Portal brand={<Logo home="/" />} user={user} onLogout={signOut}/>}
+    </AccountOnboarding>;
   }
 
   return (
