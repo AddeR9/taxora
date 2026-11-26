@@ -32,6 +32,8 @@ function PeriodDocuments({ organizationId, month, refreshVersion, onReviewed, on
   const base = '/api/agencies/organizations/' + encodeURIComponent(organizationId) + '/documents';
   const [targetId,setTargetId]=useState(initialDocumentId);
   const openedTarget=useRef(false);
+  const reviewForm=useRef<HTMLFormElement>(null);
+  const focusedTarget=useRef(false);
   const [docs, setDocs] = useState<Doc[]>([]);
   const [filter, setFilter] = useState('');
   const [page, setPage] = useState(0);
@@ -73,6 +75,13 @@ function PeriodDocuments({ organizationId, month, refreshVersion, onReviewed, on
     return () => { live = false; abort.abort(); };
   }, [base,page,refreshVersion,month,filter,hintReload,targetId]);
   useEffect(()=>{if(busy||selected||postingDoc||reopenDoc||!docs.some(hintPending))return;const timer=window.setTimeout(()=>setHintReload(v=>v+1),4000);return()=>window.clearTimeout(timer);},[docs,busy,selected,postingDoc,reopenDoc]);
+  useEffect(()=>{
+    if(initialDocumentId&&selected?.id===initialDocumentId&&!focusedTarget.current){
+      focusedTarget.current=true;
+      reviewForm.current?.focus();
+      reviewForm.current?.scrollIntoView({block:'start'});
+    }
+  },[initialDocumentId,selected]);
   const review = async () => {
     if (!selected || !form || !confirmed || busy) return;
     const gross = Number(form.grossAmount.replace(',','.'));
@@ -137,7 +146,7 @@ function PeriodDocuments({ organizationId, month, refreshVersion, onReviewed, on
             {d.status==='reviewed'&&<button type="button" disabled={busy} onClick={()=>openReopen(d)}><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 1 2.6 6.4M3 5v7h7"/></svg>Återöppna</button>}
             {!pending(d)&&mayAnalyzeHint(d)&&<button type="button" disabled={busy} onClick={()=>void mutate(d,'posting-hint',{})}>{d.postingHintState==='done'?'Analysera igen':'Analysera kostnadstyp'}</button>}
           </div></div></td></tr>)}</tbody></table></div>}
-    {selected && form && <form className="agency-review-form" onSubmit={e=>{e.preventDefault();void review();}}>
+    {selected && form && <form ref={reviewForm} tabIndex={-1} className="agency-review-form" onSubmit={e=>{e.preventDefault();void review();}}>
       <div className="agency-portal-section-heading"><div><h3>Granska underlag</h3><p>{selected.fileName}</p></div><button type="button" className="portal-minor-action agency-small" disabled={busy} onClick={()=>{setSelected(null);setForm(null);}}>Stäng</button></div>
       <p>Jämför med originalet. Rätta endast det som inte stämmer. Originalfilen förändras inte.</p>
       {hint(selected)?.isTestDocument&&<p><strong>Fiktiv testdata – inte ett giltigt bokföringsunderlag.</strong></p>}
