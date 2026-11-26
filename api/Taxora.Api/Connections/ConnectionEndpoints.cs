@@ -89,5 +89,15 @@ public static class ConnectionEndpoints
                 .Take(30).ToListAsync(ct);
             return Results.Ok(notices);
         });
+        api.MapPost("/notifications/read", async (Guid[] ids, HttpContext http, IAntiforgery csrf, TaxoraDb db, CancellationToken ct) =>
+        {
+            var userId = Me(http);
+            if (userId is null) return Results.Unauthorized();
+            if (!await csrf.IsRequestValidAsync(http) || ids.Length > 30) return Results.BadRequest();
+            var now = DateTimeOffset.UtcNow;
+            await db.ReportNotices.Where(x => x.UserId == userId.Value && ids.Contains(x.Id) && x.ReadAt == null)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.ReadAt, (DateTimeOffset?)now), ct);
+            return Results.Ok(new { readAt = now });
+        });
     }
 }
