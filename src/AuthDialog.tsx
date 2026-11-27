@@ -18,6 +18,16 @@ export function AuthDialog({ brand, onClose, onSuccess, title, notice }: Props) 
   const [config, setConfig] = useState<AuthConfig | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
+  const [delivery, setDelivery] = useState<{sent:boolean;message:string} | null>(null);
+  const [retryUntil, setRetryUntil] = useState(0);
+  const [now, setNow] = useState(Date.now);
+  const remaining = Math.max(0, Math.ceil((retryUntil - now) / 1000));
+  const retryLabel = remaining >= 60 ? Math.ceil(remaining / 60) + ' min' : remaining + ' s';
+  useEffect(() => {
+    if (!retryUntil) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [retryUntil]);
 
   useEffect(() => {
     let active = true;
@@ -26,13 +36,24 @@ export function AuthDialog({ brand, onClose, onSuccess, title, notice }: Props) 
     return () => { active = false; };
   }, []);
 
-  const start = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (pending) return;
+  const requestCode = async () => {
+    if (pending || remaining > 0) return;
     setPending(true); setError('');
-    try { await sendEmailCode(email); setStep('verify'); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : 'Det gick inte att skicka koden.'); }
+    try {
+      const result = await sendEmailCode(email);
+      const timestamp = Date.now();
+      setNow(timestamp);
+      setRetryUntil(timestamp + result.retryAfterSeconds * 1000);
+      setDelivery(result);
+      if (result.sent) setCode('');
+      // Even if rate-limited, a previously issued code may still work.
+      setStep('verify');
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Det gick inte att skicka koden.'); }
     finally { setPending(false); }
+  };
+  const start = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    void requestCode();
   };
 
   const verify = async (event: FormEvent<HTMLFormElement>) => {
@@ -57,8 +78,8 @@ export function AuthDialog({ brand, onClose, onSuccess, title, notice }: Props) 
               <label htmlFor="auth-email">E-postadress</label>
               <input id="auth-email" type="email" placeholder="namn@foretag.se" value={email}
                 autoComplete="email" required maxLength={254} onChange={(event) => setEmail(event.target.value)} />
-              <button className="button button-primary auth-submit" type="submit" disabled={pending || !config}>
-                {pending ? 'Skickar…' : 'Fortsätt med e-post'}
+              <button className="button button-primary auth-submit" type="submit" disabled={pending || !config || remaining > 0}>
+                {pending ? 'Skickar…' : remaining > 0 ? 'Försök igen om ' + retryLabel : 'Fortsätt med e-post'}
               </button>
             </form>
             <div className="auth-separator"><span>ELLER</span></div>
@@ -76,7 +97,8 @@ export function AuthDialog({ brand, onClose, onSuccess, title, notice }: Props) 
         ) : (
           <>
             <h2 id="auth-heading">Kontrollera din e-post</h2>
-            <p>Vi har begärt en kod till <strong>{email}</strong>. Den gäller i 10 minuter.</p>
+            {delivery?.sent ? <p>En kod har skickats för leverans till <strong>{email}</strong>. Den gäller i 10 minuter.</p> : <p role="status">Ingen ny kod skickades till <strong>{email}</strong>. Använd en tidigare kod om den fortfarande gäller.</p>}
+            {delivery && !delivery.sent && <p className="auth-hint">{delivery.message}</p>}
             <form onSubmit={verify} className="auth-form">
               <label htmlFor="auth-code">Sexsiffrig engångskod</label>
               <input id="auth-code" type="text" inputMode="numeric" autoComplete="one-time-code"
@@ -87,12 +109,8 @@ export function AuthDialog({ brand, onClose, onSuccess, title, notice }: Props) 
               </button>
             </form>
             <div className="auth-after">
-              <button type="button" className="auth-text-button" onClick={() => { setStep('email'); setCode(''); setError(''); }}>Ändra e-postadress</button>
-              <button type="button" className="auth-text-button" disabled={pending} onClick={() => {
-                setPending(true); setError(''); sendEmailCode(email)
-                  .catch((cause) => setError(cause instanceof Error ? cause.message : 'Kunde inte skicka om.'))
-                  .finally(() => setPending(false));
-              }}>Skicka ny kod</button>
+              <button type="button" className="auth-text-button" onClick={() => { setStep('email'); setCode(''); setError(''); setRetryUntil(0); setDelivery(null); }}>Ändra e-postadress</button>
+              <button type="button" className="auth-text-button" disabled={pending || remaining > 0} onClick={() => { void requestCode(); }}>{remaining > 0 ? 'Ny kod om ' + retryLabel : 'Skicka ny kod'}</button>
             </div>
           </>
         )}

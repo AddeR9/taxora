@@ -201,9 +201,22 @@ var keysPath = builder.Configuration["DataProtection:KeysPath"];
 if (!string.IsNullOrWhiteSpace(keysPath))
     builder.Services.AddDataProtection().SetApplicationName("Taxora")
         .PersistKeysToFileSystem(new DirectoryInfo(keysPath));
+// Higher test allowance only in the explicitly gated Railway staging environment.
+var stagingEmailLimits = string.Equals(builder.Configuration["RAILWAY_ENVIRONMENT_NAME"], "staging", StringComparison.OrdinalIgnoreCase)
+    && !string.IsNullOrWhiteSpace(builder.Configuration["Staging:PreviewPassword"]);
+var emailHourlyLimit = stagingEmailLimits ? 20 : 5;
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.OnRejected = async (context, ct) =>
+    {
+        if (!string.Equals(context.HttpContext.Request.Path.Value, "/api/auth/email/start", StringComparison.OrdinalIgnoreCase)) return;
+        var retry = context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var delay)
+            ? Math.Max(1, (int)Math.Ceiling(delay.TotalSeconds)) : 900;
+        context.HttpContext.Response.Headers["Retry-After"] = retry.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        context.HttpContext.Response.Headers.CacheControl = "no-store";
+        await context.HttpContext.Response.WriteAsJsonAsync(new { sent = false, retryAfterSeconds = retry, message = "För många kodförfrågningar. Ingen ny kod skickades." }, ct);
+    };
     options.AddPolicy("admin-mfa", context => RateLimitPartition.GetFixedWindowLimiter(
         context.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(5), QueueLimit = 0, AutoReplenishment = true }));
@@ -211,7 +224,7 @@ builder.Services.AddRateLimiter(options =>
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions
         {
-            PermitLimit = 10, Window = TimeSpan.FromMinutes(15), QueueLimit = 0,
+            PermitLimit = stagingEmailLimits ? 30 : 10, Window = TimeSpan.FromMinutes(15), QueueLimit = 0,
             AutoReplenishment = true
         }));
     options.AddPolicy("profile-update", context => RateLimitPartition.GetFixedWindowLimiter(
@@ -345,9 +358,19 @@ app.MapPost("/api/auth/email/start", async (
     var now = DateTimeOffset.UtcNow;
     var recent = await db.EmailLoginCodes.Where(x => x.NormalizedEmail == normalized && x.CreatedAt > now.AddHours(-1))
         .OrderByDescending(x => x.CreatedAt).ToListAsync(ct);
-    // Always use a generic response to avoid leaking whether an account already exists.
-    if (recent.Count >= 5 || (recent.Count > 0 && recent[0].CreatedAt > now.AddSeconds(-60)))
-        return Results.Ok(new { ok = true, message = "Om adressen kan ta emot e-post skickas en kod inom kort." });
+    // Same response for registered and unregistered addresses; never query account existence here.
+    var nextAllowed = now;
+    if (recent.Count > 0 && recent[0].CreatedAt.AddSeconds(60) > nextAllowed)
+        nextAllowed = recent[0].CreatedAt.AddSeconds(60);
+    if (recent.Count >= emailHourlyLimit && recent[emailHourlyLimit - 1].CreatedAt.AddHours(1) > nextAllowed)
+        nextAllowed = recent[emailHourlyLimit - 1].CreatedAt.AddHours(1);
+    http.Response.Headers.CacheControl = "no-store";
+    if (nextAllowed > now)
+    {
+        var retry = Math.Max(1, (int)Math.Ceiling((nextAllowed - now).TotalSeconds));
+        http.Response.Headers["Retry-After"] = retry.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return Results.Json(new { sent = false, retryAfterSeconds = retry, message = "Ingen ny kod skickades. Du kan använda en tidigare kod om den fortfarande är giltig." }, statusCode: 429);
+    }
 
     // Only the newest challenge should remain valid.
     foreach (var oldCode in recent.Where(x => !x.Consumed)) oldCode.Consumed = true;
@@ -370,7 +393,7 @@ app.MapPost("/api/auth/email/start", async (
         await db.SaveChangesAsync(ct);
         return Results.Problem("Vi kunde inte skicka koden just nu. Försök igen senare.", statusCode: 503);
     }
-    return Results.Ok(new { ok = true, message = "Om adressen kan ta emot e-post skickas en kod inom kort." });
+    return Results.Ok(new { ok = true, sent = true, retryAfterSeconds = 60, message = "Koden har skickats för leverans." });
 }).RequireRateLimiting("email-start");
 
 app.MapPost("/api/auth/email/verify", async (

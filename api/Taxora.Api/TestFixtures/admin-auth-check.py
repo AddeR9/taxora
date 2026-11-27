@@ -65,4 +65,14 @@ r(queue)
 r(session+"/enroll/start","POST",{"token":"ci-only-enrollment-token-not-for-production-12345"},status=403)
 r("/api/auth/logout","POST")
 r(queue,status=401)
-print("Admin authentication and enrollment API checks passed")
+cooldown = client()
+email = "email-cooldown-ci@example.test"
+first = cooldown("/api/auth/email/start","POST",{"email":email})
+assert first["sent"] is True and first["retryAfterSeconds"] == 60
+blocked = cooldown("/api/auth/email/start","POST",{"email":email},status=429)
+assert blocked["sent"] is False and 1 <= blocked["retryAfterSeconds"] <= 60
+matches=re.findall(r"Taxora verification code for "+re.escape(email)+r": ([0-9]{6})",log.read_text())
+assert len(matches) == 1, "Cooldown must not issue a second code"
+cooldown("/api/auth/email/verify","POST",{"email":email,"code":matches[0]})
+cooldown("/api/auth/logout","POST")
+print("Admin authentication, enrollment and email cooldown API checks passed")

@@ -44,8 +44,21 @@ export async function loadMe(): Promise<AuthUser | null> {
   return result.authenticated ? (result.user ?? null) : null;
 }
 
-export async function sendEmailCode(email: string): Promise<void> {
-  await post('/api/auth/email/start', { email });
+export type EmailCodeResult = { sent: boolean; retryAfterSeconds: number; message: string };
+export async function sendEmailCode(email: string): Promise<EmailCodeResult> {
+  const token = await getCsrf();
+  const response = await fetch('/api/auth/email/start', {
+    method: 'POST', credentials: 'include', cache: 'no-store',
+    headers: { 'Content-Type': 'application/json', 'X-Taxora-CSRF': token },
+    body: JSON.stringify({ email }),
+  });
+  if (response.status === 429) {
+    const body = await response.json().catch(() => ({}));
+    const retry = Number(body.retryAfterSeconds ?? response.headers.get('Retry-After') ?? 60);
+    return { sent: false, retryAfterSeconds: Number.isFinite(retry) ? Math.max(1, Math.min(3600, Math.ceil(retry))) : 60,
+      message: body.message ?? 'För många försök. Ingen ny kod skickades.' };
+  }
+  return unwrap(response) as Promise<EmailCodeResult>;
 }
 
 export async function verifyEmailCode(email: string, code: string): Promise<AuthUser> {
