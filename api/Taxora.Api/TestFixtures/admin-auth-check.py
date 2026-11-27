@@ -36,17 +36,24 @@ client()(session,status=401)
 ordinary=login("admin-ordinary-ci@example.test")
 assert ordinary(session)=={"eligible":False,"role":None,"freshEmail":True,"enrollmentAvailable":False,"enrollmentStatus":"not_assigned"}
 ordinary(queue,status=403)
+missing=queue+"/a8100000-0000-4000-8000-000000000099"
+ordinary(missing,status=403)
+ordinary(missing+"/original",status=403)
 ordinary(session,"POST",{"code":otp()},status=403)
 for role in ["support","superadmin"]:
     r=login(f"admin-{role}-ci@example.test")
     assert r(session)=={"eligible":True,"role":None,"freshEmail":True,"enrollmentAvailable":False,"enrollmentStatus":"enrolled"}
     r(queue,status=403)
+    r(missing,status=403)
+    r(missing+"/original",status=403)
     r(session,"POST",{"code":otp()},status=400,csrf=False)
     r(session,"POST",{"code":"invalid"},status=400)
     code=otp()
     assert r(session,"POST",{"code":code})["role"]==role
     assert r(session)["role"]==role
     r(queue)
+    r(missing,status=404)
+    r(missing+"/original",status=404)
     for endpoint in ["overview","organizations","agencies"]:
         r("/api/admin/"+endpoint,status=200 if role=="superadmin" else 403)
     r(session,"POST",{"code":code},status=400)

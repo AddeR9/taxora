@@ -1,11 +1,13 @@
 using System.Security.Claims;
+using System.Security.Cryptography;
+using Taxora.Api.Accounting;
 using Microsoft.EntityFrameworkCore;
 using Taxora.Api.Data;
 
 namespace Taxora.Api.Admin;
 
 // Preview only. Explicit immutable user IDs, never email, agency membership or client roles.
-// No document contents, personal contact data, mutations or impersonation in V1.
+// Staging review only. No document mutations or impersonation.
 public static class AdminEndpoints
 {
     public static void MapAdminEndpoints(this WebApplication app)
@@ -23,7 +25,11 @@ public static class AdminEndpoints
                 !Guid.TryParse(http.User.FindFirstValue(ClaimTypes.NameIdentifier), out var actor))
                 return Results.Unauthorized();
             var role = await AdminSession.ActiveRole(http, actor, config);
-            var supportRoute = string.Equals(http.Request.Path.Value, "/api/admin/exceptions", StringComparison.OrdinalIgnoreCase);
+            var segments = (http.Request.Path.Value ?? "").Split('/', StringSplitOptions.RemoveEmptyEntries);
+            var supportRoute = HttpMethods.IsGet(http.Request.Method) && segments.Length is >= 3 and <= 5 &&
+                segments[0] == "api" && segments[1] == "admin" && segments[2] == "exceptions" &&
+                (segments.Length == 3 || (Guid.TryParse(segments[3], out _) &&
+                    (segments.Length == 4 || segments[4] == "original")));
             if (role is null || (role != "superadmin" && !supportRoute))
             {
                 logger.LogWarning("Admin access denied: actor={ActorId}, endpoint={Endpoint}", actor, http.Request.Path);
@@ -40,7 +46,7 @@ public static class AdminEndpoints
                 organizations = await db.Organizations.CountAsync(ct),
                 agencies = await db.AccountingAgencies.CountAsync(ct),
                 documents = await documents.CountAsync(ct),
-                failedDocuments = await documents.CountAsync(d => d.AnalysisState == "failed" || d.PostingHintState == "failed", ct)
+                failedDocuments = await Exceptions(db).CountAsync(ct)
             });
         });
 
@@ -76,8 +82,7 @@ public static class AdminEndpoints
 
         group.MapGet("/exceptions", async (TaxoraDb db, int? page, string? q, string? failure, CancellationToken ct) =>
         {
-            var query = db.AccountingDocuments.AsNoTracking().Where(d => d.ExcludedAt == null &&
-                (d.AnalysisState == "failed" || d.PostingHintState == "failed"));
+            var query = Exceptions(db);
             var term = (q ?? "").Trim().ToLowerInvariant();
             if (term.Length > 100 || failure is not (null or "" or "analysis" or "posting")) return Results.BadRequest();
             if (failure == "analysis") query = query.Where(d => d.AnalysisState == "failed");
@@ -88,9 +93,42 @@ public static class AdminEndpoints
             var total = await query.CountAsync(ct);
             var items = await (from d in query join o in db.Organizations.AsNoTracking() on d.OrganizationId equals o.Id
                 orderby d.CreatedAt descending, d.Id
-                select new { d.Id, d.OrganizationId, organization = o.DisplayName, d.Kind, d.Period, d.CreatedAt,
+                select new { d.Id, d.OrganizationId, organization = o.DisplayName, d.FileName, d.Kind, d.Period, d.CreatedAt,
                     d.AnalysisState, d.PostingHintState }).Skip((index - 1) * 50).Take(50).ToListAsync(ct);
             return Results.Ok(new { items, total, page = index });
         });
+        group.MapGet("/exceptions/{id:guid}", async (Guid id, TaxoraDb db, CancellationToken ct) =>
+        {
+            var detail = await (from d in Exceptions(db)
+                join o in db.Organizations.AsNoTracking() on d.OrganizationId equals o.Id
+                where d.Id == id
+                select new { d.Id, organization = o.DisplayName, d.FileName, d.ContentType, d.Kind,
+                    d.Period, d.Status, d.DocumentDate, d.Supplier, d.Currency, d.GrossAmount, d.VatAmount,
+                    d.AnalysisState, d.PostingHintState, d.Revision }).SingleOrDefaultAsync(ct);
+            return detail is null ? Results.NotFound() : Results.Ok(detail);
+        });
+        group.MapGet("/exceptions/{id:guid}/original", async (Guid id, HttpContext http, TaxoraDb db,
+            IAccountingObjectStore store, CancellationToken ct) =>
+        {
+            var doc = await Exceptions(db).SingleOrDefaultAsync(d => d.Id == id, ct);
+            if (doc is null) return Results.NotFound();
+            if (doc.ContentType is not ("application/pdf" or "image/jpeg" or "image/png" or "image/webp"))
+                return Results.StatusCode(415);
+            if (!store.IsConfigured) return Results.StatusCode(503);
+            var bytes = await store.ReadAsync(doc.ObjectKey, ct);
+            if (bytes.LongLength != doc.ByteLength || Convert.ToHexString(SHA256.HashData(bytes)) != doc.Sha256)
+                return Results.Problem("Originalets integritet kunde inte verifieras.");
+            // Recheck the item is still in the queue after object storage I/O.
+            if (!await Exceptions(db).AnyAsync(d => d.Id == id && d.Revision == doc.Revision, ct))
+                return Results.Conflict();
+            http.Response.Headers["X-Content-Type-Options"] = "nosniff";
+            return Results.File(bytes, doc.ContentType, doc.FileName);
+        });
     }
+    private static IQueryable<AccountingDocument> Exceptions(TaxoraDb db) =>
+        db.AccountingDocuments.AsNoTracking().Where(d => d.ExcludedAt == null &&
+            d.Status == "needs_review" && d.PostingJson == null && d.AnalysisState != "manual_akarnet" &&
+            d.AnalysisState != "queued" && d.AnalysisState != "processing" &&
+            d.PostingHintState != "queued" && d.PostingHintState != "processing" &&
+            (d.AnalysisState == "failed" || d.PostingHintState == "failed"));
 }
