@@ -30,6 +30,18 @@ if ((migrateOnly ? 1 : 0) + (archiveCheck ? 1 : 0) + (archiveApply ? 1 : 0) > 1)
 var builder = WebApplication.CreateBuilder(args.Where(a =>
     a is not ("--migrate-only" or "--archive-check" or "--archive-apply")).ToArray());
 
+// Read the platform port directly, without shell expansion of the Docker command.
+// Explicit --urls / ASPNETCORE_URLS remain authoritative for local and test runs.
+if (!migrateOnly && !archiveCheck && !archiveApply &&
+    string.IsNullOrWhiteSpace(builder.Configuration["urls"]) &&
+    builder.Configuration["PORT"] is { Length: > 0 } platformPort)
+{
+    if (!int.TryParse(platformPort, System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture, out var port) || port is < 1 or > 65535)
+        throw new InvalidOperationException("Invalid platform PORT.");
+    builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
+}
+
 if (archiveCheck || archiveApply)
 {
     var target = builder.Configuration.GetConnectionString("TaxoraDb")
@@ -251,6 +263,13 @@ builder.Services.AddRateLimiter(options =>
 });
 
 var app = builder.Build();
+if (AdminSession.Enabled(app.Configuration, app.Environment))
+{
+    var configuredAccounts = app.Configuration.GetSection("Admin:Accounts").GetChildren()
+        .Count(section => Guid.TryParse(section.Key, out var id) && AdminSession.ConfiguredRole(app.Configuration, id) is not null);
+    // Count only; never log account IDs, tokens, secrets, or configuration values.
+    app.Logger.LogInformation("Admin preview configured account count: {Count}", configuredAccounts);
+}
 // Must run BEFORE HTTPS redirection, HSTS, authentication and antiforgery.
 if (railwayProxy)
     app.UseForwardedHeaders();

@@ -25,4 +25,7 @@ COPY --from=backend /publish ./
 COPY --from=frontend /src/dist ./wwwroot
 ENV ASPNETCORE_ENVIRONMENT=Production
 EXPOSE 8080
-CMD ["sh", "-c", "exec dotnet Taxora.Api.dll --urls http://0.0.0.0:${PORT:-8080}"]
+# Do not launch through sh: POSIX shells discard environment names containing
+# UUID hyphens, including Admin__Accounts__<uuid>__Role and enrollment secrets.
+ENV ASPNETCORE_HTTP_PORTS=8080
+CMD ["dotnet", "Taxora.Api.dll"]

@@ -130,7 +130,7 @@ function App() {
     return <div className="portal-shell"><div className="portal-main">Öppnar Taxora…</div></div>;
   }
   if (adminRoute && user) {
-    return <AdminAccess key={user.id} userId={user.id} brand={<Logo home="/" />} onLogout={() => { setUser(null); setPreferredPortal('/app/foretag'); navigate('/'); }} />;
+    return <AdminAccess key={user.id} userId={user.id} brand={<Logo home="/" />} onLogout={() => { setUser(null); setPreferredPortal('/app/foretag'); navigate('/app/admin'); setDialog('login'); }} />;
   }
   if (adminRoute) {
     return <div className="portal-shell"><main className="portal-main"><Logo home="/" /><h1>Taxora Admin</h1><p>Intern arbetsyta. Endast behöriga administratörer.</p><button className="login-button" type="button" onClick={() => setDialog('login')}>Logga in</button>{dialog && <AuthDialog brand={<Logo home="/" />} title="Logga in på Taxora Admin" notice={authNotice} onClose={() => setDialog(null)} onSuccess={onSignedIn} />}</main></div>;
