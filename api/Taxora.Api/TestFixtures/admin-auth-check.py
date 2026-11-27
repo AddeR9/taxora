@@ -26,20 +26,20 @@ def login(email):
     assert matches
     r("/api/auth/email/verify","POST",{"email":email,"code":matches[-1]})
     return r
-def otp():
-    digest=hmac.new(base64.b32decode(secret),struct.pack(">Q",int(time.time())//30),hashlib.sha1).digest()
+def otp(key=secret):
+    digest=hmac.new(base64.b32decode(key),struct.pack(">Q",int(time.time())//30),hashlib.sha1).digest()
     off=digest[-1]&15
     return f"{(struct.unpack('>I',digest[off:off+4])[0]&0x7fffffff)%1000000:06}"
 session="/api/admin/session"
 queue="/api/admin/exceptions"
 client()(session,status=401)
 ordinary=login("admin-ordinary-ci@example.test")
-assert ordinary(session)=={"eligible":False,"role":None,"freshEmail":True}
+assert ordinary(session)=={"eligible":False,"role":None,"freshEmail":True,"enrollmentAvailable":False}
 ordinary(queue,status=403)
 ordinary(session,"POST",{"code":otp()},status=403)
 for role in ["support","superadmin"]:
     r=login(f"admin-{role}-ci@example.test")
-    assert r(session)=={"eligible":True,"role":None,"freshEmail":True}
+    assert r(session)=={"eligible":True,"role":None,"freshEmail":True,"enrollmentAvailable":False}
     r(queue,status=403)
     r(session,"POST",{"code":otp()},status=400,csrf=False)
     r(session,"POST",{"code":"invalid"},status=400)
@@ -52,4 +52,17 @@ for role in ["support","superadmin"]:
     r(session,"POST",{"code":code},status=400)
     r("/api/auth/logout","POST")
     r(queue,status=401)
-print("Admin authentication API checks passed")
+r=login("admin-enroll-ci@example.test")
+assert r(session)=={"eligible":False,"role":None,"freshEmail":True,"enrollmentAvailable":True}
+r(queue,status=403)
+r(session+"/enroll/start","POST",{"token":"wrong"},status=403)
+pending=r(session+"/enroll/start","POST",{"token":"ci-only-enrollment-token-not-for-production-12345"})
+assert len(pending["secret"])==32 and pending["ticket"]
+r(session+"/enroll/confirm","POST",{"ticket":pending["ticket"],"code":"invalid"},status=400)
+assert r(session+"/enroll/confirm","POST",{"ticket":pending["ticket"],"code":otp(pending["secret"])})["role"]=="support"
+assert r(session)["eligible"] and not r(session)["enrollmentAvailable"]
+r(queue)
+r(session+"/enroll/start","POST",{"token":"ci-only-enrollment-token-not-for-production-12345"},status=403)
+r("/api/auth/logout","POST")
+r(queue,status=401)
+print("Admin authentication and enrollment API checks passed")

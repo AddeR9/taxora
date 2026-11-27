@@ -56,13 +56,15 @@ jobs:
       - name: Verify admin authentication and role isolation
         env:
           Admin__EnablePreview: 'true'
+          Admin__Accounts__a8100000-0000-4000-8000-000000000003__Role: support
+          Admin__Accounts__a8100000-0000-4000-8000-000000000003__EnrollmentToken: ci-only-enrollment-token-not-for-production-12345
           Admin__Accounts__a8100000-0000-4000-8000-000000000001__Role: support
           Admin__Accounts__a8100000-0000-4000-8000-000000000001__TotpSecret: GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ
           Admin__Accounts__a8100000-0000-4000-8000-000000000002__Role: superadmin
           Admin__Accounts__a8100000-0000-4000-8000-000000000002__TotpSecret: GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ
         run: |
           docker exec -i ${{ job.services.postgres.id }} psql -U taxora -d taxora -v ON_ERROR_STOP=1 < api/Taxora.Api/TestFixtures/admin-auth-seed.sql
-          dotnet run --no-build --no-launch-profile --configuration Release --project api/Taxora.Api/Taxora.Api.csproj --urls http://127.0.0.1:5080 > /tmp/taxora-admin-ci.log 2>&1 &
+          env "Admin__Accounts__a8100000-0000-4000-8000-000000000003__EnrollmentExpiresUtc=$(date -u -d '+1 hour' +%FT%TZ)" dotnet run --no-build --no-launch-profile --configuration Release --project api/Taxora.Api/Taxora.Api.csproj --urls http://127.0.0.1:5080 > /tmp/taxora-admin-ci.log 2>&1 &
           api_pid=$!
           trap 'kill "$api_pid" 2>/dev/null || true' EXIT
           for i in $(seq 1 45); do

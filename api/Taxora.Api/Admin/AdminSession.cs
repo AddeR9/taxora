@@ -3,6 +3,7 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Taxora.Api.Data;
@@ -22,12 +23,29 @@ public static class AdminSession
          (string.Equals(config["RAILWAY_ENVIRONMENT_NAME"], "staging", StringComparison.OrdinalIgnoreCase) &&
           !string.IsNullOrWhiteSpace(config["Staging:PreviewPassword"])));
 
-    public static (string Role, byte[] Key)? Account(IConfiguration config, Guid id)
+    public static string? ConfiguredRole(IConfiguration config, Guid id)
     {
-        var prefix = $"Admin:Accounts:{id:D}:";
-        var role = config[prefix + "Role"];
-        var key = DecodeSecret(config[prefix + "TotpSecret"]);
-        return role is "support" or "superadmin" && key is not null ? (role, key) : null;
+        var role = config[$"Admin:Accounts:{id:D}:Role"];
+        return role is "support" or "superadmin" ? role : null;
+    }
+    public static async Task<(string Role, byte[] Key)?> AccountAsync(HttpContext http, IConfiguration config, Guid id)
+    {
+        var role = ConfiguredRole(config, id);
+        if (role is null) return null;
+        var configured = config[$"Admin:Accounts:{id:D}:TotpSecret"];
+        if (!string.IsNullOrEmpty(configured))
+        {
+            var key = DecodeSecret(configured);
+            return key is null ? null : (role, key);
+        }
+        var db = http.RequestServices.GetRequiredService<TaxoraDb>();
+        var encrypted = await db.Database.SqlQuery<string>($"""
+            SELECT "ProtectedSecret" AS "Value" FROM "AdminMfaEnrollments" WHERE "UserId" = {id}
+            """).SingleOrDefaultAsync(http.RequestAborted);
+        if (encrypted is null) return null;
+        var protector = http.RequestServices.GetRequiredService<IDataProtectionProvider>().CreateProtector("Taxora.Admin.Totp.v1", id.ToString("D"));
+        var stored = DecodeSecret(protector.Unprotect(encrypted));
+        return stored is null ? null : (role, stored);
     }
     public static byte[]? DecodeSecret(string? value)
     {
@@ -61,7 +79,7 @@ public static class AdminSession
 
     public static async Task<string?> ActiveRole(HttpContext http, Guid actor, IConfiguration config)
     {
-        var account = Account(config, actor);
+        var account = await AccountAsync(http, config, actor);
         if (account is not { } allowed) return null;
         var result = await http.AuthenticateAsync(Scheme);
         var p = result.Principal;
@@ -88,32 +106,38 @@ public static class AdminSession
         group.MapGet("", async (HttpContext http) =>
         {
             var actor = Guid.Parse(http.User.FindFirstValue(ClaimTypes.NameIdentifier)!);
-            var account = Account(app.Configuration, actor);
+            var account = await AccountAsync(http, app.Configuration, actor);
             var role = await ActiveRole(http, actor, app.Configuration);
-            return Results.Ok(new { eligible = account.HasValue, role, freshEmail = FreshEmail(http.User, DateTimeOffset.UtcNow) });
+            return Results.Ok(new { eligible = account.HasValue, role, freshEmail = FreshEmail(http.User, DateTimeOffset.UtcNow),
+                enrollmentAvailable = !account.HasValue && AdminEnrollment.Invite(app.Configuration, actor, DateTimeOffset.UtcNow) is not null });
         });
+        AdminEnrollment.Map(group, app);
         group.MapPost("", async (AdminCode input, HttpContext http, IAntiforgery csrf, AdminMfaGuard guard, TaxoraDb db, CancellationToken ct) =>
         {
             if (!await csrf.IsRequestValidAsync(http)) return Results.BadRequest();
             var actor = Guid.Parse(http.User.FindFirstValue(ClaimTypes.NameIdentifier)!);
-            var account = Account(app.Configuration, actor);
+            var account = await AccountAsync(http, app.Configuration, actor);
             var now = DateTimeOffset.UtcNow;
             if (account is not { } allowed || !FreshEmail(http.User, now)) return Results.StatusCode(403);
             if (!await db.Users.AsNoTracking().AnyAsync(u => u.Id == actor, ct)) return Results.Unauthorized();
             var outcome = guard.Verify(actor, allowed.Key, input.Code, now);
             if (outcome == "limited") return Results.StatusCode(429);
             if (outcome != "ok") { app.Logger.LogWarning("Admin MFA denied: actor={ActorId}", actor); return Results.BadRequest(new { message = "Ogiltig eller redan använd kod." }); }
-            var identity = new ClaimsIdentity(new[] {
-                new Claim(ClaimTypes.NameIdentifier, actor.ToString()),
-                new Claim(ClaimTypes.Role, allowed.Role),
-                new Claim(LoginNonce, http.User.FindFirstValue(LoginNonce)!),
-                new Claim("taxora:admin_key", Fingerprint(allowed.Key))
-            }, Scheme);
-            await http.SignInAsync(Scheme, new ClaimsPrincipal(identity), new AuthenticationProperties
-            { IsPersistent = false, AllowRefresh = false, ExpiresUtc = now.AddMinutes(20) });
-            app.Logger.LogInformation("Admin MFA accepted: actor={ActorId}, role={Role}", actor, allowed.Role);
+            await IssueAsync(http, actor, allowed.Role, allowed.Key, now);
             return Results.Ok(new { role = allowed.Role });
         }).RequireRateLimiting("admin-mfa");
+    }
+    internal static async Task IssueAsync(HttpContext http, Guid actor, string role, byte[] key, DateTimeOffset now)
+    {
+        var identity = new ClaimsIdentity(new[] {
+            new Claim(ClaimTypes.NameIdentifier, actor.ToString()),
+            new Claim(ClaimTypes.Role, role),
+            new Claim(LoginNonce, http.User.FindFirstValue(LoginNonce)!),
+            new Claim("taxora:admin_key", Fingerprint(key))
+        }, Scheme);
+        await http.SignInAsync(Scheme, new ClaimsPrincipal(identity), new AuthenticationProperties
+        { IsPersistent = false, AllowRefresh = false, ExpiresUtc = now.AddMinutes(20) });
+        http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Taxora.Admin.Access").LogInformation("Admin MFA accepted: actor={ActorId}, role={Role}", actor, role);
     }
     public sealed record AdminCode(string? Code);
 }
