@@ -32,6 +32,7 @@ export function AdminPortal({ brand, onLogout }: { brand: ReactNode; onLogout: (
     const params = new URLSearchParams({ q: query, page: String(page) });
     fetch('/api/admin/' + section + '?' + params, { credentials: 'include', cache: 'no-store', signal: controller.signal })
       .then(async response => {
+        if (controller.signal.aborted) return;
         if ([401, 403, 404].includes(response.status)) {
           setDenied(true); setOverview(null); throw new Error('Du har inte behörighet till Taxora Admin eller så är förhandsversionen inte aktiverad.');
         }
@@ -46,7 +47,7 @@ export function AdminPortal({ brand, onLogout }: { brand: ReactNode; onLogout: (
     return () => controller.abort();
   }, [section, query, page, refresh]);
 
-  const changeSection = (next: Section) => { setSection(next); setQuery(''); setSearch(''); setPage(1); setData(null); setLoading(true); };
+  const changeSection = (next: Section) => { setSection(next); setQuery(''); setSearch(''); setPage(1); setData(null); setLoading(true); setRefresh(x => x + 1); };
   const signOut = async () => {
     setSigningOut(true);
     try { await logout(); onLogout(); }
