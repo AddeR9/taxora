@@ -49,6 +49,8 @@ jobs:
         run: dotnet ef migrations has-pending-model-changes --configuration Release --no-build --project api/Taxora.Api/Taxora.Api.csproj --startup-project api/Taxora.Api/Taxora.Api.csproj
       - name: Migrate a fresh Postgres database
         run: dotnet ef database update --configuration Release --no-build --project api/Taxora.Api/Taxora.Api.csproj --startup-project api/Taxora.Api/Taxora.Api.csproj
+      - name: Check ledger invariants on clean database
+        run: docker exec -i ${{ job.services.postgres.id }} psql -U taxora -d taxora -v ON_ERROR_STOP=1 < api/Taxora.Api/TestFixtures/ledger-storage-verify.sql
       - name: Check non-granting customer invitations on clean database
         run: docker exec -i ${{ job.services.postgres.id }} psql -U taxora -d taxora -v ON_ERROR_STOP=1 < api/Taxora.Api/TestFixtures/agency-invitations-verify.sql
       - name: Check SyncRun states, tenant isolation and retry constraints
