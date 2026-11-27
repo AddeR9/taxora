@@ -130,7 +130,7 @@ public sealed class AdminMfaGuard
         {
             var step = now.ToUnixTimeSeconds() / 30;
             var window = now.ToUnixTimeSeconds() / 300;
-            var old = state.GetValueOrDefault(actor, (-1L, -1L, 0));
+            var old = state.GetValueOrDefault(actor, (Step: -1L, Window: -1L, Attempts: 0));
             var attempts = old.Window == window ? old.Attempts : 0;
             if (attempts >= 5) return "limited";
             state[actor] = (old.Step, window, attempts + 1);
