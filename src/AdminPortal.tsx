@@ -15,8 +15,8 @@ const sections: { key: Section; label: string }[] = [
 const statuses: Record<string, string> = { active: 'Aktiv', pending_review: 'Väntar på granskning', needs_details: 'Uppgifter saknas', complete: 'Komplett', approved: 'Godkänd', failed: 'Misslyckad' };
 const formatDate = (date: string) => new Date(date).toLocaleDateString('sv-SE');
 
-export function AdminPortal({ brand, onLogout }: { brand: ReactNode; onLogout: () => void }) {
-  const [section, setSection] = useState<Section>('overview');
+export function AdminPortal({ brand, onLogout, role }: { brand: ReactNode; onLogout: () => void; role: 'support' | 'superadmin' }) {
+  const [section, setSection] = useState<Section>(role === 'support' ? 'exceptions' : 'overview');
   const [overview, setOverview] = useState<Overview | null>(null);
   const [data, setData] = useState<Page | null>(null);
   const [failure, setFailure] = useState('all');
@@ -57,9 +57,9 @@ export function AdminPortal({ brand, onLogout }: { brand: ReactNode; onLogout: (
     catch { setError('Utloggningen misslyckades. Försök igen.'); setSigningOut(false); }
   };
   return <div className="taxora-admin">
-    <header className="taxora-admin-header">{brand}<span>Admin · Förhandsversion</span><button type="button" disabled={signingOut} onClick={signOut}>Logga ut</button></header>
+    <header className="taxora-admin-header">{brand}<span>{role === 'superadmin' ? 'Superadmin' : 'Support'} · Förhandsversion</span><button type="button" disabled={signingOut} onClick={signOut}>Logga ut</button></header>
     <div className="taxora-admin-layout">
-      {!denied && <nav aria-label="Adminnavigation">{sections.map(item => <button type="button" key={item.key} aria-current={section === item.key ? 'page' : undefined} onClick={() => changeSection(item.key)}>{item.label}</button>)}</nav>}
+      {!denied && <nav aria-label="Adminnavigation">{sections.filter(item => role === 'superadmin' || item.key === 'exceptions').map(item => <button type="button" key={item.key} aria-current={section === item.key ? 'page' : undefined} onClick={() => changeSection(item.key)}>{item.label}</button>)}</nav>}
       <main>
         <div className="taxora-admin-heading"><div><p>Intern arbetsyta · Skrivskyddad</p><h1>{denied ? 'Åtkomst nekad' : sections.find(item => item.key === section)?.label}</h1></div><button type="button" disabled={loading} onClick={() => setRefresh(x => x + 1)}>Uppdatera</button></div>
         {error && <p role="alert" className="taxora-admin-error">{error}</p>}
