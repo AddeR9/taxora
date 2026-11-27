@@ -1,3 +1,4 @@
+using Taxora.Api.Admin;
 using Taxora.Api.Connections;
 using Taxora.Api.Notifications;
 using Taxora.Api.Accounting;
@@ -255,6 +256,7 @@ app.Use(async (context, next) =>
     if (context.User.Identity?.IsAuthenticated == true &&
         path.StartsWithSegments("/api") &&
         !path.StartsWithSegments("/api/auth") &&
+        !path.StartsWithSegments("/api/admin") && // Admin endpoints enforce their own server-side access.
         !string.Equals(path.Value, "/api/health", StringComparison.OrdinalIgnoreCase) &&
         !string.Equals(path.Value, "/api/account/profile", StringComparison.OrdinalIgnoreCase) &&
         !string.Equals(path.Value, "/api/agencies/mine", StringComparison.OrdinalIgnoreCase) &&
@@ -484,6 +486,7 @@ app.MapAgencyNoticeEndpoints();
 app.MapAgencyDocumentEndpoints();
 app.MapProfileAndCenterEndpoints();
 app.MapAccountingDocumentEndpoints();
+app.MapAdminEndpoints();
 
 app.MapFallbackToFile("index.html");
 

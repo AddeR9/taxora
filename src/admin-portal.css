@@ -1,0 +1,31 @@
+.taxora-admin{min-height:100vh;background:#f4f6f9;color:#0c2344}
+.taxora-admin-header{background:#fff;border-bottom:1px solid #d7dde6;display:flex;align-items:center;gap:18px;padding:18px 28px;flex-wrap:wrap}
+.taxora-admin-header span{font-size:14px;color:#52677b}
+.taxora-admin-header>button{margin-left:auto}
+.taxora-admin button{font:inherit;cursor:pointer;border:1px solid #aebac7;border-radius:5px;background:white;color:#0c2344;padding:10px 15px}
+.taxora-admin button:disabled{opacity:.55;cursor:default}
+.taxora-admin button:focus-visible,.taxora-admin input:focus-visible{outline:3px solid #f6c844;outline-offset:3px}
+.taxora-admin-layout{display:grid;grid-template-columns:235px minmax(0,1fr);min-height:calc(100vh - 85px)}
+.taxora-admin-layout>nav{background:#0c2344;padding:22px 12px;display:flex;flex-direction:column;gap:6px}
+.taxora-admin-layout>nav button{text-align:left;color:#fff;background:transparent;border-color:transparent}
+.taxora-admin-layout>nav button[aria-current=page]{background:#263f60;border-left:4px solid #f6c844}
+.taxora-admin-layout>main{padding:30px;min-width:0}
+.taxora-admin-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:24px;flex-wrap:wrap}
+.taxora-admin-heading p{font-size:14px;color:#52677b;margin:0 0 6px}
+.taxora-admin-heading h1{font-size:30px;margin:0}
+.taxora-admin-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:15px}
+.taxora-admin-stats>button,.taxora-admin-stats>div{background:white;border:1px solid #d7dde6;border-left:4px solid #f6c844;border-radius:8px;padding:20px;text-align:left}
+.taxora-admin-stats span{display:block;color:#52677b;font-size:14px}
+.taxora-admin-stats strong{display:block;font-size:32px;margin-top:8px}
+.taxora-admin-panel{background:white;border:1px solid #d7dde6;border-radius:8px;padding:20px;margin-top:18px}
+.taxora-admin-scroll{overflow:auto}
+.taxora-admin table{width:100%;border-collapse:collapse;font-size:14px;text-align:left}
+.taxora-admin th,.taxora-admin td{padding:12px;border-bottom:1px solid #dce2e8;vertical-align:top}
+.taxora-admin th{background:#f4f6f9}
+.taxora-admin td small{display:block;color:#52677b;overflow-wrap:anywhere;max-width:230px}
+.taxora-admin-search,.taxora-admin-pagination{display:flex;align-items:end;gap:12px;flex-wrap:wrap}
+.taxora-admin-search label{display:grid;gap:5px;font-size:14px}
+.taxora-admin-search input{font:inherit;border:1px solid #aebac7;border-radius:5px;padding:10px;background:white;color:#0c2344}
+.taxora-admin-pagination{justify-content:space-between;align-items:center;margin-top:16px}
+.taxora-admin-error{background:#fff4e0;border:1px solid #d2a66a;padding:14px;border-radius:5px}
+@media(max-width:750px){.taxora-admin-layout{grid-template-columns:minmax(0,1fr)}.taxora-admin-layout>nav{flex-direction:row;overflow:auto}.taxora-admin-layout>nav button{white-space:nowrap}.taxora-admin-layout>main{padding:18px}.taxora-admin-header{padding:14px}.taxora-admin-panel{padding:12px}}
