@@ -9,13 +9,11 @@ const stagingPreview = import.meta.env.VITE_TAXORA_STAGING_PREVIEW === 'true';
 
 const root = ReactDOM.createRoot(document.getElementById('root')!);
 
-const supportPreview = import.meta.env.VITE_TAXORA_LEDGER_DEMO === 'true' && window.location.pathname.replace(/\/$/, '') === '/app/support-demo';
-if (supportPreview) {
-  document.title = 'Taxora Support – endast demo';
-  import('./SupportDemoPage').then(({ SupportDemoPage }) => {
-    root.render(<React.StrictMode><SupportDemoPage /></React.StrictMode>);
-  });
-} else if (stagingPreview) {
+// Retired demo URL returns to the real, authenticated admin portal.
+if (window.location.pathname.replace(/\/$/, '') === '/app/support-demo') {
+  window.history.replaceState({}, '', '/app/admin');
+}
+if (stagingPreview) {
   document.title = 'Taxora – Testmiljö (endast demo)';
   const robots = document.createElement('meta');
   robots.name = 'robots';
@@ -33,7 +31,7 @@ if (supportPreview) {
 
 // Register immediately and explicitly refresh the existing worker on foreground.
 // Do not unregister it: that would also risk losing the push subscription.
-if (import.meta.env.PROD && !stagingPreview && !supportPreview && 'serviceWorker' in navigator) {
+if (import.meta.env.PROD && !stagingPreview && 'serviceWorker' in navigator) {
   const registration = navigator.serviceWorker.register('/sw.js?rev=monthly-2', { scope: '/', updateViaCache: 'none' });
   let updating = false;
   let lastCheck = 0;
