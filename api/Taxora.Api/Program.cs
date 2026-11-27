@@ -184,6 +184,17 @@ if (googleEnabled)
     });
 }
 
+authentication.AddCookie(AdminSession.Scheme, options =>
+{
+    options.Cookie.Name = "taxora.admin.sid";
+    options.Cookie.Path = "/api/admin";
+    options.Cookie.HttpOnly = true;
+    options.Cookie.SameSite = SameSiteMode.Strict;
+    options.Cookie.SecurePolicy = builder.Environment.IsDevelopment() ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always;
+    options.ExpireTimeSpan = TimeSpan.FromMinutes(20);
+    options.SlidingExpiration = false;
+});
+builder.Services.AddSingleton<AdminMfaGuard>();
 builder.Services.AddAuthorization();
 // For multi-instance hosting, persist and protect ASP.NET Data Protection keys in a shared secure store.
 var keysPath = builder.Configuration["DataProtection:KeysPath"];
@@ -193,6 +204,9 @@ if (!string.IsNullOrWhiteSpace(keysPath))
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("admin-mfa", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(5), QueueLimit = 0, AutoReplenishment = true }));
     options.AddPolicy("email-start", context => RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions
@@ -243,8 +257,8 @@ app.UseStaticFiles(new StaticFileOptions
     }
 });
 app.UseRouting();
-app.UseRateLimiter();
 app.UseAuthentication();
+app.UseRateLimiter();
 app.UseAuthorization();
 app.UseAntiforgery();
 
@@ -390,7 +404,14 @@ app.MapPost("/api/auth/email/verify", async (
         db.Users.Add(user);
     }
     await db.SaveChangesAsync(ct);
-    await http.SignInAsync(LocalCookie, LoginSupport.PrincipalFor(user),
+    var principal = LoginSupport.PrincipalFor(user);
+    if (principal.Identity is ClaimsIdentity emailIdentity)
+    {
+        emailIdentity.AddClaim(new Claim(AdminSession.LoginNonce, Guid.NewGuid().ToString()));
+        emailIdentity.AddClaim(new Claim(AdminSession.LoginAt, DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture)));
+    }
+    await http.SignOutAsync(AdminSession.Scheme);
+    await http.SignInAsync(LocalCookie, principal,
         new AuthenticationProperties { IsPersistent = true });
     return Results.Ok(new { authenticated = true, user = new { id = user.Id, email = user.Email, googleLinked = user.GoogleSubject is not null } });
 }).RequireRateLimiting("email-verify");
@@ -399,6 +420,7 @@ app.MapPost("/api/auth/logout", async (HttpContext http, IAntiforgery antiforger
 {
     if (!await antiforgery.IsRequestValidAsync(http))
         return Results.BadRequest(new { message = "Sidan behöver uppdateras. Försök igen." });
+    await http.SignOutAsync(AdminSession.Scheme);
     await http.SignOutAsync(LocalCookie);
     return Results.Ok(new { ok = true });
 });
@@ -486,6 +508,7 @@ app.MapAgencyNoticeEndpoints();
 app.MapAgencyDocumentEndpoints();
 app.MapProfileAndCenterEndpoints();
 app.MapAccountingDocumentEndpoints();
+app.MapAdminSession();
 app.MapAdminEndpoints();
 
 app.MapFallbackToFile("index.html");

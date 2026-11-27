@@ -18,17 +18,13 @@ public static class AdminEndpoints
             var config = http.RequestServices.GetRequiredService<IConfiguration>();
             var env = http.RequestServices.GetRequiredService<IWebHostEnvironment>();
             var logger = http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Taxora.Admin.Access");
-            // Outside local Development the existing staging Basic gate must also be active.
-            // Production must never be configured with Admin:EnablePreview.
-            if (!config.GetValue<bool>("Admin:EnablePreview") ||
-                (!env.IsDevelopment() && string.IsNullOrWhiteSpace(config["Staging:PreviewPassword"])))
-                return Results.NotFound();
+            if (!AdminSession.Enabled(config, env)) return Results.NotFound();
             if (http.User.Identity?.IsAuthenticated != true ||
                 !Guid.TryParse(http.User.FindFirstValue(ClaimTypes.NameIdentifier), out var actor))
                 return Results.Unauthorized();
-            var allowed = (config["Admin:UserIds"] ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Any(value => Guid.TryParse(value, out var id) && id == actor);
-            if (!allowed)
+            var role = await AdminSession.ActiveRole(http, actor, config);
+            var supportRoute = string.Equals(http.Request.Path.Value, "/api/admin/exceptions", StringComparison.OrdinalIgnoreCase);
+            if (role is null || (role != "superadmin" && !supportRoute))
             {
                 logger.LogWarning("Admin access denied: actor={ActorId}, endpoint={Endpoint}", actor, http.Request.Path);
                 return Results.StatusCode(StatusCodes.Status403Forbidden);

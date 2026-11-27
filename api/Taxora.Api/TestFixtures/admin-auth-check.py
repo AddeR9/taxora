@@ -1,0 +1,55 @@
+"""Synthetic admin authentication integration checks; local CI only."""
+import base64, hashlib, hmac, http.cookiejar, json, pathlib, re, struct, sys, time
+import urllib.error, urllib.request
+
+base = "http://127.0.0.1:5080"
+log = pathlib.Path(sys.argv[1])
+secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ" # public RFC test key; never used outside isolated CI
+def client():
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    def request(path, method="GET", data=None, status=200, csrf=True):
+        headers = {}
+        if method != "GET":
+            headers["Content-Type"] = "application/json"
+            if csrf: headers["X-Taxora-CSRF"] = request("/api/auth/csrf")["token"]
+        req = urllib.request.Request(base + path, data=json.dumps(data or {}).encode() if method!="GET" else None, method=method, headers=headers)
+        try:
+            with opener.open(req) as r: actual, body = r.status, r.read()
+        except urllib.error.HTTPError as r: actual, body = r.code, r.read()
+        assert actual == status, (path, actual, status)
+        return json.loads(body) if body else None
+    return request
+def login(email):
+    r=client()
+    r("/api/auth/email/start","POST",{"email":email})
+    matches=re.findall(r"Taxora verification code for "+re.escape(email)+r": ([0-9]{6})",log.read_text())
+    assert matches
+    r("/api/auth/email/verify","POST",{"email":email,"code":matches[-1]})
+    return r
+def otp():
+    digest=hmac.new(base64.b32decode(secret),struct.pack(">Q",int(time.time())//30),hashlib.sha1).digest()
+    off=digest[-1]&15
+    return f"{(struct.unpack('>I',digest[off:off+4])[0]&0x7fffffff)%1000000:06}"
+session="/api/admin/session"
+queue="/api/admin/exceptions"
+client()(session,status=401)
+ordinary=login("admin-ordinary-ci@example.test")
+assert ordinary(session)=={"eligible":False,"role":None,"freshEmail":True}
+ordinary(queue,status=403)
+ordinary(session,"POST",{"code":otp()},status=403)
+for role in ["support","superadmin"]:
+    r=login(f"admin-{role}-ci@example.test")
+    assert r(session)=={"eligible":True,"role":None,"freshEmail":True}
+    r(queue,status=403)
+    r(session,"POST",{"code":otp()},status=400,csrf=False)
+    r(session,"POST",{"code":"invalid"},status=400)
+    code=otp()
+    assert r(session,"POST",{"code":code})["role"]==role
+    assert r(session)["role"]==role
+    r(queue)
+    for endpoint in ["overview","organizations","agencies"]:
+        r("/api/admin/"+endpoint,status=200 if role=="superadmin" else 403)
+    r(session,"POST",{"code":code},status=400)
+    r("/api/auth/logout","POST")
+    r(queue,status=401)
+print("Admin authentication API checks passed")
