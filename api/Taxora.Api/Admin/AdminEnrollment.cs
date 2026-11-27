@@ -13,17 +13,23 @@ namespace Taxora.Api.Admin;
 // invitation via a separate trusted channel. An email-only session cannot enroll.
 public static class AdminEnrollment
 {
-    internal static string? Invite(IConfiguration config, Guid actor, DateTimeOffset now)
+    // Only the authenticated account's own status; never return token, expiry value or key.
+    internal static string InvitationStatus(IConfiguration config, Guid actor, DateTimeOffset now)
     {
-        if (AdminSession.ConfiguredRole(config, actor) is null) return null;
+        if (AdminSession.ConfiguredRole(config, actor) is null) return "not_assigned";
         var prefix = $"Admin:Accounts:{actor:D}:";
-        if (!string.IsNullOrEmpty(config[prefix + "TotpSecret"])) return null;
+        if (!string.IsNullOrEmpty(config[prefix + "TotpSecret"])) return "invalid_configured_key";
         var token = config[prefix + "EnrollmentToken"];
-        if (token is null || token.Length is < 32 or > 128 ||
-            !DateTimeOffset.TryParse(config[prefix + "EnrollmentExpiresUtc"], System.Globalization.CultureInfo.InvariantCulture,
-                System.Globalization.DateTimeStyles.AssumeUniversal, out var expires) || expires <= now || expires > now.AddHours(24)) return null;
-        return token;
+        if (string.IsNullOrEmpty(token)) return "invitation_missing";
+        if (token.Length is < 32 or > 128) return "invalid_token_length";
+        if (!DateTimeOffset.TryParse(config[prefix + "EnrollmentExpiresUtc"], System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AssumeUniversal, out var expires)) return "invalid_expiry";
+        if (expires <= now) return "expired";
+        if (expires > now.AddHours(24)) return "expiry_too_far";
+        return "ready";
     }
+    internal static string? Invite(IConfiguration config, Guid actor, DateTimeOffset now) =>
+        InvitationStatus(config, actor, now) == "ready" ? config[$"Admin:Accounts:{actor:D}:EnrollmentToken"] : null;
     private static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
     private static bool Equal(string a, string b) => CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.UTF8.GetBytes(a)), SHA256.HashData(Encoding.UTF8.GetBytes(b)));
     private static string NewSecret()

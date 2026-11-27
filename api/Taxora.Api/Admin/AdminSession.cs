@@ -108,8 +108,10 @@ public static class AdminSession
             var actor = Guid.Parse(http.User.FindFirstValue(ClaimTypes.NameIdentifier)!);
             var account = await AccountAsync(http, app.Configuration, actor);
             var role = await ActiveRole(http, actor, app.Configuration);
-            return Results.Ok(new { eligible = account.HasValue, role, freshEmail = FreshEmail(http.User, DateTimeOffset.UtcNow),
-                enrollmentAvailable = !account.HasValue && AdminEnrollment.Invite(app.Configuration, actor, DateTimeOffset.UtcNow) is not null });
+            var now = DateTimeOffset.UtcNow;
+            var enrollmentStatus = account.HasValue ? "enrolled" : AdminEnrollment.InvitationStatus(app.Configuration, actor, now);
+            return Results.Ok(new { eligible = account.HasValue, role, freshEmail = FreshEmail(http.User, now),
+                enrollmentAvailable = enrollmentStatus == "ready", enrollmentStatus });
         });
         AdminEnrollment.Map(group, app);
         group.MapPost("", async (AdminCode input, HttpContext http, IAntiforgery csrf, AdminMfaGuard guard, TaxoraDb db, CancellationToken ct) =>

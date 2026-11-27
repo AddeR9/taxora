@@ -34,12 +34,12 @@ session="/api/admin/session"
 queue="/api/admin/exceptions"
 client()(session,status=401)
 ordinary=login("admin-ordinary-ci@example.test")
-assert ordinary(session)=={"eligible":False,"role":None,"freshEmail":True,"enrollmentAvailable":False}
+assert ordinary(session)=={"eligible":False,"role":None,"freshEmail":True,"enrollmentAvailable":False,"enrollmentStatus":"not_assigned"}
 ordinary(queue,status=403)
 ordinary(session,"POST",{"code":otp()},status=403)
 for role in ["support","superadmin"]:
     r=login(f"admin-{role}-ci@example.test")
-    assert r(session)=={"eligible":True,"role":None,"freshEmail":True,"enrollmentAvailable":False}
+    assert r(session)=={"eligible":True,"role":None,"freshEmail":True,"enrollmentAvailable":False,"enrollmentStatus":"enrolled"}
     r(queue,status=403)
     r(session,"POST",{"code":otp()},status=400,csrf=False)
     r(session,"POST",{"code":"invalid"},status=400)
@@ -53,7 +53,7 @@ for role in ["support","superadmin"]:
     r("/api/auth/logout","POST")
     r(queue,status=401)
 r=login("admin-enroll-ci@example.test")
-assert r(session)=={"eligible":False,"role":None,"freshEmail":True,"enrollmentAvailable":True}
+assert r(session)=={"eligible":False,"role":None,"freshEmail":True,"enrollmentAvailable":True,"enrollmentStatus":"ready"}
 r(queue,status=403)
 r(session+"/enroll/start","POST",{"token":"wrong"},status=403)
 pending=r(session+"/enroll/start","POST",{"token":"ci-only-enrollment-token-not-for-production-12345"})

@@ -5,7 +5,7 @@ import { logout } from './authApi';
 import './admin-portal.css';
 
 type Role = 'support' | 'superadmin';
-type Session = { eligible: boolean; role: Role | null; freshEmail: boolean; enrollmentAvailable: boolean };
+type Session = { eligible: boolean; role: Role | null; freshEmail: boolean; enrollmentAvailable: boolean; enrollmentStatus: string };
 export function AdminAccess({ brand, onLogout, userId }: { brand: ReactNode; onLogout: () => void; userId: string }) {
   const [session, setSession] = useState<Session | null>(null);
   const [invite, setInvite] = useState('');
@@ -45,7 +45,7 @@ export function AdminAccess({ brand, onLogout, userId }: { brand: ReactNode; onL
       const r = await fetch(enrollment ? '/api/admin/session/enroll/confirm' : '/api/admin/session', {method:'POST',credentials:'include',cache:'no-store',headers:{'Content-Type':'application/json','X-Taxora-CSRF':token},body:JSON.stringify(enrollment ? {code,ticket:enrollment.ticket} : {code})});
       if (!r.ok) throw new Error(r.status === 429 ? 'För många försök. Försök igen senare.' : r.status === 403 ? 'Logga in på nytt med e-postkod.' : 'Ogiltig eller redan använd kod.');
       const {role} = await r.json() as {role:Role};
-      setEnrollment(null);setSession({...session, role, eligible:true, enrollmentAvailable:false});
+      setEnrollment(null);setSession({...session, role, eligible:true, enrollmentAvailable:false,enrollmentStatus:'enrolled'});
     } catch(e) { setError(e instanceof Error ? e.message : 'Verifieringen misslyckades.'); }
     finally { setCode(''); setBusy(false); }
   };
@@ -55,7 +55,15 @@ export function AdminAccess({ brand, onLogout, userId }: { brand: ReactNode; onL
     <p>Intern arbetsyta. Separat säkerhetskontroll.</p>
     {error && <p role="alert" className="taxora-admin-error">{error}</p>}
     {!session && !error && <p role="status">Kontrollerar behörighet…</p>}
-    {session && !session.eligible && !session.enrollmentAvailable && <p>Kontot har inte tilldelats en intern roll.</p>}
+    {session && !session.eligible && !session.enrollmentAvailable && <p role="status">{({
+      not_assigned:'Kontot har inte tilldelats en intern roll.',
+      invitation_missing:'Intern roll tilldelad. MFA-inbjudan saknas.',
+      invalid_token_length:'Intern roll tilldelad. Aktiveringskoden måste vara 32–128 tecken.',
+      invalid_expiry:'Intern roll tilldelad. Inbjudans utgångstid är felaktig.',
+      expired:'Intern roll tilldelad. MFA-inbjudan har gått ut.',
+      expiry_too_far:'Intern roll tilldelad. Inbjudan får gälla högst 24 timmar.',
+      invalid_configured_key:'Intern roll tilldelad. MFA-konfigurationen behöver kontrolleras.'
+    } as Record<string,string>)[session.enrollmentStatus] ?? 'Aktiveringen behöver kontrolleras.'}</p>}
     {(!session || (!session.eligible && !session.enrollmentAvailable)) && <p>Kontots ID för behörighetstilldelning: <code style={{overflowWrap:'anywhere'}}>{userId}</code></p>}
     {(session?.eligible || session?.enrollmentAvailable) && !session.freshEmail && <p>Logga ut och logga in igen med e-postkod för att verifiera din identitet.</p>}
     {session?.enrollmentAvailable && session.freshEmail && !enrollment && <form className="taxora-admin-search" onSubmit={e=>{e.preventDefault();void startEnrollment();}}>
