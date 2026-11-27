@@ -1,37 +1,62 @@
 import { useState } from 'react';
+import { categories, samples, labels, normalize, nextPending, cents } from './supportDemo';
+import type { Fields, Audit } from './supportDemo';
 import './support-workbench.css';
 
-const samples = [
-  { id: 'DEMO-001', company: 'Exempel Taxi 1', title: 'Tankkvitto', date: '2027-02-09', total: '500', vat: '100', issue: 'Moms saknas', type: 'analysis' },
-  { id: 'DEMO-002', company: 'Exempel Taxi 2', title: 'Verkstadsfaktura', date: '2027-02-11', total: '1500', vat: '300', issue: 'Okänd kostnadstyp', type: 'posting' },
-  { id: 'DEMO-003', company: 'Exempel Taxi 3', title: 'Biltvätt', date: '2027-02-14', total: '250', vat: '50', issue: 'Datum saknas', type: 'analysis' },
-];
-type Action = { id: string; kind: string; reason: string; proposal: string };
+const money = (s: string) => new Intl.NumberFormat('sv-SE', { style: 'currency', currency: 'SEK' }).format((cents(s) ?? 0) / 100);
+const fieldKeys: (keyof Fields)[] = ['date', 'total', 'vat', 'category'];
 export function SupportWorkbench() {
   const [filter, setFilter] = useState('all');
   const [selected, setSelected] = useState(samples[0].id);
-  const [actions, setActions] = useState<Action[]>([]);
-  const [reason, setReason] = useState('');
-  const [proposal, setProposal] = useState('');
-  const [original, setOriginal] = useState(false);
+  const [drafts, setDrafts] = useState<Record<string, Fields>>({});
+  const [actions, setActions] = useState<Audit[]>([]);
+  const [zoom, setZoom] = useState(100);
+  const [rotation, setRotation] = useState(0);
+  const [message, setMessage] = useState('');
   const visible = samples.filter(c => filter === 'all' || c.type === filter);
-  const current = visible.find(c => c.id === selected) ?? visible[0];
-  const index = visible.indexOf(current);
-  const change = (id: string) => { setSelected(id); setReason(''); setProposal(''); setOriginal(false); };
-  const completed = actions.find(a => a.id === current.id);
-  const submit = (kind: string) => {
-    if (!reason.trim() || completed || (kind === 'Rättelseförslag' && !proposal.trim())) return;
-    setActions(a => [...a, { id: current.id, kind, reason: reason.trim(), proposal: kind === 'Rättelseförslag' ? proposal.trim() : '' }]);
-    setReason(''); setProposal('');
+  const current = visible.find(c => c.id === selected);
+  const index = current ? visible.indexOf(current) : -1;
+  const completed = actions.find(a => a.id === current?.id);
+  const fields = current ? completed?.after ?? drafts[current.id] ?? current.interpreted : null;
+  const valid = fields ? normalize(fields) : null;
+  const change = (id: string) => { setSelected(id); setZoom(100); setRotation(0); setMessage(''); };
+  const edit = (key: keyof Fields, value: string) => {
+    if (!current || !fields || completed) return;
+    setDrafts(old => ({ ...old, [current.id]: { ...fields, [key]: value } }));
+  };
+  const finish = (action: Audit['action']) => {
+    if (!current || completed || (action === 'Godkänt' && !valid)) return;
+    const updated: Audit[] = [...actions, { id: current.id, action, actor: 'Support (demo)', timestamp: new Date().toISOString(), before: { ...current.interpreted }, after: action === 'Godkänt' ? valid : null }];
+    setActions(updated);
+    const next = nextPending(visible, current.id, updated);
+    change(next?.id ?? '');
+    setMessage(action === 'Godkänt' ? 'Underlaget godkänt i demon.' : 'Markerat för komplettering i demon. Ingen kontakt har skickats.');
+  };
+  const changeFilter = (value: string) => {
+    setFilter(value);
+    const next = samples.find(c => (value === 'all' || c.type === value) && !actions.some(a => a.id === c.id));
+    change(next?.id ?? '');
   };
   return <section className="support-workbench" aria-label="Supportdemo">
-    <div className="support-note"><strong>Supportdemo – fiktiva underlag</strong><p>Inga kundoriginal öppnas. Åtgärder och historik simuleras endast i webbläsaren.</p></div>
-    <div className="support-controls"><label>Feltyp <select value={filter} onChange={e => { setFilter(e.target.value); change(''); }}><option value="all">Alla fel</option><option value="analysis">Dokumenttolkning</option><option value="posting">Konteringsförslag</option></select></label><button type="button" onClick={() => {setActions([]);setFilter('all');change(samples[0].id);}}>Återställ demo</button></div>
-    <div className="support-layout"><aside className="support-card"><h2>Ärenden ({visible.length})</h2>{visible.map(c => <button className="support-case" key={c.id} type="button" aria-pressed={current.id===c.id} onClick={() => change(c.id)}><strong>{c.title}</strong><small>{c.company}</small><small>{actions.some(a=>a.id===c.id)?'Hanterat i demo':c.issue}</small></button>)}</aside>
-      <section className="support-card"><div className="support-controls"><button type="button" disabled={index===0} onClick={()=>change(visible[index-1].id)}>Föregående</button><span>{index+1} av {visible.length}</span><button type="button" disabled={index===visible.length-1} onClick={()=>change(visible[index+1].id)}>Nästa</button></div>
-        <h2>{current.title}</h2><p>{current.company} · {current.id}</p><div className="support-compare"><div className="support-card"><h3>Fiktivt original</h3><button type="button" aria-expanded={original} onClick={()=>setOriginal(v=>!v)}>{original?'Dölj original':'Visa original'}</button>{original&&<dl><dt>Datum</dt><dd>{current.date}</dd><dt>Totalt</dt><dd>{current.total} kr</dd><dt>Moms</dt><dd>{current.vat} kr</dd></dl>}</div><div className="support-card"><h3>AI:s tolkning (exempel)</h3><p>{current.issue}</p></div></div>
-        {completed?<p role="status">{completed.kind} registrerad i demon. Inget riktigt underlag ändrat.</p>:<div className="support-actions"><label>Rättelseförslag<textarea maxLength={400} value={proposal} onChange={e=>setProposal(e.target.value)}/></label><label>Anledning (obligatorisk)<textarea maxLength={250} value={reason} onChange={e=>setReason(e.target.value)}/></label><div className="support-controls"><button type="button" disabled={!reason.trim()||!proposal.trim()} onClick={()=>submit('Rättelseförslag')}>Spara demoförslag</button><button type="button" disabled={!reason.trim()} onClick={()=>submit('Omanalys')}>Simulera omanalys</button></div></div>}
-      </section></div>
-    <section className="support-card"><h2>Åtgärdshistorik · Demo</h2>{actions.length===0?<p>Inga åtgärder ännu.</p>:actions.map(a=><article key={a.id}><strong>{a.id} · {a.kind}</strong><p>{a.reason}</p>{a.proposal&&<p>{a.proposal}</p>}</article>)}</section>
+    <div className="support-note"><strong>Supportdemo – fiktiva underlag</strong><p>Inga kundoriginal öppnas och ingen verklig bokföring ändras. Historiken finns bara i webbläsarens minne.</p></div>
+    <div className="support-controls"><label>Feltyp <select value={filter} onChange={e => changeFilter(e.target.value)}><option value="all">Alla fel</option><option value="analysis">Dokumenttolkning</option><option value="posting">Konteringsförslag</option></select></label><span>{visible.filter(c => !actions.some(a => a.id === c.id)).length} kvar att hantera</span><button type="button" onClick={() => {setActions([]);setDrafts({});setFilter('all');change(samples[0].id);}}>Återställ demo</button></div>
+    {message && <p className="support-feedback" role="status">{message}</p>}
+    <div className="support-layout">
+      <aside className="support-card"><h2>Ärenden ({visible.length})</h2>{visible.map(c => <button className="support-case" key={c.id} type="button" aria-pressed={current?.id===c.id} onClick={() => change(c.id)}><strong>{c.title}</strong><small>{c.company}</small><small>{actions.find(a => a.id===c.id)?.action ?? c.issue}</small></button>)}</aside>
+      {current && fields ? <section className="support-card"><div className="support-controls support-navigation"><button type="button" disabled={index<=0} onClick={()=>change(visible[index-1].id)}>Föregående</button><span>{index+1} av {visible.length}</span><button type="button" disabled={index>=visible.length-1} onClick={()=>change(visible[index+1].id)}>Nästa</button></div>
+        <h2>{current.title}</h2><p>{current.company} · {current.id}</p>
+        <div className="support-compare">
+          <div className="support-card support-preview"><h3>Original · Fiktivt kvitto</h3><div className="support-controls"><button type="button" aria-label="Zooma ut" disabled={zoom<=75} onClick={()=>setZoom(z=>z-25)}>−</button><span>{zoom} %</span><button type="button" aria-label="Zooma in" disabled={zoom>=200} onClick={()=>setZoom(z=>z+25)}>+</button><button type="button" onClick={()=>setRotation(r=>(r+90)%360)}>Rotera</button><button type="button" onClick={()=>{setZoom(100);setRotation(0);}}>Återställ</button></div>
+          <div className="support-preview-scroll" tabIndex={0} aria-label="Förhandsvisning, rulla för att se hela kvittot"><div className="support-preview-space" style={{width: (rotation%180===0?240:290)*zoom/100, height:(rotation%180===0?290:240)*zoom/100}}><div className="support-receipt" style={{transform: 'translate(-50%, -50%) rotate('+rotation+'deg) scale('+zoom/100+')'}}><strong>{current.title.toUpperCase()}</strong><small>EXEMPEL · EJ GILTIGT KVITTO</small><time>{current.original.date}</time><hr/><p>{current.original.category}</p><dl><dt>Totalt</dt><dd>{money(current.original.total)}</dd><dt>Varav moms</dt><dd>{money(current.original.vat)}</dd></dl><hr/><small>Fiktivt original</small></div></div></div></div>
+          <div className="support-card"><h3>Tolkade uppgifter</h3>{!completed && <p className="support-warning">{current.issue}</p>}
+          <div className="support-actions"><label>Datum<input type="date" disabled={!!completed} value={fields.date} aria-invalid={!fields.date} onChange={e=>edit('date',e.target.value)}/></label>
+          <label>Belopp (kr)<input inputMode="decimal" disabled={!!completed} value={fields.total} aria-invalid={cents(fields.total)===null || (cents(fields.total)??0)<=0} onChange={e=>edit('total',e.target.value)}/></label>
+          <label>Moms (kr)<input inputMode="decimal" disabled={!!completed} value={fields.vat} placeholder="Saknas" aria-invalid={cents(fields.vat)===null || (cents(fields.vat)??0)>(cents(fields.total)??0)} onChange={e=>edit('vat',e.target.value)}/></label>
+          <label>Kostnadstyp<select disabled={!!completed} value={fields.category} aria-invalid={!fields.category} onChange={e=>edit('category',e.target.value)}><option value="">Välj kostnadstyp</option>{categories.map(c=><option key={c}>{c}</option>)}</select></label>
+          {completed ? <p role="status">{completed.action} · Demo</p> : <><button type="button" className="support-primary" disabled={!valid} onClick={()=>finish('Godkänt')}>Spara och godkänn</button><button type="button" onClick={()=>finish('Behöver kompletteras')}>Kan inte avgöras från originalet</button><small>Kontrollera värdena mot originalet innan du godkänner. Ändringar loggas automatiskt i demon.</small></>}
+          </div></div>
+        </div></section> : <section className="support-card"><h2>Inga fler öppna ärenden</h2><p>Välj ett tidigare ärende i listan för att se uppgifterna igen.</p></section>}
+    </div>
+    <section className="support-card"><h2>Åtgärdshistorik · Demo</h2>{actions.length===0?<p>Inga åtgärder ännu.</p>:actions.map(a=><article key={a.id}><strong>{a.id} · {a.action}</strong><p>{a.actor} · {new Date(a.timestamp).toLocaleString('sv-SE')}</p>{a.after && <dl>{fieldKeys.filter(k=>a.before[k]!==a.after?.[k] && (k==='total'||k==='vat'?cents(a.before[k])!==cents(a.after?.[k]??''):true)).map(k=><div key={k}><dt>{labels[k]}</dt><dd>{a.before[k]||'Saknas'} → {a.after?.[k]}</dd></div>)}</dl>}</article>)}</section>
   </section>;
 }
