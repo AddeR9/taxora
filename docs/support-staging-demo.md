@@ -1,0 +1,2 @@
+# Retired support demo
+The synthetic support workbench and its public demo entry have been retired. The old /app/support-demo URL redirects to /app/admin and requires ordinary login plus MFA. The authenticated customer portal no longer includes the ledger demo. The separate static staging build remains an isolated synthetic preview for design checks; the Railway Docker build explicitly disables it. No data or authentication changes.

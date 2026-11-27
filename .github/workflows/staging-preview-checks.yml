@@ -32,6 +32,10 @@ jobs:
       - run: npm ci
       - name: Verify standard application still builds
         run: npm run build
+      - name: Check authenticated app excludes demo bundles
+        run: |
+          test -f dist/index.html
+          ! grep -RqE 'Bokföring · Demo|Bookkeeping · Demo|Supportdemo – fiktiva underlag|DEMO-001|demo@example.test' dist/assets
       - name: Verify isolated staging preview build
         run: npm run build:staging
       - name: Ensure staging output contains synthetic data label

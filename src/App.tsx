@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { AuthDialog } from './AuthDialog';
 import { Portal } from './Portal';
 import { AgencyPortal } from './AgencyPortal';
+import { AdminAccess } from './AdminAccess';
 import { AccountOnboarding } from './AccountOnboarding';
 import { agencyApi } from './agencyApi';
 import { loadMe } from './authApi';
@@ -54,7 +55,8 @@ function App() {
   const [route, setRoute] = useState(window.location.pathname);
   const [authNotice, setAuthNotice] = useState('');
   const [preferredPortal, setPreferredPortal] = useState('/app/foretag');
-  const accountRoute = route === '/portal' || route === '/app/foretag' || route === '/app/byra';
+  const adminRoute = route === '/app/admin';
+  const accountRoute = adminRoute || route === '/portal' || route === '/app/foretag' || route === '/app/byra';
 
   useEffect(() => {
     const onPopState = () => setRoute(window.location.pathname);
@@ -76,7 +78,7 @@ function App() {
     loadMe().then(async (found) => {
       setUser(found);
       if (!found) {
-        if (['/portal', '/app/foretag', '/app/byra'].includes(window.location.pathname)) setDialog('login');
+        if (['/portal', '/app/foretag', '/app/byra', '/app/admin'].includes(window.location.pathname)) setDialog('login');
         return;
       }
       // A verified agency membership chooses the default portal; never infer a role from email.
@@ -107,7 +109,7 @@ function App() {
     setPreferredPortal(home);
     // Preserve an explicit choice of portal made before signing in.
     const intended = window.location.pathname;
-    navigate(intended === '/app/byra' || intended === '/app/foretag' ? intended : home);
+    navigate(intended === '/app/admin' || intended === '/app/byra' || intended === '/app/foretag' ? intended : home);
     setAuthLoading(false);
   };
 
@@ -126,6 +128,12 @@ function App() {
 
   if (accountRoute && authLoading) {
     return <div className="portal-shell"><div className="portal-main">Öppnar Taxora…</div></div>;
+  }
+  if (adminRoute && user) {
+    return <AdminAccess key={user.id} userId={user.id} brand={<Logo home="/" />} onLogout={() => { setUser(null); setPreferredPortal('/app/foretag'); navigate('/app/admin'); setDialog('login'); }} />;
+  }
+  if (adminRoute) {
+    return <div className="portal-shell"><main className="portal-main"><Logo home="/" /><h1>Taxora Admin</h1><p>Intern arbetsyta. Endast behöriga administratörer.</p><button className="login-button" type="button" onClick={() => setDialog('login')}>Logga in</button>{dialog && <AuthDialog brand={<Logo home="/" />} title="Logga in på Taxora Admin" notice={authNotice} onClose={() => setDialog(null)} onSuccess={onSignedIn} />}</main></div>;
   }
   if (accountRoute && user) {
     const signOut = () => { setUser(null); setPreferredPortal('/app/foretag'); navigate('/'); };

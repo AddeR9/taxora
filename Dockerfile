@@ -7,7 +7,7 @@ COPY index.html vite.config.ts tsconfig*.json ./
 COPY src ./src
 COPY public ./public
 COPY scripts/generate-pwa-icons.mjs ./scripts/generate-pwa-icons.mjs
-RUN npm run build
+RUN VITE_TAXORA_STAGING_PREVIEW=false npm run build
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS backend
 WORKDIR /src
@@ -25,4 +25,7 @@ COPY --from=backend /publish ./
 COPY --from=frontend /src/dist ./wwwroot
 ENV ASPNETCORE_ENVIRONMENT=Production
 EXPOSE 8080
-CMD ["sh", "-c", "exec dotnet Taxora.Api.dll --urls http://0.0.0.0:${PORT:-8080}"]
+# Do not launch through sh: POSIX shells discard environment names containing
+# UUID hyphens, including Admin__Accounts__<uuid>__Role and enrollment secrets.
+ENV ASPNETCORE_HTTP_PORTS=8080
+CMD ["dotnet", "Taxora.Api.dll"]

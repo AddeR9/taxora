@@ -53,6 +53,29 @@ jobs:
         run: docker exec -i ${{ job.services.postgres.id }} psql -U taxora -d taxora -v ON_ERROR_STOP=1 < api/Taxora.Api/TestFixtures/agency-invitations-verify.sql
       - name: Check SyncRun states, tenant isolation and retry constraints
         run: docker exec -i ${{ job.services.postgres.id }} psql -U taxora -d taxora -v ON_ERROR_STOP=1 < api/Taxora.Api/TestFixtures/sync-status-verify.sql
+      - name: Verify admin authentication and role isolation
+        env:
+          Admin__EnablePreview: 'true'
+          Admin__Accounts__a8100000-0000-4000-8000-000000000003__Role: support
+          Admin__Accounts__a8100000-0000-4000-8000-000000000003__EnrollmentToken: ci-only-enrollment-token-not-for-production-12345
+          Admin__Accounts__a8100000-0000-4000-8000-000000000001__Role: support
+          Admin__Accounts__a8100000-0000-4000-8000-000000000001__TotpSecret: GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ
+          Admin__Accounts__a8100000-0000-4000-8000-000000000002__Role: superadmin
+          Admin__Accounts__a8100000-0000-4000-8000-000000000002__TotpSecret: GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ
+        run: |
+          docker exec -i ${{ job.services.postgres.id }} psql -U taxora -d taxora -v ON_ERROR_STOP=1 < api/Taxora.Api/TestFixtures/admin-auth-seed.sql
+          # The deployed command must be exec form; sh drops UUID-bearing environment variables.
+          grep -Fx 'CMD ["dotnet", "Taxora.Api.dll"]' Dockerfile
+          env PORT=5080 "Admin__Accounts__a8100000-0000-4000-8000-000000000003__EnrollmentExpiresUtc=$(date -u -d '+1 hour' +%FT%TZ)" dotnet api/Taxora.Api/bin/Release/net10.0/Taxora.Api.dll > /tmp/taxora-admin-ci.log 2>&1 &
+          api_pid=$!
+          trap 'kill "$api_pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 45); do
+            if curl --silent --fail http://127.0.0.1:5080/api/health > /dev/null; then break; fi
+            sleep 1
+          done
+          curl --silent --show-error --fail http://127.0.0.1:5080/api/health
+          grep -F 'Admin preview configured account count: 3' /tmp/taxora-admin-ci.log
+          python3 api/Taxora.Api/TestFixtures/admin-auth-check.py /tmp/taxora-admin-ci.log
       - name: Verify interrupted Åkarnet job is safely recovered at API startup
         run: |
           docker exec -i ${{ job.services.postgres.id }} psql -U taxora -d taxora -v ON_ERROR_STOP=1 < api/Taxora.Api/TestFixtures/sync-startup-orphan.sql

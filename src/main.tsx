@@ -9,6 +9,10 @@ const stagingPreview = import.meta.env.VITE_TAXORA_STAGING_PREVIEW === 'true';
 
 const root = ReactDOM.createRoot(document.getElementById('root')!);
 
+// Retired demo URL returns to the real, authenticated admin portal.
+if (window.location.pathname.replace(/\/$/, '') === '/app/support-demo') {
+  window.history.replaceState({}, '', '/app/admin');
+}
 if (stagingPreview) {
   document.title = 'Taxora – Testmiljö (endast demo)';
   const robots = document.createElement('meta');

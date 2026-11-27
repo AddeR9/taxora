@@ -1,3 +1,4 @@
+using Taxora.Api.Admin;
 using Taxora.Api.Connections;
 using Taxora.Api.Notifications;
 using Taxora.Api.Accounting;
@@ -28,6 +29,18 @@ if ((migrateOnly ? 1 : 0) + (archiveCheck ? 1 : 0) + (archiveApply ? 1 : 0) > 1)
     throw new InvalidOperationException("Choose exactly one maintenance mode.");
 var builder = WebApplication.CreateBuilder(args.Where(a =>
     a is not ("--migrate-only" or "--archive-check" or "--archive-apply")).ToArray());
+
+// Read the platform port directly, without shell expansion of the Docker command.
+// Explicit --urls / ASPNETCORE_URLS remain authoritative for local and test runs.
+if (!migrateOnly && !archiveCheck && !archiveApply &&
+    string.IsNullOrWhiteSpace(builder.Configuration["urls"]) &&
+    builder.Configuration["PORT"] is { Length: > 0 } platformPort)
+{
+    if (!int.TryParse(platformPort, System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture, out var port) || port is < 1 or > 65535)
+        throw new InvalidOperationException("Invalid platform PORT.");
+    builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
+}
 
 if (archiveCheck || archiveApply)
 {
@@ -183,20 +196,47 @@ if (googleEnabled)
     });
 }
 
+authentication.AddCookie(AdminSession.Scheme, options =>
+{
+    options.Cookie.Name = "taxora.admin.sid";
+    options.Cookie.Path = "/api/admin";
+    options.Cookie.HttpOnly = true;
+    options.Cookie.SameSite = SameSiteMode.Strict;
+    options.Cookie.SecurePolicy = builder.Environment.IsDevelopment() ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always;
+    options.ExpireTimeSpan = TimeSpan.FromMinutes(20);
+    options.SlidingExpiration = false;
+});
+builder.Services.AddSingleton<AdminMfaGuard>();
 builder.Services.AddAuthorization();
 // For multi-instance hosting, persist and protect ASP.NET Data Protection keys in a shared secure store.
 var keysPath = builder.Configuration["DataProtection:KeysPath"];
 if (!string.IsNullOrWhiteSpace(keysPath))
     builder.Services.AddDataProtection().SetApplicationName("Taxora")
         .PersistKeysToFileSystem(new DirectoryInfo(keysPath));
+// Higher test allowance only in the explicitly gated Railway staging environment.
+var stagingEmailLimits = string.Equals(builder.Configuration["RAILWAY_ENVIRONMENT_NAME"], "staging", StringComparison.OrdinalIgnoreCase)
+    && !string.IsNullOrWhiteSpace(builder.Configuration["Staging:PreviewPassword"]);
+var emailHourlyLimit = stagingEmailLimits ? 20 : 5;
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.OnRejected = async (context, ct) =>
+    {
+        if (!string.Equals(context.HttpContext.Request.Path.Value, "/api/auth/email/start", StringComparison.OrdinalIgnoreCase)) return;
+        var retry = context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var delay)
+            ? Math.Max(1, (int)Math.Ceiling(delay.TotalSeconds)) : 900;
+        context.HttpContext.Response.Headers["Retry-After"] = retry.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        context.HttpContext.Response.Headers.CacheControl = "no-store";
+        await context.HttpContext.Response.WriteAsJsonAsync(new { sent = false, retryAfterSeconds = retry, message = "För många kodförfrågningar. Ingen ny kod skickades." }, ct);
+    };
+    options.AddPolicy("admin-mfa", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(5), QueueLimit = 0, AutoReplenishment = true }));
     options.AddPolicy("email-start", context => RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions
         {
-            PermitLimit = 10, Window = TimeSpan.FromMinutes(15), QueueLimit = 0,
+            PermitLimit = stagingEmailLimits ? 30 : 10, Window = TimeSpan.FromMinutes(15), QueueLimit = 0,
             AutoReplenishment = true
         }));
     options.AddPolicy("profile-update", context => RateLimitPartition.GetFixedWindowLimiter(
@@ -223,6 +263,13 @@ builder.Services.AddRateLimiter(options =>
 });
 
 var app = builder.Build();
+if (AdminSession.Enabled(app.Configuration, app.Environment))
+{
+    var configuredAccounts = app.Configuration.GetSection("Admin:Accounts").GetChildren()
+        .Count(section => Guid.TryParse(section.Key, out var id) && AdminSession.ConfiguredRole(app.Configuration, id) is not null);
+    // Count only; never log account IDs, tokens, secrets, or configuration values.
+    app.Logger.LogInformation("Admin preview configured account count: {Count}", configuredAccounts);
+}
 // Must run BEFORE HTTPS redirection, HSTS, authentication and antiforgery.
 if (railwayProxy)
     app.UseForwardedHeaders();
@@ -242,8 +289,8 @@ app.UseStaticFiles(new StaticFileOptions
     }
 });
 app.UseRouting();
-app.UseRateLimiter();
 app.UseAuthentication();
+app.UseRateLimiter();
 app.UseAuthorization();
 app.UseAntiforgery();
 
@@ -255,6 +302,7 @@ app.Use(async (context, next) =>
     if (context.User.Identity?.IsAuthenticated == true &&
         path.StartsWithSegments("/api") &&
         !path.StartsWithSegments("/api/auth") &&
+        !path.StartsWithSegments("/api/admin") && // Admin endpoints enforce their own server-side access.
         !string.Equals(path.Value, "/api/health", StringComparison.OrdinalIgnoreCase) &&
         !string.Equals(path.Value, "/api/account/profile", StringComparison.OrdinalIgnoreCase) &&
         !string.Equals(path.Value, "/api/agencies/mine", StringComparison.OrdinalIgnoreCase) &&
@@ -329,9 +377,19 @@ app.MapPost("/api/auth/email/start", async (
     var now = DateTimeOffset.UtcNow;
     var recent = await db.EmailLoginCodes.Where(x => x.NormalizedEmail == normalized && x.CreatedAt > now.AddHours(-1))
         .OrderByDescending(x => x.CreatedAt).ToListAsync(ct);
-    // Always use a generic response to avoid leaking whether an account already exists.
-    if (recent.Count >= 5 || (recent.Count > 0 && recent[0].CreatedAt > now.AddSeconds(-60)))
-        return Results.Ok(new { ok = true, message = "Om adressen kan ta emot e-post skickas en kod inom kort." });
+    // Same response for registered and unregistered addresses; never query account existence here.
+    var nextAllowed = now;
+    if (recent.Count > 0 && recent[0].CreatedAt.AddSeconds(60) > nextAllowed)
+        nextAllowed = recent[0].CreatedAt.AddSeconds(60);
+    if (recent.Count >= emailHourlyLimit && recent[emailHourlyLimit - 1].CreatedAt.AddHours(1) > nextAllowed)
+        nextAllowed = recent[emailHourlyLimit - 1].CreatedAt.AddHours(1);
+    http.Response.Headers.CacheControl = "no-store";
+    if (nextAllowed > now)
+    {
+        var retry = Math.Max(1, (int)Math.Ceiling((nextAllowed - now).TotalSeconds));
+        http.Response.Headers["Retry-After"] = retry.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return Results.Json(new { sent = false, retryAfterSeconds = retry, message = "Ingen ny kod skickades. Du kan använda en tidigare kod om den fortfarande är giltig." }, statusCode: 429);
+    }
 
     // Only the newest challenge should remain valid.
     foreach (var oldCode in recent.Where(x => !x.Consumed)) oldCode.Consumed = true;
@@ -354,7 +412,7 @@ app.MapPost("/api/auth/email/start", async (
         await db.SaveChangesAsync(ct);
         return Results.Problem("Vi kunde inte skicka koden just nu. Försök igen senare.", statusCode: 503);
     }
-    return Results.Ok(new { ok = true, message = "Om adressen kan ta emot e-post skickas en kod inom kort." });
+    return Results.Ok(new { ok = true, sent = true, retryAfterSeconds = 60, message = "Koden har skickats för leverans." });
 }).RequireRateLimiting("email-start");
 
 app.MapPost("/api/auth/email/verify", async (
@@ -388,7 +446,14 @@ app.MapPost("/api/auth/email/verify", async (
         db.Users.Add(user);
     }
     await db.SaveChangesAsync(ct);
-    await http.SignInAsync(LocalCookie, LoginSupport.PrincipalFor(user),
+    var principal = LoginSupport.PrincipalFor(user);
+    if (principal.Identity is ClaimsIdentity emailIdentity)
+    {
+        emailIdentity.AddClaim(new Claim(AdminSession.LoginNonce, Guid.NewGuid().ToString()));
+        emailIdentity.AddClaim(new Claim(AdminSession.LoginAt, DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture)));
+    }
+    await http.SignOutAsync(AdminSession.Scheme);
+    await http.SignInAsync(LocalCookie, principal,
         new AuthenticationProperties { IsPersistent = true });
     return Results.Ok(new { authenticated = true, user = new { id = user.Id, email = user.Email, googleLinked = user.GoogleSubject is not null } });
 }).RequireRateLimiting("email-verify");
@@ -397,6 +462,7 @@ app.MapPost("/api/auth/logout", async (HttpContext http, IAntiforgery antiforger
 {
     if (!await antiforgery.IsRequestValidAsync(http))
         return Results.BadRequest(new { message = "Sidan behöver uppdateras. Försök igen." });
+    await http.SignOutAsync(AdminSession.Scheme);
     await http.SignOutAsync(LocalCookie);
     return Results.Ok(new { ok = true });
 });
@@ -484,6 +550,8 @@ app.MapAgencyNoticeEndpoints();
 app.MapAgencyDocumentEndpoints();
 app.MapProfileAndCenterEndpoints();
 app.MapAccountingDocumentEndpoints();
+app.MapAdminSession();
+app.MapAdminEndpoints();
 
 app.MapFallbackToFile("index.html");
 
