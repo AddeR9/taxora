@@ -1,6 +1,7 @@
 using Taxora.Api.Connections;
 using Taxora.Api.Notifications;
 using Taxora.Api.Accounting;
+using Taxora.Api.Accounting.Ledger;
 using Taxora.Api.Agencies;
 using Taxora.Api.ReportingCenters;
 using System.Security.Claims;
@@ -484,6 +485,7 @@ app.MapAgencyNoticeEndpoints();
 app.MapAgencyDocumentEndpoints();
 app.MapProfileAndCenterEndpoints();
 app.MapAccountingDocumentEndpoints();
+app.MapLedgerPreviewEndpoints();
 
 app.MapFallbackToFile("index.html");
 

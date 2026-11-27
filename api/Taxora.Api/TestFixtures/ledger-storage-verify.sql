@@ -89,5 +89,26 @@ BEGIN
         RAISE EXCEPTION 'Expected closed-period rejection';
     EXCEPTION WHEN check_violation THEN NULL; END;
 END $$;
+
+-- Reverse the sealed original with exact opposite lines and separate voucher number.
+SET CONSTRAINTS ALL DEFERRED;
+INSERT INTO "LedgerVouchers" ("Id","OrganizationId","Year","Number","PostingDate","DocumentDate","DocumentId","DocumentRevision","SourceSha256","RuleVersion","PostedByUserId","Evidence","ReversesVoucherId")
+VALUES ('a6000000-0000-4000-8000-000000000003','a2000000-0000-4000-8000-000000000001',2027,2,'2027-02-01','2027-01-04','a4000000-0000-4000-8000-000000000001','a5000000-0000-4000-8000-000000000001',repeat('A',64),'reversal-v1','a1000000-0000-4000-8000-000000000001','{"reason":"synthetic correction"}','a6000000-0000-4000-8000-000000000001');
+INSERT INTO "LedgerVoucherLines" ("OrganizationId","Year","VoucherId","LineNumber","Account","Debit","Credit")
+SELECT "OrganizationId","Year",'a6000000-0000-4000-8000-000000000003',"LineNumber","Account","Credit","Debit"
+FROM "LedgerVoucherLines" WHERE "VoucherId" = 'a6000000-0000-4000-8000-000000000001';
+UPDATE "LedgerVouchers" SET "Sealed" = true WHERE "Id" = 'a6000000-0000-4000-8000-000000000003';
+SET CONSTRAINTS ALL IMMEDIATE;
+DO $ BEGIN
+    IF (SELECT count(*) FROM "LedgerJournal") <> 6 OR EXISTS (
+        SELECT "Account" FROM "LedgerJournal" GROUP BY "Account" HAVING sum("Debit" - "Credit") <> 0) THEN
+        RAISE EXCEPTION 'Expected both original and exact reversal in journal';
+    END IF;
+    BEGIN
+        INSERT INTO "LedgerVouchers" ("Id","OrganizationId","Year","Number","PostingDate","DocumentDate","DocumentId","DocumentRevision","SourceSha256","RuleVersion","PostedByUserId","Evidence","ReversesVoucherId")
+        VALUES ('a6000000-0000-4000-8000-000000000004','a2000000-0000-4000-8000-000000000001',2027,3,'2027-02-01','2027-01-04','a4000000-0000-4000-8000-000000000001','a5000000-0000-4000-8000-000000000001',repeat('A',64),'reversal-v1','a1000000-0000-4000-8000-000000000001','{"reason":"duplicate"}','a6000000-0000-4000-8000-000000000001');
+        RAISE EXCEPTION 'Expected duplicate reversal rejection';
+    EXCEPTION WHEN unique_violation THEN NULL; END;
+END $;
 ROLLBACK;
 SELECT 'Ledger invariant checks passed' AS result;

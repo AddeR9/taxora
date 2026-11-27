@@ -3,7 +3,7 @@ using Taxora.Api.Data;
 
 namespace Taxora.Api.Accounting.Ledger;
 
-// Internal projections only. No endpoint is registered. Caller must resolve tenant
+// Internal projections only. Local preview endpoints resolve tenant
 // and verify access on every request. These are movements, not opening balances.
 public sealed class JournalRow
 {
@@ -12,6 +12,7 @@ public sealed class JournalRow
     public DateOnly PostingDate { get; set; }
     public DateOnly DocumentDate { get; set; }
     public Guid DocumentId { get; set; }
+    public Guid? ReversesVoucherId { get; set; }
     public int LineNumber { get; set; }
     public required string Account { get; set; }
     public required string AccountName { get; set; }
@@ -37,10 +38,11 @@ internal static class LedgerReadService
     public static Task<List<JournalRow>> JournalAsync(TaxoraDb db, Guid organizationId, int year, int offset,
         int limit, CancellationToken ct) =>
         db.Database.SqlQuery<JournalRow>($"""
-            SELECT "VoucherId", "Number", "PostingDate", "DocumentDate", "DocumentId",
-                   "LineNumber", "Account", "AccountName", "Debit", "Credit"
-            FROM "LedgerJournal" WHERE "OrganizationId" = {organizationId} AND "Year" = {year}
-            ORDER BY "PostingDate", "Number", "LineNumber"
+            SELECT j."VoucherId", j."Number", j."PostingDate", j."DocumentDate", j."DocumentId",
+                   v."ReversesVoucherId", j."LineNumber", j."Account", j."AccountName", j."Debit", j."Credit"
+            FROM "LedgerJournal" j JOIN "LedgerVouchers" v ON v."Id" = j."VoucherId"
+            WHERE j."OrganizationId" = {organizationId} AND j."Year" = {year}
+            ORDER BY j."PostingDate", j."Number", j."LineNumber"
             LIMIT {Math.Clamp(limit, 1, 200)} OFFSET {Math.Max(0, offset)}
             """).ToListAsync(ct);
 
