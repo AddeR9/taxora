@@ -5,6 +5,7 @@ on:
     paths:
       - 'src/**'
       - 'package.json'
+      - 'scripts/support-demo-checks.mjs'
       - '.env.staging'
       - 'vercel.json'
       - '.github/workflows/staging-preview-checks.yml'
@@ -14,6 +15,7 @@ on:
     paths:
       - 'src/**'
       - 'package.json'
+      - 'scripts/support-demo-checks.mjs'
       - '.env.staging'
       - 'vercel.json'
       - '.github/workflows/staging-preview-checks.yml'
@@ -30,6 +32,8 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci
+      - name: Check support correction rules
+        run: node --experimental-strip-types scripts/support-demo-checks.mjs
       - name: Verify standard application still builds
         run: npm run build
       - name: Verify isolated staging preview build
