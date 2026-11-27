@@ -78,10 +78,16 @@ public static class AdminEndpoints
             return Results.Ok(new { items, total, page = index });
         });
 
-        group.MapGet("/exceptions", async (TaxoraDb db, int? page, CancellationToken ct) =>
+        group.MapGet("/exceptions", async (TaxoraDb db, int? page, string? q, string? failure, CancellationToken ct) =>
         {
             var query = db.AccountingDocuments.AsNoTracking().Where(d => d.ExcludedAt == null &&
                 (d.AnalysisState == "failed" || d.PostingHintState == "failed"));
+            var term = (q ?? "").Trim().ToLowerInvariant();
+            if (term.Length > 100 || failure is not (null or "" or "analysis" or "posting")) return Results.BadRequest();
+            if (failure == "analysis") query = query.Where(d => d.AnalysisState == "failed");
+            if (failure == "posting") query = query.Where(d => d.PostingHintState == "failed");
+            if (term.Length > 0) query = query.Where(d => db.Organizations.Any(o =>
+                o.Id == d.OrganizationId && o.DisplayName.ToLower().Contains(term)));
             var index = Math.Clamp(page ?? 1, 1, 100000);
             var total = await query.CountAsync(ct);
             var items = await (from d in query join o in db.Organizations.AsNoTracking() on d.OrganizationId equals o.Id

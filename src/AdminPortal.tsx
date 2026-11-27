@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { logout } from './authApi';
 import './admin-portal.css';
+import { SupportWorkbench } from './SupportWorkbench';
 
 type Section = 'overview' | 'organizations' | 'agencies' | 'exceptions';
 type Overview = { organizations: number; agencies: number; documents: number; failedDocuments: number };
@@ -18,6 +19,8 @@ export function AdminPortal({ brand, onLogout }: { brand: ReactNode; onLogout: (
   const [section, setSection] = useState<Section>('overview');
   const [overview, setOverview] = useState<Overview | null>(null);
   const [data, setData] = useState<Page | null>(null);
+  const [failure, setFailure] = useState('all');
+  const [supportDemo, setSupportDemo] = useState(false);
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(1);
@@ -29,7 +32,7 @@ export function AdminPortal({ brand, onLogout }: { brand: ReactNode; onLogout: (
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true); setError(''); setData(null);
-    const params = new URLSearchParams({ q: query, page: String(page) });
+    const params = new URLSearchParams({ q: query, page: String(page), failure: failure === 'all' ? '' : failure });
     fetch('/api/admin/' + section + '?' + params, { credentials: 'include', cache: 'no-store', signal: controller.signal })
       .then(async response => {
         if (controller.signal.aborted) return;
@@ -45,9 +48,9 @@ export function AdminPortal({ brand, onLogout }: { brand: ReactNode; onLogout: (
       .catch(cause => { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'Ett fel inträffade.'); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [section, query, page, refresh]);
+  }, [section, query, page, refresh, failure]);
 
-  const changeSection = (next: Section) => { setSection(next); setQuery(''); setSearch(''); setPage(1); setData(null); setLoading(true); setRefresh(x => x + 1); };
+  const changeSection = (next: Section) => { setSection(next); setSupportDemo(false); setFailure('all'); setQuery(''); setSearch(''); setPage(1); setData(null); setLoading(true); setRefresh(x => x + 1); };
   const signOut = async () => {
     setSigningOut(true);
     try { await logout(); onLogout(); }
@@ -65,9 +68,9 @@ export function AdminPortal({ brand, onLogout }: { brand: ReactNode; onLogout: (
           {([{ key: 'organizations', label: 'Registrerade företag', value: overview.organizations }, { key: 'agencies', label: 'Redovisningsbyråer', value: overview.agencies }, { key: 'exceptions', label: 'Misslyckade dokument', value: overview.failedDocuments }] as const).map(item => <button type="button" key={item.key} onClick={() => changeSection(item.key)}><span>{item.label}</span><strong>{item.value.toLocaleString('sv-SE')}</strong></button>)}
           <div><span>Aktiva dokument (alla perioder)</span><strong>{overview.documents.toLocaleString('sv-SE')}</strong></div>
         </div>}
-        {!denied && section !== 'overview' && section !== 'exceptions' && <form className="taxora-admin-search" onSubmit={event => { event.preventDefault(); setPage(1); setQuery(search.trim()); }}><label>Sök på namn<input value={search} maxLength={100} onChange={event => setSearch(event.target.value)} /></label><button type="submit">Sök</button></form>}
-        {!denied && section === 'exceptions' && <p>Tekniska fel i dokumenttolkning eller konteringsförslag. Bokföringsgranskning och historiska Åkarnet-synkfel ingår inte.</p>}
-        {!denied && !loading && !error && section !== 'overview' && data && <section className="taxora-admin-panel">
+        {!denied && section !== 'overview' && !supportDemo && <form className="taxora-admin-search" onSubmit={event => { event.preventDefault(); setPage(1); setQuery(search.trim()); }}><label>Sök på namn<input value={search} maxLength={100} onChange={event => setSearch(event.target.value)} /></label>{section === 'exceptions' && <label>Feltyp<select value={failure} onChange={e=>{setPage(1);setFailure(e.target.value);}}><option value="all">Alla fel</option><option value="analysis">Dokumenttolkning</option><option value="posting">Konteringsförslag</option></select></label>}<button type="submit">Sök</button></form>}
+        {!denied && !loading && !error && section === 'exceptions' && <><button type="button" onClick={()=>setSupportDemo(v=>!v)}>{supportDemo?'Tillbaka till verklig avvikelsekö':'Öppna supportdemo'}</button>{supportDemo?<SupportWorkbench/>:<p>Tekniska fel i dokumenttolkning eller konteringsförslag. Skrivskyddad kö.</p>}</>}
+        {!denied && !loading && !error && section !== 'overview' && !supportDemo && data && <section className="taxora-admin-panel">
           <p>{data.total.toLocaleString('sv-SE')} poster</p>
           {data.items.length === 0 ? <p>Inga poster att visa.</p> : <div className="taxora-admin-scroll"><table><thead><tr>{(section === 'exceptions' ? ['Företag', 'Dokument-ID / typ', 'Period', 'Avvikelse', 'Uppladdat'] : ['Namn', 'Status', 'Medlemmar', section === 'agencies' ? 'Aktiva kunder' : 'Dokument', 'Registrerat']).map(label => <th key={label} scope="col">{label}</th>)}</tr></thead><tbody>
             {data.items.map(item => section === 'exceptions' ? <tr key={item.id}><td>{item.organization}</td><td>{item.kind}<small>{item.id}</small></td><td>{item.period?.slice(0, 7) ?? 'Okänd'}</td><td>{[item.analysisState === 'failed' ? 'Dokumenttolkning' : '', item.postingHintState === 'failed' ? 'Konteringsförslag' : ''].filter(Boolean).join(' / ')}</td><td>{formatDate(item.createdAt)}</td></tr> : <tr key={item.id}><td>{item.name}</td><td>{statuses[item.status ?? ''] ?? item.status}</td><td>{item.members}</td><td>{section === 'agencies' ? item.clients : item.documents}</td><td>{formatDate(item.createdAt)}</td></tr>)}

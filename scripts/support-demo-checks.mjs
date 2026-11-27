@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import { cents, normalize, samples, nextPending } from '../src/supportDemo.ts';
+assert.equal(cents('500,25'),50025);
+assert.equal(cents('0'),0);
+for(const value of ['', '-1','1.001','NaN','1e3','1,2.3']) assert.equal(cents(value),null);
+const original = samples[0].original;
+assert.equal(normalize(samples[0].interpreted),null);
+assert.equal(normalize({...original, vat:'0'})?.vat,'0.00');
+assert.equal(normalize({...original, vat:'501'}),null);
+assert.equal(normalize({...original, date:'2027-02-30'}),null);
+assert.equal(normalize({...original, category:''}),null);
+assert.equal(normalize(original)?.total,'500.00');
+const audit = samples.map(s => ({id:s.id,action:'Godkänt',actor:'Support (demo)',timestamp:'2027-02-15T00:00:00Z',before:s.interpreted,after:s.original}));
+assert.equal(nextPending(samples,samples[0].id,audit.slice(0,1))?.id,samples[1].id);
+assert.equal(nextPending(samples,samples[2].id,audit.slice(1))?.id,samples[0].id);
+assert.equal(nextPending(samples,samples[2].id,audit),undefined);
+console.log('Support demo checks passed');
