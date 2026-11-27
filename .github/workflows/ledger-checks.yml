@@ -1,0 +1,32 @@
+name: Accounting ledger checks
+on:
+  pull_request:
+    paths:
+      - 'api/Taxora.Api/Accounting/Ledger/**'
+      - 'api/Taxora.Ledger.Checks/**'
+      - 'api/Taxora.Api/Taxora.Api.csproj'
+      - '.github/workflows/ledger-checks.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ledger:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('api/**/*.csproj', 'api/**/packages.lock.json', '**/NuGet.Config', '**/nuget.config', '**/Directory.Packages.props', '**/Directory.Build.props', '**/Directory.Build.targets', '**/global.json') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+      - run: dotnet run --project api/Taxora.Ledger.Checks/Taxora.Ledger.Checks.csproj --configuration Release
+      - run: dotnet build api/Taxora.Api/Taxora.Api.csproj --configuration Release

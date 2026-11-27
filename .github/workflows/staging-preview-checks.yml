@@ -5,6 +5,7 @@ on:
     paths:
       - 'src/**'
       - 'package.json'
+      - 'package-lock.json'
       - '.env.staging'
       - 'vercel.json'
       - '.github/workflows/staging-preview-checks.yml'
@@ -14,12 +15,17 @@ on:
     paths:
       - 'src/**'
       - 'package.json'
+      - 'package-lock.json'
       - '.env.staging'
       - 'vercel.json'
       - '.github/workflows/staging-preview-checks.yml'
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   staging-static-build:
@@ -29,6 +35,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
       - run: npm ci
       - name: Verify standard application still builds
         run: npm run build

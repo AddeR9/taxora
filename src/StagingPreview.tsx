@@ -2,10 +2,12 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 import './dashboard.css';
 import './staging-preview.css';
+import { LedgerPreview } from './LedgerPreview';
 
 // Deliberately isolated from Taxora's authenticated application and API clients.
 // It never reads sessions, sends login requests or creates accounting reports.
 export default function StagingPreview() {
+  const [ledgerDemo, setLedgerDemo] = useState(false);
   const [companyName, setCompanyName] = useState('Exempel Taxi AB');
   const [firstName, setFirstName] = useState('Test');
   const [lastName, setLastName] = useState('Företagare');
@@ -33,6 +35,8 @@ export default function StagingPreview() {
     </header>
 
     <main className="portal-main taxora-dashboard">
+      <button className="ledger-secondary ledger-demo-switch" type="button" onClick={() => setLedgerDemo(v => !v)}>{ledgerDemo ? 'Tillbaka till underlagsdemo' : 'Bokföring · Demo'}</button>
+      {ledgerDemo ? <LedgerPreview/> : <>
       <span className="eyebrow">FÖRHANDSVISNING · DEVELOP</span>
       <h1>Översikt</h1>
       <p className="portal-intro">Förhandsgranska Taxoras kundportal från mobil eller dator.</p>
@@ -151,6 +155,7 @@ export default function StagingPreview() {
         <h2>Redovisningsbyrå</h2>
         <p>Ingen redovisningsbyrå är ansluten i demon. Byråhantering behöver en separat staging-backend.</p>
       </section>
+      </>}
     </main>
   </div>;
 }
