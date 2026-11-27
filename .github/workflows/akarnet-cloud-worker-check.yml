@@ -1,6 +1,7 @@
 name: Åkarnet Cloud Worker Checks
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     paths:
       - 'integrations/akarnet/**'
       - 'Dockerfile.akarnet-worker'
@@ -9,6 +10,12 @@ on:
       - 'src/**'
       - '.github/workflows/akarnet-cloud-worker-check.yml'
   workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   tests:
     runs-on: ubuntu-latest
@@ -29,9 +36,18 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('api/**/*.csproj', 'api/**/packages.lock.json', '**/NuGet.Config', '**/nuget.config', '**/Directory.Packages.props', '**/Directory.Build.props', '**/Directory.Build.targets', '**/global.json') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
       - run: dotnet build api/Taxora.Api/Taxora.Api.csproj -c Release
       - name: Apply all EF migrations to fresh isolated PostgreSQL
         run: dotnet run --project api/Taxora.Api/Taxora.Api.csproj -c Release --no-build -- --migrate-only
@@ -64,15 +80,25 @@ jobs:
             -H 'X-Forwarded-Proto: https' \
             http://127.0.0.1:5081/api/auth/csrf | grep -q '"token"'
       - run: node --test integrations/akarnet/cloud/*.test.mjs
-      - run: docker build -f Dockerfile.akarnet-worker -t taxora-akarnet-worker-smoke .
-      - run: docker run --rm taxora-akarnet-worker-smoke gosu node node integrations/akarnet/cloud/browser-smoke.mjs
+      # Expensive browser/image checks run when the PR is ready for review, or manually.
+      - name: Build Åkarnet worker image
+        if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+        run: docker build -f Dockerfile.akarnet-worker -t taxora-akarnet-worker-smoke .
+      - name: Worker browser smoke
+        if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+        run: docker run --rm taxora-akarnet-worker-smoke gosu node node integrations/akarnet/cloud/browser-smoke.mjs
       - name: Diagnose public Åkarnet login navigation (hostnames only)
+        if: github.event_name != 'pull_request' || !github.event.pull_request.draft
         continue-on-error: true
         run: docker run --rm taxora-akarnet-worker-smoke gosu node node integrations/akarnet/cloud/login-redirect-probe.mjs
       - name: Browser integration – actual Semel login form under strict allowlist
+        if: github.event_name != 'pull_request' || !github.event.pull_request.draft
         run: docker run --rm taxora-akarnet-worker-smoke gosu node node integrations/akarnet/cloud/login-allowlist-smoke.mjs
       - name: Browser integration – mobile Semel login with portrait touch viewport
+        if: github.event_name != 'pull_request' || !github.event.pull_request.draft
         run: docker run --rm -e TEST_MOBILE=1 taxora-akarnet-worker-smoke gosu node node integrations/akarnet/cloud/login-allowlist-smoke.mjs
       - run: npm ci
       - run: npm run build
-      - run: docker build -t taxora-web-cloud .
+      - name: Build web container
+        if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+        run: docker build -t taxora-web-cloud .

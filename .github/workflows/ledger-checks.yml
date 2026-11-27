@@ -9,6 +9,10 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   ledger:
     runs-on: ubuntu-latest
@@ -17,5 +21,12 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('api/**/*.csproj', 'api/**/packages.lock.json', '**/NuGet.Config', '**/nuget.config', '**/Directory.Packages.props', '**/Directory.Build.props', '**/Directory.Build.targets', '**/global.json') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
       - run: dotnet run --project api/Taxora.Ledger.Checks/Taxora.Ledger.Checks.csproj --configuration Release
       - run: dotnet build api/Taxora.Api/Taxora.Api.csproj --configuration Release
