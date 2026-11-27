@@ -7,7 +7,7 @@ COPY index.html vite.config.ts tsconfig*.json ./
 COPY src ./src
 COPY public ./public
 COPY scripts/generate-pwa-icons.mjs ./scripts/generate-pwa-icons.mjs
-RUN npm run build
+RUN VITE_TAXORA_LEDGER_DEMO=true npm run build
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS backend
 WORKDIR /src

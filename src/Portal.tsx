@@ -16,6 +16,7 @@ import { getReports, getNotices, markNoticesRead } from './connectionApi';
 import type { Report, Notice } from './connectionApi';
 import { MonthlyReports, StatusChip, reportStatus } from './MonthlyReports';
 import './dashboard.css';
+import { LedgerPreview } from './LedgerPreview';
 
 function StatusPill({ tone, children }: { tone: string; children: ReactNode }) {
   return <span className={`taxora-chip taxora-chip-${tone}`}>
@@ -26,6 +27,8 @@ function StatusPill({ tone, children }: { tone: string; children: ReactNode }) {
 
 export function Portal({ brand, user, onLogout, initialProfile }: { brand: ReactNode; user: AuthUser; onLogout: () => void; initialProfile: AccountProfile }) {
   const [pending, setPending] = useState(false);
+  const [showLedgerDemo, setShowLedgerDemo] = useState(false);
+  const ledgerDemoEnabled = import.meta.env.VITE_TAXORA_LEDGER_DEMO === 'true';
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [reports, setReports] = useState<Report[]>([]);
@@ -127,6 +130,8 @@ export function Portal({ brand, user, onLogout, initialProfile }: { brand: React
       </div>
     </div></header>
     <main className="portal-main taxora-dashboard">
+      {ledgerDemoEnabled && <button type="button" className="ledger-secondary ledger-demo-switch" onClick={() => setShowLedgerDemo(v => !v)}>{showLedgerDemo ? (sv ? 'Tillbaka till underlag' : 'Back to documents') : (sv ? 'Bokföring · Demo' : 'Bookkeeping · Demo')}</button>}
+      {ledgerDemoEnabled && showLedgerDemo ? <LedgerPreview sv={sv}/> : <>
       <span className="eyebrow">MIN ÖVERSIKT</span>
       <h1>Översikt</h1>
       <p className="portal-intro">Ditt Taxora-konto och bokföringsunderlag samlat på ett ställe.<br/>
@@ -155,6 +160,7 @@ export function Portal({ brand, user, onLogout, initialProfile }: { brand: React
 
         </div>
 
+      </>}
       </>}
     </main>
     <dialog ref={dialog} className="taxora-account-dialog" aria-labelledby="taxora-account-dialog-title" onClick={event => { if (event.target === event.currentTarget) closePanel(); }}>
