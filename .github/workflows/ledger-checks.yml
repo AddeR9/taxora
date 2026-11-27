@@ -1,0 +1,21 @@
+name: Accounting ledger checks
+on:
+  pull_request:
+    paths:
+      - 'api/Taxora.Api/Accounting/Ledger/**'
+      - 'api/Taxora.Ledger.Checks/**'
+      - 'api/Taxora.Api/Taxora.Api.csproj'
+      - '.github/workflows/ledger-checks.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ledger:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet run --project api/Taxora.Ledger.Checks/Taxora.Ledger.Checks.csproj --configuration Release
+      - run: dotnet build api/Taxora.Api/Taxora.Api.csproj --configuration Release
