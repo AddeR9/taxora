@@ -1,0 +1,1 @@
+Temporary preview route /app/support-demo enabled only by the staging Docker build flag VITE_TAXORA_LEDGER_DEMO. No admin API calls, permissions, real originals or customer data. Existing staging Basic gate remains; no admin credentials changed. Never merge this preview branch directly into develop. Verify normal build, preview build, support rule checks and mobile layout.
