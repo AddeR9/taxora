@@ -6,3 +6,5 @@
 .support-preview-scroll{overflow:auto;max-height:430px;min-height:320px;background:#e9edf2;padding:12px;margin-top:12px;border-radius:5px;display:block}
 .support-preview-space{position:relative;margin:0 auto}.support-receipt{box-sizing:border-box;position:absolute;left:50%;top:50%;width:240px;height:290px;padding:18px;background:#fff;color:#0c2344;box-shadow:0 2px 6px #0002;display:flex;flex-direction:column;gap:6px;transform-origin:center}
 .support-receipt strong{text-align:center}.support-receipt small,.support-receipt time{font-size:12px;text-align:center}.support-receipt p,.support-receipt dl{margin:3px 0}.support-receipt hr{width:100%;border:0;border-top:1px dashed #aebac7}.support-receipt dd{margin:2px 0 6px}.support-receipt dt{font-size:12px;color:#52677b}
+
+.support-actions fieldset{display:grid;gap:12px;border:0;padding:0;margin:0;min-width:0}.support-actions .support-check{display:flex;align-items:flex-start;gap:8px}.support-actions .support-check input{width:auto;margin-top:3px}.support-workbench details{margin-top:8px}.support-workbench summary{cursor:pointer}.support-workbench .agency-original-preview{min-width:0}

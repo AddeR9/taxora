@@ -1,43 +1,81 @@
 import { useEffect, useState } from 'react';
+import { AgencyOriginalPreview } from './AgencyOriginalPreview';
+import './agency-portal.css';
 import './support-workbench.css';
 
-type Detail = {id:string;organization:string;fileName:string;contentType:string;kind:string;period:string|null;documentDate:string|null;supplier:string|null;currency:string|null;grossAmount:number|null;vatAmount:number|null;analysisState:string;postingHintState:string|null;revision:string};
-const amount = (n:number|null,currency:string|null) => n===null ? 'Saknas' : n.toLocaleString('sv-SE',{minimumFractionDigits:2,maximumFractionDigits:2})+' '+(currency??'');
-const message = (status:number) => status===401||status===403?'Adminsessionen har gått ut. Logga in på nytt.':status===404||status===409?'Ärendet är inte längre tillgängligt. Gå tillbaka och uppdatera listan.':status===415?'Originalets filtyp stöder inte förhandsvisning.':'Kunde inte hämta originalet eller uppgifterna.';
-export function AdminExceptionDetail({id,onBack,onPrevious,onNext}:{id:string;onBack:()=>void;onPrevious?:()=>void;onNext?:()=>void}) {
+type Detail = {id:string;organization:string;fileName:string;contentType:string;kind:string;period:string|null;documentDate:string|null;supplier:string|null;currency:string|null;grossAmount:number|null;vatAmount:number|null;analysisState:string;postingHintState:string|null;postingHintsJson:string|null;revision:string};
+type Fields={kind:string;supplier:string;date:string;month:string;currency:string;gross:string;vat:string;category:string;test:boolean;reason:string};
+const categories:Record<string,string>={fuel:'Drivmedel',vehicle_wash:'Biltvätt',vehicle_repair:'Bilservice och reparation',vehicle_insurance:'Bilförsäkring',vehicle_lease:'Leasing',congestion_tax:'Trängselskatt',mobile_phone:'Mobiltelefon',accounting_service:'Redovisningstjänster',unknown:'Övrigt / manuell kontering'};
+const kinds:Record<string,string>={receipt:'Kvitto',invoice:'Faktura',other:'Övrigt'};
+const hint=(json:string|null)=>{try{return JSON.parse(json??'null')??{};}catch{return {};}};
+const amount=(n:number|null)=>n===null?'':String(n);
+const message=(status:number)=>status===401||status===403?'Adminsessionen har gått ut eller behörighet saknas.':status===404||status===409?'Ärendet har ändrats. Uppdatera listan.':'Kunde inte behandla ärendet.';
+const decimal=(s:string)=>/^-?\d{1,10}([.,]\d{1,2})?$/.test(s.trim())?Number(s.trim().replace(',','.')):null;
+export type CorrectionRow={id:string;documentId:string;actorId:string;createdAt:string;organization:string;fileName:string;beforeJson:string;afterJson:string;reason:string};
+export function CorrectionHistory({items}:{items:CorrectionRow[]}){
+  return <section className="support-card"><h2>Åtgärdshistorik</h2>{items.length===0?<p>Inga korrigeringar ännu.</p>:items.map(row=>{
+    const before=hint(row.beforeJson),after=hint(row.afterJson);
+    const fields=[['supplier','Leverantör'],['documentDate','Datum'],['period','Period'],['kind','Dokumenttyp'],['currency','Valuta'],['grossAmount','Belopp'],['vatAmount','Moms'],['analysisState','Tolkning']];
+    return <article key={row.id}><strong>{row.fileName} · {row.organization}</strong><p>{new Date(row.createdAt).toLocaleString('sv-SE')} · {row.reason}</p><small>Handläggare: {row.actorId}</small><details><summary>Visa ändrade uppgifter</summary><dl>{fields.filter(([k])=>before[k]!==after[k]).map(([k,label])=><div key={k}><dt>{label}</dt><dd>{String(before[k]??'Saknas')} → {String(after[k]??'Saknas')}</dd></div>)}<dt>Kostnadstyp</dt><dd>{categories[hint(before.postingHintsJson).category]??'Saknas'} → {categories[hint(after.postingHintsJson).category]??'Saknas'}</dd></dl></details></article>;
+  })}</section>;
+}
+export function AdminExceptionDetail({id,canCorrect,onBack,onPrevious,onNext,onCorrected}:{id:string;canCorrect:boolean;onBack:()=>void;onPrevious?:()=>void;onNext?:()=>void;onCorrected:(message:string)=>void}) {
   const [detail,setDetail]=useState<Detail|null>(null);
+  const [fields,setFields]=useState<Fields|null>(null);
   const [open,setOpen]=useState(false);
-  const [original,setOriginal]=useState<string|null>(null);
+  const [ready,setReady]=useState(false);
+  const [confirmed,setConfirmed]=useState(false);
+  const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
-  const [zoom,setZoom]=useState(100);
-  const [rotation,setRotation]=useState(0);
   useEffect(()=>{
     const controller=new AbortController();
     fetch('/api/admin/exceptions/'+id,{credentials:'include',cache:'no-store',signal:controller.signal})
-      .then(async r=>{if(!r.ok)throw Error(message(r.status));const d=await r.json();if(!controller.signal.aborted)setDetail(d);})
+      .then(async r=>{if(!r.ok)throw Error(message(r.status));const d:Detail=await r.json();if(!controller.signal.aborted){
+        setDetail(d);const h=hint(d.postingHintsJson);
+        setFields({kind:d.kind,supplier:d.supplier??'',date:d.documentDate??'',month:d.period?.slice(0,7)??d.documentDate?.slice(0,7)??'',currency:d.currency??'',gross:amount(d.grossAmount),vat:amount(d.vatAmount),category:Object.hasOwn(categories,h.category)?h.category:'',test:h.isTestDocument===true,reason:''});}})
       .catch(e=>{if(!controller.signal.aborted)setError(e.message);});
     return ()=>controller.abort();
   },[id]);
-  useEffect(()=>{
-    if(!open||!detail)return;
-    const controller=new AbortController();
-    let url:string|null=null;
-    fetch('/api/admin/exceptions/'+id+'/original',{credentials:'include',cache:'no-store',signal:controller.signal})
-      .then(async r=>{if(!r.ok)throw Error(message(r.status));const blob=await r.blob();if(controller.signal.aborted)return;
-        if(!['application/pdf','image/jpeg','image/png','image/webp'].includes(blob.type)||blob.type!==detail.contentType)throw Error('Originalets filtyp stämmer inte.');
-        url=URL.createObjectURL(blob);setOriginal(url);})
-      .catch(e=>{if(!controller.signal.aborted)setError(e.message);});
-    return ()=>{controller.abort();if(url)URL.revokeObjectURL(url);};
-  },[id,open,detail]);
+  const edit=<K extends keyof Fields>(key:K,value:Fields[K])=>{setFields(f=>f?{...f,[key]:value}:f);setConfirmed(false);};
+  const gross=decimal(fields?.gross??''),vat=decimal(fields?.vat??'');
+  const valid=!!fields&&!!fields.supplier.trim()&&!!fields.date&&!!fields.month&&/^[A-Z]{3}$/.test(fields.currency)&&gross!==null&&vat!==null&&Math.abs(vat)<=Math.abs(gross)&&(vat===0||Math.sign(vat)===Math.sign(gross))&&Object.hasOwn(categories,fields.category);
+  const save=async()=>{
+    if(!detail||!fields||!valid||!confirmed||!ready||busy||!canCorrect)return;
+    setBusy(true);setError('');
+    try{
+      const csrf=await fetch('/api/auth/csrf',{credentials:'include',cache:'no-store'});
+      if(!csrf.ok)throw Error(message(csrf.status));
+      const {token}=await csrf.json();
+      const r=await fetch('/api/admin/exceptions/'+id+'/correct',{method:'POST',credentials:'include',cache:'no-store',headers:{'Content-Type':'application/json','X-Taxora-CSRF':token},body:JSON.stringify({revision:detail.revision,confirmed:true,kind:fields.kind,supplier:fields.supplier,documentDate:fields.date,month:fields.month,currency:fields.currency,grossAmount:gross,vatAmount:vat,category:fields.category,isTestDocument:fields.test,reason:fields.reason})});
+      const result=await r.json().catch(()=>({}));
+      if(!r.ok)throw Error(result.message??message(r.status));
+      onCorrected(result.message);
+    }catch(e){setError(e instanceof Error?e.message:'Rättningen misslyckades.');}
+    finally{setBusy(false);}
+  };
   return <section className="support-workbench" aria-label="Verkligt supportärende">
-    <div className="support-controls support-navigation"><button type="button" onClick={onBack}>Tillbaka till kön</button><button type="button" disabled={!onPrevious} onClick={onPrevious}>Föregående</button><button type="button" disabled={!onNext} onClick={onNext}>Nästa</button></div>
+    <div className="support-controls support-navigation"><button type="button" disabled={busy} onClick={onBack}>Tillbaka till kön</button><button type="button" disabled={busy||!onPrevious} onClick={onPrevious}>Föregående</button><button type="button" disabled={busy||!onNext} onClick={onNext}>Nästa</button></div>
     {error&&<p role="alert" className="taxora-admin-error">{error}</p>}
     {!detail&&!error&&<p role="status">Hämtar ärendet…</p>}
-    {detail&&<><div className="support-card"><h2>{detail.fileName}</h2><p>{detail.organization} · {detail.period?.slice(0,7)??'Okänd period'}</p><p className="support-warning">{[detail.analysisState==='failed'?'Dokumenttolkning misslyckades':'',detail.postingHintState==='failed'?'Konteringsförslag misslyckades':''].filter(Boolean).join(' / ')}</p></div>
+    {detail&&fields&&<><div className="support-card"><h2>{detail.fileName}</h2><p>{detail.organization} · {detail.period?.slice(0,7)??'Okänd period'}</p><p className="support-warning">{[detail.analysisState==='failed'?'Dokumenttolkning misslyckades':'',detail.postingHintState==='failed'?'Konteringsförslag misslyckades':''].filter(Boolean).join(' / ')}</p></div>
       <div className="support-compare"><section className="support-card support-preview"><h3>Original</h3>
-        {!open?<button type="button" onClick={()=>setOpen(true)}>Visa original</button>:!original&&!error?<p role="status">Hämtar originalet…</p>:null}
-        {original&&<>{detail.contentType==='application/pdf'?<iframe title="PDF-original" src={original} sandbox="" referrerPolicy="no-referrer" style={{width:'100%',height:480,border:0}}/>:<><div className="support-controls"><button type="button" disabled={zoom<=50} onClick={()=>setZoom(z=>z-25)}>−</button><span>{zoom} %</span><button type="button" disabled={zoom>=200} onClick={()=>setZoom(z=>z+25)}>+</button><button type="button" onClick={()=>setRotation(r=>(r+90)%360)}>Rotera</button><button type="button" onClick={()=>{setZoom(100);setRotation(0);}}>Återställ</button></div><div className="support-preview-scroll"><img alt="Kundens originalunderlag" src={original} style={{width:zoom+'%',maxWidth:'none',transform:'rotate('+rotation+'deg)',display:'block',margin:'auto'}}/></div></>}
-        <p><a href={original} download={detail.fileName}>Ladda ner original</a></p></>}
-      </section><section className="support-card"><h3>Tolkade uppgifter</h3><dl><dt>Dokumenttyp</dt><dd>{({receipt:'Kvitto',invoice:'Faktura',other:'Övrigt'} as Record<string,string>)[detail.kind]??detail.kind}</dd><dt>Leverantör</dt><dd>{detail.supplier??'Saknas'}</dd><dt>Datum</dt><dd>{detail.documentDate??'Saknas'}</dd><dt>Belopp</dt><dd>{amount(detail.grossAmount,detail.currency)}</dd><dt>Moms</dt><dd>{amount(detail.vatAmount,detail.currency)}</dd></dl><p>Granskningsläge: inga ändringar görs i kundens underlag.</p></section></div></>}
+        {!open?<button type="button" onClick={()=>setOpen(true)}>Visa original</button>:<AgencyOriginalPreview url={'/api/admin/exceptions/'+id+'/original'} fileName={detail.fileName} onReady={setReady}/>}
+      </section><section className="support-card"><h3>Tolkade uppgifter</h3>
+        <form className="support-actions" onSubmit={e=>{e.preventDefault();void save();}}>
+          <fieldset disabled={busy||!canCorrect}>
+          <label>Dokumenttyp<select value={fields.kind} onChange={e=>edit('kind',e.target.value)}>{Object.entries(kinds).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>
+          <label>Leverantör<input value={fields.supplier} maxLength={250} required onChange={e=>edit('supplier',e.target.value)}/></label>
+          <label>Datum<input type="date" value={fields.date} required onChange={e=>{setFields(f=>f?{...f,date:e.target.value,month:e.target.value.slice(0,7)}:f);setConfirmed(false);}}/></label>
+          <label>Period<input type="month" value={fields.month} required onChange={e=>edit('month',e.target.value)}/></label>
+          <label>Valuta<input value={fields.currency} maxLength={3} required placeholder="SEK" onChange={e=>edit('currency',e.target.value.toUpperCase())}/></label>
+          <label>Belopp<input inputMode="decimal" value={fields.gross} required onChange={e=>edit('gross',e.target.value)}/></label>
+          <label>Moms enligt originalet<input inputMode="decimal" value={fields.vat} required onChange={e=>edit('vat',e.target.value)}/></label>
+          <label>Kostnadstyp<select value={fields.category} required onChange={e=>edit('category',e.target.value)}><option value="">Välj kostnadstyp</option>{Object.entries(categories).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>
+          <label className="support-check"><input type="checkbox" checked={fields.test} disabled={hint(detail.postingHintsJson).isTestDocument===true} onChange={e=>edit('test',e.target.checked)}/> Fiktivt testunderlag</label>
+          <label>Anteckning (valfri)<textarea maxLength={500} value={fields.reason} onChange={e=>edit('reason',e.target.value)}/></label>
+          <label className="support-check"><input type="checkbox" checked={confirmed} disabled={!ready||!valid} onChange={e=>setConfirmed(e.target.checked)}/> Uppgifterna stämmer mot originalet</label>
+          </fieldset>
+          {canCorrect?<><button type="submit" className="support-primary" disabled={busy||!ready||!valid||!confirmed}>{busy?'Sparar…':'Spara rättning och gå vidare'}</button><small>Rättningen sparas i historiken. Underlaget är fortfarande ej granskat och inte bokfört. Betalning och avdragsgill moms bedöms separat.</small></>:<p>Du har läsbehörighet. Endast superadmin kan rätta underlaget.</p>}
+        </form></section></div></>}
   </section>;
 }

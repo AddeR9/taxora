@@ -39,6 +39,8 @@ ordinary(queue,status=403)
 missing=queue+"/a8100000-0000-4000-8000-000000000099"
 ordinary(missing,status=403)
 ordinary(missing+"/original",status=403)
+ordinary(missing+"/correct","POST",{},status=403)
+ordinary("/api/admin/corrections",status=403)
 ordinary(session,"POST",{"code":otp()},status=403)
 for role in ["support","superadmin"]:
     r=login(f"admin-{role}-ci@example.test")
@@ -54,6 +56,8 @@ for role in ["support","superadmin"]:
     r(queue)
     r(missing,status=404)
     r(missing+"/original",status=404)
+    r("/api/admin/corrections",status=200 if role=="superadmin" else 403)
+    r(missing+"/correct","POST",{},status=400 if role=="superadmin" else 403)
     for endpoint in ["overview","organizations","agencies"]:
         r("/api/admin/"+endpoint,status=200 if role=="superadmin" else 403)
     r(session,"POST",{"code":code},status=400)

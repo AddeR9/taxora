@@ -12,7 +12,7 @@ async function previewType(blob:Blob):Promise<string|null>{
   return null;
 }
 type Preview={type:'pdf';blob:Blob}|{type:'image';url:string};
-export function AgencyOriginalPreview({url,fileName}:{url:string;fileName:string}){
+export function AgencyOriginalPreview({url,fileName,onReady}:{url:string;fileName:string;onReady?:(ready:boolean)=>void}){
   const [preview,setPreview]=useState<Preview|null>(null);
   const [error,setError]=useState('');
   const [loading,setLoading]=useState(true);
@@ -25,7 +25,7 @@ export function AgencyOriginalPreview({url,fileName}:{url:string;fileName:string
   useEffect(()=>{
     let live=true;let objectUrl:string|undefined;
     const abort=new AbortController();
-    setPreview(null);setError('');setLoading(true);setZoom(1);setRotation(0);setDimensions({width:0,height:0});
+    onReady?.(false);setPreview(null);setError('');setLoading(true);setZoom(1);setRotation(0);setDimensions({width:0,height:0});
     void (async()=>{
       try{
         const response=await fetch(url,{credentials:'include',cache:'no-store',signal:abort.signal,redirect:'error'});
@@ -35,14 +35,14 @@ export function AgencyOriginalPreview({url,fileName}:{url:string;fileName:string
         const type=await previewType(blob);
         if(!live)return;
         if(!type){setError('Det här filformatet kan inte förhandsvisas. Ladda ned originalet för kontroll.');return;}
-        if(type==='application/pdf'){setPreview({type:'pdf',blob});return;}
+        if(type==='application/pdf'){setPreview({type:'pdf',blob});onReady?.(true);return;}
         objectUrl=URL.createObjectURL(new Blob([blob],{type}));
         setPreview({type:'image',url:objectUrl});
       }catch(e){if(live)setError(e instanceof Error?e.message:'Originalet kunde inte visas.');}
       finally{if(live)setLoading(false);}
     })();
     return()=>{live=false;abort.abort();if(objectUrl)URL.revokeObjectURL(objectUrl);};
-  },[url,attempt]);
+  },[url,attempt,onReady]);
   useEffect(()=>{
     const node=stage.current;if(!node)return;
     const update=()=>setViewport(Math.max(100,node.clientWidth-24));
@@ -67,7 +67,7 @@ export function AgencyOriginalPreview({url,fileName}:{url:string;fileName:string
     {error&&<div className="agency-original-message"><p role="status">{error}</p><button className="portal-minor-action" type="button" onClick={()=>setAttempt(a=>a+1)}>Försök igen</button></div>}
     {preview?.type==='image'&&<div ref={stage} className="agency-original-stage" tabIndex={0} aria-label="Rullningsbar originalbild">
       <div className="agency-original-canvas" style={w&&h?{width:swapped?h:w,height:swapped?w:h}:undefined}>
-        <img src={preview.url} alt={'Original: '+fileName} onLoad={e=>setDimensions({width:e.currentTarget.naturalWidth,height:e.currentTarget.naturalHeight})} onError={()=>{setError('Bilden kunde inte visas. Ladda ned originalet.');setPreview(null);}} style={w&&h?{width:w,height:h,transform:'translate(-50%, -50%) rotate('+rotation+'deg)'}:undefined}/>
+        <img src={preview.url} alt={'Original: '+fileName} onLoad={e=>{setDimensions({width:e.currentTarget.naturalWidth,height:e.currentTarget.naturalHeight});onReady?.(true);}} onError={()=>{onReady?.(false);setError('Bilden kunde inte visas. Ladda ned originalet.');setPreview(null);}} style={w&&h?{width:w,height:h,transform:'translate(-50%, -50%) rotate('+rotation+'deg)'}:undefined}/>
       </div>
     </div>}
     {preview?.type==='pdf'&&<AgencyPdfPreview blob={preview.blob} fileName={fileName} onRetry={()=>setAttempt(a=>a+1)}/>}

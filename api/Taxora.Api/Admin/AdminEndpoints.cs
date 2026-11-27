@@ -7,7 +7,7 @@ using Taxora.Api.Data;
 namespace Taxora.Api.Admin;
 
 // Preview only. Explicit immutable user IDs, never email, agency membership or client roles.
-// Staging review only. No document mutations or impersonation.
+// Staging review and superadmin corrections only. No posting or impersonation.
 public static class AdminEndpoints
 {
     public static void MapAdminEndpoints(this WebApplication app)
@@ -35,9 +35,11 @@ public static class AdminEndpoints
                 logger.LogWarning("Admin access denied: actor={ActorId}, endpoint={Endpoint}", actor, http.Request.Path);
                 return Results.StatusCode(StatusCodes.Status403Forbidden);
             }
-            logger.LogInformation("Admin read: actor={ActorId}, endpoint={Endpoint}, trace={TraceId}", actor, http.Request.Path, http.TraceIdentifier);
+            logger.LogInformation("Admin request: actor={ActorId}, method={Method}, endpoint={Endpoint}, trace={TraceId}", actor, http.Request.Method, http.Request.Path, http.TraceIdentifier);
             return await next(context);
         });
+
+        AdminCorrections.Map(group);
 
         group.MapGet("/overview", async (TaxoraDb db, CancellationToken ct) =>
         {
@@ -104,7 +106,7 @@ public static class AdminEndpoints
                 where d.Id == id
                 select new { d.Id, organization = o.DisplayName, d.FileName, d.ContentType, d.Kind,
                     d.Period, d.Status, d.DocumentDate, d.Supplier, d.Currency, d.GrossAmount, d.VatAmount,
-                    d.AnalysisState, d.PostingHintState, d.Revision }).SingleOrDefaultAsync(ct);
+                    d.AnalysisState, d.PostingHintState, d.PostingHintsJson, d.Revision }).SingleOrDefaultAsync(ct);
             return detail is null ? Results.NotFound() : Results.Ok(detail);
         });
         group.MapGet("/exceptions/{id:guid}/original", async (Guid id, HttpContext http, TaxoraDb db,
@@ -125,7 +127,7 @@ public static class AdminEndpoints
             return Results.File(bytes, doc.ContentType, doc.FileName);
         });
     }
-    private static IQueryable<AccountingDocument> Exceptions(TaxoraDb db) =>
+    internal static IQueryable<AccountingDocument> Exceptions(TaxoraDb db) =>
         db.AccountingDocuments.AsNoTracking().Where(d => d.ExcludedAt == null &&
             d.Status == "needs_review" && d.PostingJson == null && d.AnalysisState != "manual_akarnet" &&
             d.AnalysisState != "queued" && d.AnalysisState != "processing" &&
