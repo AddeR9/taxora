@@ -99,7 +99,7 @@ SELECT "OrganizationId","Year",'a6000000-0000-4000-8000-000000000003',"LineNumbe
 FROM "LedgerVoucherLines" WHERE "VoucherId" = 'a6000000-0000-4000-8000-000000000001';
 UPDATE "LedgerVouchers" SET "Sealed" = true WHERE "Id" = 'a6000000-0000-4000-8000-000000000003';
 SET CONSTRAINTS ALL IMMEDIATE;
-DO $ BEGIN
+DO $$ BEGIN
     IF (SELECT count(*) FROM "LedgerJournal") <> 6 OR EXISTS (
         SELECT "Account" FROM "LedgerJournal" GROUP BY "Account" HAVING sum("Debit" - "Credit") <> 0) THEN
         RAISE EXCEPTION 'Expected both original and exact reversal in journal';
@@ -109,6 +109,6 @@ DO $ BEGIN
         VALUES ('a6000000-0000-4000-8000-000000000004','a2000000-0000-4000-8000-000000000001',2027,3,'2027-02-01','2027-01-04','a4000000-0000-4000-8000-000000000001','a5000000-0000-4000-8000-000000000001',repeat('A',64),'reversal-v1','a1000000-0000-4000-8000-000000000001','{"reason":"duplicate"}','a6000000-0000-4000-8000-000000000001');
         RAISE EXCEPTION 'Expected duplicate reversal rejection';
     EXCEPTION WHEN unique_violation THEN NULL; END;
-END $;
+END $$;
 ROLLBACK;
 SELECT 'Ledger invariant checks passed' AS result;
