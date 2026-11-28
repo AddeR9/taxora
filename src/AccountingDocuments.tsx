@@ -48,14 +48,14 @@ export function DocumentUpload({ documents, onAdd, onUpdate, onRemove, months, b
       onDrop={drop}>
       <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M7 17H6a4 4 0 0 1-.8-7.9A6.5 6.5 0 0 1 17.8 8 4.5 4.5 0 0 1 18 17h-1M12 20V10m-4 4 4-4 4 4"/></svg>
       <strong>Dra och släpp dina underlag här</strong>
-      <span>Ladda upp dina kvitton, fakturor och Åkarnet-rapporter. Taxora hjälper dig att sortera dem.</span>
+      <span>Ladda upp dina intäktsrapporter, kvitton och fakturor. Taxora hjälper dig att sortera dem.</span>
       <input ref={fileInput} type="file" hidden multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.xls,.xlsx" onChange={event => { add(event.target.files); event.target.value = ''; }} />
       <input ref={cameraInput} type="file" hidden accept="image/*" capture="environment" onChange={event => { add(event.target.files); event.target.value = ''; }} />
       <button type="button" className="taxora-doc-primary" disabled={busy} onClick={() => fileInput.current?.click()}>＋ Välj filer</button>
       <button type="button" className="taxora-doc-link" disabled={busy} onClick={() => cameraInput.current?.click()}>Fotografera kvitto</button>
-      <small>PDF, bilder och Åkarnet Excel · Max 25 MB per fil</small>
+      <small>PDF, bilder och Excel (Åkarnet) · Max 25 MB per fil</small>
     </div>
-    <p className="taxora-doc-preview-note">Dina underlag sparas och delas automatiskt med din anslutna redovisningsbyrå.</p>
+    <p className="taxora-doc-preview-note">Dina underlag sparas. Om du har en ansluten redovisningsbyrå delas de även med byrån.</p>
     {busy && <p role="status">Bearbetar underlag …</p>}
     {error && <div role="alert" className="taxora-doc-message taxora-doc-message-error"><strong>Något behöver åtgärdas</strong><span>{error}</span><button type="button" className="taxora-doc-link" disabled={busy} onClick={onReload}>Försök igen</button></div>}
     {notice && <p role="alert" className="taxora-doc-notice">{notice}</p>}
