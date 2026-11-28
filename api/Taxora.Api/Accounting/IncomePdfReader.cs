@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using UglyToad.PdfPig;
 using UglyToad.PdfPig.DocumentLayoutAnalysis.TextExtractor;
 
@@ -14,20 +15,61 @@ public static class IncomePdfReader
         try
         {
             using var pdf = PdfDocument.Open(bytes);
-            if (pdf.NumberOfPages != 1) return new(false, null);
-            var text = ContentOrderTextExtractor.GetText(pdf.GetPage(1));
-            if (text.Length > 100_000) return new(false, null);
-            var normalized = IncomeText.Normalize(text);
-            var uber = normalized.Contains("Skattesammanfattning för perioden", StringComparison.OrdinalIgnoreCase);
-            var bolt = normalized.Contains("Månadssammanfattning för perioden", StringComparison.OrdinalIgnoreCase);
-            recognized = uber || bolt;
-            if (uber == bolt) return new(recognized, null);
-            IIncomeStatementParser parser = uber ? new UberMonthlySummaryParser() : new BoltMonthlySummaryParser();
-            return new(true, parser.Parse(normalized));
+            if (pdf.NumberOfPages is < 1 or > 5) return new(false, null);
+            var pages = Enumerable.Range(1, pdf.NumberOfPages).Select(pdf.GetPage).ToArray();
+            var candidates = new List<string> {
+                string.Join("\n", pages.Select(p => ContentOrderTextExtractor.GetText(p))),
+                string.Join("\n", pages.Select(p => p.Text))
+            };
+            // Reconstruct visual rows from word coordinates rather than PDF drawing order.
+            foreach (var columnOrder in new[] { false, true })
+            {
+                var lines = new List<string>();
+                foreach (var page in pages)
+                {
+                    var words = page.GetWords().ToArray();
+                    var groups = columnOrder
+                        ? new[] { words.Where(w => w.BoundingBox.Left < page.Width / 2), words.Where(w => w.BoundingBox.Left >= page.Width / 2) }
+                        : new[] { words.AsEnumerable() };
+                    foreach (var group in groups)
+                    {
+                        var rows = new List<List<UglyToad.PdfPig.Content.Word>>();
+                        foreach (var word in group.OrderByDescending(w => w.BoundingBox.Bottom))
+                        {
+                            var row = rows.LastOrDefault();
+                            if (row == null || Math.Abs(row[0].BoundingBox.Bottom - word.BoundingBox.Bottom) > 3)
+                            {
+                                row = new(); rows.Add(row);
+                            }
+                            row.Add(word);
+                        }
+                        lines.AddRange(rows.Select(row => string.Join(" ", row.OrderBy(w => w.BoundingBox.Left).Select(w => w.Text))));
+                    }
+                }
+                candidates.Add(string.Join("\n", lines));
+            }
+            var successful = new List<IncomeStatement>();
+            foreach (var raw in candidates.Where(t => t.Length <= 100_000))
+            {
+                var normalized = IncomeText.Normalize(raw);
+                var flattened = Regex.Replace(normalized, @"\s+", " ");
+                var uber = flattened.Contains("Skattesammanfattning för perioden", StringComparison.OrdinalIgnoreCase);
+                var bolt = flattened.Contains("Månadssammanfattning för perioden", StringComparison.OrdinalIgnoreCase);
+                recognized |= uber || bolt;
+                if (uber == bolt) continue;
+                IIncomeStatementParser parser = uber ? new UberMonthlySummaryParser() : new BoltMonthlySummaryParser();
+                foreach (var text in new[] { normalized, flattened })
+                {
+                    var statement = parser.Parse(text);
+                    if (statement is not null) successful.Add(statement);
+                }
+            }
+            // Never select arbitrarily between conflicting interpretations.
+            var unique = successful.Distinct().ToArray();
+            return new(recognized, unique.Length == 1 ? unique[0] : null);
         }
         catch (Exception)
         {
-            // An identified but unreadable statement stays in manual income review.
             return new(recognized, null);
         }
     }
