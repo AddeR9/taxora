@@ -26,7 +26,7 @@ public static class AccountingDocumentEndpoints
     private static object Dto(AccountingDocument d) => new
     {
         d.Id, d.FileName, d.ContentType, d.ByteLength, d.Kind, d.Period, d.Status, d.CreatedAt,
-        d.AnalysisState, d.DocumentDate, d.Supplier, d.Currency, d.GrossAmount, d.VatAmount, d.ReviewedAt
+        d.AnalysisState, d.DocumentDate, d.Supplier, d.Currency, d.GrossAmount, d.VatAmount, d.ReviewedAt, d.IncomeStatementJson
     };
 
     private static string? Detect(byte[] b)
@@ -89,6 +89,24 @@ public static class AccountingDocumentEndpoints
                 ObjectKey = $"accounting/{owner.Value.Organization:N}/{id:N}",
                 AnalysisState = analyzer.Enabled ? "queued" : "manual", Revision = Guid.NewGuid()
             };
+            if (type == "application/pdf")
+            {
+                var income = IncomePdfReader.Read(bytes);
+                if (income.Recognized)
+                {
+                    doc.AnalysisState = "income_review";
+                    doc.Kind = "other";
+                    if (income.Statement is { } statement)
+                    {
+                        doc.Supplier = statement.Source == "uber" ? "Uber" : "Bolt";
+                        doc.Currency = statement.Currency;
+                        var now = TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow, "Europe/Stockholm");
+                        if (statement.PeriodStart.Year >= now.Year - 2 && statement.PeriodEnd <= DateOnly.FromDateTime(now.DateTime))
+                            doc.Period = statement.PeriodStart;
+                        doc.IncomeStatementJson = System.Text.Json.JsonSerializer.Serialize(statement, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+                    }
+                }
+            }
             await store.PutAsync(doc.ObjectKey, bytes, type, ct);
             // On DB failure the immutable object may be orphaned. Reconcile objects out of band;
             // never delete automatically when the DB commit outcome could be ambiguous.
@@ -134,7 +152,7 @@ public static class AccountingDocumentEndpoints
                 period = parsed;
             }
             var count = await db.AccountingDocuments.Where(d => d.Id == id && d.OrganizationId == owner.Value.Organization &&
-                d.ExcludedAt == null && d.Status == "needs_review" && d.AnalysisState != "manual_akarnet")
+                d.ExcludedAt == null && d.Status == "needs_review" && d.AnalysisState != "manual_akarnet" && d.IncomeStatementJson == null && d.AnalysisState != "income_review")
                 .ExecuteUpdateAsync(s => s.SetProperty(d => d.Period, period).SetProperty(d => d.Kind, input.Kind!).SetProperty(d => d.AnalysisState, "manual").SetProperty(d => d.Revision, Guid.NewGuid()), ct);
             return count == 1 ? Results.NoContent() : Results.NotFound();
         });
