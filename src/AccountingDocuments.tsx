@@ -1,9 +1,12 @@
 import { useRef, useState } from 'react';
 import type { DragEvent } from 'react';
 import { IncomeStatementCard } from './IncomeStatementCard';
+import { IncomeSourceIcon } from './IncomeSourceIcon';
+import { ReportActionsMenu } from './ReportActionsMenu';
+import { costSummary, isCostDocument, formatDocumentAmount, formatDocumentDate } from './costSummary';
 
 export type DocumentKind = 'receipt' | 'invoice' | 'other';
-export type DraftDocument = { id: string; fileName: string; month: string; kind: DocumentKind; analysisState: string; status: string; supplier?: string | null; documentDate?: string | null; grossAmount?: number | null; vatAmount?: number | null; currency?: string | null; incomeStatementJson?: string | null };
+export type DraftDocument = { id: string; fileName: string; month: string; kind: DocumentKind; analysisState: string; status: string; supplier?: string | null; documentDate?: string | null; grossAmount?: number | null; vatAmount?: number | null; currency?: string | null; incomeStatementJson?: string | null; isExpenseCandidate?: boolean };
 export const kindLabels: Record<DocumentKind, string> = { receipt: 'Kvitto', invoice: 'Faktura', other: 'Övrigt' };
 export const monthLabel = (key: string) => {
   const [year, month] = key.split('-').map(Number);
@@ -102,37 +105,47 @@ export function MonthlyDocuments({ documents, months, onUpdate, onRemove, busy }
   onUpdate: (id: string, changes: Partial<Pick<DraftDocument, 'month' | 'kind'>>) => void;
   onRemove: (id: string) => void;
 }) {
-  const [filter, setFilter] = useState<'all' | DocumentKind>('all');
-  const [menu, setMenu] = useState<string | null>(null);
+  const [filter, setFilter] = useState<'all' | 'receipt' | 'invoice'>('all');
   const [editing, setEditing] = useState<string | null>(null);
-  const [confirm, setConfirm] = useState<string | null>(null);
   const uploadedReports = documents.filter(manualReport);
   const ordinary = documents.filter(doc => !isIncomeDocument(doc) && !manualReport(doc));
-  const showFilters = ordinary.length >= 5 && new Set(ordinary.map(doc => doc.kind)).size > 1;
-  const visible = documents.filter(doc => !isIncomeDocument(doc) && !manualReport(doc) && (!showFilters || filter === 'all' || doc.kind === filter));
+  const costs = ordinary.filter(isCostDocument);
+  const other = ordinary.filter(doc => !isCostDocument(doc));
+  const summary = costSummary(ordinary);
+  const showFilters = costs.length >= 5 && new Set(costs.map(doc => doc.kind)).size > 1;
+  const visible = costs.filter(doc => !showFilters || filter === 'all' || doc.kind === filter);
+  const renderDocument = (doc: DraftDocument) => {
+    const canEdit = doc.status === 'needs_review' && !['queued','processing'].includes(doc.analysisState);
+    const name = doc.supplier || doc.fileName;
+    return <div className="taxora-compact-report taxora-month-report" key={doc.id}>
+      <div className="taxora-compact-report-row">
+        <div className="taxora-cost-row">
+          <IncomeSourceIcon/>
+          <span className="taxora-report-name"><strong>{name}</strong><small>{[formatDocumentDate(doc.documentDate), kindLabels[doc.kind]].filter(Boolean).join(' · ')}</small></span>
+          {doc.grossAmount != null && Number.isFinite(doc.grossAmount) && <strong className="taxora-report-amount">{formatDocumentAmount(doc.grossAmount, doc.currency)}</strong>}
+        </div>
+        <ReportActionsMenu name={name} downloadUrl={'/api/accounting-documents/' + encodeURIComponent(doc.id) + '/original'} busy={busy}
+          onEdit={canEdit ? () => setEditing(old => old === doc.id ? null : doc.id) : undefined}
+          onRemove={doc.status === 'needs_review' ? () => onRemove(doc.id) : undefined}
+          removalNote={doc.status === 'reviewed' ? 'Granskat underlag – kontakta byrån vid ändring.' : undefined}/>
+      </div>
+      {canEdit && editing === doc.id && <div className="taxora-doc-edit">
+        <label>Dokumenttyp<select disabled={busy} value={doc.kind} onChange={e => onUpdate(doc.id, {kind:e.target.value as DocumentKind})}>{Object.entries(kindLabels).map(([key,label]) => <option key={key} value={key}>{label}</option>)}</select></label>
+        <label>Flytta till månad<select disabled={busy} value={doc.month} onChange={e => onUpdate(doc.id, {month:e.target.value})}><option value="">Behöver granskas</option>{months.map(month => <option key={month} value={month}>{monthLabel(month)}</option>)}</select></label>
+        <button type="button" className="taxora-doc-link" onClick={() => setEditing(null)}>Stäng</button>
+      </div>}
+    </div>;
+  };
   return <div className="taxora-month-documents">
     {uploadedReports.length > 0 && <><h3>Uppladdade Åkarnet-rapporter</h3>{uploadedReports.map(doc => <ManualReportRow key={doc.id} doc={doc} busy={busy} onRemove={onRemove}/>)}</>}
-    <h3>Kvitton, fakturor och övrigt <span className="taxora-section-count">{ordinary.length} st</span></h3>
-    {showFilters && <div className="taxora-doc-filters" aria-label="Filtrera dokument">
-      {([['all','Alla'],['receipt','Kvitton'],['invoice','Fakturor'],['other','Övrigt']] as const).map(([key,label]) => <button type="button" key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>{label}</button>)}
+    <h3>Kostnadsunderlag <span className="taxora-section-total">{summary.total === null ? (summary.incomplete ? '–' : '0 kr') : formatDocumentAmount(summary.total,'SEK')}</span></h3>
+    {costs.length > 0 && <small className="taxora-cost-caption">Kända belopp inkl. moms · ej avstämda</small>}
+    {summary.incomplete && <small className="taxora-cost-caption">Ofullständig summa – underlag kan sakna belopp, ha annan valuta eller behöva kontrolleras.</small>}
+    {showFilters && <div className="taxora-doc-filters" aria-label="Filtrera kostnadsunderlag">
+      {([['all','Alla'],['receipt','Kvitton'],['invoice','Fakturor']] as const).map(([key,label]) => <button type="button" key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>{label}</button>)}
     </div>}
-    {visible.length === 0 && <p className="taxora-doc-empty">{ordinary.length ? 'Inga underlag av den valda typen.' : 'Inga underlag'}</p>}
-    {visible.map(doc => <div className="taxora-doc-list-item" key={doc.id}>
-      <div className="taxora-doc-row"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 13h6m-6 4h6"/></svg>
-        <div className="taxora-doc-file"><strong className="taxora-doc-filename">{doc.supplier || doc.fileName}</strong><small>{doc.documentDate || ""} {kindLabels[doc.kind]}</small>{doc.grossAmount != null && <small>{doc.grossAmount.toLocaleString("sv-SE")} {doc.currency || ""}</small>}</div>
-        <button className="taxora-doc-more" type="button" aria-label={'Alternativ för ' + doc.fileName} aria-expanded={menu === doc.id} onClick={() => { setMenu(menu === doc.id ? null : doc.id); setEditing(null); setConfirm(null); }}>⋮</button>
-      </div>
-      {menu === doc.id && <div className="taxora-doc-menu">
-        <DocumentFileLink id={doc.id}/>
-        {doc.status !== "reviewed" && <button type="button" onClick={() => setEditing(editing === doc.id ? null : doc.id)}>Korrigera uppgifter / flytta månad</button>}
-        {doc.status !== "reviewed" && <button type="button" className="taxora-doc-remove" onClick={() => setConfirm(doc.id)}>Ta bort underlag</button>}
-        {doc.status === "reviewed" && <small>Kontakta din byrå om underlaget behöver ändras.</small>}
-        {doc.status !== "reviewed" && editing === doc.id && <div className="taxora-doc-edit">
-          <label>Dokumenttyp<select value={doc.kind} onChange={e => onUpdate(doc.id, { kind: e.target.value as DocumentKind })}>{Object.entries(kindLabels).map(([key,label]) => <option key={key} value={key}>{label}</option>)}</select></label>
-          <label>Flytta till månad<select disabled={busy} value={doc.month} onChange={e => onUpdate(doc.id, { month: e.target.value })}><option value="">Behöver granskas</option>{months.map(month => <option key={month} value={month}>{monthLabel(month)}</option>)}</select></label>
-        </div>}
-        {doc.status !== "reviewed" && confirm === doc.id && <div className="taxora-doc-edit"><span>Ta bort underlaget från den aktiva listan? Originalet bevaras.</span><button type="button" onClick={() => setConfirm(null)}>Avbryt</button><button type="button" className="taxora-doc-remove" disabled={busy} onClick={() => { onRemove(doc.id); setConfirm(null); setMenu(null); }}>Bekräfta borttagning</button></div>}
-      </div>}
-    </div>)}
+    {visible.length === 0 && <p className="taxora-doc-empty">{costs.length ? 'Inga underlag av den valda typen.' : 'Inga identifierade kostnadsunderlag'}</p>}
+    {visible.map(renderDocument)}
+    {other.length > 0 && <section className="taxora-other-documents"><h3>Övriga underlag <span className="taxora-section-count">{other.length} st</span></h3>{other.map(renderDocument)}</section>}
   </div>;
 }
