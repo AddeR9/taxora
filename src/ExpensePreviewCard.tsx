@@ -23,19 +23,22 @@ export function ExpensePreviewCard({doc,busy}:{doc:DraftDocument;busy:boolean}) 
   const [open,setOpen] = useState(false);
   const [category,setCategory] = useState(doc.expenseAccountHint && categories[doc.expenseAccountHint] ? doc.expenseAccountHint : '');
   const [payment,setPayment] = useState('');
-  const [vat,setVat] = useState('');
+  const [changeCategory,setChangeCategory] = useState(false);
+  const [vat,setVat] = useState(doc.expenseGuidance?.suggestedDeductibleVat === 0 ? 'none' : '');
   const [partial,setPartial] = useState('');
   const [confirmed,setConfirmed] = useState(false);
   const [pending,setPending] = useState(false);
   const [error,setError] = useState('');
   const [result,setResult] = useState<ExpensePreview|null>(null);
   const validation = doc.expenseValidation;
+  const guidance = doc.expenseGuidance;
+  const specialReview = guidance?.state === 'special_review';
   if (!validation || doc.hasPosting) return null;
   const deductible = vat === 'all' ? doc.vatAmount : vat === 'none' ? 0 : vat === 'partial' && partial.trim() ? Number(partial.replace(',','.')) : null;
   const ready = !!category && !!payment && confirmed && deductible != null && Number.isFinite(deductible) && deductible >= 0 && deductible <= (doc.vatAmount ?? -1);
   function reset() { setResult(null); setError(''); setConfirmed(false); }
   async function calculate() {
-    if (!ready || deductible == null || pending || busy) return;
+    if (!ready || deductible == null || pending || busy || specialReview) return;
     setPending(true); setError(''); setResult(null);
     try {
       const response = await previewExpense(doc.id,{expenseAccount:category,paymentAccount:payment,deductibleVat:deductible,paymentConfirmed:true,vatConfirmed:true});
@@ -46,17 +49,18 @@ export function ExpensePreviewCard({doc,busy}:{doc:DraftDocument;busy:boolean}) 
     finally { setPending(false); }
   }
   return <div className="taxora-expense-preview">
-    <button type="button" className="taxora-doc-link" aria-expanded={open} disabled={busy || pending} onClick={()=>setOpen(!open)}>{open?'Stäng konteringsförslag':validation.isStructurallyValid?'Granska konteringsförslag':'Kontrollera underlag'}</button>
+    <button type="button" className="taxora-doc-link" aria-expanded={open} disabled={busy || pending} onClick={()=>setOpen(!open)}>{open?'Stäng konteringsförslag':validation.isStructurallyValid && !specialReview?'Komplettera uppgifter':'Kontrollera underlag'}</button>
     {open && <div className="taxora-expense-panel">
-      <strong>{validation.isStructurallyValid?'Förhandsgranska kontering':'Underlaget behöver granskas'}</strong>
+      <strong>{validation.isStructurallyValid && !specialReview?'Komplettera uppgifter':'Underlaget behöver granskas'}</strong>
       <small>Ingenting bokförs eller sparas i detta steg.</small>
       <a href={'/api/accounting-documents/'+encodeURIComponent(doc.id)+'/original'} target="_blank" rel="noreferrer">Öppna originalunderlag</a>
-      {!validation.isStructurallyValid ? <ul>{validation.issues.map(issue=><li key={issue}>{messages[issue] || 'En uppgift behöver kontrolleras.'}</li>)}</ul> : <>
+      {!validation.isStructurallyValid ? <ul>{validation.issues.map(issue=><li key={issue}>{messages[issue] || 'En uppgift behöver kontrolleras.'}</li>)}</ul> : specialReview ? <p>Taxora kan inte ge ett säkert standardförslag för det här underlaget. Det behöver granskas särskilt innan bokföring.</p> : <>
         <dl><div><dt>Totalt</dt><dd>{money(doc.grossAmount ?? 0)}</dd></div><div><dt>Moms enligt underlaget</dt><dd>{money(doc.vatAmount ?? 0)}</dd></div></dl>
         <fieldset disabled={busy || pending}>
-          <label>Vad gäller utgiften?<select value={category} onChange={e=>{setCategory(e.target.value);reset();}}><option value="">Välj kategori</option>{Object.entries(categories).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
-          <label>Hur hanteras betalningen?<select value={payment} onChange={e=>{setPayment(e.target.value);reset();}}><option value="">Välj betalning</option>{Object.entries(payments).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
-          <label>Hur mycket moms får du dra av?<select value={vat} onChange={e=>{setVat(e.target.value);reset();}}><option value="">Välj momsavdrag</option><option value="all">Hela momsbeloppet</option><option value="none">Ingen moms</option><option value="partial">En del av momsen</option></select></label>
+          {guidance?.suggestedAccount && !changeCategory ? <div><strong>Identifierad kostnad: {categories[category]}</strong> <button type="button" className="taxora-doc-link" onClick={()=>{setChangeCategory(true);reset();}}>Ändra</button></div> : <label>Vad gäller utgiften?<select value={category} onChange={e=>{setCategory(e.target.value);reset();}}><option value="">Välj kategori</option>{Object.entries(categories).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>}
+          <label>Hur betalades utgiften?<select value={payment} onChange={e=>{setPayment(e.target.value);reset();}}><option value="">Välj betalning</option>{Object.entries(payments).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
+          {guidance?.suggestedDeductibleVat === 0 ? <small>Underlaget anger 0 kr moms. Inget momsavdrag föreslås.</small> : <label>Hur mycket moms får du dra av?<select value={vat} onChange={e=>{setVat(e.target.value);reset();}}><option value="">Välj momsavdrag</option><option value="all">Hela momsbeloppet</option><option value="none">Ingen moms</option><option value="partial">En del av momsen</option><option value="unknown">Vet inte – behöver hjälp</option></select></label>}
+          {vat === "unknown" && <p>Avvakta med konteringen tills momsavdraget har kontrollerats.</p>}
           {vat==='partial' && <label>Avdragsgill moms (kr)<input type="text" inputMode="decimal" value={partial} onChange={e=>{setPartial(e.target.value);reset();}}/></label>}
           <small>Om du är osäker på avdragsrätt eller bokföringsmetod, avvakta med förslaget.</small>
           <label className="taxora-expense-confirm"><input type="checkbox" checked={confirmed} onChange={e=>{setConfirmed(e.target.checked);setResult(null);setError('');}}/>Jag har kontrollerat originalet, kategorin, betalningen och momsavdraget.</label>
