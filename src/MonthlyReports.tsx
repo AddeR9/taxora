@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { IncomeStatementCard, readIncome } from './IncomeStatementCard';
 import { IncomeSourceIcon } from './IncomeSourceIcon';
 import { ReportActionsMenu } from './ReportActionsMenu';
+import { formatDocumentAmount } from './costSummary';
 import { DocumentUpload, MonthlyDocuments, isIncomeDocument } from './AccountingDocuments';
 import type { DraftDocument } from './AccountingDocuments';
 import { listDocuments, uploadDocument, saveDocument, excludeDocument, retryIncomeDocument, DocumentRequestError } from './accountingDocumentsApi';
@@ -10,7 +11,7 @@ import { getReportDetails, reportDownloadUrl } from './connectionApi';
 import type { ReportDetails } from './connectionApi';
 import type { Report } from './connectionApi';
 
-type Status = { label: string; tone: 'success' | 'warning' | 'error' | 'neutral'; completed: boolean; empty: boolean };
+type Status = { label: string; tone: 'success' | 'warning' | 'error' | 'neutral' | 'info'; completed: boolean; empty: boolean };
 
 const monthFormatter = new Intl.DateTimeFormat('sv-SE', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 
@@ -60,7 +61,7 @@ function MonthIcon({ name }: { name: 'download' | 'eye' | 'check' | 'clock' | 'a
 
 export function StatusChip({ status }: { status: Status }) {
   return <span className={`taxora-chip taxora-chip-${status.tone}`}>
-    <MonthIcon name={status.tone === 'success' ? 'check' : status.tone === 'error' ? 'alert' : 'clock'} />
+    <MonthIcon name={status.tone === 'success' ? 'check' : (status.tone === 'error' || status.tone === 'warning') ? 'alert' : 'clock'} />
     {status.label}
   </span>;
 }
@@ -164,7 +165,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
   const updateDocument = (id: string, changes: Partial<Pick<DraftDocument, 'month' | 'kind'>>) => { void perform(async () => {
     const doc = documents.find(d => d.id === id);
     if (!doc) return;
-    const next = { ...doc, ...changes, analysisState: 'manual' };
+    const next = { ...doc, ...changes, analysisState: 'manual', isExpenseCandidate: changes.kind && changes.kind !== doc.kind ? false : doc.isExpenseCandidate };
     await saveDocument(next); setDocuments(old => old.map(d => d.id === id ? next : d));
   }); };
   const retryDocument = (id: string) => { void perform(async () => {
@@ -259,8 +260,9 @@ export function MonthlyReports({ reports, onReportsChanged }: {
         const hasDocuments = incomeCount + otherDocuments.length > 0;
         const needsAction = monthDocuments.some(doc => doc.analysisState === 'failed' || doc.analysisState === 'manual_akarnet' || (isIncomeDocument(doc) && !readIncome(doc.incomeStatementJson))) || (!!row.report && (row.status.tone === 'error' || detail?.status === 'pending_review'));
         const processing = monthDocuments.some(doc => doc.analysisState === 'queued' || doc.analysisState === 'processing') || (!!row.report && !row.status.completed && (!detail || ['fetching','validating','downloaded','processing'].includes(detail.status)));
-        const monthStatus: Status = { label: needsAction ? 'Behöver åtgärdas' : processing ? 'Bearbetas' : hasDocuments ? 'Underlag finns' : 'Inga underlag', tone: needsAction ? 'warning' : 'neutral', completed: false, empty: !hasDocuments };
+        const monthStatus: Status = { label: needsAction ? 'Behöver åtgärdas' : processing ? 'Bearbetas' : hasDocuments ? 'Underlag finns' : 'Inga underlag', tone: needsAction ? 'warning' : processing ? 'info' : hasDocuments ? 'success' : 'neutral', completed: false, empty: !hasDocuments };
         const reportOpen = expandedReports.includes(row.key);
+        const singleIncome = incomeCount === 1 ? (row.report ? summary?.paidGross ?? (row.status.empty ? 0 : null) : readIncome(incomeDocuments[0]?.incomeStatementJson)?.grossFare ?? null) : null;
         return <article key={row.key} className="taxora-month-item">
           <h3 className="taxora-month-heading">
             <button type="button" className="taxora-month-toggle" aria-expanded={open} aria-controls={'taxora-month-' + row.key}
@@ -275,7 +277,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
           <div id={'taxora-month-' + row.key} hidden={!open} className="taxora-month-detail">
             {open && <>
               {incomeCount > 0 && <section className="taxora-income-section">
-                <h4>Intäktsunderlag <span className="taxora-section-count">{incomeCount} st</span></h4>
+                <h4>Intäktsunderlag <span className="taxora-section-count">{singleIncome !== null ? formatDocumentAmount(singleIncome, "SEK") : incomeCount + " st"}</span></h4>
                 {row.report && <div className="taxora-month-report taxora-compact-report">
                   <div className="taxora-compact-report-row">
                     <button type="button" className="taxora-report-summary" aria-expanded={reportOpen} onClick={() => setExpandedReports(old => old.includes(row.key) ? old.filter(k => k !== row.key) : [...old,row.key])}>
