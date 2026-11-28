@@ -23,10 +23,27 @@ public static class AccountingDocumentEndpoints
         return (user, memberships[0].OrganizationId);
     }
 
+    // Expose only a preliminary expense classification, not the AI evidence or posting data.
+    private static bool IsExpenseCandidate(AccountingDocument d)
+    {
+        if (d.Kind is not ("receipt" or "invoice") || d.IncomeStatementJson != null ||
+            d.AnalysisState is "manual_akarnet" or "income_review" or "queued" or "processing" or "failed") return false;
+        try
+        {
+            PostingHint? hint = d.PostingHintsJson is null ? null :
+                System.Text.Json.JsonSerializer.Deserialize<PostingHint>(d.PostingHintsJson,
+                    new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+            if (hint?.IsTestDocument == true) return false;
+            return (d.Status == "reviewed" && d.PostingJson != null) ||
+                (hint?.ExpenseAccount != null && hint.DocumentKind == d.Kind);
+        }
+        catch (System.Text.Json.JsonException) { return false; }
+    }
+
     private static object Dto(AccountingDocument d) => new
     {
         d.Id, d.FileName, d.ContentType, d.ByteLength, d.Kind, d.Period, d.Status, d.CreatedAt,
-        d.AnalysisState, d.DocumentDate, d.Supplier, d.Currency, d.GrossAmount, d.VatAmount, d.ReviewedAt, d.IncomeStatementJson
+        d.AnalysisState, d.DocumentDate, d.Supplier, d.Currency, d.GrossAmount, d.VatAmount, d.ReviewedAt, d.IncomeStatementJson, isExpenseCandidate = IsExpenseCandidate(d)
     };
 
     private static string? Detect(byte[] b)
