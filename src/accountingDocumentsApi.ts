@@ -1,6 +1,6 @@
 import type { DocumentKind, DraftDocument } from './AccountingDocuments';
 
-type StoredDocument = { id: string; fileName: string; period: string | null; kind: DocumentKind; analysisState: string; status: string; supplier?: string; documentDate?: string; grossAmount?: number; vatAmount?: number; currency?: string; incomeStatementJson?: string | null };
+type StoredDocument = { id: string; fileName: string; period: string | null; kind: DocumentKind; analysisState: string; status: string; supplier?: string; documentDate?: string; grossAmount?: number; vatAmount?: number; currency?: string; incomeStatementJson?: string | null; isExpenseCandidate?: boolean };
 const base = '/api/accounting-documents';
 export class DocumentRequestError extends Error {
   constructor(message: string, public readonly code?: string) { super(message); }
