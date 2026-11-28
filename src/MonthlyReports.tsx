@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { IncomeStatementCard } from './IncomeStatementCard';
+import { IncomeStatementCard, readIncome } from './IncomeStatementCard';
 import { DocumentUpload, MonthlyDocuments, isIncomeDocument } from './AccountingDocuments';
 import type { DraftDocument } from './AccountingDocuments';
 import { listDocuments, uploadDocument, saveDocument, excludeDocument, retryIncomeDocument, DocumentRequestError } from './accountingDocumentsApi';
@@ -79,6 +79,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
   const [year, setYear] = useState(currentYear);
   const [showAll, setShowAll] = useState(false);
   const [expanded, setExpanded] = useState<string[]>([]);
+  const [expandedReports, setExpandedReports] = useState<string[]>([]);
   const [documents, setDocuments] = useState<DraftDocument[]>([]);
   const [uploadNotice, setUploadNotice] = useState("");
   const documentMonths = availableYears.flatMap(y => Array.from({ length: y === currentYear ? currentMonth : 12 }, (_, i) => `${y}-${String((y === currentYear ? currentMonth : 12) - i).padStart(2, '0')}`));
@@ -167,7 +168,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
   const retryDocument = (id: string) => { void perform(async () => {
     const next = await retryIncomeDocument(id);
     setDocuments(old => old.map(d => d.id === id ? next : d));
-    if (next.month) { setYear(Number(next.month.slice(0,4))); setExpanded(old => old.includes(next.month) ? old : [...old,next.month]); }
+    if (next.month) { setYear(Number(next.month.slice(0,4))); setShowAll(true); setExpanded(old => old.includes(next.month) ? old : [...old,next.month]); }
   }); };
   const removeDocument = (id: string) => { void perform(async () => {
     await excludeDocument(id); setDocuments(old => old.filter(d => d.id !== id));
@@ -222,7 +223,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
     });
   }, [year, currentMonth, currentYear, byMonth, details]);
 
-  const changeYear = (next: number) => { setYear(next); setShowAll(false); setExpanded([]); };
+  const changeYear = (next: number) => { setYear(next); setShowAll(false); setExpanded([]); setExpandedReports([]); };
   // Older years are fully visible by default so January is always reachable.
   const visibleRows = (showAll || year < currentYear) ? rows : rows.slice(0, 6);
   const position = availableYears.indexOf(year);
@@ -252,42 +253,51 @@ export function MonthlyReports({ reports, onReportsChanged }: {
         const possibleOverlap = incomeDocuments.length > 1 || (incomeDocuments.length > 0 && !!row.report);
         const detail = row.report ? details[row.report.id] : undefined;
         const summary = detail?.summary;
-        const monthStatus: Status = monthDocuments.length || row.report ? {label: "Underlag finns", tone: "neutral", completed: false, empty: false} : {label: "Inga underlag", tone: "neutral", completed: false, empty: false};
+        const incomeCount = incomeDocuments.length + (row.report ? 1 : 0);
+        const hasDocuments = incomeCount + otherDocuments.length > 0;
+        const needsAction = monthDocuments.some(doc => doc.analysisState === 'failed' || (isIncomeDocument(doc) && !readIncome(doc.incomeStatementJson))) || (!!row.report && row.status.tone === 'error');
+        const processing = monthDocuments.some(doc => doc.analysisState === 'queued' || doc.analysisState === 'processing') || (!!row.report && !row.status.completed && row.status.label === 'Under kontroll');
+        const monthStatus: Status = { label: needsAction ? 'Behöver åtgärdas' : processing ? 'Bearbetas' : hasDocuments ? 'Underlag finns' : 'Inga underlag', tone: needsAction ? 'warning' : 'neutral', completed: false, empty: !hasDocuments };
+        const reportOpen = expandedReports.includes(row.key);
         return <article key={row.key} className="taxora-month-item">
           <h3 className="taxora-month-heading">
             <button type="button" className="taxora-month-toggle" aria-expanded={open} aria-controls={'taxora-month-' + row.key}
               onClick={() => setExpanded(old => old.includes(row.key) ? old.filter(key => key !== row.key) : [...old, row.key])}>
-              <span className="taxora-month-top"><span className="taxora-month-name">{row.label}</span>
-                <span className="taxora-month-right">{row.ongoing ? <span className="taxora-chip taxora-chip-neutral">Pågående månad</span> : <StatusChip status={monthStatus}/>}
+              <span className="taxora-month-top"><span className="taxora-month-title"><span className="taxora-month-name">{row.label}</span>{hasDocuments && <small>{[incomeCount ? incomeCount + (incomeCount === 1 ? " intäktsunderlag" : " intäktsunderlag") : "", otherDocuments.length ? otherDocuments.length + (otherDocuments.length === 1 ? " övrigt underlag" : " övriga underlag") : ""].filter(Boolean).join(" · ")}</small>}</span>
+                <span className="taxora-month-right">{<StatusChip status={monthStatus}/>}
                   <svg className={open ? 'taxora-month-chevron is-open' : 'taxora-month-chevron'} width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
                 </span>
-              </span>
-              <span className="taxora-month-metrics">
-                <span><small>Intäktsunderlag</small><strong>{incomeDocuments.length + (row.report ? 1 : 0)} st</strong></span>
-                <span><small>Kvitton och fakturor</small><strong>{otherDocuments.filter(doc => doc.kind === "receipt" || doc.kind === "invoice").length} st</strong></span>
-                <span><small>Uppladdade underlag</small><strong>{monthDocuments.length} st</strong></span>
               </span>
             </button>
           </h3>
           <div id={'taxora-month-' + row.key} hidden={!open} className="taxora-month-detail">
             {open && <>
-              <h4>Intäktsunderlag</h4>
-              {!row.report && !incomeDocuments.length && <p className="taxora-doc-empty">Inga intäktsunderlag uppladdade.</p>}
-              {incomeDocuments.map(doc => <IncomeStatementCard key={doc.id} json={doc.incomeStatementJson} fileName={doc.fileName} originalUrl={'/api/accounting-documents/' + encodeURIComponent(doc.id) + '/original'} busy={busy} onRetry={doc.status === "needs_review" ? () => retryDocument(doc.id) : undefined} onRemove={doc.status === "needs_review" ? () => removeDocument(doc.id) : undefined}/>)}
-              {possibleOverlap && <div className="taxora-doc-message"><strong>Flera intäktsunderlag</strong><span>Beloppen summeras inte innan eventuella överlappningar har kontrollerats.</span></div>}
-              {row.report && <div className="taxora-month-report">
-                <div className="taxora-month-report-head"><div><h4>Åkarnet</h4><p>{row.ongoing ? 'Rapporten kan laddas upp när månaden är avslutad.' : detail?.manualUpload ? 'Manuellt uppladdad Åkarnet-rapport · kontrollera hela perioden' : 'Månadsrapport från redovisningscentralen'}</p></div>{!row.ongoing && <StatusChip status={row.status}/>}</div>
-                <div className="taxora-month-metrics" style={{ gridTemplateColumns: "repeat(2, minmax(0, 1fr))" }}>
-                  <span><small>Totalt inkört</small><strong>{summary ? money(summary.paidGross) : row.status.empty ? '0 kr' : '–'}</strong></span>
-                  <span><small>Moms (6 %)</small><strong>{summary ? money(summary.paidVat) : row.status.empty ? '0 kr' : '–'}</strong></span>
-                </div>
-                {!row.ongoing && <div className="taxora-report-actions">
-                  {row.report && (detail?.hasFile ?? row.report.hasFile) ? <a className="taxora-download-month" href={reportDownloadUrl(row.report.id)} download aria-label={`Ladda ned Excel-underlag för ${row.label}`}><MonthIcon name="download"/> {detail?.manualUpload ? "Ladda ned original" : "Ladda ned"}</a> : row.status.empty ? <span className="taxora-no-report-file">Ingen fil</span> : null}
-                  {!row.report && !row.status.empty && <span className="taxora-no-report-file">Ladda upp Excel under bokföringsunderlag ovan.</span>}
+              {incomeCount > 0 && <section className="taxora-income-section">
+                <h4>Intäktsunderlag <span className="taxora-section-count">{incomeCount} st</span></h4>
+                {row.report && <div className="taxora-month-report taxora-compact-report">
+                  <div className="taxora-compact-report-row">
+                    <button type="button" className="taxora-report-summary" aria-expanded={reportOpen} onClick={() => setExpandedReports(old => old.includes(row.key) ? old.filter(k => k !== row.key) : [...old,row.key])}>
+                      <span className="taxora-report-name"><strong>Åkarnet</strong><small>Månadsrapport</small></span>
+                      <strong className="taxora-report-amount">{summary ? money(summary.paidGross) : row.status.empty ? '0 kr' : '–'}</strong>
+                      <svg className={reportOpen ? 'taxora-month-chevron is-open' : 'taxora-month-chevron'} width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                    </button>
+                  </div>
+                  {reportOpen && <div className="taxora-report-expanded">
+                    <div className="taxora-month-metrics" style={{gridTemplateColumns:"repeat(2, minmax(0, 1fr))"}}>
+                      <span><small>Totalt inkört</small><strong>{summary ? money(summary.paidGross) : row.status.empty ? '0 kr' : '–'}</strong></span>
+                      <span><small>Moms (6 %)</small><strong>{summary ? money(summary.paidVat) : row.status.empty ? '0 kr' : '–'}</strong></span>
+                    </div>
+                    <StatusChip status={row.status}/>
+                    <small>Belopp avser registrerade appbetalningar, inte nödvändigtvis all försäljning.</small>
+                    {detail?.manualUpload && <small>Manuellt uppladdad rapport – kontrollera hela perioden.</small>}
+                    {(detail?.hasFile ?? row.report.hasFile) && <a className="taxora-download-month" href={reportDownloadUrl(row.report.id)} download aria-label={`Ladda ned Excel-underlag för ${row.label}`}><MonthIcon name="download"/> Ladda ned original</a>}
+                  </div>}
                 </div>}
-              </div>}
-              <div className="taxora-month-bookkeeping"><strong>Bokföringsstatus</strong><span className="taxora-chip taxora-chip-neutral">Underlag samlas in</span><small>Kontering och bokföring är ännu inte aktiverade.</small></div>
-              <MonthlyDocuments documents={otherDocuments} months={documentMonths} onUpdate={updateDocument} onRemove={removeDocument} busy={busy}/>
+                {incomeDocuments.map(doc => <IncomeStatementCard key={doc.id} json={doc.incomeStatementJson} fileName={doc.fileName} originalUrl={'/api/accounting-documents/' + encodeURIComponent(doc.id) + '/original'} busy={busy} onRetry={doc.status === "needs_review" ? () => retryDocument(doc.id) : undefined} onRemove={doc.status === "needs_review" ? () => removeDocument(doc.id) : undefined}/>)}
+                {possibleOverlap && <small className="taxora-overlap-note">Intäkter visas separat tills eventuella överlappningar har kontrollerats.</small>}
+              </section>}
+              {!hasDocuments && <p className="taxora-doc-empty">Inga underlag ännu.</p>}
+              {hasDocuments && <MonthlyDocuments documents={otherDocuments} months={documentMonths} onUpdate={updateDocument} onRemove={removeDocument} busy={busy}/>}
             </>}
           </div>
         </article>;
@@ -296,7 +306,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
     {year === currentYear && rows.length > 6 && <button type="button" className="taxora-show-months" onClick={() => setShowAll(value => !value)}>
       {showAll ? 'Visa färre månader' : `Visa alla månader (${rows.length})`} <span aria-hidden="true">›</span>
     </button>}
-    <p className="taxora-report-hint">Du kan bläddra från januari {currentYear - 2} till pågående månad. Uppladdade underlag innebär inte att bokföringen är färdig. Belopp från Åkarnet avser registrerade appbetalningar, inte nödvändigtvis all försäljning.</p>
+    <p className="taxora-report-hint">Underlagen är inte bokförda.</p>
     </section>
   </div>;
 }
