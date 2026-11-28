@@ -30,3 +30,23 @@ Reject(Validate(date: today.AddDays(1)), "missing_or_future_date");
 Reject(Validate(supplier: " "), "invalid_supplier");
 Check(Validate(gross: decimal.MaxValue).NetAmount is null, "overflow guard");
 Console.WriteLine("Expense structural validation checks passed.");
+
+var valid = Validate();
+ExpenseDraftResult Preview(string? payment = "1930", decimal? deductible = 250m,
+    bool paymentConfirmed = true, bool vatConfirmed = true, string? expense = "5611") =>
+    ExpensePostingPreview.Build(valid, 1250m, 250m, expense, payment, deductible, paymentConfirmed, vatConfirmed);
+var full = Preview();
+Check(full.HasBalancedPreview && full.Lines.SequenceEqual(new ExpenseDraftLine[] {
+    new("5611",1000m,0), new("2641",250m,0), new("1930",0,1250m) }), "full VAT preview");
+var partial = Preview(deductible: 125m, payment: "2440");
+Check(partial.HasBalancedPreview && partial.Lines[0].Debit == 1125m, "partial deduction");
+Check(Preview(deductible: 0m).Lines.Count == 2, "zero deduction");
+Check(Preview(payment: "2018").HasBalancedPreview, "owner paid");
+Check(Preview(paymentConfirmed: false).Lines.Count == 0, "unconfirmed payment");
+Check(Preview(vatConfirmed: false).Lines.Count == 0, "unconfirmed VAT");
+Check(Preview(deductible: 251m).Lines.Count == 0, "excess deduction");
+Check(Preview(expense: "9999").Lines.Count == 0, "unknown expense");
+Check(Preview(payment: null).Lines.Count == 0, "missing payment");
+Check(ExpensePostingPreview.Build(Validate(test:true),1250m,250m,"5611","1930",250m,true,true).Lines.Count == 0, "test document blocked");
+Check(ExpensePostingPreview.Build(valid,decimal.MaxValue,decimal.MinValue,"5611","1930",0,true,true).Lines.Count == 0, "extreme amounts");
+Console.WriteLine("Expense posting preview checks passed.");
