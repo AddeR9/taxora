@@ -135,6 +135,34 @@ public static class AccountingDocumentEndpoints
             return Results.File(bytes, "application/octet-stream", doc.FileName);
         });
 
+        api.MapPost("/{id:guid}/retry-income", async (Guid id, HttpContext http, IAntiforgery antiforgery, TaxoraDb db, IAccountingObjectStore store, CancellationToken ct) =>
+        {
+            var owner = await Owner(http, db, ct);
+            if (owner is null) return Results.Forbid();
+            if (!await antiforgery.IsRequestValidAsync(http)) return Results.BadRequest();
+            if (!store.IsConfigured) return Results.StatusCode(503);
+            var doc = await db.AccountingDocuments.AsNoTracking().SingleOrDefaultAsync(d => d.Id == id && d.OrganizationId == owner.Value.Organization &&
+                d.ExcludedAt == null && d.Status == "needs_review" && d.AnalysisState == "income_review" && d.IncomeStatementJson == null && d.ContentType == "application/pdf", ct);
+            if (doc is null) return Results.NotFound();
+            var bytes = await store.ReadAsync(doc.ObjectKey, ct);
+            if (bytes.LongLength != doc.ByteLength || Convert.ToHexString(SHA256.HashData(bytes)) != doc.Sha256)
+                return Results.Problem("Originalets integritet kunde inte verifieras.");
+            var result = IncomePdfReader.Read(bytes);
+            if (result.Statement is not { } statement)
+                return Results.UnprocessableEntity(new { message = "Rapporten kunde fortfarande inte tolkas säkert. Originalet är sparat." });
+            var now = TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow, "Europe/Stockholm");
+            DateOnly? period = statement.PeriodStart.Year >= now.Year - 2 && statement.PeriodEnd <= DateOnly.FromDateTime(now.DateTime) ? statement.PeriodStart : null;
+            var json = System.Text.Json.JsonSerializer.Serialize(statement, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+            var supplier = statement.Source == "uber" ? "Uber" : "Bolt";
+            var count = await db.AccountingDocuments.Where(d => d.Id == id && d.OrganizationId == owner.Value.Organization &&
+                d.Revision == doc.Revision && d.ExcludedAt == null && d.Status == "needs_review" && d.AnalysisState == "income_review" && d.IncomeStatementJson == null)
+                .ExecuteUpdateAsync(s => s.SetProperty(d => d.Period, period).SetProperty(d => d.IncomeStatementJson, json)
+                    .SetProperty(d => d.Supplier, supplier).SetProperty(d => d.Currency, statement.Currency).SetProperty(d => d.Revision, Guid.NewGuid()), ct);
+            if (count != 1) return Results.Conflict(new { message = "Underlaget har ändrats. Uppdatera sidan." });
+            http.Response.Headers.CacheControl = "no-store";
+            return Results.Ok(Dto(await db.AccountingDocuments.AsNoTracking().SingleAsync(d => d.Id == id && d.OrganizationId == owner.Value.Organization, ct)));
+        }).RequireRateLimiting("profile-update");
+
         api.MapPut("/{id:guid}", async (Guid id, AccountingDocumentUpdate input, HttpContext http, IAntiforgery antiforgery, TaxoraDb db, CancellationToken ct) =>
         {
             var owner = await Owner(http, db, ct);
