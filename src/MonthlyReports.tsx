@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { IncomeStatementCard, readIncome } from './IncomeStatementCard';
+import { IncomeSourceIcon } from './IncomeSourceIcon';
+import { ReportActionsMenu } from './ReportActionsMenu';
 import { DocumentUpload, MonthlyDocuments, isIncomeDocument } from './AccountingDocuments';
 import type { DraftDocument } from './AccountingDocuments';
 import { listDocuments, uploadDocument, saveDocument, excludeDocument, retryIncomeDocument, DocumentRequestError } from './accountingDocumentsApi';
@@ -277,10 +279,11 @@ export function MonthlyReports({ reports, onReportsChanged }: {
                 {row.report && <div className="taxora-month-report taxora-compact-report">
                   <div className="taxora-compact-report-row">
                     <button type="button" className="taxora-report-summary" aria-expanded={reportOpen} onClick={() => setExpandedReports(old => old.includes(row.key) ? old.filter(k => k !== row.key) : [...old,row.key])}>
-                      <span className="taxora-report-name"><strong>Åkarnet</strong><small>Månadsrapport</small></span>
+                      <IncomeSourceIcon source="akarnet"/><span className="taxora-report-name"><strong>Åkarnet</strong><small>Månadsrapport</small></span>
                       <strong className="taxora-report-amount">{summary ? money(summary.paidGross) : row.status.empty ? '0 kr' : '–'}</strong>
                       <svg className={reportOpen ? 'taxora-month-chevron is-open' : 'taxora-month-chevron'} width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
                     </button>
+                    <ReportActionsMenu name="Åkarnet" downloadUrl={(detail?.hasFile ?? row.report.hasFile) ? reportDownloadUrl(row.report.id) : undefined}/>
                   </div>
                   {reportOpen && <div className="taxora-report-expanded">
                     <div className="taxora-month-metrics" style={{gridTemplateColumns:"repeat(2, minmax(0, 1fr))"}}>
