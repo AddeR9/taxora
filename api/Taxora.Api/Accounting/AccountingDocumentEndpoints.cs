@@ -61,10 +61,22 @@ public static class AccountingDocumentEndpoints
             d.GrossAmount, d.VatAmount, false, hint.IsTestDocument, DateOnly.FromDateTime(now.DateTime));
     }
 
+    private static string? ExpenseAccountHint(AccountingDocument d)
+    {
+        if (d.PostingHintsJson is null || d.PostingJson != null) return null;
+        try
+        {
+            var hint = System.Text.Json.JsonSerializer.Deserialize<PostingHint>(d.PostingHintsJson,
+                new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+            return hint is { IsTestDocument: false } && hint.DocumentKind == d.Kind ? hint.ExpenseAccount : null;
+        }
+        catch (System.Text.Json.JsonException) { return null; }
+    }
+
     private static object Dto(AccountingDocument d) => new
     {
         d.Id, d.FileName, d.ContentType, d.ByteLength, d.Kind, d.Period, d.Status, d.CreatedAt,
-        d.AnalysisState, d.DocumentDate, d.Supplier, d.Currency, d.GrossAmount, d.VatAmount, d.ReviewedAt, d.IncomeStatementJson, isExpenseCandidate = IsExpenseCandidate(d), expenseValidation = ExpenseValidation(d)
+        d.AnalysisState, d.DocumentDate, d.Supplier, d.Currency, d.GrossAmount, d.VatAmount, d.ReviewedAt, d.IncomeStatementJson, isExpenseCandidate = IsExpenseCandidate(d), expenseValidation = ExpenseValidation(d), expenseAccountHint = ExpenseAccountHint(d), d.Revision, hasPosting = d.PostingJson != null
     };
 
     private static string? Detect(byte[] b)
