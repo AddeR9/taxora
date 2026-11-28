@@ -40,10 +40,29 @@ public static class AccountingDocumentEndpoints
         catch (System.Text.Json.JsonException) { return false; }
     }
 
+    // Read-only validation of stored metadata. Never changes review or posting state.
+    private static ExpenseValidationResult? ExpenseValidation(AccountingDocument d)
+    {
+        if (d.Kind is not ("receipt" or "invoice") || d.IncomeStatementJson != null ||
+            d.AnalysisState != "sorted") return null;
+        PostingHint? hint;
+        try
+        {
+            hint = d.PostingHintsJson is null ? null :
+                System.Text.Json.JsonSerializer.Deserialize<PostingHint>(d.PostingHintsJson,
+                    new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        }
+        catch (System.Text.Json.JsonException) { return null; }
+        if (hint is null || hint.DocumentKind != d.Kind) return null;
+        var now = TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow, "Europe/Stockholm");
+        return ExpenseDocumentValidation.Validate(d.Kind, d.DocumentDate, d.Supplier, d.Currency,
+            d.GrossAmount, d.VatAmount, false, hint.IsTestDocument, DateOnly.FromDateTime(now.DateTime));
+    }
+
     private static object Dto(AccountingDocument d) => new
     {
         d.Id, d.FileName, d.ContentType, d.ByteLength, d.Kind, d.Period, d.Status, d.CreatedAt,
-        d.AnalysisState, d.DocumentDate, d.Supplier, d.Currency, d.GrossAmount, d.VatAmount, d.ReviewedAt, d.IncomeStatementJson, isExpenseCandidate = IsExpenseCandidate(d)
+        d.AnalysisState, d.DocumentDate, d.Supplier, d.Currency, d.GrossAmount, d.VatAmount, d.ReviewedAt, d.IncomeStatementJson, isExpenseCandidate = IsExpenseCandidate(d), expenseValidation = ExpenseValidation(d)
     };
 
     private static string? Detect(byte[] b)
