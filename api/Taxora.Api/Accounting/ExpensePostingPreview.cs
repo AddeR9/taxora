@@ -19,11 +19,12 @@ public static class ExpensePostingPreview
         decimal? deductibleVat, bool paymentConfirmed, bool vatConfirmed)
     {
         var issues = new List<string>(validation.Issues);
-        if (!validation.IsStructurallyValid || validation.NetAmount != gross - statedVat)
+        if (!validation.IsStructurallyValid)
             issues.Add("invalid_source");
         if (gross <= 0 || gross > 9999999999999999m || decimal.Round(gross, 2) != gross ||
             statedVat < 0 || statedVat > gross || decimal.Round(statedVat, 2) != statedVat)
-            issues.Add("invalid_amounts");\n        else if (validation.NetAmount != gross - statedVat) issues.Add("invalid_source");
+            issues.Add("invalid_amounts");
+        else if (validation.NetAmount != gross - statedVat) issues.Add("invalid_source");
         if (expenseAccount is null || !ExpenseAccounts.Contains(expenseAccount))
             issues.Add("expense_account_required");
         if (!paymentConfirmed || paymentAccount is not ("1930" or "2440" or "2018" or "1910"))
