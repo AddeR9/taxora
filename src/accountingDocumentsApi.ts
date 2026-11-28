@@ -1,6 +1,6 @@
 import type { DocumentKind, DraftDocument } from './AccountingDocuments';
 
-type StoredDocument = { id: string; fileName: string; period: string | null; kind: DocumentKind; analysisState: string; status: string; supplier?: string; documentDate?: string; grossAmount?: number; vatAmount?: number; currency?: string; incomeStatementJson?: string | null; isExpenseCandidate?: boolean };
+type StoredDocument = { id: string; fileName: string; period: string | null; kind: DocumentKind; analysisState: string; status: string; supplier?: string; documentDate?: string; grossAmount?: number; vatAmount?: number; currency?: string; incomeStatementJson?: string | null; isExpenseCandidate?: boolean; expenseValidation?: ExpenseValidation | null; expenseAccountHint?: string | null; revision?: string; hasPosting?: boolean };
 const base = '/api/accounting-documents';
 export class DocumentRequestError extends Error {
   constructor(message: string, public readonly code?: string) { super(message); }
@@ -44,4 +44,14 @@ export async function excludeDocument(id: string) {
 export async function retryIncomeDocument(id: string): Promise<DraftDocument> {
   const response = await checked(await fetch(base + '/' + encodeURIComponent(id) + '/retry-income', {method:'POST', credentials:'include', headers:{'X-Taxora-CSRF':await csrf()}}));
   return convert(await response.json() as StoredDocument);
+}
+
+export type ExpenseValidation = { isStructurallyValid: boolean; netAmount: number | null; issues: string[] };
+export type ExpensePreview = { revision: string; ruleVersion: string; preview: { hasBalancedPreview: boolean; lines: {account:string; debit:number; credit:number}[]; issues:string[] } };
+export async function previewExpense(id: string, input: {expenseAccount:string; paymentAccount:string; deductibleVat:number; paymentConfirmed:boolean; vatConfirmed:boolean}): Promise<ExpensePreview> {
+  const response = await checked(await fetch(base + '/' + encodeURIComponent(id) + '/expense-preview', {
+    method:'POST', credentials:'include', cache:'no-store',
+    headers:{'X-Taxora-CSRF':await csrf(),'Content-Type':'application/json'}, body:JSON.stringify(input)
+  }));
+  return await response.json() as ExpensePreview;
 }
