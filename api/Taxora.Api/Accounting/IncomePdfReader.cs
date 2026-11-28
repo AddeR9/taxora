@@ -1,14 +1,24 @@
 using System.Text.RegularExpressions;
+using System.Diagnostics;
 using UglyToad.PdfPig;
 using UglyToad.PdfPig.DocumentLayoutAnalysis.TextExtractor;
 
 namespace Taxora.Api.Accounting;
 
-public sealed record IncomePdfResult(bool Recognized, IncomeStatement? Statement);
+public sealed record IncomePdfResult(bool Recognized, IncomeStatement? Statement, bool Conflicting = false);
 
 public static class IncomePdfReader
 {
     public static IncomePdfResult Read(byte[] bytes)
+    {
+        if (bytes.Length > 10 * 1024 * 1024) return new(false, null);
+        var first = ReadPdfPig(bytes);
+        if (first.Statement is not null || first.Conflicting) return first;
+        var layout = ReadPoppler(bytes);
+        return new(first.Recognized || layout.Recognized, layout.Statement);
+    }
+
+    private static IncomePdfResult ReadPdfPig(byte[] bytes)
     {
         if (bytes.Length > 10 * 1024 * 1024) return new(false, null);
         bool recognized = false;
@@ -66,11 +76,59 @@ public static class IncomePdfReader
             }
             // Never select arbitrarily between conflicting interpretations.
             var unique = successful.Distinct().ToArray();
-            return new(recognized, unique.Length == 1 ? unique[0] : null);
+            return new(recognized, unique.Length == 1 ? unique[0] : null, unique.Length > 1);
         }
         catch (Exception)
         {
             return new(recognized, null);
+        }
+    }
+
+    // Independent, local PDF engine. No customer data leaves the service.
+    private static IncomePdfResult ReadPoppler(byte[] bytes)
+    {
+        try { return ReadPopplerAsync(bytes).GetAwaiter().GetResult(); }
+        catch (Exception) { return new(false, null); }
+    }
+
+    private static async Task<IncomePdfResult> ReadPopplerAsync(byte[] bytes)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        using var process = new Process { StartInfo = new ProcessStartInfo {
+            FileName = "pdftotext", UseShellExecute = false, RedirectStandardInput = true,
+            RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true
+        } };
+        foreach (var arg in new[] { "-f", "1", "-l", "5", "-layout", "-enc", "UTF-8", "-", "-" })
+            process.StartInfo.ArgumentList.Add(arg);
+        if (!process.Start()) return new(false, null);
+        try
+        {
+            var input = Task.Run(async () => {
+                await process.StandardInput.BaseStream.WriteAsync(bytes, timeout.Token);
+                process.StandardInput.Close();
+            }, timeout.Token);
+            var errors = process.StandardError.BaseStream.CopyToAsync(Stream.Null, timeout.Token);
+            var output = new System.Text.StringBuilder();
+            var buffer = new char[4096];
+            int count;
+            while ((count = await process.StandardOutput.ReadAsync(buffer.AsMemory(), timeout.Token)) > 0)
+            {
+                if (output.Length + count > 100_000) return new(false, null);
+                output.Append(buffer, 0, count);
+            }
+            await Task.WhenAll(input, errors, process.WaitForExitAsync(timeout.Token));
+            if (process.ExitCode != 0) return new(false, null);
+            var text = IncomeText.Normalize(output.ToString());
+            var flat = Regex.Replace(text, @"\s+", " ");
+            var uber = flat.Contains("Skattesammanfattning för perioden", StringComparison.OrdinalIgnoreCase);
+            var bolt = flat.Contains("Månadssammanfattning för perioden", StringComparison.OrdinalIgnoreCase);
+            if (uber == bolt) return new(uber || bolt, null);
+            IIncomeStatementParser parser = uber ? new UberMonthlySummaryParser() : new BoltMonthlySummaryParser();
+            return new(true, parser.Parse(text) ?? parser.Parse(flat));
+        }
+        finally
+        {
+            if (!process.HasExited) { try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { } }
         }
     }
 }
