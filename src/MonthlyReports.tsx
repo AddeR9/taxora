@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { IncomeStatementCard, readIncome } from './IncomeStatementCard';
 import { IncomeSourceIcon } from './IncomeSourceIcon';
 import { ReportActionsMenu } from './ReportActionsMenu';
-import { formatDocumentAmount } from './costSummary';
+import { costSummary, formatDocumentAmount } from './costSummary';
 import { DocumentUpload, MonthlyDocuments, isIncomeDocument } from './AccountingDocuments';
 import type { DraftDocument } from './AccountingDocuments';
 import { listDocuments, uploadDocument, saveDocument, excludeDocument, retryIncomeDocument, DocumentRequestError } from './accountingDocumentsApi';
@@ -263,14 +263,31 @@ export function MonthlyReports({ reports, onReportsChanged }: {
         const processing = monthDocuments.some(doc => doc.analysisState === 'queued' || doc.analysisState === 'processing') || (!!row.report && !row.status.completed && (!detail || ['fetching','validating','downloaded','processing'].includes(detail.status)));
         const monthStatus: Status = { label: needsAction ? 'Behöver åtgärdas' : processing ? 'Bearbetas' : hasDocuments ? 'Underlag finns' : 'Inga underlag', tone: needsAction ? 'warning' : processing ? 'info' : hasDocuments ? 'success' : 'neutral', completed: false, empty: !hasDocuments };
         const reportOpen = expandedReports.includes(row.key);
-        const singleIncome = incomeCount === 1 ? (row.report ? summary?.paidGross ?? (row.status.empty ? 0 : null) : readIncome(incomeDocuments[0]?.incomeStatementJson)?.grossFare ?? null) : null;
+        const singleStatement = incomeDocuments.length === 1 ? readIncome(incomeDocuments[0].incomeStatementJson) : null;
+        const singleIncome = incomeCount === 1 ? (row.report ? summary?.paidGross ?? (row.status.empty ? 0 : null) : singleStatement?.currency === 'SEK' ? singleStatement.grossFare : null) : null;
+        const incomeAmount = singleIncome !== null && Number.isFinite(singleIncome) ? formatDocumentAmount(singleIncome, 'SEK') : '–';
+        const unresolvedIncome = possibleOverlap || otherDocuments.some(doc => doc.analysisState === 'manual_akarnet');
+        const incomeText = unresolvedIncome ? 'Ej avstämt' : incomeAmount;
+        const costs = costSummary(otherDocuments);
+        const costText = costs.total === null ? '–' : formatDocumentAmount(costs.total, 'SEK');
+        const costIncomplete = costs.incomplete;
         return <article key={row.key} className="taxora-month-item">
           <h3 className="taxora-month-heading">
-            <button type="button" className="taxora-month-toggle" aria-expanded={open} aria-controls={'taxora-month-' + row.key}
+            <button type="button" className="taxora-month-toggle taxora-month-overview-toggle" aria-expanded={open} aria-controls={'taxora-month-' + row.key}
               onClick={() => setExpanded(old => old.includes(row.key) ? old.filter(key => key !== row.key) : [...old, row.key])}>
-              <span className="taxora-month-top"><span className="taxora-month-title"><span className="taxora-month-name">{row.label}</span>{hasDocuments && <small>{[incomeCount ? incomeCount + " intäktsunderlag" : "", otherDocuments.length ? otherDocuments.length + (otherDocuments.length === 1 ? " övrigt underlag" : " övriga underlag") : ""].filter(Boolean).join(" · ")}</small>}</span>
+              <span className="taxora-month-top"><span className="taxora-month-name">{row.label}</span>
                 <span className="taxora-month-right"><StatusChip status={monthStatus}/>
                   <svg className={open ? 'taxora-month-chevron is-open' : 'taxora-month-chevron'} width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                </span>
+              </span>
+              <span className="taxora-month-overview-values">
+                <span className="taxora-month-overview-value">
+                  <small>Intäkter <span className="taxora-overview-qualifier">(inkört)</span></small>
+                  <strong className={incomeText === '–' || unresolvedIncome ? 'taxora-overview-muted' : undefined} title={incomeText}>{incomeText}</strong>
+                </span>
+                <span className="taxora-month-overview-value">
+                  <small>Kostnader{costIncomplete ? <span className="taxora-overview-qualifier"> · ofullständigt</span> : null}</small>
+                  <strong className={costText === '–' ? 'taxora-overview-muted' : undefined} title={costText}>{costText}</strong>
                 </span>
               </span>
             </button>
@@ -312,7 +329,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
     {year === currentYear && rows.length > 6 && <button type="button" className="taxora-show-months" onClick={() => setShowAll(value => !value)}>
       {showAll ? 'Visa färre månader' : `Visa alla månader (${rows.length})`} <span aria-hidden="true">›</span>
     </button>}
-    <p className="taxora-report-hint">Mottagna underlag betyder inte att månaden är bokförd.</p>
+    <p className="taxora-report-hint">Preliminära belopp inkl. moms från mottagna underlag, inte bokförda. Intäkter avser rapporterat inkört; kostnader kan sakna underlag. Streck betyder att belopp saknas.</p>
     </section>
   </div>;
 }
