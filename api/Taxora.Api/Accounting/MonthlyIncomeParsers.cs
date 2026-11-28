@@ -61,17 +61,10 @@ public sealed class BoltMonthlySummaryParser : IIncomeStatementParser
         var cash = IncomeText.Amount(text, "Resekostnad (kontant)");
         var app = IncomeText.Amount(text, "Resekostnad (appbetalning)");
         var fee = IncomeText.Amount(text, "Bolts avgift efter avdrag");
-        var vat = IncomeText.Amount(text, "MOMSUPPDELNING TOTALT");
-        // Layout-preserving extraction can put the fee and VAT on the same row.
-        var vatRow = Regex.Match(text, @"MOMSUPPDELNING[^\r\n]*\r?\n[^\r\n]*Bolts avgift efter avdrag[^\r\n]*?TOTALT\s+([0-9][0-9 ]*,[0-9]{2})\s*kr", RegexOptions.IgnoreCase);
-        if (vat is null && vatRow.Success) vat = IncomeText.Amount(vatRow.Value, "TOTALT");
-        if (vat is null)
-        {
-            var match = Regex.Match(text, @"MOMSUPPDELNING[\s\S]{0,250}?TOTALT\s+([0-9][0-9 ]*,[0-9]{2})\s*kr", RegexOptions.IgnoreCase);
-            // Do not guess which total belongs to VAT in an interleaved PDF layout.
-            if (match.Success && !match.Value.Contains("Bolts avgift", StringComparison.OrdinalIgnoreCase))
-                vat = IncomeText.Amount(match.Value, "TOTALT");
-        }
+        // Accept an explicit VAT total on the heading line or the next row.
+        // Capture the number directly, never search unrelated totals.
+        var vatMatch = Regex.Match(text, @"MOMSUPPDELNING[ \t]*(?:\r?\n[ \t]*)?(?:Bolts avgift efter avdrag[ \t]+[0-9][0-9 ]*,[0-9]{2}[ \t]*kr[ \t]+)?TOTALT[ \t]+([0-9][0-9 ]*,[0-9]{2})[ \t]*kr\b", RegexOptions.IgnoreCase);
+        decimal? vat = vatMatch.Success && decimal.TryParse(vatMatch.Groups[1].Value.Replace(" ", ""), NumberStyles.AllowDecimalPoint, CultureInfo.GetCultureInfo("sv-SE"), out var vatValue) ? vatValue : null;
         if (cash is null || app is null || fee is null || vat is null || vat > cash + app) return null;
         var tips = IncomeText.Amount(text, "Dricks");
         var cancellation = IncomeText.Amount(text, "Avbokningsavgift");
