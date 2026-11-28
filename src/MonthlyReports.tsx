@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { IncomeStatementCard } from './IncomeStatementCard';
 import { DocumentUpload, MonthlyDocuments, isIncomeDocument } from './AccountingDocuments';
 import type { DraftDocument } from './AccountingDocuments';
-import { listDocuments, uploadDocument, saveDocument, excludeDocument, DocumentRequestError } from './accountingDocumentsApi';
+import { listDocuments, uploadDocument, saveDocument, excludeDocument, retryIncomeDocument, DocumentRequestError } from './accountingDocumentsApi';
 import './accountingDocuments.css';
 import { getReportDetails, reportDownloadUrl } from './connectionApi';
 import type { ReportDetails } from './connectionApi';
@@ -164,6 +164,11 @@ export function MonthlyReports({ reports, onReportsChanged }: {
     const next = { ...doc, ...changes, analysisState: 'manual' };
     await saveDocument(next); setDocuments(old => old.map(d => d.id === id ? next : d));
   }); };
+  const retryDocument = (id: string) => { void perform(async () => {
+    const next = await retryIncomeDocument(id);
+    setDocuments(old => old.map(d => d.id === id ? next : d));
+    if (next.month) { setYear(Number(next.month.slice(0,4))); setExpanded(old => old.includes(next.month) ? old : [...old,next.month]); }
+  }); };
   const removeDocument = (id: string) => { void perform(async () => {
     await excludeDocument(id); setDocuments(old => old.filter(d => d.id !== id));
   }); };
@@ -223,7 +228,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
   const position = availableYears.indexOf(year);
 
   return <div className="taxora-accounting-workspace">
-    <DocumentUpload documents={documents} onAdd={addDocuments} onUpdate={updateDocument} onRemove={removeDocument} months={documentMonths} busy={busy} error={error} uploadNotice={uploadNotice} onReload={reloadDocuments}/>
+    <DocumentUpload documents={documents} onAdd={addDocuments} onUpdate={updateDocument} onRemove={removeDocument} onRetry={retryDocument} months={documentMonths} busy={busy} error={error} uploadNotice={uploadNotice} onReload={reloadDocuments}/>
     <section className="taxora-reports-card" aria-labelledby="taxora-monthly-title">
     <div className="taxora-reports-heading">
       <h2 id="taxora-monthly-title">Månadsöversikt</h2>
@@ -268,7 +273,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
             {open && <>
               <h4>Intäktsunderlag</h4>
               {!row.report && !incomeDocuments.length && <p className="taxora-doc-empty">Inga intäktsunderlag uppladdade.</p>}
-              {incomeDocuments.map(doc => <IncomeStatementCard key={doc.id} json={doc.incomeStatementJson} fileName={doc.fileName} originalUrl={'/api/accounting-documents/' + encodeURIComponent(doc.id) + '/original'} busy={busy} onRemove={doc.status === "needs_review" ? () => removeDocument(doc.id) : undefined}/>)}
+              {incomeDocuments.map(doc => <IncomeStatementCard key={doc.id} json={doc.incomeStatementJson} fileName={doc.fileName} originalUrl={'/api/accounting-documents/' + encodeURIComponent(doc.id) + '/original'} busy={busy} onRetry={doc.status === "needs_review" ? () => retryDocument(doc.id) : undefined} onRemove={doc.status === "needs_review" ? () => removeDocument(doc.id) : undefined}/>)}
               {possibleOverlap && <div className="taxora-doc-message"><strong>Flera intäktsunderlag</strong><span>Beloppen summeras inte innan eventuella överlappningar har kontrollerats.</span></div>}
               {row.report && <div className="taxora-month-report">
                 <div className="taxora-month-report-head"><div><h4>Åkarnet</h4><p>{row.ongoing ? 'Rapporten kan laddas upp när månaden är avslutad.' : detail?.manualUpload ? 'Manuellt uppladdad Åkarnet-rapport · kontrollera hela perioden' : 'Månadsrapport från redovisningscentralen'}</p></div>{!row.ongoing && <StatusChip status={row.status}/>}</div>
