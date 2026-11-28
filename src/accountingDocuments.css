@@ -104,3 +104,28 @@
 .taxora-month-documents h3{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .taxora-compact-report .taxora-doc-primary{justify-self:start}
 @media(max-width:480px){.taxora-report-summary{gap:6px;flex-wrap:wrap}.taxora-report-name{flex-basis:100px}.taxora-report-amount{font-size:13px}.taxora-month-right{margin-left:0}.taxora-month-name{font-size:15px}.taxora-report-summary .taxora-chip{font-size:11px}}
+
+/* Consistent report identity and compact action menu. */
+.taxora-source-icon{display:inline-flex;align-items:center;justify-content:center;flex:0 0 56px;width:56px;height:40px;border-radius:6px;background:#eef1f5;color:#0c2344;overflow:hidden;font-size:15px;font-weight:750}
+.taxora-source-icon img{width:100%;height:100%;object-fit:contain;box-sizing:border-box;padding:4px}
+.taxora-source-image{background:#fff;border:1px solid #e4e9ee}
+.taxora-source-uber{background:#181818;color:#fff}
+.taxora-source-bolt{background:#e2f5eb;color:#12643f}
+.taxora-month-item{overflow:visible}
+.taxora-month-toggle{border-radius:8px}
+.taxora-month-detail{border-radius:0 0 8px 8px}
+.taxora-report-menu-anchor{position:relative;flex:0 0 44px}
+.taxora-report-menu-trigger{display:grid;place-items:center}
+.taxora-report-menu-popover{position:absolute;top:calc(100% + 2px);right:0;width:210px;max-width:calc(100vw - 48px);background:#fff;border:1px solid #d7dde6;box-shadow:0 6px 20px #0c23441c;border-radius:8px;z-index:20;padding:4px}
+.taxora-report-menu-popover a,.taxora-report-menu-popover button{display:flex;align-items:center;gap:10px;width:100%;box-sizing:border-box;text-align:left;min-height:44px;padding:8px 10px;border:0;border-radius:4px;background:transparent;color:#0c2344;font:inherit;font-size:13px;text-decoration:none;cursor:pointer}
+.taxora-report-menu-popover a:hover,.taxora-report-menu-popover button:hover{background:#f1f3f6}
+.taxora-report-menu-popover .taxora-report-menu-remove{color:#9a332e}
+.taxora-report-menu-note{display:block;color:#617286;font-size:12px;padding:9px}
+.taxora-report-remove-dialog{width:min(380px,calc(100vw - 40px));box-sizing:border-box;border:1px solid #d7dde6;border-radius:10px;padding:20px;background:#fff;color:#0c2344}
+.taxora-report-remove-dialog::backdrop{background:#0c234466}
+.taxora-report-remove-dialog h3{margin:0 0 8px;font-size:18px}
+.taxora-report-remove-dialog p{font-size:14px;line-height:1.5}
+.taxora-report-dialog-actions{display:flex;justify-content:flex-end;gap:8px}
+.taxora-report-dialog-actions button{font:inherit;font-size:14px;font-weight:600;min-height:44px;padding:8px 14px;border:1px solid #d7dde6;border-radius:6px;background:#fff;color:#0c2344;cursor:pointer}
+.taxora-report-dialog-actions .taxora-report-dialog-confirm{background:#9a332e;color:#fff;border-color:#9a332e}
+@media(max-width:480px){.taxora-source-icon{flex-basis:42px;width:42px;height:34px}.taxora-report-summary{flex-wrap:nowrap}.taxora-report-name{flex-basis:0}.taxora-report-name strong{font-size:14px}.taxora-report-name small{font-size:11px}}
