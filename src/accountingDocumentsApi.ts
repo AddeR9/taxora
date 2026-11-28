@@ -40,3 +40,8 @@ export async function saveDocument(doc: DraftDocument) {
 export async function excludeDocument(id: string) {
   await checked(await fetch(base + '/' + encodeURIComponent(id), { method: 'DELETE', credentials: 'include', headers: { 'X-Taxora-CSRF': await csrf() } }));
 }
+
+export async function retryIncomeDocument(id: string): Promise<DraftDocument> {
+  const response = await checked(await fetch(base + '/' + encodeURIComponent(id) + '/retry-income', {method:'POST', credentials:'include', headers:{'X-Taxora-CSRF':await csrf()}}));
+  return convert(await response.json() as StoredDocument);
+}
