@@ -167,6 +167,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
     if (!doc) return;
     const next = { ...doc, ...changes, analysisState: 'manual', isExpenseCandidate: changes.kind && changes.kind !== doc.kind ? false : doc.isExpenseCandidate };
     await saveDocument(next); setDocuments(old => old.map(d => d.id === id ? next : d));
+    setDocuments(await listDocuments());
   }); };
   const retryDocument = (id: string) => { void perform(async () => {
     const next = await retryIncomeDocument(id);
@@ -277,7 +278,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
           <div id={'taxora-month-' + row.key} hidden={!open} className="taxora-month-detail">
             {open && <>
               {incomeCount > 0 && <section className="taxora-income-section">
-                <h4>Intäktsunderlag <span className="taxora-section-count">{singleIncome !== null ? formatDocumentAmount(singleIncome, "SEK") : incomeCount + " st"}</span></h4>
+                <h4>Intäktsunderlag <span className="taxora-section-count">{singleIncome !== null ? "Inkört: " + formatDocumentAmount(singleIncome, "SEK") : incomeCount + " st"}</span></h4>
                 {row.report && <div className="taxora-month-report taxora-compact-report">
                   <div className="taxora-compact-report-row">
                     <button type="button" className="taxora-report-summary" aria-expanded={reportOpen} onClick={() => setExpandedReports(old => old.includes(row.key) ? old.filter(k => k !== row.key) : [...old,row.key])}>
