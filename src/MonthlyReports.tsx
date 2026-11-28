@@ -225,7 +225,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
     <DocumentUpload documents={documents} onAdd={addDocuments} onUpdate={updateDocument} onRemove={removeDocument} months={documentMonths} busy={busy} error={error} uploadNotice={uploadNotice} onReload={reloadDocuments}/>
     <section className="taxora-reports-card" aria-labelledby="taxora-monthly-title">
     <div className="taxora-reports-heading">
-      <h2 id="taxora-monthly-title">Månadsrapporter</h2>
+      <h2 id="taxora-monthly-title">Månadsöversikt</h2>
       <div className="taxora-year-picker" aria-label="Välj rapportår">
         <button type="button" aria-label="Föregående år" onClick={() => changeYear(availableYears[position + 1])}
           disabled={position === availableYears.length - 1} className="taxora-year-arrow">‹</button>
@@ -243,25 +243,27 @@ export function MonthlyReports({ reports, onReportsChanged }: {
         const monthDocuments = documents.filter(doc => doc.month === row.key);
         const detail = row.report ? details[row.report.id] : undefined;
         const summary = detail?.summary;
+        const monthStatus: Status = monthDocuments.length || row.report ? {label: "Underlag finns", tone: "neutral", completed: false, empty: false} : {label: "Inga underlag", tone: "neutral", completed: false, empty: false};
         return <article key={row.key} className="taxora-month-item">
           <h3 className="taxora-month-heading">
             <button type="button" className="taxora-month-toggle" aria-expanded={open} aria-controls={'taxora-month-' + row.key}
               onClick={() => setExpanded(old => old.includes(row.key) ? old.filter(key => key !== row.key) : [...old, row.key])}>
               <span className="taxora-month-top"><span className="taxora-month-name">{row.label}</span>
-                <span className="taxora-month-right">{row.ongoing ? <span className="taxora-chip taxora-chip-neutral">Pågående månad</span> : <StatusChip status={row.status}/>}
+                <span className="taxora-month-right">{row.ongoing ? <span className="taxora-chip taxora-chip-neutral">Pågående månad</span> : <StatusChip status={monthStatus}/>}
                   <svg className={open ? 'taxora-month-chevron is-open' : 'taxora-month-chevron'} width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
                 </span>
               </span>
               <span className="taxora-month-metrics">
-                <span><small>Totalt inkört</small><strong>{summary ? money(summary.paidGross) : row.status.empty ? '0 kr' : '–'}</strong></span>
+                <span><small>Registrerat via Åkarnet</small><strong>{summary ? money(summary.paidGross) : row.status.empty ? '0 kr' : '–'}</strong></span>
                 <span><small>Kostnadsunderlag</small><strong>–</strong></span>
-                <span><small>Övriga underlag</small><strong>{monthDocuments.length} st</strong></span>
+                <span><small>Uppladdade underlag</small><strong>{monthDocuments.length} st</strong></span>
               </span>
             </button>
           </h3>
           <div id={'taxora-month-' + row.key} hidden={!open} className="taxora-month-detail">
             {open && <>
-              <div className="taxora-month-report">
+              <h4>Intäktsunderlag</h4>
+              {row.report && <div className="taxora-month-report">
                 <div className="taxora-month-report-head"><div><h4>Åkarnet</h4><p>{row.ongoing ? 'Rapporten kan laddas upp när månaden är avslutad.' : detail?.manualUpload ? 'Manuellt uppladdad Åkarnet-rapport · kontrollera hela perioden' : 'Månadsrapport från redovisningscentralen'}</p></div>{!row.ongoing && <StatusChip status={row.status}/>}</div>
                 <div className="taxora-month-metrics" style={{ gridTemplateColumns: "repeat(2, minmax(0, 1fr))" }}>
                   <span><small>Totalt inkört</small><strong>{summary ? money(summary.paidGross) : row.status.empty ? '0 kr' : '–'}</strong></span>
@@ -271,7 +273,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
                   {row.report && (detail?.hasFile ?? row.report.hasFile) ? <a className="taxora-download-month" href={reportDownloadUrl(row.report.id)} download aria-label={`Ladda ned Excel-underlag för ${row.label}`}><MonthIcon name="download"/> {detail?.manualUpload ? "Ladda ned original" : "Ladda ned"}</a> : row.status.empty ? <span className="taxora-no-report-file">Ingen fil</span> : null}
                   {!row.report && !row.status.empty && <span className="taxora-no-report-file">Ladda upp Excel under bokföringsunderlag ovan.</span>}
                 </div>}
-              </div>
+              </div>}
               <div className="taxora-month-bookkeeping"><strong>Bokföringsstatus</strong><span className="taxora-chip taxora-chip-neutral">Underlag samlas in</span><small>Kontering och bokföring är ännu inte aktiverade.</small></div>
               <MonthlyDocuments documents={monthDocuments} months={documentMonths} onUpdate={updateDocument} onRemove={removeDocument} busy={busy}/>
             </>}
@@ -282,7 +284,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
     {year === currentYear && rows.length > 6 && <button type="button" className="taxora-show-months" onClick={() => setShowAll(value => !value)}>
       {showAll ? 'Visa färre månader' : `Visa alla månader (${rows.length})`} <span aria-hidden="true">›</span>
     </button>}
-    <p className="taxora-report-hint">Du kan bläddra från januari {currentYear - 2} till pågående månad. Åkarnet-underlag kan laddas upp för avslutade månader. Klart betyder att Excel-underlaget har kontrollerats och nyckeltalen har räknats fram. Det innebär inte att bokföringen är godkänd. Totalt inkört visar registrerade appbetalningar. En verifierat tom månad får status Klart med 0 kr och ett sparat Excel-underlag.</p>
+    <p className="taxora-report-hint">Du kan bläddra från januari {currentYear - 2} till pågående månad. Uppladdade underlag innebär inte att bokföringen är färdig. Belopp från Åkarnet avser registrerade appbetalningar, inte nödvändigtvis all försäljning.</p>
     </section>
   </div>;
 }
