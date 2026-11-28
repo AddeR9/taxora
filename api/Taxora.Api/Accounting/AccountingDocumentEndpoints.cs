@@ -73,10 +73,16 @@ public static class AccountingDocumentEndpoints
         catch (System.Text.Json.JsonException) { return null; }
     }
 
+    private static ExpenseGuidance? Guidance(AccountingDocument d)
+    {
+        if (d.PostingJson != null || ExpenseValidation(d) is not { } validation) return null;
+        return ExpenseReviewGuidance.Build(validation, ExpenseAccountHint(d), d.VatAmount);
+    }
+
     private static object Dto(AccountingDocument d) => new
     {
         d.Id, d.FileName, d.ContentType, d.ByteLength, d.Kind, d.Period, d.Status, d.CreatedAt,
-        d.AnalysisState, d.DocumentDate, d.Supplier, d.Currency, d.GrossAmount, d.VatAmount, d.ReviewedAt, d.IncomeStatementJson, isExpenseCandidate = IsExpenseCandidate(d), expenseValidation = ExpenseValidation(d), expenseAccountHint = ExpenseAccountHint(d), d.Revision, hasPosting = d.PostingJson != null
+        d.AnalysisState, d.DocumentDate, d.Supplier, d.Currency, d.GrossAmount, d.VatAmount, d.ReviewedAt, d.IncomeStatementJson, isExpenseCandidate = IsExpenseCandidate(d), expenseValidation = ExpenseValidation(d), expenseAccountHint = ExpenseAccountHint(d), expenseGuidance = Guidance(d), d.Revision, hasPosting = d.PostingJson != null
     };
 
     private static string? Detect(byte[] b)
