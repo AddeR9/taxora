@@ -54,4 +54,41 @@ Check(b.Parse(bolt.Replace("3 191,00", "3 190,00")) is null, "Bolt total mismatc
 Check(u.Parse(uber.Replace("880,00", "881,00")) is null, "Uber total mismatch");
 Check(u.Parse(bolt) is null && b.Parse(uber) is null, "Wrong provider");
 Check(u.Parse("Kvitto") is null && b.Parse("Kvitto") is null, "Unrelated document");
-Console.WriteLine("Income parser regression checks passed.");
+// Generate a PDF in memory with separate, positioned text fragments. No customer files in Git.
+static byte[] MakePdf(string text)
+{
+    var encoding = System.Text.Encoding.Latin1;
+    var stream = new System.Text.StringBuilder("BT /F1 9 Tf 12 TL 30 780 Td\n");
+    foreach (var line in text.Split('\n'))
+    {
+        stream.Append("(").Append(line.Replace("\\", "\\\\").Replace("(", "\\(").Replace(")", "\\)")).Append(") Tj T*\n");
+    }
+    stream.Append("ET\n");
+    var content = stream.ToString();
+    var objects = new[] {
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+        "<< /Length " + encoding.GetByteCount(content) + " >>\nstream\n" + content + "endstream"
+    };
+    var pdf = new System.Text.StringBuilder("%PDF-1.4\n");
+    var offsets = new List<int>();
+    for (var i = 0; i < objects.Length; i++)
+    {
+        offsets.Add(encoding.GetByteCount(pdf.ToString()));
+        pdf.Append(i + 1).Append(" 0 obj\n").Append(objects[i]).Append("\nendobj\n");
+    }
+    var xref = encoding.GetByteCount(pdf.ToString());
+    pdf.Append("xref\n0 6\n0000000000 65535 f \n");
+    foreach (var offset in offsets) pdf.Append(offset.ToString("D10", System.Globalization.CultureInfo.InvariantCulture)).Append(" 00000 n \n");
+    pdf.Append("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n").Append(xref).Append("\n%%EOF\n");
+    return encoding.GetBytes(pdf.ToString());
+}
+var uberPdf = MakePdf(uber);
+var boltPdf = MakePdf(bolt);
+Check(IncomePdfReader.ReadPoppler(uberPdf).Statement == a, "Uber PDF Poppler extraction");
+Check(IncomePdfReader.ReadPoppler(boltPdf).Statement == z, "Bolt PDF Poppler extraction");
+Check(IncomePdfReader.Read(uberPdf).Statement == a, "Uber PDF pipeline");
+Check(IncomePdfReader.Read(boltPdf).Statement == z, "Bolt PDF pipeline");
+Console.WriteLine("Income parser and PDF regression checks passed.");
