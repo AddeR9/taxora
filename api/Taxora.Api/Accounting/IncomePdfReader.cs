@@ -85,7 +85,7 @@ public static class IncomePdfReader
     }
 
     // Independent, local PDF engine. No customer data leaves the service.
-    private static IncomePdfResult ReadPoppler(byte[] bytes)
+    internal static IncomePdfResult ReadPoppler(byte[] bytes)
     {
         try { return ReadPopplerAsync(bytes).GetAwaiter().GetResult(); }
         catch (Exception) { return new(false, null); }
