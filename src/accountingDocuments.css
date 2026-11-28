@@ -140,3 +140,25 @@
 .taxora-cost-row .taxora-report-name strong{overflow-wrap:anywhere}
 .taxora-other-documents{border-top:1px solid #e4e9ee;margin-top:12px;padding-top:12px}
 @media(max-width:480px){.taxora-cost-row{gap:6px}.taxora-section-total{font-size:13px}}
+
+/* Equal-height overview cards, including months without documents. */
+.taxora-month-overview-toggle{display:grid;grid-template-rows:36px 44px;gap:8px;min-height:0;padding:12px 15px;box-sizing:border-box}
+.taxora-month-overview-toggle .taxora-month-top{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center}
+.taxora-month-overview-toggle .taxora-month-name{min-width:0;line-height:1.25}
+.taxora-month-overview-toggle .taxora-month-right{margin:0;gap:8px;justify-content:flex-end}
+.taxora-month-overview-values{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:16px;align-items:start}
+.taxora-month-overview-value{display:grid;grid-template-rows:17px 24px;min-width:0;gap:3px}
+.taxora-month-overview-value small{font-size:12px;line-height:17px;font-weight:500;color:#617286;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.taxora-month-overview-value strong{font-size:16px;line-height:24px;font-weight:700;color:#0c2344;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.taxora-month-overview-value strong.taxora-overview-muted{color:#617286;font-weight:500}
+.taxora-overview-qualifier{font-weight:400}
+@media(max-width:480px){
+ .taxora-month-overview-toggle{grid-template-rows:44px 44px;padding:12px;gap:6px}
+ .taxora-month-overview-toggle .taxora-month-name{font-size:15px}
+ .taxora-month-overview-toggle .taxora-month-right{gap:4px}
+ .taxora-month-overview-toggle .taxora-chip{font-size:11px;padding:5px 7px;white-space:normal;text-align:center;max-width:118px}
+ .taxora-month-overview-toggle .taxora-chip svg{width:13px;height:13px}
+ .taxora-month-overview-values{column-gap:10px}
+ .taxora-month-overview-value strong{font-size:14px}
+ .taxora-month-overview-value small{font-size:11px}
+}
