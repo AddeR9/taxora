@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
-export function ReportActionsMenu({ name, downloadUrl, onRemove, busy, removalNote }: {
-  name: string; downloadUrl?: string; onRemove?: () => void; busy?: boolean; removalNote?: string;
+export function ReportActionsMenu({ name, downloadUrl, onRemove, onEdit, busy, removalNote }: {
+  name: string; downloadUrl?: string; onRemove?: () => void; onEdit?: () => void; busy?: boolean; removalNote?: string;
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -22,6 +22,7 @@ export function ReportActionsMenu({ name, downloadUrl, onRemove, busy, removalNo
     </button>
     {open && <div className="taxora-report-menu-popover">
       {downloadUrl ? <a href={downloadUrl} download onClick={() => setOpen(false)}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/></svg>Ladda ned underlag</a> : <span className="taxora-report-menu-note">Inget original tillgängligt</span>}
+      {onEdit && <button type="button" disabled={busy} onClick={() => {setOpen(false); onEdit();}}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="m14 5 5 5M4 20l5-1L20 8l-5-5L4 14z"/></svg>Korrigera uppgifter</button>}
       {onRemove ? <button type="button" className="taxora-report-menu-remove" disabled={busy} onClick={() => {setOpen(false); dialog.current?.showModal();}}>
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 14H7L6 7m4 4v6m4-6v6"/></svg>Ta bort underlag</button> : removalNote && <span className="taxora-report-menu-note">{removalNote}</span>}
     </div>}
