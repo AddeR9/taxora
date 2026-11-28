@@ -18,9 +18,9 @@ export function readIncome(json?: string | null): IncomeStatement | null {
   } catch { return null; }
 }
 
-export function IncomeStatementCard({ json, fileName, originalUrl, busy, onRemove, unplaced = false }: {
+export function IncomeStatementCard({ json, fileName, originalUrl, busy, onRemove, onRetry, unplaced = false }: {
   json?: string | null; fileName: string; originalUrl: string; busy?: boolean;
-  onRemove?: () => void; unplaced?: boolean;
+  onRemove?: () => void; onRetry?: () => void; unplaced?: boolean;
 }) {
   const [menu, setMenu] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -42,6 +42,7 @@ export function IncomeStatementCard({ json, fileName, originalUrl, busy, onRemov
     {statement ? <div className="taxora-month-metrics" style={{gridTemplateColumns:'repeat(2, minmax(0, 1fr))'}}>
       {rows.filter(([,v]) => v != null).map(([label,v]) => <span key={label}><small>{label}</small><strong>{money(v!)}</strong></span>)}
     </div> : <p>Rapporten kunde inte tolkas fullständigt. Originalet finns sparat.</p>}
+    {!statement && onRetry && <button type="button" className="taxora-doc-primary" disabled={busy} onClick={onRetry}>{busy ? "Bearbetar …" : "Försök tolka igen"}</button>}
     {unplaced && statement && <p>Rapportperioden ligger utanför den tillgängliga månadsöversikten.</p>}
     {statement && <><p>Rapporterade belopp, inte slutbokförda eller avstämda.</p>
       {details && <div className="taxora-doc-menu"><span>Period: {statement.periodStart} – {statement.periodEnd}</span>
