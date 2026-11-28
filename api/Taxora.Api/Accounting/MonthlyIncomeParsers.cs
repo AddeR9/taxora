@@ -8,7 +8,7 @@ internal static class IncomeText
     internal static string Normalize(string text) => Regex.Replace(text.Replace('\u00a0', ' ').Replace('\u202f', ' '), @"[ \t]+", " ");
     internal static decimal? Amount(string text, string label, string unit = "kr")
     {
-        var matches = Regex.Matches(text, Regex.Escape(label) + @"(?:\s+\d(?=\s+\d))?\s+([0-9][0-9 ]*,[0-9]{2})\s*" + Regex.Escape(unit) + @"\b", RegexOptions.IgnoreCase);
+        var matches = Regex.Matches(text, Regex.Escape(label) + @"\s+([0-9][0-9 ]*,[0-9]{2})\s*" + Regex.Escape(unit) + @"\b", RegexOptions.IgnoreCase);
         return matches.Count == 1 && decimal.TryParse(matches[0].Groups[1].Value.Replace(" ", ""), NumberStyles.AllowDecimalPoint, CultureInfo.GetCultureInfo("sv-SE"), out var value) ? value : null;
     }
     internal static decimal? Distance(string text, string label)
@@ -35,10 +35,16 @@ public sealed class UberMonthlySummaryParser : IIncomeStatementParser
         var fee = IncomeText.Amount(text, "Serviceavgift för Uber-resor");
         var vat = IncomeText.Amount(text, "Moms på transport");
         if (start is null || gross is null || fee is null || vat is null || vat > gross) return null;
+        var totals = Regex.Matches(text, @"\bTotalbelopp\s+([0-9][0-9 ]*,[0-9]{2})\s*kr", RegexOptions.IgnoreCase);
+        var other = IncomeText.Amount(text, "Diverse");
+        var incentive = IncomeText.Amount(text, "Rekommendationsersättning / Förarincitament");
+        if (totals.Count != 2 || other is null || incentive is null) return null;
+        var amounts = totals.Select(m => decimal.Parse(m.Groups[1].Value.Replace(" ", ""), CultureInfo.GetCultureInfo("sv-SE"))).Order().ToArray();
+        if (!amounts.SequenceEqual(new[] { gross.Value, other.Value + incentive.Value }.Order())) return null;
         return new("uber", start.Value, IncomeText.End(start.Value), "SEK", gross.Value, null,
             IncomeText.Amount(text, "Rekommendationsersättning / Förarincitament"), IncomeText.Amount(text, "Diverse"),
             fee.Value, vat.Value, IncomeText.Amount(text, "Moms på Uber-serviceavgift"), null,
-            IncomeText.Distance(text, "Kilometer på resa"), "1");
+            IncomeText.Distance(text, "Kilometer på resa"), "2", gross.Value);
     }
 }
 
@@ -56,6 +62,9 @@ public sealed class BoltMonthlySummaryParser : IIncomeStatementParser
         var app = IncomeText.Amount(text, "Resekostnad (appbetalning)");
         var fee = IncomeText.Amount(text, "Bolts avgift efter avdrag");
         var vat = IncomeText.Amount(text, "MOMSUPPDELNING TOTALT");
+        // Layout-preserving extraction can put the fee and VAT on the same row.
+        var vatRow = Regex.Match(text, @"MOMSUPPDELNING[^\r\n]*\r?\n[^\r\n]*Bolts avgift efter avdrag[^\r\n]*?TOTALT\s+([0-9][0-9 ]*,[0-9]{2})\s*kr", RegexOptions.IgnoreCase);
+        if (vat is null && vatRow.Success) vat = IncomeText.Amount(vatRow.Value, "TOTALT");
         if (vat is null)
         {
             var match = Regex.Match(text, @"MOMSUPPDELNING[\s\S]{0,250}?TOTALT\s+([0-9][0-9 ]*,[0-9]{2})\s*kr", RegexOptions.IgnoreCase);
@@ -64,10 +73,18 @@ public sealed class BoltMonthlySummaryParser : IIncomeStatementParser
                 vat = IncomeText.Amount(match.Value, "TOTALT");
         }
         if (cash is null || app is null || fee is null || vat is null || vat > cash + app) return null;
+        var tips = IncomeText.Amount(text, "Dricks");
+        var cancellation = IncomeText.Amount(text, "Avbokningsavgift");
+        var toll = IncomeText.Amount(text, "Vägtullsavgift");
+        var booking = IncomeText.Amount(text, "Bokningsavgift");
+        if (tips is null || cancellation is null || toll is null || booking is null) return null;
+        var fareTotal = cash.Value + app.Value + tips.Value + cancellation.Value + toll.Value + booking.Value;
+        var totals = Regex.Matches(text, @"\bTOTALT\s+([0-9][0-9 ]*,[0-9]{2})\s*kr", RegexOptions.IgnoreCase);
+        if (!totals.Any(m => decimal.TryParse(m.Groups[1].Value.Replace(" ", ""), NumberStyles.AllowDecimalPoint, CultureInfo.GetCultureInfo("sv-SE"), out var total) && total == fareTotal)) return null;
         var count = Regex.Match(text, @"Antal slutförda resor\s+(\d+)", RegexOptions.IgnoreCase);
         int? trips = count.Success && int.TryParse(count.Groups[1].Value, out var n) ? n : null;
         return new("bolt", start.Value, IncomeText.End(start.Value), "SEK", cash.Value + app.Value,
             IncomeText.Amount(text, "Dricks"), IncomeText.Amount(text, "Bonusar"), IncomeText.Amount(text, "Andra ersättningar"),
-            fee.Value, vat.Value, null, trips, IncomeText.Distance(text, "Körsträcka under resa"), "1");
+            fee.Value, vat.Value, null, trips, IncomeText.Distance(text, "Körsträcka under resa"), "2", fareTotal);
     }
 }
