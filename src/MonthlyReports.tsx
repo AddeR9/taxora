@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { DocumentUpload, MonthlyDocuments } from './AccountingDocuments';
+import { IncomeStatementCard } from './IncomeStatementCard';
+import { DocumentUpload, MonthlyDocuments, isIncomeDocument } from './AccountingDocuments';
 import type { DraftDocument } from './AccountingDocuments';
 import { listDocuments, uploadDocument, saveDocument, excludeDocument, DocumentRequestError } from './accountingDocumentsApi';
 import './accountingDocuments.css';
@@ -130,7 +131,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
           for (const period of result.periods ?? [result.period]) reportMonthKeys.add(period.slice(0,7));
           if (result.alreadyPresent) duplicates++;
           else importedMonths += result.importedCount ?? 1;
-        } else { setDocuments(old => [result.document, ...old]); saved++; }
+        } else { setDocuments(old => [result.document, ...old]); saved++; if (isIncomeDocument(result.document) && result.document.month) reportMonthKeys.add(result.document.month); }
       }
       catch (e) {
         if (e instanceof DocumentRequestError && e.code === 'duplicate_document') duplicates++;
@@ -241,6 +242,9 @@ export function MonthlyReports({ reports, onReportsChanged }: {
       {visibleRows.map(row => {
         const open = expanded.includes(row.key);
         const monthDocuments = documents.filter(doc => doc.month === row.key);
+        const incomeDocuments = monthDocuments.filter(isIncomeDocument);
+        const otherDocuments = monthDocuments.filter(doc => !isIncomeDocument(doc));
+        const possibleOverlap = incomeDocuments.length > 1 || (incomeDocuments.length > 0 && !!row.report);
         const detail = row.report ? details[row.report.id] : undefined;
         const summary = detail?.summary;
         const monthStatus: Status = monthDocuments.length || row.report ? {label: "Underlag finns", tone: "neutral", completed: false, empty: false} : {label: "Inga underlag", tone: "neutral", completed: false, empty: false};
@@ -254,8 +258,8 @@ export function MonthlyReports({ reports, onReportsChanged }: {
                 </span>
               </span>
               <span className="taxora-month-metrics">
-                <span><small>Registrerat via Åkarnet</small><strong>{summary ? money(summary.paidGross) : row.status.empty ? '0 kr' : '–'}</strong></span>
-                <span><small>Kostnadsunderlag</small><strong>–</strong></span>
+                <span><small>Intäktsunderlag</small><strong>{incomeDocuments.length + (row.report ? 1 : 0)} st</strong></span>
+                <span><small>Kvitton och fakturor</small><strong>{otherDocuments.filter(doc => doc.kind === "receipt" || doc.kind === "invoice").length} st</strong></span>
                 <span><small>Uppladdade underlag</small><strong>{monthDocuments.length} st</strong></span>
               </span>
             </button>
@@ -263,6 +267,9 @@ export function MonthlyReports({ reports, onReportsChanged }: {
           <div id={'taxora-month-' + row.key} hidden={!open} className="taxora-month-detail">
             {open && <>
               <h4>Intäktsunderlag</h4>
+              {!row.report && !incomeDocuments.length && <p className="taxora-doc-empty">Inga intäktsunderlag uppladdade.</p>}
+              {incomeDocuments.map(doc => <IncomeStatementCard key={doc.id} json={doc.incomeStatementJson} fileName={doc.fileName} originalUrl={'/api/accounting-documents/' + encodeURIComponent(doc.id) + '/original'} busy={busy} onRemove={doc.status === "needs_review" ? () => removeDocument(doc.id) : undefined}/>)}
+              {possibleOverlap && <div className="taxora-doc-message"><strong>Flera intäktsunderlag</strong><span>Beloppen summeras inte innan eventuella överlappningar har kontrollerats.</span></div>}
               {row.report && <div className="taxora-month-report">
                 <div className="taxora-month-report-head"><div><h4>Åkarnet</h4><p>{row.ongoing ? 'Rapporten kan laddas upp när månaden är avslutad.' : detail?.manualUpload ? 'Manuellt uppladdad Åkarnet-rapport · kontrollera hela perioden' : 'Månadsrapport från redovisningscentralen'}</p></div>{!row.ongoing && <StatusChip status={row.status}/>}</div>
                 <div className="taxora-month-metrics" style={{ gridTemplateColumns: "repeat(2, minmax(0, 1fr))" }}>
@@ -275,7 +282,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
                 </div>}
               </div>}
               <div className="taxora-month-bookkeeping"><strong>Bokföringsstatus</strong><span className="taxora-chip taxora-chip-neutral">Underlag samlas in</span><small>Kontering och bokföring är ännu inte aktiverade.</small></div>
-              <MonthlyDocuments documents={monthDocuments} months={documentMonths} onUpdate={updateDocument} onRemove={removeDocument} busy={busy}/>
+              <MonthlyDocuments documents={otherDocuments} months={documentMonths} onUpdate={updateDocument} onRemove={removeDocument} busy={busy}/>
             </>}
           </div>
         </article>;
