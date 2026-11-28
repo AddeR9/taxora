@@ -255,16 +255,16 @@ export function MonthlyReports({ reports, onReportsChanged }: {
         const summary = detail?.summary;
         const incomeCount = incomeDocuments.length + (row.report ? 1 : 0);
         const hasDocuments = incomeCount + otherDocuments.length > 0;
-        const needsAction = monthDocuments.some(doc => doc.analysisState === 'failed' || (isIncomeDocument(doc) && !readIncome(doc.incomeStatementJson))) || (!!row.report && row.status.tone === 'error');
-        const processing = monthDocuments.some(doc => doc.analysisState === 'queued' || doc.analysisState === 'processing') || (!!row.report && !row.status.completed && row.status.label === 'Under kontroll');
+        const needsAction = monthDocuments.some(doc => doc.analysisState === 'failed' || doc.analysisState === 'manual_akarnet' || (isIncomeDocument(doc) && !readIncome(doc.incomeStatementJson))) || (!!row.report && (row.status.tone === 'error' || detail?.status === 'pending_review'));
+        const processing = monthDocuments.some(doc => doc.analysisState === 'queued' || doc.analysisState === 'processing') || (!!row.report && !row.status.completed && (!detail || ['fetching','validating','downloaded','processing'].includes(detail.status)));
         const monthStatus: Status = { label: needsAction ? 'Behöver åtgärdas' : processing ? 'Bearbetas' : hasDocuments ? 'Underlag finns' : 'Inga underlag', tone: needsAction ? 'warning' : 'neutral', completed: false, empty: !hasDocuments };
         const reportOpen = expandedReports.includes(row.key);
         return <article key={row.key} className="taxora-month-item">
           <h3 className="taxora-month-heading">
             <button type="button" className="taxora-month-toggle" aria-expanded={open} aria-controls={'taxora-month-' + row.key}
               onClick={() => setExpanded(old => old.includes(row.key) ? old.filter(key => key !== row.key) : [...old, row.key])}>
-              <span className="taxora-month-top"><span className="taxora-month-title"><span className="taxora-month-name">{row.label}</span>{hasDocuments && <small>{[incomeCount ? incomeCount + (incomeCount === 1 ? " intäktsunderlag" : " intäktsunderlag") : "", otherDocuments.length ? otherDocuments.length + (otherDocuments.length === 1 ? " övrigt underlag" : " övriga underlag") : ""].filter(Boolean).join(" · ")}</small>}</span>
-                <span className="taxora-month-right">{<StatusChip status={monthStatus}/>}
+              <span className="taxora-month-top"><span className="taxora-month-title"><span className="taxora-month-name">{row.label}</span>{hasDocuments && <small>{[incomeCount ? incomeCount + " intäktsunderlag" : "", otherDocuments.length ? otherDocuments.length + (otherDocuments.length === 1 ? " övrigt underlag" : " övriga underlag") : ""].filter(Boolean).join(" · ")}</small>}</span>
+                <span className="taxora-month-right"><StatusChip status={monthStatus}/>
                   <svg className={open ? 'taxora-month-chevron is-open' : 'taxora-month-chevron'} width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
                 </span>
               </span>
@@ -306,7 +306,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
     {year === currentYear && rows.length > 6 && <button type="button" className="taxora-show-months" onClick={() => setShowAll(value => !value)}>
       {showAll ? 'Visa färre månader' : `Visa alla månader (${rows.length})`} <span aria-hidden="true">›</span>
     </button>}
-    <p className="taxora-report-hint">Underlagen är inte bokförda.</p>
+    <p className="taxora-report-hint">Mottagna underlag betyder inte att månaden är bokförd.</p>
     </section>
   </div>;
 }
