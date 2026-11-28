@@ -129,3 +129,14 @@
 .taxora-report-dialog-actions button{font:inherit;font-size:14px;font-weight:600;min-height:44px;padding:8px 14px;border:1px solid #d7dde6;border-radius:6px;background:#fff;color:#0c2344;cursor:pointer}
 .taxora-report-dialog-actions .taxora-report-dialog-confirm{background:#9a332e;color:#fff;border-color:#9a332e}
 @media(max-width:480px){.taxora-source-icon{flex-basis:42px;width:42px;height:34px}.taxora-report-summary{flex-wrap:nowrap}.taxora-report-name{flex-basis:0}.taxora-report-name strong{font-size:14px}.taxora-report-name small{font-size:11px}}
+
+/* Document totals are provisional, not a financial result. */
+.taxora-accounting-workspace .taxora-chip-info{background:#e8f1fc;color:#245489}
+.taxora-accounting-workspace .taxora-chip-success{background:#e6f4ea;color:#246336}
+.taxora-accounting-workspace .taxora-chip-neutral{background:#edf0f3;color:#526174}
+.taxora-section-total{font-size:14px;font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap;color:#0c2344}
+.taxora-cost-caption{display:block;color:#617286;font-size:12px;line-height:1.5;margin:5px 0}
+.taxora-cost-row{display:flex;flex:1;align-items:center;gap:10px;min-width:0;padding:10px 0;min-height:52px}
+.taxora-cost-row .taxora-report-name strong{overflow-wrap:anywhere}
+.taxora-other-documents{border-top:1px solid #e4e9ee;margin-top:12px;padding-top:12px}
+@media(max-width:480px){.taxora-cost-row{gap:6px}.taxora-section-total{font-size:13px}}
