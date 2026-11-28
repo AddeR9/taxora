@@ -24,6 +24,7 @@ public sealed class AccountingDocument
     public decimal? VatAmount { get; set; }
     public string? AnalysisModel { get; set; }
     public Guid Revision { get; set; }
+    public string? IncomeStatementJson { get; set; }
     public string? PostingHintsJson { get; set; }
     public string? PostingHintState { get; set; }
     public DateTimeOffset? PostingHintStartedAt { get; set; }

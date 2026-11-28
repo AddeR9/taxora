@@ -1,8 +1,9 @@
 import { useRef, useState } from 'react';
 import type { DragEvent } from 'react';
+import { IncomeStatementCard } from './IncomeStatementCard';
 
 export type DocumentKind = 'receipt' | 'invoice' | 'other';
-export type DraftDocument = { id: string; fileName: string; month: string; kind: DocumentKind; analysisState: string; status: string; supplier?: string | null; documentDate?: string | null; grossAmount?: number | null; vatAmount?: number | null; currency?: string | null };
+export type DraftDocument = { id: string; fileName: string; month: string; kind: DocumentKind; analysisState: string; status: string; supplier?: string | null; documentDate?: string | null; grossAmount?: number | null; vatAmount?: number | null; currency?: string | null; incomeStatementJson?: string | null };
 export const kindLabels: Record<DocumentKind, string> = { receipt: 'Kvitto', invoice: 'Faktura', other: 'Övrigt' };
 export const monthLabel = (key: string) => {
   const [year, month] = key.split('-').map(Number);
@@ -10,14 +11,16 @@ export const monthLabel = (key: string) => {
   return label.charAt(0).toUpperCase() + label.slice(1);
 };
 const supported = /\.(pdf|jpe?g|png|webp|xls|xlsx)$/i;
+export const isIncomeDocument = (doc: DraftDocument) => doc.analysisState === 'income_review' || !!doc.incomeStatementJson;
 const manualReport = (doc: DraftDocument) => doc.analysisState === "manual_akarnet";
 
-export function DocumentUpload({ documents, onAdd, onUpdate, onRemove, months, busy, error, uploadNotice, onReload }: {
+export function DocumentUpload({ documents, onAdd, onUpdate, onRemove, onRetry, months, busy, error, uploadNotice, onReload }: {
   documents: DraftDocument[];
   onAdd: (files: File[]) => void;
   busy: boolean; error: string; uploadNotice: string; onReload: () => void;
   onUpdate: (id: string, changes: Partial<Pick<DraftDocument, 'month' | 'kind'>>) => void;
   onRemove: (id: string) => void;
+  onRetry: (id: string) => void;
   months: string[];
 }) {
   const fileInput = useRef<HTMLInputElement>(null);
@@ -25,7 +28,8 @@ export function DocumentUpload({ documents, onAdd, onUpdate, onRemove, months, b
   const [dragging, setDragging] = useState(false);
   const [notice, setNotice] = useState('');
   const processing = documents.filter(doc => doc.analysisState === 'queued' || doc.analysisState === 'processing');
-  const unassigned = documents.filter(doc => !doc.month && !manualReport(doc) && !processing.some(p => p.id === doc.id));
+  const unassigned = documents.filter(doc => !doc.month && !isIncomeDocument(doc) && !manualReport(doc) && !processing.some(p => p.id === doc.id));
+  const unassignedIncome = documents.filter(doc => isIncomeDocument(doc) && (!doc.month || !months.includes(doc.month)));
   const unassignedReports = documents.filter(doc => manualReport(doc) && (!doc.month || !months.includes(doc.month)));
   const grouped = months.map(month => ({ month, count: documents.filter(doc => doc.month === month).length })).filter(group => group.count > 0);
   const add = (files: FileList | null) => {
@@ -48,18 +52,19 @@ export function DocumentUpload({ documents, onAdd, onUpdate, onRemove, months, b
       onDrop={drop}>
       <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M7 17H6a4 4 0 0 1-.8-7.9A6.5 6.5 0 0 1 17.8 8 4.5 4.5 0 0 1 18 17h-1M12 20V10m-4 4 4-4 4 4"/></svg>
       <strong>Dra och släpp dina underlag här</strong>
-      <span>Ladda upp dina kvitton, fakturor och Åkarnet-rapporter. Taxora hjälper dig att sortera dem.</span>
+      <span>Ladda upp dina intäktsrapporter, kvitton och fakturor. Taxora hjälper dig att sortera dem.</span>
       <input ref={fileInput} type="file" hidden multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.xls,.xlsx" onChange={event => { add(event.target.files); event.target.value = ''; }} />
       <input ref={cameraInput} type="file" hidden accept="image/*" capture="environment" onChange={event => { add(event.target.files); event.target.value = ''; }} />
       <button type="button" className="taxora-doc-primary" disabled={busy} onClick={() => fileInput.current?.click()}>＋ Välj filer</button>
       <button type="button" className="taxora-doc-link" disabled={busy} onClick={() => cameraInput.current?.click()}>Fotografera kvitto</button>
-      <small>PDF, bilder och Åkarnet Excel · Max 25 MB per fil</small>
+      <small>PDF, bilder och Excel (Åkarnet) · Max 25 MB per fil</small>
     </div>
-    <p className="taxora-doc-preview-note">Dina underlag sparas och delas automatiskt med din anslutna redovisningsbyrå.</p>
+    <p className="taxora-doc-preview-note">Dina underlag sparas. Om du har en ansluten redovisningsbyrå delas de även med byrån.</p>
     {busy && <p role="status">Bearbetar underlag …</p>}
     {error && <div role="alert" className="taxora-doc-message taxora-doc-message-error"><strong>Något behöver åtgärdas</strong><span>{error}</span><button type="button" className="taxora-doc-link" disabled={busy} onClick={onReload}>Försök igen</button></div>}
     {notice && <p role="alert" className="taxora-doc-notice">{notice}</p>}
     {!busy && uploadNotice && <div role="status" className="taxora-doc-message"><strong>Uppladdning</strong><span>{uploadNotice}</span></div>}
+    {unassignedIncome.length > 0 && <div className="taxora-doc-review"><h3>Intäktsunderlag som behöver åtgärdas</h3>{unassignedIncome.map(doc => <IncomeStatementCard key={doc.id} json={doc.incomeStatementJson} fileName={doc.fileName} originalUrl={'/api/accounting-documents/' + encodeURIComponent(doc.id) + '/original'} busy={busy} onRetry={doc.status === 'needs_review' ? () => onRetry(doc.id) : undefined} onRemove={doc.status === 'needs_review' ? () => onRemove(doc.id) : undefined} unplaced />)}</div>}
     {unassignedReports.length > 0 && <div className="taxora-doc-review"><h3>Uppladdade Åkarnet-rapporter</h3>{unassignedReports.map(doc => <ManualReportRow key={doc.id} doc={doc} busy={busy} onRemove={onRemove}/>)}</div>}
     {grouped.length > 0 && <div className="taxora-doc-feedback"><strong>Placerade underlag</strong>{grouped.map(group => <div key={group.month}><span>{monthLabel(group.month)}</span><strong>{group.count} st</strong></div>)}</div>}
     {processing.length > 0 && <div className="taxora-doc-feedback" role="status"><strong>{processing.length} underlag sorteras</strong><p>Du kan lämna sidan. Vi placerar underlagen när de är klara.</p></div>}
@@ -103,7 +108,7 @@ export function MonthlyDocuments({ documents, months, onUpdate, onRemove, busy }
   const [menu, setMenu] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<string | null>(null);
-  const visible = documents.filter(doc => !manualReport(doc) && (filter === 'all' || doc.kind === filter));
+  const visible = documents.filter(doc => !isIncomeDocument(doc) && !manualReport(doc) && (filter === 'all' || doc.kind === filter));
   const uploadedReports = documents.filter(manualReport);
   return <div className="taxora-month-documents">
     {uploadedReports.length > 0 && <><h3>Uppladdade Åkarnet-rapporter</h3>{uploadedReports.map(doc => <ManualReportRow key={doc.id} doc={doc} busy={busy} onRemove={onRemove}/>)}</>}

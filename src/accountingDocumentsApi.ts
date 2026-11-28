@@ -1,6 +1,6 @@
 import type { DocumentKind, DraftDocument } from './AccountingDocuments';
 
-type StoredDocument = { id: string; fileName: string; period: string | null; kind: DocumentKind; analysisState: string; status: string; supplier?: string; documentDate?: string; grossAmount?: number; vatAmount?: number; currency?: string };
+type StoredDocument = { id: string; fileName: string; period: string | null; kind: DocumentKind; analysisState: string; status: string; supplier?: string; documentDate?: string; grossAmount?: number; vatAmount?: number; currency?: string; incomeStatementJson?: string | null };
 const base = '/api/accounting-documents';
 export class DocumentRequestError extends Error {
   constructor(message: string, public readonly code?: string) { super(message); }
@@ -39,4 +39,9 @@ export async function saveDocument(doc: DraftDocument) {
 }
 export async function excludeDocument(id: string) {
   await checked(await fetch(base + '/' + encodeURIComponent(id), { method: 'DELETE', credentials: 'include', headers: { 'X-Taxora-CSRF': await csrf() } }));
+}
+
+export async function retryIncomeDocument(id: string): Promise<DraftDocument> {
+  const response = await checked(await fetch(base + '/' + encodeURIComponent(id) + '/retry-income', {method:'POST', credentials:'include', headers:{'X-Taxora-CSRF':await csrf()}}));
+  return convert(await response.json() as StoredDocument);
 }

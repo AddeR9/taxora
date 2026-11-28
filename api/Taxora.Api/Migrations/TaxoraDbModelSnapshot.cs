@@ -186,6 +186,7 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
             b.Property<string>("AnalysisModel").HasMaxLength(80).HasColumnType("character varying(80)");
             b.Property<Guid>("Revision").HasColumnType("uuid");
             b.Property<string>("ReviewBeforeJson").HasColumnType("text");
+            b.Property<string>("IncomeStatementJson").HasColumnType("text");
             b.Property<string>("PostingJson").HasColumnType("text");
             b.Property<string>("PostingHintsJson").HasColumnType("text");
             b.Property<string>("PostingHintState").HasColumnType("text");
