@@ -50,3 +50,11 @@ Check(Preview(payment: null).Lines.Count == 0, "missing payment");
 Check(ExpensePostingPreview.Build(Validate(test:true),1250m,250m,"5611","1930",250m,true,true).Lines.Count == 0, "test document blocked");
 Check(ExpensePostingPreview.Build(valid,decimal.MaxValue,decimal.MinValue,"5611","1930",0,true,true).Lines.Count == 0, "extreme amounts");
 Console.WriteLine("Expense posting preview checks passed.");
+
+var guided = ExpenseReviewGuidance.Build(valid,"5611",250m);
+Check(guided.State == "needs_information" && guided.SuggestedAccount == "5611" && guided.SuggestedDeductibleVat is null && guided.Questions.Contains("vat_review"), "no inferred positive deduction");
+var zero = ExpenseReviewGuidance.Build(Validate(vat:0m),"5612",0m);
+Check(zero.SuggestedDeductibleVat == 0m && zero.Questions.SequenceEqual(new[]{"payment"}), "explicit zero VAT");
+Check(ExpenseReviewGuidance.Build(valid,"5615",250m).State == "special_review", "leasing review");
+Check(ExpenseReviewGuidance.Build(valid,null,250m).State == "special_review", "unknown category review");
+Check(ExpenseReviewGuidance.Build(Validate(test:true),"5611",250m).State == "special_review", "test blocked");
