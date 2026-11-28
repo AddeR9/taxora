@@ -33,25 +33,33 @@ export function IncomeStatementCard({ json, fileName, originalUrl, busy, onRemov
     ['Övriga intäkter', statement.otherIncome], ['Serviceavgifter', statement.platformFee],
     ['Rapporterad moms', statement.reportedVat], ['Rapporterad moms på serviceavgift', statement.reportedPlatformVat]
   ] : [];
-  return <div className="taxora-month-report">
-    <div className="taxora-month-report-head">
-      <div><h4>{name}</h4><p>{statement?.source === 'uber' ? 'Skattesammanfattning' : statement?.source === 'bolt' ? 'Månadssammanfattning' : fileName}</p></div>
-      <span className={'taxora-chip ' + (statement && !unplaced ? 'taxora-chip-neutral' : 'taxora-chip-warning')}>{statement && !unplaced ? 'Tolkat' : 'Behöver åtgärdas'}</span>
+  return <div className="taxora-month-report taxora-compact-report">
+    <div className="taxora-compact-report-row">
+      <button type="button" className="taxora-report-summary" aria-expanded={details} onClick={() => setDetails(!details)}>
+        <span className="taxora-report-name"><strong>{name}</strong><small>{statement?.source === 'uber' ? 'Skattesammanfattning' : statement?.source === 'bolt' ? 'Månadssammanfattning' : fileName}</small></span>
+        {statement && <strong className="taxora-report-amount">{money(statement.grossFare)}</strong>}
+        {(!statement || unplaced) && <span className="taxora-chip taxora-chip-warning">Behöver åtgärdas</span>}
+        <svg className={details ? 'taxora-month-chevron is-open' : 'taxora-month-chevron'} width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
       <button type="button" className="taxora-doc-more" aria-label={'Alternativ för ' + name} aria-expanded={menu} onClick={() => {setMenu(!menu);setConfirm(false);}}>⋮</button>
     </div>
-    {statement ? <div className="taxora-month-metrics" style={{gridTemplateColumns:'repeat(2, minmax(0, 1fr))'}}>
-      {rows.filter(([,v]) => v != null).map(([label,v]) => <span key={label}><small>{label}</small><strong>{money(v!)}</strong></span>)}
-    </div> : <p>Rapporten kunde inte tolkas fullständigt. Originalet finns sparat.</p>}
+    {!statement && <p className="taxora-doc-empty">Rapporten kunde inte tolkas fullständigt. Originalet finns sparat.</p>}
     {!statement && onRetry && <button type="button" className="taxora-doc-primary" disabled={busy} onClick={onRetry}>{busy ? "Bearbetar …" : "Försök tolka igen"}</button>}
-    {unplaced && statement && <p>Rapportperioden ligger utanför den tillgängliga månadsöversikten.</p>}
-    {statement && <><p>Rapporterade belopp, inte slutbokförda eller avstämda.</p>
-      {details && <div className="taxora-doc-menu"><span>Period: {statement.periodStart} – {statement.periodEnd}</span>
-        {statement.tripCount != null && <span>Antal resor: {statement.tripCount}</span>}
-        {statement.distanceKm != null && <span>Körsträcka under resa: {statement.distanceKm.toLocaleString('sv-SE')} km</span>}
-        <span>Valuta: {statement.currency}</span></div>}</>}
+    {unplaced && statement && <p className="taxora-doc-empty">Rapportperioden ligger utanför den tillgängliga månadsöversikten.</p>}
+    {details && <div className="taxora-report-expanded">
+      {statement ? <>
+        <div className="taxora-month-metrics" style={{gridTemplateColumns:'repeat(2, minmax(0, 1fr))'}}>
+          {rows.filter(([,v]) => v != null).map(([label,v]) => <span key={label}><small>{label}</small><strong>{money(v!)}</strong></span>)}
+        </div>
+        <small>Period: {statement.periodStart} – {statement.periodEnd}</small>
+        {statement.tripCount != null && <small>Antal resor: {statement.tripCount}</small>}
+        {statement.distanceKm != null && <small>Körsträcka under resa: {statement.distanceKm.toLocaleString('sv-SE')} km</small>}
+        <small>Rapporterade belopp, inte slutbokförda eller avstämda.</small>
+      </> : <small>{fileName}</small>}
+      <a href={originalUrl} download>Ladda ned original</a>
+    </div>}
     {menu && <div className="taxora-doc-menu">
       <a href={originalUrl} download>Ladda ned original</a>
-      {statement && <button type="button" onClick={() => setDetails(!details)}>{details ? 'Dölj rapportdetaljer' : 'Visa rapportdetaljer'}</button>}
       {onRemove && !confirm && <button type="button" className="taxora-doc-remove" disabled={busy} onClick={() => setConfirm(true)}>Ta bort underlag</button>}
       {onRemove && confirm && <><span>Ta bort hela rapporten från aktiva underlag? Originalet bevaras.</span><button type="button" onClick={() => setConfirm(false)}>Avbryt</button><button type="button" className="taxora-doc-remove" disabled={busy} onClick={onRemove}>Bekräfta borttagning</button></>}
     </div>}
