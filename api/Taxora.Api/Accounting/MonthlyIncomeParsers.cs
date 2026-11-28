@@ -8,7 +8,7 @@ internal static class IncomeText
     internal static string Normalize(string text) => Regex.Replace(text.Replace('\u00a0', ' ').Replace('\u202f', ' '), @"[ \t]+", " ");
     internal static decimal? Amount(string text, string label, string unit = "kr")
     {
-        var matches = Regex.Matches(text, Regex.Escape(label) + @"\s+([0-9][0-9 ]*,[0-9]{2})\s*" + Regex.Escape(unit) + @"\b", RegexOptions.IgnoreCase);
+        var matches = Regex.Matches(text, @"(?<![\p{L}\p{N}])" + Regex.Escape(label) + @"\s+([0-9][0-9 ]*,[0-9]{2})\s*" + Regex.Escape(unit) + @"\b", RegexOptions.IgnoreCase);
         return matches.Count == 1 && decimal.TryParse(matches[0].Groups[1].Value.Replace(" ", ""), NumberStyles.AllowDecimalPoint, CultureInfo.GetCultureInfo("sv-SE"), out var value) ? value : null;
     }
     internal static decimal? Distance(string text, string label)
