@@ -3,12 +3,12 @@ import type { DragEvent } from 'react';
 import { IncomeStatementCard } from './IncomeStatementCard';
 import { IncomeSourceIcon } from './IncomeSourceIcon';
 import { ExpensePreviewCard } from './ExpensePreviewCard';
-import type { ExpenseValidation } from './accountingDocumentsApi';
+import type { ExpenseValidation, ExpenseGuidance } from './accountingDocumentsApi';
 import { ReportActionsMenu } from './ReportActionsMenu';
 import { costSummary, isCostDocument, formatDocumentAmount, formatDocumentDate } from './costSummary';
 
 export type DocumentKind = 'receipt' | 'invoice' | 'other';
-export type DraftDocument = { id: string; fileName: string; month: string; kind: DocumentKind; analysisState: string; status: string; supplier?: string | null; documentDate?: string | null; grossAmount?: number | null; vatAmount?: number | null; currency?: string | null; incomeStatementJson?: string | null; isExpenseCandidate?: boolean; expenseValidation?: ExpenseValidation | null; expenseAccountHint?: string | null; revision?: string; hasPosting?: boolean };
+export type DraftDocument = { id: string; fileName: string; month: string; kind: DocumentKind; analysisState: string; status: string; supplier?: string | null; documentDate?: string | null; grossAmount?: number | null; vatAmount?: number | null; currency?: string | null; incomeStatementJson?: string | null; isExpenseCandidate?: boolean; expenseValidation?: ExpenseValidation | null; expenseAccountHint?: string | null; expenseGuidance?: ExpenseGuidance | null; revision?: string; hasPosting?: boolean };
 export const kindLabels: Record<DocumentKind, string> = { receipt: 'Kvitto', invoice: 'Faktura', other: 'Övrigt' };
 export const monthLabel = (key: string) => {
   const [year, month] = key.split('-').map(Number);
