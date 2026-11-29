@@ -4,7 +4,7 @@ using Taxora.Api.Data;
 namespace Taxora.Api.Accounting;
 
 // Preliminary taxonomy -> fixed BAS example mapping. Never approve or post automatically.
-public sealed record PostingHint(string Category, string? ExpenseAccount, string? Evidence, string PaymentEvidence, string RuleVersion, string? DocumentKind, bool IsTestDocument);
+public sealed record PostingHint(string Category, string? ExpenseAccount, string? Evidence, string PaymentEvidence, string RuleVersion, string? DocumentKind, bool IsTestDocument, InvoiceLineAssessment? InvoiceLines = null, InvoiceAllocation? Allocation = null, LoanConfirmation? LoanConfirmation = null, LoanIdentity? LoanIdentity = null, LeaseConfirmation? LeaseConfirmation = null);
 public static class PostingSuggestion
 {
     public static string? Build(DocumentReading reading)
@@ -20,7 +20,12 @@ public static class PostingSuggestion
         } : null;
         var payment = reading.PaymentEvidence is ("card" or "cash" or "unpaid_invoice" or "bank_transfer")
             && !reading.Ambiguous ? reading.PaymentEvidence! : "unknown";
-        return JsonSerializer.Serialize(new PostingHint(account is null ? (category == "complex" ? "complex" : "unknown") : category,
-            account, evidence, payment, "bas-example-v2", reading.Kind is "receipt" or "invoice" ? reading.Kind : null, reading.IsTestDocument), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        var lines=InvoiceLineValidation.Assess(reading.InvoiceLines,reading.Gross);
+        var lease=LeaseRules.IsLease(category,lines);
+        if(lease) { account=null;category="vehicle_lease"; }
+        var identity=!lease&&!reading.Ambiguous && !reading.IsTestDocument && reading.Kind=="invoice" && reading.Currency=="SEK"
+            ? LoanRegistrationRules.Extract(reading.LoanIdentity,lines,reading.Gross) : null;
+        return JsonSerializer.Serialize(new PostingHint(account is null ? (category is "complex" or "vehicle_lease" ? category : "unknown") : category,
+            account, evidence, payment, "bas-example-v2", reading.Kind is "receipt" or "invoice" ? reading.Kind : null, reading.IsTestDocument, lines, LoanIdentity:identity), new JsonSerializerOptions(JsonSerializerDefaults.Web));
     }
 }

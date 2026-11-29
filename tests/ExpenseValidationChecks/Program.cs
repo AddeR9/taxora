@@ -58,3 +58,173 @@ Check(zero.SuggestedDeductibleVat == 0m && zero.Questions.SequenceEqual(new[]{"p
 Check(ExpenseReviewGuidance.Build(valid,"5615",250m).State == "special_review", "leasing review");
 Check(ExpenseReviewGuidance.Build(valid,null,250m).State == "special_review", "unknown category review");
 Check(ExpenseReviewGuidance.Build(Validate(test:true),"5611",250m).State == "special_review", "test blocked");
+
+InvoiceLineReading L(string description, decimal? amount, string nature) => new(description, amount, nature);
+var loan = new[] { L("Principal",4923.47m,"loan_principal"), L("Interest",356.18m,"interest"),
+    L("Reminder",60m,"fee"), L("Late interest",37.94m,"interest"), L("Invoice fee",59m,"fee"), L("Rounding",0.41m,"rounding") };
+var loanAssessment = InvoiceLineValidation.Assess(loan,5437m);
+Check(loanAssessment is { Reconciled:true, Sum:5437m }, "loan invoice reconciliation");
+var mixed = new[] { L("Subscription A",249m,"expense"), L("Subscription B",249m,"expense"),
+    L("Subscription C",195m,"expense"), L("Opening fee",100m,"fee"), L("Traffic",6.15m,"expense"),
+    L("Hardware A",215m,"asset_installment"), L("Installment fee",29m,"fee"),
+    L("Hardware B",130m,"asset_installment"), L("Reminder",60m,"fee"), L("Rounding",-0.15m,"rounding") };
+Check(InvoiceLineValidation.Assess(mixed,1233m) is { Reconciled:true, Sum:1233m }, "mixed invoice reconciliation");
+Check(InvoiceLineValidation.Assess(loan,5436m)!.Issues.Contains("line_total_mismatch"), "mismatch");
+Check(InvoiceLineValidation.Assess(new[]{L("Missing",null,"expense")},100m) is { Reconciled:false, Sum:null }, "missing amount");
+Check(InvoiceLineValidation.Assess(new[]{L("Unknown",100m,"unknown")},100m) is { Reconciled:false }, "unknown nature");
+Check(InvoiceLineValidation.Assess(null,100m) is null, "legacy document");
+Check(InvoiceLineValidation.Assess(Array.Empty<InvoiceLineReading>(),100m) is null, "no itemization");
+Console.WriteLine("Invoice line validation checks passed.");
+
+ExpenseDraftResult LoanPreview(InvoiceLineAssessment? assessment = null, decimal? vat = null,
+    bool loanConfirmed = true, bool paymentConfirmed = true, bool noVatConfirmed = true,
+    bool feeConfirmed = true, string? account = "2350") =>
+    LoanPostingPreview.Build(Validate(kind:"invoice", gross:5437m, vat:0m),
+        assessment ?? loanAssessment, 5437m, vat, account, "1930", loanConfirmed,
+        paymentConfirmed, noVatConfirmed, feeConfirmed);
+var loanPreview = LoanPreview();
+Check(loanPreview.HasBalancedPreview, "loan preview balanced");
+Check(loanPreview.Lines.Single(l => l.Account == "2350").Debit == 4923.47m, "principal reduces liability");
+Check(loanPreview.Lines.Single(l => l.Account == "8410").Debit == 394.12m, "interest separate");
+Check(loanPreview.Lines.Single(l => l.Account == "6991").Debit == 119m, "fees separate");
+Check(loanPreview.Lines.Single(l => l.Account == "3740").Debit == 0.41m, "rounding separate");
+Check(loanPreview.Lines.Single(l => l.Account == "1930").Credit == 5437m, "payment total");
+Check(LoanPreview(noVatConfirmed:false).Lines.Count == 0, "missing VAT confirmation");
+Check(LoanPreview(vat:1m).Lines.Count == 0, "positive VAT blocked");
+Check(LoanPreview(loanConfirmed:false).Lines.Count == 0, "missing loan confirmation");
+Check(LoanPreview(paymentConfirmed:false).Lines.Count == 0, "missing payment confirmation");
+Check(LoanPreview(feeConfirmed:false).Lines.Count == 0, "missing fee confirmation");
+Check(LoanPreview(account:"5611").Lines.Count == 0, "expense account cannot represent principal");
+Check(LoanPreview(InvoiceLineValidation.Assess(mixed,1233m)).Lines.Count == 0, "mixed invoice blocked");
+Check(LoanPostingPreview.Build(Validate(kind:"invoice",gross:5437m,vat:0m,test:true), loanAssessment,
+    5437m,null,"2350","1930",true,true,true,true).Lines.Count == 0, "test original blocked");
+Console.WriteLine("Loan posting preview checks passed.");
+
+var mixedAssessment = InvoiceLineValidation.Assess(mixed,1233m);
+Check(InvoiceAllocationRules.NeedsAllocation(mixedAssessment,"complex"), "mixed requires owner");
+Check(!InvoiceAllocationRules.NeedsAllocation(loanAssessment,"complex"), "loan not mixed");
+var allocations = mixed.Select((l,i) => new LineAllocation(i,i == 0 ? 100 : i == 1 ? 50 : 0)).ToArray();
+var allocated = InvoiceAllocationRules.Build(mixedAssessment,1233m,allocations,Guid.Empty,DateTimeOffset.UtcNow);
+Check(allocated is { BusinessAmount:373.50m, PrivateAmount:859.50m }, "mixed gross allocation");
+Check(InvoiceAllocationRules.Build(mixedAssessment,1233m,allocations.Skip(1).ToArray(),Guid.Empty,DateTimeOffset.UtcNow) is null,"missing allocation");
+Check(InvoiceAllocationRules.Build(mixedAssessment,1233m,allocations.Select(x => x with {Index=0}).ToArray(),Guid.Empty,DateTimeOffset.UtcNow) is null,"duplicate index");
+Check(InvoiceAllocationRules.Build(mixedAssessment,1233m,allocations.Select(x => x with {BusinessPercent=101}).ToArray(),Guid.Empty,DateTimeOffset.UtcNow) is null,"invalid percentage");
+Check(InvoiceAllocationRules.Build(mixedAssessment,1232m,allocations,Guid.Empty,DateTimeOffset.UtcNow) is null,"mismatch");
+Console.WriteLine("Invoice allocation checks passed.");
+
+var recurringLines = new[] { new InvoiceLineReading("Mobile 25GB",249m,"expense","1677"), new InvoiceLineReading("Mobile 25GB",249m,"expense","3880") };
+var previous = InvoiceLineValidation.Assess(recurringLines,498m)!;
+var previousAllocation = InvoiceAllocationRules.Build(previous,498m,new[]{new LineAllocation(0,100),new LineAllocation(1,0)},Guid.Empty,DateTimeOffset.UtcNow)!;
+var next = InvoiceLineValidation.Assess(recurringLines.Reverse().Select(l=>l with {Amount=269m}).ToArray(),538m)!;
+Check(RecurringAllocationRules.Suggest(next,new[]{(previous,previousAllocation)}).SequenceEqual(new[]{new LineAllocation(0,0),new LineAllocation(1,100)}),"stable suffix across price and order changes");
+var noSuffix = InvoiceLineValidation.Assess(recurringLines.Select(l=>l with {SubscriptionSuffix=null}).ToArray(),498m)!;
+Check(RecurringAllocationRules.Suggest(noSuffix,new[]{(previous,previousAllocation)}).Count==0,"missing identity");
+var duplicate = InvoiceLineValidation.Assess(new[]{recurringLines[0],recurringLines[0]},498m)!;
+Check(RecurringAllocationRules.Suggest(duplicate,new[]{(previous,previousAllocation)}).Count==0,"duplicate identity");
+var conflicting = previousAllocation with {Choices=new[]{new LineAllocation(0,0),new LineAllocation(1,0)}};
+Check(RecurringAllocationRules.Suggest(next,new[]{(previous,previousAllocation),(previous,conflicting)}).Count==1,"conflicting history suppressed");
+Console.WriteLine("Recurring allocation checks passed.");
+
+var swedish = InvoiceLineValidation.Assess(new[]{
+    new InvoiceLineReading("Mobilabonnemang 25 GB",269m,"expense","1677"),
+    new InvoiceLineReading("Mobilabonnemang 25 GB",269m,"expense","3880")},538m)!;
+Check(RecurringAllocationRules.Suggest(swedish,new[]{(previous,previousAllocation)}).SequenceEqual(new[]{new LineAllocation(0,100),new LineAllocation(1,0)}),"Swedish descriptions retain exact plan identity");
+
+string Work(string[] issues,string analysis="sorted",string? posting="done",string status="needs_review",bool hasPosting=false,bool ordinary=true,bool testDoc=false) =>
+    Taxora.Api.Admin.AdminWorkRouting.Classify(status,hasPosting,analysis,posting,ordinary,testDoc,issues);
+Check(Work(new[]{"allocation_required","special_classification"})=="owner_action","Comviq owner work");
+Check(Work(new[]{"loan_review","special_classification","invalid_or_missing_vat"})=="special_review","loan not technical failure");
+Check(Work(new[]{"allocation_required","line_total_mismatch"})=="admin_action","technical mismatch takes priority");
+Check(Work(new[]{"missing_lines","special_classification"})=="admin_action","legacy complex needs analysis");
+Check(Work(new[]{"missing_lines"})=="special_review","ordinary legacy not technical");
+Check(Work(Array.Empty<string>(),analysis:"failed")=="admin_action","failed analysis");
+Check(Work(Array.Empty<string>(),posting:"queued")=="processing","queued not actionable");
+Check(Work(new[]{"line_total_mismatch"},status:"reviewed")=="none","reviewed protected");
+Check(Work(new[]{"line_total_mismatch"},hasPosting:true)=="none","posted protected");
+Check(Work(new[]{"line_total_mismatch"},testDoc:true)=="none","test not actionable");
+Check(Work(new[]{"missing_hint"},ordinary:false)=="none","income excluded");
+Console.WriteLine("Admin work routing checks passed.");
+
+var detailed = RecurringAllocationRules.SuggestDetailed(next,new[]{(previous,previousAllocation)});
+Check(detailed.Count==2 && detailed.All(s=>s.PriceChanged),"price changes flagged for recurring matches");
+Check(RecurringAllocationRules.SuggestDetailed(previous,new[]{(previous,previousAllocation)}).All(s=>!s.PriceChanged),"unchanged prices not flagged");
+var changedPlan=InvoiceLineValidation.Assess(new[]{new InvoiceLineReading("Mobilabonnemang 50 GB",269m,"expense","1677")},269m)!;
+Check(RecurringAllocationRules.SuggestDetailed(changedPlan,new[]{(previous,previousAllocation)}).Count==0,"changed plan never inherits earlier allocation");
+Check(RecurringAllocationRules.SuggestDetailed(next,new[]{(previous,previousAllocation),(previous,conflicting)}).Count==1,"conflicting history never prefilled");
+Console.WriteLine("Recurring allocation suggestions checks passed.");
+
+string Primary(params string[] issues) => Taxora.Api.Admin.AdminWorkRouting.PrimaryIssue(issues);
+Check(Primary("special_classification","missing_lines","invalid_or_missing_vat")=="missing_lines","missing line group before generic classification");
+Check(Primary("allocation_required","line_total_mismatch")=="line_total_mismatch","technical symptom before owner question");
+Check(Primary("line_total_mismatch","allocation_required")=="line_total_mismatch","symptom independent of source order");
+Check(Primary("posting_failed","analysis_failed")=="analysis_failed","failed analysis before downstream posting");
+Check(Primary("unknown_z","unknown_a")=="unknown_a","deterministic unknown diagnostic");
+Check(Primary()=="unknown_issue","empty diagnostics safe");
+Console.WriteLine("Admin primary diagnostic symptom checks passed.");
+
+string Problem(string? supplier,string kind,string issue) => Taxora.Api.Admin.AdminWorkRouting.ProblemKey(supplier,kind,issue);
+Check(Problem(" Comviq ","invoice","missing_lines")==Problem("COMVIQ","invoice","missing_lines"),"normalize supplier case and outer spaces");
+Check(Problem("Comviq","invoice","missing_lines")!=Problem("Comviq","receipt","missing_lines"),"document types stay separate");
+Check(Problem("Comviq","invoice","missing_lines")!=Problem("Comviq","invoice","line_total_mismatch"),"distinct symptoms stay separate");
+Check(Problem(null,"invoice","missing_lines")!=Problem("Comviq","invoice","missing_lines"),"unknown supplier stays separate");
+Console.WriteLine("Admin problem group identity checks passed.");
+
+var loanSplit=LoanPostingPreview.Breakdown(loanAssessment,5437m);
+Check(loanSplit is {Principal:4923.47m,Interest:394.12m,Fees:119m,Rounding:0.41m,CostAmount:513.53m},"generic financing split");
+Check(LoanPostingPreview.Breakdown(mixedAssessment,1233m) is null,"mixed invoice not financing");
+Check(LoanPostingPreview.Breakdown(loanAssessment,5436m) is null,"mismatched loan total rejected");
+Check(LoanPostingPreview.Breakdown(InvoiceLineValidation.Assess(new[]{new InvoiceLineReading("Amortering",100m,"loan_principal")},100m),100m) is {CostAmount:0m},"principal only zero cost");
+Console.WriteLine("Financing breakdown checks passed.");
+
+var identity=LoanRegistrationRules.Extract(new LoanIdentityReading("0123","Testbil","ABC12D",76490.17m,"after_payment"),loanAssessment,5437m);
+Check(identity is {ContractSuffix:"0123",VehicleRegistration:"ABC12D",ReportedBalance:76490.17m,BalanceBasis:"after_payment"},"visible financing evidence retained");
+var proposal=LoanRegistrationRules.Propose("Valfri Bank",identity);
+Check(proposal is {Label:"Valfri Bank · 0123",Lender:"Valfri Bank",ReferenceSuffix:"0123"},"generic lender proposal");
+Check(LoanRegistrationRules.Extract(new LoanIdentityReading("123456",null,null,null,null),loanAssessment,5437m) is null,"no full contract identifiers");
+Check(LoanRegistrationRules.Extract(new LoanIdentityReading("0123",null,null,null,null),mixedAssessment,1233m) is null,"no proposal for mixed invoice");
+Check(LoanRegistrationRules.Extract(new LoanIdentityReading("0123",null,"invalid",-1m,"after_payment"),loanAssessment,5437m) is {VehicleRegistration:null,ReportedBalance:null},"invalid optional values omitted");
+Check(LoanRegistrationRules.Extract(new LoanIdentityReading("0123",null,null,200m,null),loanAssessment,5437m) is {ReportedBalance:null},"balance without basis omitted");
+Console.WriteLine("Loan registration proposal checks passed.");
+
+var loanCandidate=new LoanMatchCandidate(Guid.NewGuid(),Guid.NewGuid(),"Billån","VALFRI BANK","0123",false,"ABC12D","Testbil");
+Check(LoanRegistrationRules.Match(proposal,new[]{loanCandidate}) is {State:"match"},"unique lender and suffix with consistent vehicle suggests match");
+Check(LoanRegistrationRules.Match(proposal,Array.Empty<LoanMatchCandidate>()).State=="new","no candidate suggests new");
+Check(LoanRegistrationRules.Match(proposal,new[]{loanCandidate,loanCandidate with {Id=Guid.NewGuid()}}).State=="review","ambiguous matches blocked");
+Check(LoanRegistrationRules.Match(proposal,new[]{loanCandidate with {Archived=true}}).State=="review","archived loan never suggested");
+Check(LoanRegistrationRules.Match(proposal,new[]{loanCandidate with {ReferenceSuffix=null}}).State=="review","unidentified existing loan blocks registration");
+Check(LoanRegistrationRules.Match(proposal,new[]{loanCandidate with {VehicleRegistration="DEF456"}}).State=="review","conflicting registration blocks match");
+Check(LoanRegistrationRules.Match(proposal,new[]{loanCandidate with {VehicleModel="Annan bil"}}).State=="review","conflicting model blocks match");
+Check(LoanRegistrationRules.Match(proposal,new[]{loanCandidate with {Lender="Annan Bank"}}).State=="new","lender must match exactly, not suffix alone");
+Check(LoanRegistrationRules.Match(null,new[]{loanCandidate}).State=="unavailable","missing identity never matched");
+Console.WriteLine("Loan match checks passed.");
+
+LoanNoticeEvidence Notice(int month,decimal? balance,string? basis="after_payment",decimal principal=4000m)=>
+    new(Guid.NewGuid(),new DateOnly(2025,month,5),principal,450m,50m,0m,balance,basis);
+var julyNotice=Notice(7,76000m);
+var augustNotice=Notice(8,72000m);
+var timeline=LoanBalanceRules.Build(new[]{augustNotice,julyNotice}).Notices;
+Check(timeline.Count==2&&timeline[0] is {Comparison:"consistent",Difference:0m,ExpectedBefore:76000m,ExpectedAfter:72000m},"ordered matching notice balances");
+Check(LoanBalanceRules.Build(new[]{julyNotice,Notice(8,76000m,"before_payment")}).Notices[0] is {Comparison:"consistent",ExpectedAfter:72000m},"before-payment balance normalized");
+Check(LoanBalanceRules.Build(new[]{julyNotice,Notice(8,73000m)}).Notices[0] is {Comparison:"difference",Difference:1000m},"difference surfaced not silently adjusted");
+Check(LoanBalanceRules.Build(new[]{julyNotice,Notice(9,68000m)}).Notices[0].Comparison=="gap","missing month not reconciled");
+Check(LoanBalanceRules.Build(new[]{julyNotice,Notice(7,75000m),augustNotice}).Notices.All(n=>n.Comparison=="multiple"),"multiple notices block adjacent comparisons");
+Check(LoanBalanceRules.Build(new[]{julyNotice,Notice(8,null)}).Notices[0] is {Comparison:"unknown",ExpectedAfter:null},"missing balance not inferred");
+Check(LoanBalanceRules.Build(new[]{Notice(7,76000m,"unspecified"),augustNotice}).Notices[0].Comparison=="unknown","unknown basis not compared");
+Check(LoanBalanceRules.Build(new[]{Notice(7,100m,"before_payment")}).Notices[0] is {Comparison:"unknown",ExpectedAfter:null},"negative expected balance rejected");
+Check(LoanBalanceRules.Build(new[]{julyNotice,julyNotice}).Notices.Count==0,"ambiguous repeated ID not counted");
+Check(LoanBalanceRules.Build(Array.Empty<LoanNoticeEvidence>()).Notices.Count==0,"empty history");
+Console.WriteLine("Loan notice comparison checks passed.");
+
+var leaseLines=InvoiceLineValidation.Assess(new[]{new InvoiceLineReading("Månadshyra",5000m,"lease_periodic"),new InvoiceLineReading("Aviavgift",50m,"fee")},5050m);
+Check(LeaseRules.Breakdown(leaseLines,5050m) is {PeriodicAmount:5000m,Fees:50m,Total:5050m},"ordinary lease gross split");
+Check(LeaseRules.IsLease("complex",leaseLines),"mixed category with lease line still routed as lease");
+Check(LeaseRules.Breakdown(leaseLines,5049m) is null,"lease total mismatch");
+foreach(var special in new[]{"lease_initial","lease_deposit","lease_buyout","lease_other","loan_principal","asset_installment","expense"})
+{
+    var complexLease=InvoiceLineValidation.Assess(new[]{new InvoiceLineReading("Månadshyra",5000m,"lease_periodic"),new InvoiceLineReading("Annan post",1000m,special)},6000m);
+    Check(LeaseRules.Breakdown(complexLease,6000m) is null,"special line excluded "+special);
+    Check(!InvoiceAllocationRules.NeedsAllocation(complexLease,"complex"),"no gross allocation bypass "+special);
+}
+Check(LoanPostingPreview.Breakdown(leaseLines,5050m) is null,"lease never loan");
+Check(LeaseRules.Breakdown(null,5050m) is null,"legacy lease not guessed");
+Console.WriteLine("Lease validation checks passed.");

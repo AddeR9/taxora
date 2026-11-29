@@ -268,6 +268,15 @@ public static class AgencyDocumentEndpoints
             if (doc.GrossAmount is not decimal gross || gross <= 0 || doc.VatAmount is not decimal vat ||
                 vat < 0 || vat > gross || input.DeductibleVat!.Value > vat || input.DeductibleVat.Value >= gross)
                 return Results.BadRequest(new { message = "Kontrollera belopp och avdragsgill moms. Avancerad kontering stöds ännu inte." });
+            if(doc.PostingHintsJson!=null)
+            {
+                PostingHint? hint;
+                try{hint=JsonSerializer.Deserialize<PostingHint>(doc.PostingHintsJson,new JsonSerializerOptions(JsonSerializerDefaults.Web));}
+                catch(JsonException){return Results.Conflict(new {message="Klassificeringen behöver granskas."});}
+                if(hint is not null && (LeaseRules.IsLease(hint.Category,hint.InvoiceLines)||hint.ExpenseAccount=="5615") &&
+                    (LeaseRules.Breakdown(hint.InvoiceLines,gross) is null||hint.LeaseConfirmation is null||input.ExpenseAccount!="5615"))
+                    return Results.Conflict(new {message="Leasingunderlaget kräver särskild bedömning innan kontering."});
+            }
             var deductible = input.DeductibleVat.Value;
             var lines = new List<PostingLine> { new(input.ExpenseAccount, gross - deductible, 0) };
             if (deductible > 0) lines.Add(new("2641", deductible, 0));

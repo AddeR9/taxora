@@ -57,6 +57,9 @@ for portal, email in [("taxi", "onboarding-taxi@example.test"), ("agency", "onbo
     assert loaded["complete"] and loaded["phoneNumber"] == data["phoneNumber"]
     request("/api/agencies/clients")
     if portal == "agency":
+        request("/api/business-loans", status=403)
+        request("/api/business-loans/" + registered_loan["id"] + "/history", status=403)
+        request("/api/business-vehicles", status=403)
         # Agency onboarding must not provision an unrelated taxi organization.
         assert not request("/api/account/profile?portal=taxi")["complete"]
         overview = "/api/agencies/clients/monthly-overview?month=2026-10"
@@ -84,6 +87,10 @@ for portal, email in [("taxi", "onboarding-taxi@example.test"), ("agency", "onbo
         customer_email = "monthly-overview-customer@example.test"
         customer = session(customer_email)
         customer("/api/account/profile?portal=taxi", "PUT", data)
+        assert customer("/api/business-loans") == []
+        customer("/api/business-loans/" + registered_loan["id"] + "/history", status=404)
+        assert customer("/api/business-vehicles") == []
+        customer("/api/business-loans/" + registered_loan["id"] + "/archive", "PUT", {"revision": registered_loan["revision"], "confirmed": True}, status=404)
         assert customer(overview) == []
         request("/api/agencies/" + firms[0]["id"] + "/invite-customer", "POST", {"email": customer_email})
         assert request(overview) == []  # pending links cannot disclose data
@@ -134,6 +141,36 @@ for portal, email in [("taxi", "onboarding-taxi@example.test"), ("agency", "onbo
         assert request(notices + "?unread=false")["rows"] == []
         customer("/api/auth/logout", "POST")
     else:
+        vehicle_path = "/api/business-vehicles"
+        assert request(vehicle_path) == []
+        request(vehicle_path, "POST", {"registration":"ABC12D","model":"Testbil","confirmed":False}, status=400)
+        request(vehicle_path, "POST", {"registration":"invalid","confirmed":True}, status=400)
+        vehicle = request(vehicle_path, "POST", {"registration":"abc 12d","model":"Testbil","confirmed":True})
+        assert vehicle["registration"] == "ABC12D"
+        assert request(vehicle_path)[0]["id"] == vehicle["id"]
+        request(vehicle_path, "POST", {"registration":"ABC12D","confirmed":True}, status=409)
+        loan_path = "/api/business-loans"
+        assert request(loan_path) == []
+        loan_data = {"label": "Billån 1", "lender": "Test Finans", "referenceSuffix": "1234", "confirmed": True}
+        request(loan_path, "POST", {**loan_data, "confirmed": False}, status=400)
+        request(loan_path, "POST", {**loan_data, "referenceSuffix": "123456"}, status=400)
+        registered_loan = request(loan_path, "POST", loan_data)
+        assert registered_loan["label"] == "Billån 1" and registered_loan["referenceSuffix"] == "1234"
+        loaded_loans = request(loan_path)
+        assert len(loaded_loans) == 1
+        assert all(loaded_loans[0][key] == registered_loan[key] for key in ["id","revision","label","lender","referenceSuffix","archivedAt"])
+        request(loan_path, "POST", {**loan_data, "label": " BILLÅN 1 "}, status=409)
+        history_path = loan_path + "/" + registered_loan["id"] + "/history"
+        assert request(history_path) == {"notices": []}
+        archive_path = loan_path + "/" + registered_loan["id"] + "/archive"
+        request(archive_path, "PUT", {"revision": "00000000-0000-0000-0000-000000000001", "confirmed": True}, status=409)
+        request(archive_path, "PUT", {"revision": registered_loan["revision"], "confirmed": False}, status=400)
+        archived = request(archive_path, "PUT", {"revision": registered_loan["revision"], "confirmed": True})
+        assert archived["archivedAt"] and archived["revision"] != registered_loan["revision"]
+        assert request(history_path) == {"notices": []}
+        loaded_loans = request(loan_path)
+        assert len(loaded_loans) == 1 and loaded_loans[0]["archivedAt"]
+        assert all(loaded_loans[0][key] == archived[key] for key in ["id","revision","label","lender","referenceSuffix"])
         request("/api/account/reporting-centers")
         assert request("/api/account/notifications") == []
         missing_id = "00000000-0000-0000-0000-000000000001"

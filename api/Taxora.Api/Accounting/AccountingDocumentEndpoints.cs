@@ -13,6 +13,15 @@ public sealed record AccountingDocumentUpdate(string? Month, string? Kind);
 public sealed record ExpensePreviewInput(string? ExpenseAccount, string? PaymentAccount,
     decimal? DeductibleVat, bool PaymentConfirmed, bool VatConfirmed);
 
+public sealed record LoanPreviewInput(Guid Revision, string? LoanAccount, string? PaymentAccount,
+    bool LoanConfirmed, bool PaymentConfirmed, bool NoVatConfirmed, bool FeeTreatmentConfirmed);
+
+public sealed record LoanConfirmationInput(Guid Revision, bool Confirmed, bool RegisterLoan = false, bool RegisterVehicle = false, Guid? ExistingLoanId = null, Guid? ExistingLoanRevision = null);
+
+public sealed record LeaseConfirmationInput(Guid Revision,bool Confirmed);
+
+public sealed record AllocationInput(Guid Revision, LineAllocation[]? Choices);
+
 public static class AccountingDocumentEndpoints
 {
     private const int MaxBytes = 25 * 1024 * 1024;
@@ -35,7 +44,8 @@ public static class AccountingDocumentEndpoints
             PostingHint? hint = d.PostingHintsJson is null ? null :
                 System.Text.Json.JsonSerializer.Deserialize<PostingHint>(d.PostingHintsJson,
                     new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
-            if (hint?.IsTestDocument == true) return false;
+            if (hint?.IsTestDocument == true || hint?.InvoiceLines?.Lines.Any(l=>l.Nature=="loan_principal")==true) return false;
+            if(LeaseRules.IsLease(hint?.Category,hint?.InvoiceLines) || hint?.ExpenseAccount=="5615")return d.Status=="reviewed"&&d.PostingJson!=null;
             return (d.Status == "reviewed" && d.PostingJson != null) ||
                 (hint?.ExpenseAccount != null && hint.DocumentKind == d.Kind);
         }
@@ -61,6 +71,13 @@ public static class AccountingDocumentEndpoints
             d.GrossAmount, d.VatAmount, false, hint.IsTestDocument, DateOnly.FromDateTime(now.DateTime));
     }
 
+    private static PostingHint? ReadHint(AccountingDocument d)
+    {
+        try { return d.PostingHintsJson is null ? null : System.Text.Json.JsonSerializer.Deserialize<PostingHint>(d.PostingHintsJson,
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)); }
+        catch (System.Text.Json.JsonException) { return null; }
+    }
+
     private static string? ExpenseAccountHint(AccountingDocument d)
     {
         if (d.PostingHintsJson is null || d.PostingJson != null) return null;
@@ -76,13 +93,81 @@ public static class AccountingDocumentEndpoints
     private static ExpenseGuidance? Guidance(AccountingDocument d)
     {
         if (d.PostingJson != null || ExpenseValidation(d) is not { } validation) return null;
-        return ExpenseReviewGuidance.Build(validation, ExpenseAccountHint(d), d.VatAmount);
+        var hint=ReadHint(d);
+        return ExpenseReviewGuidance.Build(validation, LeaseRules.IsLease(hint?.Category,hint?.InvoiceLines)?null:ExpenseAccountHint(d), d.VatAmount);
+    }
+
+    private static object? AllocationView(AccountingDocument d)
+    {
+        var hint = ReadHint(d);
+        if (d.Kind is not ("receipt" or "invoice") || d.AnalysisState != "sorted" || d.Status != "needs_review" ||
+            d.PostingJson != null || d.IncomeStatementJson != null || hint is null || hint.IsTestDocument ||
+            hint.DocumentKind != d.Kind || d.Currency != "SEK" || d.GrossAmount is not decimal gross ||
+            LeaseRules.IsLease(hint.Category,hint.InvoiceLines) || !InvoiceAllocationRules.NeedsAllocation(hint.InvoiceLines, hint.Category) ||
+            InvoiceLineValidation.Assess(hint.InvoiceLines!.Lines.ToArray(), gross) is not { Reconciled: true }) return null;
+        return new { lines = hint.InvoiceLines.Lines, allocation = hint.Allocation is null ? null : new {
+            hint.Allocation.Choices, hint.Allocation.BusinessAmount, hint.Allocation.PrivateAmount } };
+    }
+
+    internal static LoanBreakdown? FinancingBreakdown(AccountingDocument d, PostingHint? hint)
+    {
+        if (d.Kind!="invoice" || d.AnalysisState!="sorted" || d.Status!="needs_review" ||
+            d.PostingJson!=null || d.IncomeStatementJson!=null || d.PostingHintState!="done" ||
+            hint is null || hint.IsTestDocument || hint.DocumentKind!=d.Kind || hint.Allocation!=null || LeaseRules.IsLease(hint.Category,hint.InvoiceLines) ||
+            d.GrossAmount is not decimal gross || d.VatAmount is not (null or 0m)) return null;
+        var today=DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow,"Europe/Stockholm").DateTime);
+        // Missing VAT is permitted only to display a proposed split; the owner must explicitly confirm no VAT.
+        var metadata=ExpenseDocumentValidation.Validate(d.Kind,d.DocumentDate,d.Supplier,d.Currency,gross,
+            d.VatAmount??0m,false,hint.IsTestDocument,today);
+        return metadata.IsStructurallyValid ? LoanPostingPreview.Breakdown(hint.InvoiceLines,gross) : null;
+    }
+
+    private static async Task<LoanMatchResult> MatchLoan(TaxoraDb db,Guid organization,LoanRegistrationProposal? proposal,CancellationToken ct)
+    {
+        if(proposal is null)return new("unavailable");
+        // Scope both sides of the lookup to the current tenant. Keep archived loans in
+        // collision detection; never silently reactivate or attach them.
+        var candidates=await (from l in db.BusinessLoans.AsNoTracking()
+            where l.OrganizationId==organization
+            join v in db.BusinessVehicles.AsNoTracking().Where(v=>v.OrganizationId==organization)
+                on l.VehicleId equals (Guid?)v.Id into vehicles
+            from v in vehicles.DefaultIfEmpty()
+            select new LoanMatchCandidate(l.Id,l.Revision,l.Label,l.Lender,l.ReferenceSuffix,l.ArchivedAt!=null,
+                v==null?null:v.Registration,v==null?null:v.Model)).ToListAsync(ct);
+        return LoanRegistrationRules.Match(proposal,candidates);
+    }
+
+    private static object? FinancingView(AccountingDocument d)
+    {
+        var hint=ReadHint(d);
+        var split=FinancingBreakdown(d,hint);
+        return split is null ? null : new { breakdown=split, confirmed=hint!.LoanConfirmation!=null,
+            loanId=hint.LoanConfirmation?.LoanId, proposal=LoanRegistrationRules.Propose(d.Supplier,hint.LoanIdentity) };
+    }
+
+    private static object? LeaseView(AccountingDocument d)
+    {
+        var hint=ReadHint(d);
+        if(hint is null||hint.IsTestDocument||d.PostingJson!=null||d.IncomeStatementJson!=null||
+            !LeaseRules.IsLease(hint.Category,hint.InvoiceLines)&&hint.ExpenseAccount!="5615")return null;
+        var split=LeaseBreakdownFor(d,hint);
+        return new {state=split is null?"special_review":"periodic",breakdown=split,
+            confirmed=split!=null&&hint.LeaseConfirmation!=null,lines=hint.InvoiceLines?.Lines};
+    }
+
+    private static LeaseBreakdown? LeaseBreakdownFor(AccountingDocument d,PostingHint hint)
+    {
+        if(d.Kind!="invoice"||d.Status!="needs_review"||d.AnalysisState!="sorted"||d.PostingHintState!="done"||
+            d.PostingJson!=null||d.IncomeStatementJson!=null||hint.IsTestDocument||hint.DocumentKind!="invoice"||
+            hint.Allocation!=null||hint.LoanConfirmation!=null||d.GrossAmount is not decimal gross||
+            !LeaseRules.IsLease(hint.Category,hint.InvoiceLines)||ExpenseValidation(d)?.IsStructurallyValid!=true)return null;
+        return LeaseRules.Breakdown(hint.InvoiceLines,gross);
     }
 
     private static object Dto(AccountingDocument d) => new
     {
         d.Id, d.FileName, d.ContentType, d.ByteLength, d.Kind, d.Period, d.Status, d.CreatedAt,
-        d.AnalysisState, d.DocumentDate, d.Supplier, d.Currency, d.GrossAmount, d.VatAmount, d.ReviewedAt, d.IncomeStatementJson, isExpenseCandidate = IsExpenseCandidate(d), expenseValidation = ExpenseValidation(d), expenseAccountHint = ExpenseAccountHint(d), expenseGuidance = Guidance(d), d.Revision, hasPosting = d.PostingJson != null
+        d.AnalysisState, d.DocumentDate, d.Supplier, d.Currency, d.GrossAmount, d.VatAmount, d.ReviewedAt, d.IncomeStatementJson, isExpenseCandidate = IsExpenseCandidate(d), expenseValidation = ExpenseValidation(d), expenseAccountHint = ExpenseAccountHint(d), expenseGuidance = Guidance(d), d.Revision, hasPosting = d.PostingJson != null, invoiceAllocation = AllocationView(d), financing = FinancingView(d), lease = LeaseView(d)
     };
 
     private static string? Detect(byte[] b)
@@ -188,6 +273,8 @@ public static class AccountingDocumentEndpoints
                 d.Id == id && d.OrganizationId == owner.Value.Organization &&
                 d.ExcludedAt == null && d.PostingJson == null, ct);
             if (doc is null) return Results.NotFound();
+            if (LeaseView(doc) is not null || AllocationView(doc) is not null || ReadHint(doc)?.InvoiceLines?.Lines.Any(l => l.Nature is "loan_principal" or "asset_installment") == true)
+                return Results.Conflict(new { code = "special_review_required" });
             var validation = ExpenseValidation(doc);
             if (validation is null || doc.GrossAmount is not decimal gross || doc.VatAmount is not decimal vat)
                 return Results.Conflict(new { code = "expense_validation_unavailable" });
@@ -197,6 +284,207 @@ public static class AccountingDocumentEndpoints
                 preview = ExpensePostingPreview.Build(validation, gross, vat, input.ExpenseAccount,
                     input.PaymentAccount, input.DeductibleVat, input.PaymentConfirmed, input.VatConfirmed)
             });
+        }).RequireRateLimiting("profile-update");
+
+        // Suggestions derive only from earlier owner-confirmed documents in the same organization.
+        api.MapGet("/{id:guid}/allocation-suggestions", async (Guid id, HttpContext http, TaxoraDb db, CancellationToken ct) =>
+        {
+            var owner = await Owner(http, db, ct);
+            if (owner is null) return Results.Forbid();
+            http.Response.Headers.CacheControl = "no-store";
+            var doc = await db.AccountingDocuments.AsNoTracking().FirstOrDefaultAsync(d =>
+                d.Id == id && d.OrganizationId == owner.Value.Organization && d.ExcludedAt == null, ct);
+            if (doc is null) return Results.NotFound();
+            var hint = ReadHint(doc);
+            if (AllocationView(doc) is null || hint?.InvoiceLines is null || hint.Allocation is not null ||
+                string.IsNullOrWhiteSpace(doc.Supplier) || doc.DocumentDate is null)
+                return Results.Ok(new { revision = doc.Revision, choices = Array.Empty<LineAllocation>(), priceChangedIndices = Array.Empty<int>() });
+            var prior = await db.AccountingDocuments.AsNoTracking().Where(d =>
+                d.OrganizationId == owner.Value.Organization && d.Id != id && d.ExcludedAt == null &&
+                d.Supplier == doc.Supplier && d.Currency == "SEK" && d.Kind == doc.Kind &&
+                d.AnalysisState == "sorted" && d.DocumentDate < doc.DocumentDate && d.PostingHintsJson != null)
+                .OrderByDescending(d => d.DocumentDate).ThenByDescending(d => d.CreatedAt).Take(100).ToListAsync(ct);
+            var history = prior.Select(ReadHint).Where(h => h is { IsTestDocument: false, InvoiceLines: not null, Allocation: not null })
+                .Select(h => (h!.InvoiceLines!, h.Allocation!));
+            var suggestions = RecurringAllocationRules.SuggestDetailed(hint.InvoiceLines,history);
+            return Results.Ok(new { revision = doc.Revision,
+                choices = suggestions.Select(s=>new LineAllocation(s.Index,s.BusinessPercent)),
+                priceChangedIndices = suggestions.Where(s=>s.PriceChanged).Select(s=>s.Index) });
+        }).RequireRateLimiting("profile-update");
+
+        // Save owner-confirmed allocation only; no posting or cost summary changes.
+        api.MapPut("/{id:guid}/invoice-allocation", async (Guid id, AllocationInput input,
+            HttpContext http, IAntiforgery antiforgery, TaxoraDb db, CancellationToken ct) =>
+        {
+            var owner = await Owner(http, db, ct);
+            if (owner is null) return Results.Forbid();
+            if (!await antiforgery.IsRequestValidAsync(http)) return Results.BadRequest();
+            http.Response.Headers.CacheControl = "no-store";
+            var doc = await db.AccountingDocuments.AsNoTracking().FirstOrDefaultAsync(d =>
+                d.Id == id && d.OrganizationId == owner.Value.Organization && d.ExcludedAt == null &&
+                d.PostingJson == null && d.Status == "needs_review", ct);
+            if (doc is null) return Results.NotFound();
+            if (doc.Revision != input.Revision) return Results.Conflict(new { code = "stale_revision" });
+            if (AllocationView(doc) is null || doc.GrossAmount is not decimal gross || ReadHint(doc) is not { } hint)
+                return Results.Conflict(new { code = "allocation_unavailable" });
+            var allocation = InvoiceAllocationRules.Build(hint.InvoiceLines, gross, input.Choices, owner.Value.User, DateTimeOffset.UtcNow);
+            if (allocation is null) return Results.BadRequest(new { code = "invalid_allocation" });
+            var json = System.Text.Json.JsonSerializer.Serialize(hint with { Allocation = allocation },
+                new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+            var revision = Guid.NewGuid();
+            var count = await db.AccountingDocuments.Where(d => d.Id == id && d.OrganizationId == owner.Value.Organization &&
+                d.Revision == input.Revision && d.ExcludedAt == null && d.PostingJson == null && d.Status == "needs_review" &&
+                d.AnalysisState == "sorted" && d.PostingHintState != "processing" && d.PostingHintState != "queued")
+                .ExecuteUpdateAsync(s => s.SetProperty(d => d.PostingHintsJson, json).SetProperty(d => d.Revision, revision), ct);
+            if (count != 1) return Results.Conflict(new { code = "stale_revision" });
+            return Results.Ok(new { revision, allocation = new { allocation.Choices, allocation.BusinessAmount, allocation.PrivateAmount } });
+        }).RequireRateLimiting("profile-update");
+
+        // Confirm only a recurring rental invoice. This does not determine deductible VAT,
+        // accounting treatment of the lease agreement, payment or a journal entry.
+        api.MapPut("/{id:guid}/lease-confirmation",async(Guid id,LeaseConfirmationInput input,
+            HttpContext http,IAntiforgery antiforgery,TaxoraDb db,CancellationToken ct)=>
+        {
+            var owner=await Owner(http,db,ct);
+            if(owner is null)return Results.StatusCode(403);
+            if(!await antiforgery.IsRequestValidAsync(http)||!input.Confirmed)return Results.BadRequest();
+            http.Response.Headers.CacheControl="no-store";
+            var target=db.AccountingDocuments.Where(d=>d.Id==id&&d.OrganizationId==owner.Value.Organization&&
+                d.ExcludedAt==null&&d.Revision==input.Revision&&d.Status=="needs_review"&&d.PostingJson==null&&
+                d.AnalysisState=="sorted"&&d.PostingHintState=="done");
+            var doc=await target.AsNoTracking().SingleOrDefaultAsync(ct);
+            if(doc is null)return Results.Conflict(new {code="stale_revision"});
+            var hint=ReadHint(doc);
+            if(hint is null||LeaseBreakdownFor(doc,hint) is not { } split)
+                return Results.Conflict(new {code="lease_validation_unavailable"});
+            var next=Guid.NewGuid();
+            var json=System.Text.Json.JsonSerializer.Serialize(hint with {
+                LeaseConfirmation=new LeaseConfirmation(owner.Value.User,DateTimeOffset.UtcNow)},
+                new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+            if(await target.ExecuteUpdateAsync(s=>s.SetProperty(d=>d.PostingHintsJson,json).SetProperty(d=>d.Revision,next),ct)!=1)
+                return Results.Conflict(new {code="stale_revision"});
+            return Results.Ok(new {revision=next,lease=new {state="periodic",breakdown=split,confirmed=true,lines=hint.InvoiceLines?.Lines}});
+        }).RequireRateLimiting("profile-update");
+
+        // Read-only, on-demand matching; no extra AI call and no document changes.
+        api.MapGet("/{id:guid}/loan-match",async(Guid id,HttpContext http,TaxoraDb db,CancellationToken ct)=>
+        {
+            var owner=await Owner(http,db,ct);
+            if(owner is null)return Results.StatusCode(403);
+            http.Response.Headers.CacheControl="no-store";
+            var doc=await db.AccountingDocuments.AsNoTracking().SingleOrDefaultAsync(d=>d.Id==id&&d.OrganizationId==owner.Value.Organization&&d.ExcludedAt==null,ct);
+            if(doc is null)return Results.NotFound();
+            var hint=ReadHint(doc);
+            if(FinancingBreakdown(doc,hint) is null||hint is null)return Results.Conflict(new {code="loan_validation_unavailable"});
+            var match=hint.LoanConfirmation?.LoanId!=null?new LoanMatchResult("linked"):
+                await MatchLoan(db,owner.Value.Organization,LoanRegistrationRules.Propose(doc.Supplier,hint.LoanIdentity),ct);
+            return Results.Ok(new {revision=doc.Revision,match});
+        });
+
+        // Confirm only a fully business-related loan notice with no VAT to deduct.
+        // Persist the owner's acknowledgement, never create a journal or adjust loan balances.
+        api.MapPut("/{id:guid}/loan-confirmation", async (Guid id,LoanConfirmationInput input,
+            HttpContext http,IAntiforgery antiforgery,TaxoraDb db,CancellationToken ct) =>
+        {
+            var owner=await Owner(http,db,ct);
+            if(owner is null)return Results.Forbid();
+            if(!await antiforgery.IsRequestValidAsync(http) || !input.Confirmed)return Results.BadRequest();
+            http.Response.Headers.CacheControl="no-store";
+            var target=db.AccountingDocuments.Where(d=>d.Id==id && d.OrganizationId==owner.Value.Organization &&
+                d.ExcludedAt==null && d.Revision==input.Revision && d.Status=="needs_review" && d.PostingJson==null &&
+                d.AnalysisState=="sorted" && d.PostingHintState=="done");
+            var doc=await target.AsNoTracking().SingleOrDefaultAsync(ct);
+            if(doc is null)return Results.Conflict(new { code="stale_revision" });
+            var hint=ReadHint(doc);
+            if(FinancingBreakdown(doc,hint) is not { } split || hint is null)
+                return Results.Conflict(new { code="loan_validation_unavailable" });
+            var proposal=LoanRegistrationRules.Propose(doc.Supplier,hint.LoanIdentity);
+            var loanId=hint.LoanConfirmation?.LoanId;
+            await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
+            Guid? vehicleId=null;
+            if(input.ExistingLoanId.HasValue!=input.ExistingLoanRevision.HasValue ||
+                (input.ExistingLoanId!=null&&input.RegisterLoan))return Results.BadRequest();
+            if(input.ExistingLoanId!=null)
+            {
+                if(loanId!=null)return Results.Conflict(new {message="Avin är redan kopplad till ett lån."});
+                var match=await MatchLoan(db,owner.Value.Organization,proposal,ct);
+                if(match.State!="match"||match.Candidate?.Id!=input.ExistingLoanId||
+                    match.Candidate?.Revision!=input.ExistingLoanRevision)
+                    return Results.Conflict(new {message="Låneförslaget har ändrats eller är osäkert. Uppdatera sidan."});
+                loanId=match.Candidate!.Id;
+            }
+            if(input.RegisterVehicle && !input.RegisterLoan)return Results.BadRequest(new {message="Registrera fordonet tillsammans med lånet."});
+            if(input.RegisterLoan)
+            {
+                if(proposal is null || loanId!=null)return Results.Conflict(new {message="Registreringsförslaget är inte tillgängligt."});
+                // Use the identical matching rule for suggestions and writes.
+                if((await MatchLoan(db,owner.Value.Organization,proposal,ct)).State!="new")
+                    return Results.Conflict(new {message="Ett möjligt befintligt lån finns redan. Uppdatera låneförslaget."});
+                if(input.RegisterVehicle)
+                {
+                    var registration=BusinessVehicleEndpoints.NormalizeRegistration(proposal.VehicleRegistration);
+                    if(registration is null)return Results.BadRequest(new {message="Registreringsnummer saknas."});
+                    var existing=await db.BusinessVehicles.SingleOrDefaultAsync(v=>v.OrganizationId==owner.Value.Organization&&v.Registration==registration,ct);
+                    if(existing!=null)
+                    {
+                        if(existing.Model!=null&&proposal.VehicleModel!=null&&!string.Equals(existing.Model,proposal.VehicleModel,StringComparison.OrdinalIgnoreCase))
+                            return Results.Conflict(new {message="Fordonets modell skiljer sig från registret. Kontrollera uppgifterna."});
+                        vehicleId=existing.Id;
+                    }
+                    else
+                    {
+                        var vehicle=new BusinessVehicle {OrganizationId=owner.Value.Organization,CreatedByUserId=owner.Value.User,
+                            Registration=registration,Model=proposal.VehicleModel};
+                        db.BusinessVehicles.Add(vehicle);
+                        vehicleId=vehicle.Id;
+                    }
+                }
+                var created=new BusinessLoan {OrganizationId=owner.Value.Organization,CreatedByUserId=owner.Value.User,
+                    Label=proposal.Label,NormalizedLabel=proposal.Label.ToUpperInvariant(),Lender=proposal.Lender,ReferenceSuffix=proposal.ReferenceSuffix,VehicleId=vehicleId};
+                db.BusinessLoans.Add(created);
+                try{await db.SaveChangesAsync(ct);}
+                catch(DbUpdateException ex) when(ex.InnerException is PostgresException {SqlState:"23505" or "40001"})
+                {return Results.Conflict(new {message="Lånet kan redan vara registrerat. Uppdatera sidan."});}
+                loanId=created.Id;
+            }
+            var next=Guid.NewGuid();
+            var json=System.Text.Json.JsonSerializer.Serialize(hint with {
+                LoanConfirmation=new LoanConfirmation(owner.Value.User,DateTimeOffset.UtcNow,loanId) },
+                new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+            var count=await target.ExecuteUpdateAsync(s=>s.SetProperty(d=>d.PostingHintsJson,json).SetProperty(d=>d.Revision,next),ct);
+            if(count!=1)return Results.Conflict(new { code="stale_revision" });
+            try{await tx.CommitAsync(ct);}
+            catch(PostgresException ex) when(ex.SqlState=="40001"){return Results.Conflict(new {message="Underlaget har ändrats. Uppdatera sidan."});}
+            return Results.Ok(new { revision=next, financing=new { breakdown=split,confirmed=true,loanId,proposal } });
+        }).RequireRateLimiting("profile-update");
+
+        // Separate read-only loan preview; never updates a balance or posts a journal.
+        api.MapPost("/{id:guid}/loan-preview", async (Guid id, LoanPreviewInput input,
+            HttpContext http, IAntiforgery antiforgery, TaxoraDb db, CancellationToken ct) =>
+        {
+            var owner = await Owner(http, db, ct);
+            if (owner is null) return Results.Forbid();
+            if (!await antiforgery.IsRequestValidAsync(http)) return Results.BadRequest();
+            http.Response.Headers.CacheControl = "no-store";
+            var doc = await db.AccountingDocuments.AsNoTracking().FirstOrDefaultAsync(d =>
+                d.Id == id && d.OrganizationId == owner.Value.Organization && d.ExcludedAt == null &&
+                d.PostingJson == null && d.Status == "needs_review", ct);
+            if (doc is null) return Results.NotFound();
+            if (doc.Revision != input.Revision) return Results.Conflict(new { code = "stale_revision" });
+            var hint = ReadHint(doc);
+            if (doc.Kind != "invoice" || doc.AnalysisState != "sorted" || doc.IncomeStatementJson != null ||
+                hint is null || hint.DocumentKind != doc.Kind || doc.GrossAmount is not decimal gross ||
+                hint.InvoiceLines is null)
+                return Results.Conflict(new { code = "loan_validation_unavailable" });
+            var now = TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow, "Europe/Stockholm");
+            // Missing VAT remains unknown in storage. Zero is used only for this explicitly confirmed calculation.
+            var validation = ExpenseDocumentValidation.Validate(doc.Kind, doc.DocumentDate, doc.Supplier,
+                doc.Currency, gross, doc.VatAmount ?? (input.NoVatConfirmed ? 0m : null),
+                false, hint.IsTestDocument, DateOnly.FromDateTime(now.DateTime));
+            return Results.Ok(new { revision = doc.Revision, ruleVersion = LoanPostingPreview.RuleVersion,
+                preview = LoanPostingPreview.Build(validation, hint.InvoiceLines, gross, doc.VatAmount,
+                    input.LoanAccount, input.PaymentAccount, input.LoanConfirmed, input.PaymentConfirmed,
+                    input.NoVatConfirmed, input.FeeTreatmentConfirmed) });
         }).RequireRateLimiting("profile-update");
 
         api.MapGet("/{id:guid}/original", async (Guid id, HttpContext http, TaxoraDb db, IAccountingObjectStore store, CancellationToken ct) =>

@@ -1,6 +1,6 @@
 import type { DocumentKind, DraftDocument } from './AccountingDocuments';
 
-type StoredDocument = { id: string; fileName: string; period: string | null; kind: DocumentKind; analysisState: string; status: string; supplier?: string; documentDate?: string; grossAmount?: number; vatAmount?: number; currency?: string; incomeStatementJson?: string | null; isExpenseCandidate?: boolean; expenseValidation?: ExpenseValidation | null; expenseAccountHint?: string | null; expenseGuidance?: ExpenseGuidance | null; revision?: string; hasPosting?: boolean };
+type StoredDocument = { id: string; fileName: string; period: string | null; kind: DocumentKind; analysisState: string; status: string; supplier?: string; documentDate?: string; grossAmount?: number; vatAmount?: number; currency?: string; incomeStatementJson?: string | null; isExpenseCandidate?: boolean; expenseValidation?: ExpenseValidation | null; expenseAccountHint?: string | null; expenseGuidance?: ExpenseGuidance | null; revision?: string; hasPosting?: boolean; invoiceAllocation?: InvoiceAllocationView | null; financing?: FinancingView | null; lease?: LeaseView | null };
 const base = '/api/accounting-documents';
 export class DocumentRequestError extends Error {
   constructor(message: string, public readonly code?: string) { super(message); }
@@ -57,3 +57,44 @@ export async function previewExpense(id: string, input: {expenseAccount:string; 
 }
 
 export type ExpenseGuidance = { state: 'special_review' | 'needs_information'; suggestedAccount: string | null; suggestedDeductibleVat: number | null; questions: string[] };
+
+export type LineAllocation = {index:number; businessPercent:number};
+export type SavedAllocation = {choices:LineAllocation[]; businessAmount:number; privateAmount:number};
+export type InvoiceAllocationView = {lines:{description:string|null;amount:number|null;nature:string;subscription_suffix?:string|null}[];allocation:SavedAllocation|null};
+export async function saveInvoiceAllocation(id:string, revision:string, choices:LineAllocation[]):Promise<{revision:string;allocation:SavedAllocation}> {
+  const response = await checked(await fetch(base+'/'+encodeURIComponent(id)+'/invoice-allocation',{
+    method:'PUT',credentials:'include',cache:'no-store',headers:{'X-Taxora-CSRF':await csrf(),'Content-Type':'application/json'},
+    body:JSON.stringify({revision,choices})
+  }));
+  return await response.json();
+}
+
+export async function allocationSuggestions(id:string):Promise<{revision:string;choices:LineAllocation[];priceChangedIndices?:number[]}> {
+  const response = await checked(await fetch(base+'/'+encodeURIComponent(id)+'/allocation-suggestions',{credentials:'include',cache:'no-store'}));
+  return await response.json();
+}
+
+export type LoanRegistrationProposal={label:string;lender:string;referenceSuffix:string;vehicleModel:string|null;vehicleRegistration:string|null;reportedBalance:number|null;balanceBasis:string|null};
+export type FinancingView={breakdown:{principal:number;interest:number;fees:number;rounding:number;total:number;costAmount:number};confirmed:boolean;loanId?:string|null;proposal?:LoanRegistrationProposal|null};
+export type LoanMatchCandidate={id:string;revision:string;label:string;lender:string;referenceSuffix:string|null;vehicleRegistration:string|null;vehicleModel:string|null};
+export type LoanMatch={state:'new'|'match'|'review'|'unavailable'|'linked';candidate?:LoanMatchCandidate|null};
+export async function getLoanMatch(id:string):Promise<{revision:string;match:LoanMatch}>{
+  const response=await checked(await fetch(base+'/'+encodeURIComponent(id)+'/loan-match',{credentials:'include',cache:'no-store'}));
+  return response.json();
+}
+export async function confirmLoan(id:string,revision:string,registerLoan=false,registerVehicle=false,existingLoanId?:string,existingLoanRevision?:string):Promise<{revision:string;financing:FinancingView}>{
+  const response=await checked(await fetch(base+'/'+encodeURIComponent(id)+'/loan-confirmation',{
+    method:'PUT',credentials:'include',cache:'no-store',headers:{'X-Taxora-CSRF':await csrf(),'Content-Type':'application/json'},
+    body:JSON.stringify({revision,confirmed:true,registerLoan,registerVehicle,existingLoanId,existingLoanRevision})
+  }));
+  return await response.json();
+}
+
+export type LeaseView={state:'periodic'|'special_review';breakdown:{periodicAmount:number;fees:number;rounding:number;total:number}|null;confirmed:boolean;lines?:{description:string|null;amount:number|null;nature:string}[]|null};
+export async function confirmLease(id:string,revision:string):Promise<{revision:string;lease:LeaseView}>{
+  const response=await checked(await fetch(base+'/'+encodeURIComponent(id)+'/lease-confirmation',{
+    method:'PUT',credentials:'include',cache:'no-store',headers:{'X-Taxora-CSRF':await csrf(),'Content-Type':'application/json'},
+    body:JSON.stringify({revision,confirmed:true})
+  }));
+  return response.json();
+}

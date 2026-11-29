@@ -181,3 +181,97 @@
 .taxora-expense-panel th,.taxora-expense-panel td{padding:8px 4px;border-bottom:1px solid #e4e9ee;text-align:right}
 .taxora-expense-panel th:first-child,.taxora-expense-panel td:first-child{text-align:left}
 .taxora-expense-panel [role=alert]{color:#9a332e}
+
+/* Compact invoice allocation: one row per original charge, advanced percentages on demand. */
+.taxora-allocation-panel{gap:10px}
+.taxora-allocation-panel fieldset{gap:10px}
+.taxora-allocation-tools{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 12px}
+.taxora-allocation-tools a,.taxora-allocation-tools button{font-size:13px}
+.taxora-allocation-rows{border:1px solid #e4e9ee;border-radius:6px;overflow:hidden}
+.taxora-allocation-row+.taxora-allocation-row{border-top:1px solid #e4e9ee}
+.taxora-allocation-row.is-selected{background:#edf4fa}
+.taxora-allocation-panel label.taxora-allocation-choice{display:grid;grid-template-columns:20px minmax(0,1fr) auto;align-items:center;gap:10px;padding:8px 10px;min-height:44px;box-sizing:border-box;cursor:pointer;font-size:13px}
+.taxora-allocation-choice input{width:18px;height:18px;margin:0;accent-color:#0c2344}
+.taxora-allocation-name{overflow-wrap:anywhere;display:grid;gap:2px}
+.taxora-allocation-name small{font-weight:400;font-size:11px}
+.taxora-allocation-amount{font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:600}
+.taxora-allocation-panel label.taxora-allocation-percent{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:0 10px 8px 40px;font-size:12px;font-weight:400}
+.taxora-allocation-panel .taxora-allocation-percent input[type=text]{width:64px;min-height:36px}
+.taxora-allocation-advanced{justify-self:start;font-size:12px}
+.taxora-allocation-totals{border-top:1px solid #d7dde6;padding-top:10px}
+.taxora-allocation-totals div:first-child{font-weight:700}
+.taxora-allocation-totals div:last-child{border-top:1px solid #e4e9ee;padding-top:6px}
+@media(max-width:480px){.taxora-allocation-panel{padding:10px}.taxora-allocation-panel label.taxora-allocation-choice{gap:7px;padding:8px;font-size:12px}}
+
+.taxora-allocation-panel .taxora-allocation-unmatched{color:#785021;font-weight:600}
+
+/* Confirmed allocation: distinguish financial information, review status and action. */
+.taxora-invoice-allocation{display:grid;gap:8px;min-width:0}
+.taxora-allocation-summary{display:flex;align-items:center;justify-content:space-between;gap:12px 20px;flex-wrap:wrap;padding:12px 14px;border:1px solid #dfe5ec;border-radius:8px;background:#fff;min-width:0}
+.taxora-allocation-summary-info{display:grid;gap:10px;flex:1 1 240px;min-width:0}
+.taxora-allocation-statuses{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;font-size:12px;line-height:1.4}
+.taxora-allocation-status{display:inline-flex;align-items:center;gap:5px;font-weight:650}
+.taxora-allocation-status svg,.taxora-allocation-action svg{width:16px;height:16px;flex:none}
+.taxora-allocation-status.is-confirmed{color:#216345}
+.taxora-allocation-status.is-pending{color:#785021}
+.taxora-allocation-posting-status{color:#47566a;background:#edf0f4;border-radius:4px;padding:3px 7px;font-size:11px;font-weight:600}
+.taxora-allocation-summary-amounts{display:flex;flex-wrap:wrap;gap:8px 24px;margin:0;font-variant-numeric:tabular-nums}
+.taxora-allocation-summary-amounts>div{display:grid;gap:3px;min-width:0}
+.taxora-allocation-summary-amounts dt,.taxora-allocation-summary-hint{font-size:12px;color:#617286;line-height:1.4}
+.taxora-allocation-summary-amounts dd{margin:0;color:#0c2344;font-size:14px;font-weight:650;overflow-wrap:anywhere}
+.taxora-allocation-action{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:9px 14px;box-sizing:border-box;border:1px solid #8797aa;border-radius:6px;background:#fff;color:#0c2344;font:inherit;font-size:13px;font-weight:650;line-height:1.3;cursor:pointer;text-align:center;flex:none;max-width:100%}
+.taxora-allocation-action:hover:not(:disabled){background:#edf4fa;border-color:#0c2344}
+.taxora-allocation-action.is-primary{color:#fff;background:#0c2344;border-color:#0c2344}
+.taxora-allocation-action.is-primary:hover:not(:disabled){background:#203d60}
+.taxora-allocation-action:focus-visible{outline:2px solid #0c2344;outline-offset:2px}
+.taxora-allocation-action:disabled{opacity:.55;cursor:not-allowed}
+@media(max-width:480px){.taxora-allocation-summary{padding:10px;gap:10px}.taxora-allocation-summary-info{flex-basis:100%}.taxora-allocation-summary-amounts{gap:8px 18px}.taxora-allocation-action{width:100%}}
+
+.taxora-financing-summary{display:flex;flex-wrap:wrap;gap:8px 20px;font-size:13px;color:#52677b;padding:4px 0 8px}.taxora-financing-summary span{display:flex;gap:6px;align-items:baseline}.taxora-financing-summary strong{color:#0c2344;font-variant-numeric:tabular-nums}.taxora-financing>small{color:#617286;font-size:12px;display:block;margin-bottom:8px}
+
+/* Match the already established invoice allocation action. Review is an action, not a heading. */
+.taxora-financing-overview{align-items:center}.taxora-financing-overview .taxora-allocation-summary-info{min-width:0}.taxora-financing-overview .taxora-financing-summary{padding:5px 0;gap:6px 18px}.taxora-financing-overview>.taxora-review-action{margin-left:auto}.taxora-financing-overview>div[id]{flex-basis:100%;min-width:0}.taxora-financing-overview>div[id][hidden]{display:none}.taxora-financing-overview .taxora-expense-panel{margin-top:0}.taxora-review-action{min-height:44px}.taxora-expense-preview>.taxora-review-action{margin:4px 0 8px}
+@media(max-width:480px){.taxora-financing-overview>.taxora-review-action{width:100%;margin-left:0}.taxora-financing-overview .taxora-financing-summary{gap:6px 12px}}
+
+/* Mobile document review: one usable reading surface instead of nested cards.
+   Desktop spacing is intentionally unchanged. */
+@media(max-width:600px){
+ .taxora-dashboard:has(.taxora-accounting-workspace){padding-inline:16px}
+ .taxora-accounting-workspace .taxora-reports-card{padding-inline:8px;min-width:0}
+ .taxora-accounting-workspace .taxora-reports-heading{padding-inline:4px}
+ .taxora-accounting-workspace .taxora-month-detail{padding:10px 8px;min-width:0}
+ .taxora-month-documents,.taxora-other-documents,.taxora-compact-report,.taxora-expense-preview{min-width:0}
+ .taxora-allocation-summary{padding:12px 10px;gap:12px;box-sizing:border-box}
+ .taxora-allocation-summary-info{flex-basis:100%}
+ .taxora-review-action,.taxora-allocation-action{width:100%;min-height:44px}
+ .taxora-financing-overview{display:grid;grid-template-columns:minmax(0,1fr)}
+ .taxora-financing-overview>.taxora-review-action{margin:0}
+ .taxora-financing-overview>div[id]{min-width:0}
+ .taxora-expense-panel{border:0;border-top:1px solid #dfe5ec;border-radius:0;padding:14px 0 2px;background:transparent;gap:12px;min-width:0;box-sizing:border-box}
+ .taxora-expense-preview:not(.taxora-financing):not(.taxora-invoice-allocation)>.taxora-review-action+div>.taxora-expense-panel,.taxora-invoice-allocation>.taxora-expense-panel{padding-inline:4px}
+ .taxora-expense-panel .taxora-expense-panel{padding:14px 0 0;margin:0}
+ .taxora-expense-panel dl div{display:grid;grid-template-columns:minmax(0,1fr) max-content;align-items:baseline;gap:8px}
+ .taxora-expense-panel dl dt{min-width:0;overflow-wrap:anywhere}
+ .taxora-expense-panel dl dd{min-width:0;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+ .taxora-financing-overview .taxora-expense-panel .taxora-expense-panel dl div{grid-template-columns:minmax(0,1fr);gap:3px}
+ .taxora-financing-overview .taxora-expense-panel .taxora-expense-panel dl dd{white-space:normal;text-align:left;overflow-wrap:anywhere}
+ .taxora-expense-panel .taxora-original-action,.taxora-expense-panel a[href$="/original"]{display:flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:8px 12px;border:1px solid #8797aa;border-radius:6px;box-sizing:border-box;background:#fff;color:#0c2344;font-weight:650;text-align:center;text-decoration:none}
+ .taxora-allocation-tools>a{flex:1 1 100%}
+ .taxora-expense-panel label.taxora-expense-confirm{min-height:44px;align-items:flex-start;box-sizing:border-box;padding:8px 0;gap:10px;cursor:pointer;overflow-wrap:anywhere}
+ .taxora-expense-confirm input{width:20px;height:20px;margin:2px 0 0;accent-color:#0c2344}
+ .taxora-expense-panel .taxora-doc-primary{width:100%;min-height:44px;white-space:normal;box-sizing:border-box;justify-self:stretch}
+ .taxora-expense-panel .taxora-doc-primary:disabled{opacity:.55;cursor:not-allowed}
+ .taxora-expense-panel select,.taxora-expense-panel input[type=text]{min-width:0;max-width:100%;font-size:16px}
+ .taxora-doc-filters button,.taxora-doc-menu button{min-height:44px}
+ .taxora-allocation-panel label.taxora-allocation-choice{grid-template-columns:20px minmax(0,1fr);gap:4px 10px;padding:10px}
+ .taxora-allocation-choice input{grid-row:1/3;align-self:start;margin-top:2px}
+ .taxora-allocation-amount{grid-column:2;justify-self:start}
+ .taxora-expense-panel table{table-layout:fixed;font-size:12px}
+ .taxora-expense-panel td,.taxora-expense-panel th{overflow-wrap:anywhere}
+ .taxora-loan-breakdown>div:last-child{border-top:1px solid #dfe5ec;padding-top:10px;font-weight:700}
+ .taxora-loan-breakdown>div:last-child dd{font-size:18px}
+ .taxora-loan-contract .taxora-loan-balance{padding:12px;background:#edf1f5;border-radius:6px;gap:4px}
+ .taxora-loan-contract .taxora-loan-balance dd{font-size:20px;color:#0c2344}
+ .taxora-loan-contract .taxora-loan-balance-note{display:block}
+ .taxora-loan-contract .taxora-financing-match{display:grid;gap:8px;min-width:0;overflow-wrap:anywhere}
+}

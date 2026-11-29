@@ -18,6 +18,38 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
 
         NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+        modelBuilder.Entity<BusinessVehicle>(b =>
+        {
+            b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+            b.Property<Guid>("OrganizationId").HasColumnType("uuid");
+            b.Property<string>("Registration").IsRequired().HasMaxLength(6).HasColumnType("character varying(6)");
+            b.Property<string>("Model").HasMaxLength(60).HasColumnType("character varying(60)");
+            b.Property<Guid>("CreatedByUserId").HasColumnType("uuid");
+            b.Property<DateTimeOffset>("CreatedAt").HasColumnType("timestamp with time zone");
+            b.HasKey("Id");
+            b.HasIndex("OrganizationId","Registration").IsUnique();
+            b.HasIndex("CreatedByUserId");
+            b.ToTable("BusinessVehicles");
+        });
+        modelBuilder.Entity<BusinessLoan>(b =>
+        {
+            b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+            b.Property<Guid>("OrganizationId").HasColumnType("uuid");
+            b.Property<string>("Label").IsRequired().HasMaxLength(100).HasColumnType("character varying(100)");
+            b.Property<string>("NormalizedLabel").IsRequired().HasMaxLength(100).HasColumnType("character varying(100)");
+            b.Property<string>("Lender").IsRequired().HasMaxLength(160).HasColumnType("character varying(160)");
+            b.Property<string>("ReferenceSuffix").HasMaxLength(4).HasColumnType("character varying(4)");
+            b.Property<Guid?>("VehicleId").HasColumnType("uuid");
+            b.Property<Guid>("Revision").HasColumnType("uuid");
+            b.Property<Guid>("CreatedByUserId").HasColumnType("uuid");
+            b.Property<DateTimeOffset>("CreatedAt").HasColumnType("timestamp with time zone");
+            b.Property<DateTimeOffset?>("ArchivedAt").HasColumnType("timestamp with time zone");
+            b.HasKey("Id");
+            b.HasIndex("OrganizationId","NormalizedLabel").IsUnique();
+            b.HasIndex("CreatedByUserId");
+            b.HasIndex("VehicleId");
+            b.ToTable("BusinessLoans");
+        });
         modelBuilder.Entity<AgencyNotice>(b =>
         {
             b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
@@ -885,6 +917,17 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
                 .IsRequired();
         });
 
+        modelBuilder.Entity<BusinessVehicle>(b =>
+        {
+            b.HasOne<Organization>().WithMany().HasForeignKey("OrganizationId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+            b.HasOne<TaxoraUser>().WithMany().HasForeignKey("CreatedByUserId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+        });
+        modelBuilder.Entity<BusinessLoan>(b =>
+        {
+            b.HasOne<BusinessVehicle>().WithMany().HasForeignKey("VehicleId").OnDelete(DeleteBehavior.Restrict);
+            b.HasOne<Organization>().WithMany().HasForeignKey("OrganizationId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+            b.HasOne<TaxoraUser>().WithMany().HasForeignKey("CreatedByUserId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+        });
         modelBuilder.Entity<AgencyNotice>(b =>
         {
             b.HasOne<TaxoraUser>().WithMany().HasForeignKey("UserId").OnDelete(DeleteBehavior.Cascade).IsRequired();

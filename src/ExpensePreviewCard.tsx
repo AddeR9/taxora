@@ -1,3 +1,4 @@
+import { DocumentReviewAction } from './DocumentReviewAction';
 import { useState } from 'react';
 import type { DraftDocument } from './AccountingDocuments';
 import { previewExpense } from './accountingDocumentsApi';
@@ -49,8 +50,8 @@ export function ExpensePreviewCard({doc,busy}:{doc:DraftDocument;busy:boolean}) 
     finally { setPending(false); }
   }
   return <div className="taxora-expense-preview">
-    <button type="button" className="taxora-doc-link" aria-expanded={open} disabled={busy || pending} onClick={()=>setOpen(!open)}>{open?'Stäng konteringsförslag':validation.isStructurallyValid && !specialReview?'Komplettera uppgifter':'Kontrollera underlag'}</button>
-    {open && <div className="taxora-expense-panel">
+    <DocumentReviewAction open={open} disabled={busy||pending} primary={false} onToggle={()=>setOpen(!open)} label={validation.isStructurallyValid&&!specialReview?'Komplettera uppgifter':'Kontrollera underlag'}>
+      <div className="taxora-expense-panel">
       <strong>{validation.isStructurallyValid && !specialReview?'Komplettera uppgifter':'Underlaget behöver granskas'}</strong>
       <small>Ingenting bokförs eller sparas i detta steg.</small>
       <a href={'/api/accounting-documents/'+encodeURIComponent(doc.id)+'/original'} target="_blank" rel="noreferrer">Öppna originalunderlag</a>
@@ -69,6 +70,7 @@ export function ExpensePreviewCard({doc,busy}:{doc:DraftDocument;busy:boolean}) 
         {error && <p role="alert">{error}</p>}
         {result && <div role="status"><strong>Balanserat konteringsförslag – ej bokfört</strong><table><thead><tr><th>Konto</th><th>Debet</th><th>Kredit</th></tr></thead><tbody>{result.preview.lines.map(line=><tr key={line.account}><td>{line.account}</td><td>{line.debit?money(line.debit):'–'}</td><td>{line.credit?money(line.credit):'–'}</td></tr>)}</tbody></table><small>Förslaget är inte en verifikation och innebär inte att momsavdraget har godkänts.</small></div>}
       </>}
-    </div>}
+      </div>
+    </DocumentReviewAction>
   </div>;
 }

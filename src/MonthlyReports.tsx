@@ -5,7 +5,8 @@ import { ReportActionsMenu } from './ReportActionsMenu';
 import { costSummary, formatDocumentAmount } from './costSummary';
 import { DocumentUpload, MonthlyDocuments, isIncomeDocument } from './AccountingDocuments';
 import type { DraftDocument } from './AccountingDocuments';
-import { listDocuments, uploadDocument, saveDocument, excludeDocument, retryIncomeDocument, DocumentRequestError } from './accountingDocumentsApi';
+import { listDocuments, uploadDocument, saveDocument, excludeDocument, retryIncomeDocument, DocumentRequestError, saveInvoiceAllocation, confirmLoan, confirmLease } from './accountingDocumentsApi';
+import type { LineAllocation } from './accountingDocumentsApi';
 import './accountingDocuments.css';
 import { getReportDetails, reportDownloadUrl } from './connectionApi';
 import type { ReportDetails } from './connectionApi';
@@ -120,6 +121,36 @@ export function MonthlyReports({ reports, onReportsChanged }: {
     }, 4000);
     return () => { active = false; window.clearInterval(timer); };
   }, [pendingAnalysis]);
+  // The monthly list owns the persisted allocation so both summaries update in the same render.
+  const allocateDocument = async (id: string, documentRevision: string, choices: LineAllocation[]) => {
+    if (locked.current) throw new Error('En annan dokumentåtgärd pågår.');
+    locked.current = true; revision.current++; setBusy(true); setError('');
+    try {
+      const result = await saveInvoiceAllocation(id, documentRevision, choices);
+      setDocuments(old => old.map(d => d.id === id && d.invoiceAllocation
+        ? { ...d, revision: result.revision, invoiceAllocation: { ...d.invoiceAllocation, allocation: result.allocation } }
+        : d));
+      return result;
+    } finally { locked.current = false; setBusy(false); }
+  };
+  const confirmLoanDocument = async (id:string,documentRevision:string,registerLoan=false,registerVehicle=false,existingLoanId?:string,existingLoanRevision?:string)=>{
+    if(locked.current)throw new Error('En annan dokumentåtgärd pågår.');
+    locked.current=true;revision.current++;setBusy(true);setError('');
+    try{
+      const result=await confirmLoan(id,documentRevision,registerLoan,registerVehicle,existingLoanId,existingLoanRevision);
+      setDocuments(old=>old.map(d=>d.id===id?{...d,revision:result.revision,financing:result.financing}:d));
+      return result;
+    }finally{locked.current=false;setBusy(false);}
+  };
+  const confirmLeaseDocument=async(id:string,documentRevision:string)=>{
+    if(locked.current)throw new Error('En annan dokumentåtgärd pågår.');
+    locked.current=true;revision.current++;setBusy(true);setError('');
+    try{
+      const result=await confirmLease(id,documentRevision);
+      setDocuments(old=>old.map(d=>d.id===id?{...d,revision:result.revision,lease:result.lease}:d));
+      return result;
+    }finally{locked.current=false;setBusy(false);}
+  };
   const reloadDocuments = () => { void perform(async () => setDocuments(await listDocuments())); };
   const addDocuments = (files: File[]) => { void perform(async () => {
     setUploadNotice("");
@@ -286,7 +317,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
                   <strong className={incomeText === '–' || unresolvedIncome ? 'taxora-overview-muted' : undefined} title={incomeText}>{incomeText}</strong>
                 </span>
                 <span className="taxora-month-overview-value">
-                  <small>Kostnader{costIncomplete ? <span className="taxora-overview-qualifier"> · ofullständigt</span> : null}</small>
+                  <small>Utgifter{costIncomplete ? <span className="taxora-overview-qualifier"> · ofullständigt</span> : null}</small>
                   <strong className={costText === '–' ? 'taxora-overview-muted' : undefined} title={costText}>{costText}</strong>
                 </span>
               </span>
@@ -320,7 +351,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
                 {possibleOverlap && <small className="taxora-overlap-note">Intäkter visas separat tills eventuella överlappningar har kontrollerats.</small>}
               </section>}
               {!hasDocuments && <p className="taxora-doc-empty">Inga underlag ännu.</p>}
-              {hasDocuments && <MonthlyDocuments documents={otherDocuments} months={documentMonths} onUpdate={updateDocument} onRemove={removeDocument} busy={busy}/>}
+              {hasDocuments && <MonthlyDocuments documents={otherDocuments} months={documentMonths} onUpdate={updateDocument} onRemove={removeDocument} busy={busy} onAllocate={allocateDocument} onConfirmLoan={confirmLoanDocument} onConfirmLease={confirmLeaseDocument}/>}
             </>}
           </div>
         </article>;
@@ -329,7 +360,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
     {year === currentYear && rows.length > 6 && <button type="button" className="taxora-show-months" onClick={() => setShowAll(value => !value)}>
       {showAll ? 'Visa färre månader' : `Visa alla månader (${rows.length})`} <span aria-hidden="true">›</span>
     </button>}
-    <p className="taxora-report-hint">Preliminära belopp inkl. moms från mottagna underlag, inte bokförda. Intäkter avser rapporterat inkört; kostnader kan sakna underlag. Streck betyder att belopp saknas.</p>
+    <p className="taxora-report-hint">Preliminära belopp inkl. moms från mottagna underlag, inte bokförda. Intäkter avser rapporterat inkört; utgifter avser företagets andel av mottagna underlag inklusive eventuell moms, inte fastställda bokföringskostnader. Streck betyder att belopp saknas.</p>
     </section>
   </div>;
 }

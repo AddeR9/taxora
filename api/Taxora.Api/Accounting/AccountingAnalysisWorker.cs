@@ -90,7 +90,7 @@ public sealed class AccountingAnalysisWorker(IServiceScopeFactory scopes, Accoun
             d.ExcludedAt == null && d.PostingJson == null);
         if (await claim.ExecuteUpdateAsync(s => s.SetProperty(d => d.PostingHintState, "processing")
             .SetProperty(d => d.PostingHintStartedAt, (DateTimeOffset?)now), ct) != 1) return;
-        var target = db.AccountingDocuments.Where(d => d.Id == doc.Id && d.PostingHintState == "processing" &&
+        var target = db.AccountingDocuments.Where(d => d.Id == doc.Id && d.Revision == doc.Revision && d.PostingHintState == "processing" &&
             d.ExcludedAt == null && d.PostingJson == null);
         try
         {
