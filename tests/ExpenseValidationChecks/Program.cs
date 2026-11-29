@@ -152,3 +152,12 @@ var changedPlan=InvoiceLineValidation.Assess(new[]{new InvoiceLineReading("Mobil
 Check(RecurringAllocationRules.SuggestDetailed(changedPlan,new[]{(previous,previousAllocation)}).Count==0,"changed plan never inherits earlier allocation");
 Check(RecurringAllocationRules.SuggestDetailed(next,new[]{(previous,previousAllocation),(previous,conflicting)}).Count==1,"conflicting history never prefilled");
 Console.WriteLine("Recurring allocation suggestions checks passed.");
+
+string Primary(params string[] issues) => Taxora.Api.Admin.AdminWorkRouting.PrimaryIssue(issues);
+Check(Primary("special_classification","missing_lines","invalid_or_missing_vat")=="missing_lines","missing line group before generic classification");
+Check(Primary("allocation_required","line_total_mismatch")=="line_total_mismatch","technical symptom before owner question");
+Check(Primary("line_total_mismatch","allocation_required")=="line_total_mismatch","symptom independent of source order");
+Check(Primary("posting_failed","analysis_failed")=="analysis_failed","failed analysis before downstream posting");
+Check(Primary("unknown_z","unknown_a")=="unknown_a","deterministic unknown diagnostic");
+Check(Primary()=="unknown_issue","empty diagnostics safe");
+Console.WriteLine("Admin primary diagnostic symptom checks passed.");
