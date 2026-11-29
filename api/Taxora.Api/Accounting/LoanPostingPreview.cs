@@ -3,9 +3,27 @@ namespace Taxora.Api.Accounting;
 // Deliberately narrow: a reconciled SEK loan payment notice, not an asset purchase,
 // lease, mixed-use invoice, or a new loan. The caller must confirm the existing liability,
 // business use, payment account, fee treatment and absence of deductible VAT.
+public sealed record LoanBreakdown(decimal Principal, decimal Interest, decimal Fees, decimal Rounding, decimal Total)
+{
+    public decimal CostAmount => Interest + Fees + Rounding;
+}
+public sealed record LoanConfirmation(Guid UserId, DateTimeOffset ConfirmedAt);
+
 public static class LoanPostingPreview
 {
     public const string RuleVersion = "loan-preview-v1";
+    // Generic lender-independent split, not a payment, ledger entry, or tax deduction.
+    public static LoanBreakdown? Breakdown(InvoiceLineAssessment? assessment, decimal gross)
+    {
+        if (assessment is not { Reconciled: true } || gross <= 0m ||
+            InvoiceLineValidation.Assess(assessment.Lines.ToArray(),gross) is not { Reconciled: true } valid ||
+            !valid.Lines.Any(l=>l.Nature=="loan_principal" && l.Amount>0m) ||
+            valid.Lines.Any(l=>l.Nature is not ("loan_principal" or "interest" or "fee" or "rounding") ||
+                (l.Nature=="rounding" ? Math.Abs(l.Amount!.Value)>1m : l.Amount<=0m))) return null;
+        decimal Sum(string nature)=>valid.Lines.Where(l=>l.Nature==nature).Sum(l=>l.Amount!.Value);
+        var split=new LoanBreakdown(Sum("loan_principal"),Sum("interest"),Sum("fee"),Sum("rounding"),gross);
+        return split.CostAmount>=0m && split.Principal+split.CostAmount==gross ? split : null;
+    }
     public static ExpenseDraftResult Build(ExpenseValidationResult source,
         InvoiceLineAssessment? assessment, decimal gross, decimal? statedVat,
         string? loanAccount, string? paymentAccount, bool loanConfirmed,

@@ -102,7 +102,8 @@ public static class AdminCorrections
                 {
                     using var previous = JsonDocument.Parse(doc.PostingHintsJson);
                     if (previous.RootElement.ValueKind != JsonValueKind.Object ||
-                        previous.RootElement.TryGetProperty("allocation", out var allocation) && allocation.ValueKind != JsonValueKind.Null)
+                        (previous.RootElement.TryGetProperty("allocation", out var allocation) && allocation.ValueKind != JsonValueKind.Null) ||
+                        (previous.RootElement.TryGetProperty("loanConfirmation", out var loan) && loan.ValueKind != JsonValueKind.Null))
                         return Results.Conflict(new { message = "Sparad fördelning eller analys måste skyddas. Eskalera ärendet." });
                 }
                 catch (JsonException)

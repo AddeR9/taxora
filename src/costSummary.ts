@@ -2,6 +2,7 @@ export type ExpenseCandidate = {
   id: string; kind: string; analysisState: string; status: string;
   isExpenseCandidate?: boolean; supplier?: string | null; documentDate?: string | null;
   grossAmount?: number | null; currency?: string | null; incomeStatementJson?: string | null;
+  financing?: {breakdown:{principal:number;interest:number;fees:number;rounding:number;total:number;costAmount:number};confirmed:boolean} | null;
   invoiceAllocation?: { allocation: { businessAmount: number; privateAmount: number } | null } | null;
 };
 function eligible(doc: ExpenseCandidate): boolean {
@@ -21,11 +22,23 @@ export function confirmedAllocation(doc: ExpenseCandidate) {
       gross <= 0 || business < 0 || privatePart < 0 || business + privatePart !== gross) return null;
   return { businessAmount: business / 100, privateAmount: privatePart / 100 };
 }
+export function isFinancingDocument(doc:ExpenseCandidate):boolean {
+  return eligible(doc)&&doc.analysisState==='sorted'&&doc.kind==='invoice'&&doc.currency==='SEK'&&!!doc.financing;
+}
+export function confirmedFinancingCost(doc:ExpenseCandidate):number|null{
+  if(!isFinancingDocument(doc)||!doc.financing?.confirmed)return null;
+  const b=doc.financing.breakdown;
+  const [principal,interest,fees,rounding,total,cost,gross]=[b.principal,b.interest,b.fees,b.rounding,b.total,b.costAmount,doc.grossAmount].map(asCents);
+  if(![principal,interest,fees,rounding,total,cost,gross,principal+cost,interest+fees+rounding].every(Number.isSafeInteger)||
+    principal<=0||interest<0||fees<0||Math.abs(rounding)>100*200||cost<0||principal+cost!==total||interest+fees+rounding!==cost||total!==gross)return null;
+  return cost/100;
+}
 export function isPrivateDocument(doc: ExpenseCandidate): boolean {
-  return confirmedAllocation(doc)?.businessAmount === 0;
+  return !doc.financing && confirmedAllocation(doc)?.businessAmount === 0;
 }
 export function isCostDocument(doc: ExpenseCandidate): boolean {
   if (!eligible(doc)) return false;
+  if(doc.financing)return confirmedFinancingCost(doc)!==null;
   // A required but unconfirmed allocation must never fall back to the full invoice.
   if (doc.invoiceAllocation) return (confirmedAllocation(doc)?.businessAmount ?? 0) > 0;
   return doc.isExpenseCandidate === true;
@@ -43,7 +56,7 @@ export function costSummary(documents: ExpenseCandidate[]) {
     if (key) keys.set(key, (keys.get(key) ?? 0) + 1);
   }
   for (const d of costs) {
-    const value = asCents(confirmedAllocation(d)?.businessAmount ?? d.grossAmount);
+    const value = asCents(confirmedFinancingCost(d) ?? confirmedAllocation(d)?.businessAmount ?? d.grossAmount);
     const key = fingerprint(d);
     // Compare the original invoice, not the allocated share, for possible duplicates.
     if (d.currency !== 'SEK' || !Number.isSafeInteger(value) || !Number.isSafeInteger(cents + value) || (key && (keys.get(key) ?? 0) > 1)) {

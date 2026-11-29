@@ -69,3 +69,20 @@ test('possible duplicates use original invoice fingerprint even with different s
   assert.equal(result.incomplete,true);
   assert.equal(costSummary([allocated('a',410,841),allocated('b',0,1251)]).total,null);
 });
+
+const financing=(confirmed=true,extra={})=>expense('loan',5437,{isExpenseCandidate:false,financing:{confirmed,breakdown:{principal:4923.47,interest:394.12,fees:119,rounding:0.41,total:5437,costAmount:513.53}},...extra});
+test('confirmed financing excludes principal from provisional monthly cost',()=>{
+ assert.equal(costSummary([financing()]).total,513.53);
+ assert.equal(costSummary([financing()]).incomplete,false);
+ assert.equal(costSummary([financing(),expense('fuel',100)]).total,613.53);
+});
+test('unconfirmed and inconsistent financing never count gross even with expense flag',()=>{
+ const d=financing(false,{isExpenseCandidate:true});
+ assert.equal(costSummary([d]).total,null);
+ assert.equal(costSummary([d]).incomplete,true);
+ const inconsistent=financing(true);inconsistent.financing.breakdown.costAmount=500;
+ assert.equal(costSummary([inconsistent]).total,null);
+});
+test('duplicate financing notices omitted by original gross fingerprint',()=>{
+ assert.equal(costSummary([financing(),financing(true,{id:'duplicate'})]).total,null);
+});

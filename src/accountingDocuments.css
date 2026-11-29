@@ -226,3 +226,5 @@
 .taxora-allocation-action:focus-visible{outline:2px solid #0c2344;outline-offset:2px}
 .taxora-allocation-action:disabled{opacity:.55;cursor:not-allowed}
 @media(max-width:480px){.taxora-allocation-summary{padding:10px;gap:10px}.taxora-allocation-summary-info{flex-basis:100%}.taxora-allocation-summary-amounts{gap:8px 18px}.taxora-allocation-action{width:100%}}
+
+.taxora-financing-summary{display:flex;flex-wrap:wrap;gap:8px 20px;font-size:13px;color:#52677b;padding:4px 0 8px}.taxora-financing-summary span{display:flex;gap:6px;align-items:baseline}.taxora-financing-summary strong{color:#0c2344;font-variant-numeric:tabular-nums}.taxora-financing>small{color:#617286;font-size:12px;display:block;margin-bottom:8px}

@@ -23,7 +23,7 @@ public static class AdminDocumentDiagnostics
     private static bool CanRetry(AccountingDocument d, PostingHint? h) =>
         d.Status == "needs_review" && d.PostingJson == null && d.IncomeStatementJson == null &&
         d.AnalysisState == "sorted" && d.PostingHintState is not ("processing" or "queued") &&
-        h?.Allocation is null && h?.IsTestDocument != true &&
+        h?.Allocation is null && h?.LoanConfirmation is null && h?.IsTestDocument != true &&
         (d.PostingHintsJson == null || h != null) &&
         d.ContentType is ("application/pdf" or "image/jpeg" or "image/png" or "image/webp");
     private static string[] Issues(AccountingDocument d, PostingHint? h)
@@ -72,7 +72,7 @@ public static class AdminDocumentDiagnostics
         d.AnalysisState is not ("manual_akarnet" or "queued" or "processing") &&
         d.PostingHintState is not ("queued" or "processing") &&
         (d.AnalysisState == "failed" || d.PostingHintState == "failed") &&
-        h?.Allocation is null && (d.PostingHintsJson == null || h != null) &&
+        h?.Allocation is null && h?.LoanConfirmation is null && (d.PostingHintsJson == null || h != null) &&
         d.ContentType is ("application/pdf" or "image/jpeg" or "image/png" or "image/webp");
 
     private sealed record WorkItem(Guid Id,string Organization,string FileName,string? Supplier,

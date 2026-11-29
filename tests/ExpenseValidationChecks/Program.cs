@@ -168,3 +168,10 @@ Check(Problem("Comviq","invoice","missing_lines")!=Problem("Comviq","receipt","m
 Check(Problem("Comviq","invoice","missing_lines")!=Problem("Comviq","invoice","line_total_mismatch"),"distinct symptoms stay separate");
 Check(Problem(null,"invoice","missing_lines")!=Problem("Comviq","invoice","missing_lines"),"unknown supplier stays separate");
 Console.WriteLine("Admin problem group identity checks passed.");
+
+var loanSplit=LoanPostingPreview.Breakdown(loanAssessment,5437m);
+Check(loanSplit is {Principal:4923.47m,Interest:394.12m,Fees:119m,Rounding:0.41m,CostAmount:513.53m},"generic financing split");
+Check(LoanPostingPreview.Breakdown(mixedAssessment,1233m) is null,"mixed invoice not financing");
+Check(LoanPostingPreview.Breakdown(loanAssessment,5436m) is null,"mismatched loan total rejected");
+Check(LoanPostingPreview.Breakdown(InvoiceLineValidation.Assess(new[]{new InvoiceLineReading("Amortering",100m,"loan_principal")},100m),100m) is {CostAmount:0m},"principal only zero cost");
+Console.WriteLine("Financing breakdown checks passed.");

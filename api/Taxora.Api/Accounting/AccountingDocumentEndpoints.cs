@@ -16,6 +16,8 @@ public sealed record ExpensePreviewInput(string? ExpenseAccount, string? Payment
 public sealed record LoanPreviewInput(Guid Revision, string? LoanAccount, string? PaymentAccount,
     bool LoanConfirmed, bool PaymentConfirmed, bool NoVatConfirmed, bool FeeTreatmentConfirmed);
 
+public sealed record LoanConfirmationInput(Guid Revision, bool Confirmed);
+
 public sealed record AllocationInput(Guid Revision, LineAllocation[]? Choices);
 
 public static class AccountingDocumentEndpoints
@@ -40,7 +42,7 @@ public static class AccountingDocumentEndpoints
             PostingHint? hint = d.PostingHintsJson is null ? null :
                 System.Text.Json.JsonSerializer.Deserialize<PostingHint>(d.PostingHintsJson,
                     new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
-            if (hint?.IsTestDocument == true) return false;
+            if (hint?.IsTestDocument == true || hint?.InvoiceLines?.Lines.Any(l=>l.Nature=="loan_principal")==true) return false;
             return (d.Status == "reviewed" && d.PostingJson != null) ||
                 (hint?.ExpenseAccount != null && hint.DocumentKind == d.Kind);
         }
@@ -103,10 +105,30 @@ public static class AccountingDocumentEndpoints
             hint.Allocation.Choices, hint.Allocation.BusinessAmount, hint.Allocation.PrivateAmount } };
     }
 
+    internal static LoanBreakdown? FinancingBreakdown(AccountingDocument d, PostingHint? hint)
+    {
+        if (d.Kind!="invoice" || d.AnalysisState!="sorted" || d.Status!="needs_review" ||
+            d.PostingJson!=null || d.IncomeStatementJson!=null || d.PostingHintState!="done" ||
+            hint is null || hint.IsTestDocument || hint.DocumentKind!=d.Kind || hint.Allocation!=null ||
+            d.GrossAmount is not decimal gross || d.VatAmount is not (null or 0m)) return null;
+        var today=DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow,"Europe/Stockholm").DateTime);
+        // Missing VAT is permitted only to display a proposed split; the owner must explicitly confirm no VAT.
+        var metadata=ExpenseDocumentValidation.Validate(d.Kind,d.DocumentDate,d.Supplier,d.Currency,gross,
+            d.VatAmount??0m,false,hint.IsTestDocument,today);
+        return metadata.IsStructurallyValid ? LoanPostingPreview.Breakdown(hint.InvoiceLines,gross) : null;
+    }
+
+    private static object? FinancingView(AccountingDocument d)
+    {
+        var hint=ReadHint(d);
+        var split=FinancingBreakdown(d,hint);
+        return split is null ? null : new { breakdown=split, confirmed=hint!.LoanConfirmation!=null };
+    }
+
     private static object Dto(AccountingDocument d) => new
     {
         d.Id, d.FileName, d.ContentType, d.ByteLength, d.Kind, d.Period, d.Status, d.CreatedAt,
-        d.AnalysisState, d.DocumentDate, d.Supplier, d.Currency, d.GrossAmount, d.VatAmount, d.ReviewedAt, d.IncomeStatementJson, isExpenseCandidate = IsExpenseCandidate(d), expenseValidation = ExpenseValidation(d), expenseAccountHint = ExpenseAccountHint(d), expenseGuidance = Guidance(d), d.Revision, hasPosting = d.PostingJson != null, invoiceAllocation = AllocationView(d)
+        d.AnalysisState, d.DocumentDate, d.Supplier, d.Currency, d.GrossAmount, d.VatAmount, d.ReviewedAt, d.IncomeStatementJson, isExpenseCandidate = IsExpenseCandidate(d), expenseValidation = ExpenseValidation(d), expenseAccountHint = ExpenseAccountHint(d), expenseGuidance = Guidance(d), d.Revision, hasPosting = d.PostingJson != null, invoiceAllocation = AllocationView(d), financing = FinancingView(d)
     };
 
     private static string? Detect(byte[] b)
@@ -277,6 +299,32 @@ public static class AccountingDocumentEndpoints
                 .ExecuteUpdateAsync(s => s.SetProperty(d => d.PostingHintsJson, json).SetProperty(d => d.Revision, revision), ct);
             if (count != 1) return Results.Conflict(new { code = "stale_revision" });
             return Results.Ok(new { revision, allocation = new { allocation.Choices, allocation.BusinessAmount, allocation.PrivateAmount } });
+        }).RequireRateLimiting("profile-update");
+
+        // Confirm only a fully business-related loan notice with no VAT to deduct.
+        // Persist the owner's acknowledgement, never create a journal or adjust loan balances.
+        api.MapPut("/{id:guid}/loan-confirmation", async (Guid id,LoanConfirmationInput input,
+            HttpContext http,IAntiforgery antiforgery,TaxoraDb db,CancellationToken ct) =>
+        {
+            var owner=await Owner(http,db,ct);
+            if(owner is null)return Results.Forbid();
+            if(!await antiforgery.IsRequestValidAsync(http) || !input.Confirmed)return Results.BadRequest();
+            http.Response.Headers.CacheControl="no-store";
+            var target=db.AccountingDocuments.Where(d=>d.Id==id && d.OrganizationId==owner.Value.Organization &&
+                d.ExcludedAt==null && d.Revision==input.Revision && d.Status=="needs_review" && d.PostingJson==null &&
+                d.AnalysisState=="sorted" && d.PostingHintState=="done");
+            var doc=await target.AsNoTracking().SingleOrDefaultAsync(ct);
+            if(doc is null)return Results.Conflict(new { code="stale_revision" });
+            var hint=ReadHint(doc);
+            if(FinancingBreakdown(doc,hint) is not { } split || hint is null)
+                return Results.Conflict(new { code="loan_validation_unavailable" });
+            var next=Guid.NewGuid();
+            var json=System.Text.Json.JsonSerializer.Serialize(hint with {
+                LoanConfirmation=new LoanConfirmation(owner.Value.User,DateTimeOffset.UtcNow) },
+                new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+            var count=await target.ExecuteUpdateAsync(s=>s.SetProperty(d=>d.PostingHintsJson,json).SetProperty(d=>d.Revision,next),ct);
+            if(count!=1)return Results.Conflict(new { code="stale_revision" });
+            return Results.Ok(new { revision=next, financing=new { breakdown=split,confirmed=true } });
         }).RequireRateLimiting("profile-update");
 
         // Separate read-only loan preview; never updates a balance or posts a journal.

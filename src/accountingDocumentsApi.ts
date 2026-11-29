@@ -1,6 +1,6 @@
 import type { DocumentKind, DraftDocument } from './AccountingDocuments';
 
-type StoredDocument = { id: string; fileName: string; period: string | null; kind: DocumentKind; analysisState: string; status: string; supplier?: string; documentDate?: string; grossAmount?: number; vatAmount?: number; currency?: string; incomeStatementJson?: string | null; isExpenseCandidate?: boolean; expenseValidation?: ExpenseValidation | null; expenseAccountHint?: string | null; expenseGuidance?: ExpenseGuidance | null; revision?: string; hasPosting?: boolean; invoiceAllocation?: InvoiceAllocationView | null };
+type StoredDocument = { id: string; fileName: string; period: string | null; kind: DocumentKind; analysisState: string; status: string; supplier?: string; documentDate?: string; grossAmount?: number; vatAmount?: number; currency?: string; incomeStatementJson?: string | null; isExpenseCandidate?: boolean; expenseValidation?: ExpenseValidation | null; expenseAccountHint?: string | null; expenseGuidance?: ExpenseGuidance | null; revision?: string; hasPosting?: boolean; invoiceAllocation?: InvoiceAllocationView | null; financing?: FinancingView | null };
 const base = '/api/accounting-documents';
 export class DocumentRequestError extends Error {
   constructor(message: string, public readonly code?: string) { super(message); }
@@ -71,5 +71,14 @@ export async function saveInvoiceAllocation(id:string, revision:string, choices:
 
 export async function allocationSuggestions(id:string):Promise<{revision:string;choices:LineAllocation[];priceChangedIndices?:number[]}> {
   const response = await checked(await fetch(base+'/'+encodeURIComponent(id)+'/allocation-suggestions',{credentials:'include',cache:'no-store'}));
+  return await response.json();
+}
+
+export type FinancingView={breakdown:{principal:number;interest:number;fees:number;rounding:number;total:number;costAmount:number};confirmed:boolean};
+export async function confirmLoan(id:string,revision:string):Promise<{revision:string;financing:FinancingView}>{
+  const response=await checked(await fetch(base+'/'+encodeURIComponent(id)+'/loan-confirmation',{
+    method:'PUT',credentials:'include',cache:'no-store',headers:{'X-Taxora-CSRF':await csrf(),'Content-Type':'application/json'},
+    body:JSON.stringify({revision,confirmed:true})
+  }));
   return await response.json();
 }

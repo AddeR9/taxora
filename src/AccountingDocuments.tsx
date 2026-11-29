@@ -3,13 +3,14 @@ import type { DragEvent } from 'react';
 import { IncomeStatementCard } from './IncomeStatementCard';
 import { IncomeSourceIcon } from './IncomeSourceIcon';
 import { InvoiceAllocationCard } from './InvoiceAllocationCard';
+import { LoanFinancingCard } from './LoanFinancingCard';
 import { ExpensePreviewCard } from './ExpensePreviewCard';
-import type { ExpenseValidation, ExpenseGuidance, InvoiceAllocationView, LineAllocation, SavedAllocation } from './accountingDocumentsApi';
+import type { ExpenseValidation, ExpenseGuidance, InvoiceAllocationView, LineAllocation, SavedAllocation, FinancingView } from './accountingDocumentsApi';
 import { ReportActionsMenu } from './ReportActionsMenu';
-import { costSummary, isCostDocument, isPrivateDocument, confirmedAllocation, formatDocumentAmount, formatDocumentDate } from './costSummary';
+import { costSummary, isCostDocument, isPrivateDocument, confirmedAllocation, isFinancingDocument, formatDocumentAmount, formatDocumentDate } from './costSummary';
 
 export type DocumentKind = 'receipt' | 'invoice' | 'other';
-export type DraftDocument = { id: string; fileName: string; month: string; kind: DocumentKind; analysisState: string; status: string; supplier?: string | null; documentDate?: string | null; grossAmount?: number | null; vatAmount?: number | null; currency?: string | null; incomeStatementJson?: string | null; isExpenseCandidate?: boolean; expenseValidation?: ExpenseValidation | null; expenseAccountHint?: string | null; expenseGuidance?: ExpenseGuidance | null; revision?: string; hasPosting?: boolean; invoiceAllocation?: InvoiceAllocationView | null };
+export type DraftDocument = { id: string; fileName: string; month: string; kind: DocumentKind; analysisState: string; status: string; supplier?: string | null; documentDate?: string | null; grossAmount?: number | null; vatAmount?: number | null; currency?: string | null; incomeStatementJson?: string | null; isExpenseCandidate?: boolean; expenseValidation?: ExpenseValidation | null; expenseAccountHint?: string | null; expenseGuidance?: ExpenseGuidance | null; revision?: string; hasPosting?: boolean; invoiceAllocation?: InvoiceAllocationView | null; financing?: FinancingView | null };
 export const kindLabels: Record<DocumentKind, string> = { receipt: 'Kvitto', invoice: 'Faktura', other: 'Övrigt' };
 export const monthLabel = (key: string) => {
   const [year, month] = key.split('-').map(Number);
@@ -103,19 +104,21 @@ function ManualReportRow({ doc, busy, onRemove }: { doc: DraftDocument; busy: bo
   </div>;
 }
 
-export function MonthlyDocuments({ documents, months, onUpdate, onRemove, busy, onAllocate }: {
+export function MonthlyDocuments({ documents, months, onUpdate, onRemove, busy, onAllocate, onConfirmLoan }: {
   documents: DraftDocument[]; months: string[]; busy: boolean;
   onUpdate: (id: string, changes: Partial<Pick<DraftDocument, 'month' | 'kind'>>) => void;
   onRemove: (id: string) => void;
   onAllocate: (id: string, revision: string, choices: LineAllocation[]) => Promise<{revision: string; allocation: SavedAllocation}>;
+  onConfirmLoan: (id:string, revision:string)=>Promise<{revision:string;financing:FinancingView}>;
 }) {
   const [filter, setFilter] = useState<'all' | 'receipt' | 'invoice'>('all');
   const [editing, setEditing] = useState<string | null>(null);
   const uploadedReports = documents.filter(manualReport);
   const ordinary = documents.filter(doc => !isIncomeDocument(doc) && !manualReport(doc));
-  const costs = ordinary.filter(isCostDocument);
+  const financing = ordinary.filter(isFinancingDocument);
+  const costs = ordinary.filter(doc=>isCostDocument(doc)&&!isFinancingDocument(doc));
   const privateDocs = ordinary.filter(isPrivateDocument);
-  const other = ordinary.filter(doc => !isCostDocument(doc) && !isPrivateDocument(doc));
+  const other = ordinary.filter(doc => !isCostDocument(doc) && !isPrivateDocument(doc) && !isFinancingDocument(doc));
   const summary = costSummary(ordinary);
   const showFilters = costs.length >= 5 && new Set(costs.map(doc => doc.kind)).size > 1;
   const visible = costs.filter(doc => !showFilters || filter === 'all' || doc.kind === filter);
@@ -128,7 +131,7 @@ export function MonthlyDocuments({ documents, months, onUpdate, onRemove, busy, 
       <div className="taxora-compact-report-row">
         <div className="taxora-cost-row">
           <IncomeSourceIcon/>
-          <span className="taxora-report-name"><strong>{name}</strong><small>{[formatDocumentDate(doc.documentDate), kindLabels[doc.kind]].filter(Boolean).join(' · ')}</small></span>
+          <span className="taxora-report-name"><strong>{name}</strong><small>{[formatDocumentDate(doc.documentDate), doc.financing?'Låneavi':kindLabels[doc.kind]].filter(Boolean).join(' · ')}</small></span>
           {displayAmount != null && Number.isFinite(displayAmount) && <strong className="taxora-report-amount">{formatDocumentAmount(displayAmount, doc.currency)}</strong>}
         </div>
         <ReportActionsMenu name={name} downloadUrl={'/api/accounting-documents/' + encodeURIComponent(doc.id) + '/original'} busy={busy}
@@ -137,7 +140,8 @@ export function MonthlyDocuments({ documents, months, onUpdate, onRemove, busy, 
           removalNote={doc.status === 'reviewed' ? 'Granskat underlag – kontakta byrån vid ändring.' : undefined}/>
       </div>
       {doc.invoiceAllocation && !doc.hasPosting && <InvoiceAllocationCard key={doc.id + ':' + doc.revision} doc={doc} busy={busy} onSave={onAllocate}/>}
-      {!doc.invoiceAllocation && doc.expenseValidation && !doc.hasPosting && <ExpensePreviewCard key={doc.id + ":" + (doc.revision ?? "")} doc={doc} busy={busy}/>}
+      {doc.financing && !doc.hasPosting && <LoanFinancingCard key={doc.id+':'+doc.revision} doc={doc} busy={busy} onConfirm={onConfirmLoan}/>}
+      {!doc.financing && !doc.invoiceAllocation && doc.expenseValidation && !doc.hasPosting && <ExpensePreviewCard key={doc.id + ":" + (doc.revision ?? "")} doc={doc} busy={busy}/>}
       {canEdit && editing === doc.id && <div className="taxora-doc-edit">
         <label>Dokumenttyp<select disabled={busy} value={doc.kind} onChange={e => onUpdate(doc.id, {kind:e.target.value as DocumentKind})}>{Object.entries(kindLabels).map(([key,label]) => <option key={key} value={key}>{label}</option>)}</select></label>
         <label>Flytta till månad<select disabled={busy} value={doc.month} onChange={e => onUpdate(doc.id, {month:e.target.value})}><option value="">Behöver granskas</option>{months.map(month => <option key={month} value={month}>{monthLabel(month)}</option>)}</select></label>
@@ -148,13 +152,14 @@ export function MonthlyDocuments({ documents, months, onUpdate, onRemove, busy, 
   return <div className="taxora-month-documents">
     {uploadedReports.length > 0 && <><h3>Uppladdade Åkarnet-rapporter</h3>{uploadedReports.map(doc => <ManualReportRow key={doc.id} doc={doc} busy={busy} onRemove={onRemove}/>)}</>}
     <h3>Kostnadsunderlag <span className="taxora-section-total">{summary.total === null ? (summary.incomplete ? '–' : '0 kr') : formatDocumentAmount(summary.total,'SEK')}</span></h3>
-    {costs.length > 0 && <small className="taxora-cost-caption">Företagets andel inkl. eventuell moms · ej avstämd</small>}
+    {(costs.length > 0 || financing.some(d=>d.financing?.confirmed)) && <small className="taxora-cost-caption">Företagets andel inkl. eventuell moms och bekräftade lånekostnader · ej avstämd</small>}
     {summary.incomplete && <small className="taxora-cost-caption">Ofullständig summa – underlag kan sakna belopp, ha annan valuta eller behöva kontrolleras.</small>}
     {showFilters && <div className="taxora-doc-filters" aria-label="Filtrera kostnadsunderlag">
       {([['all','Alla'],['receipt','Kvitton'],['invoice','Fakturor']] as const).map(([key,label]) => <button type="button" key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>{label}</button>)}
     </div>}
     {visible.length === 0 && <p className="taxora-doc-empty">{costs.length ? 'Inga underlag av den valda typen.' : 'Inga identifierade kostnadsunderlag'}</p>}
     {visible.map(renderDocument)}
+    {financing.length > 0 && <section className="taxora-other-documents"><h3>Finansieringsunderlag <span className="taxora-section-count">{financing.length} st</span></h3>{financing.map(renderDocument)}</section>}
     {privateDocs.length > 0 && <section className="taxora-other-documents"><h3>Privata underlag <span className="taxora-section-count">{privateDocs.length} st</span></h3>{privateDocs.map(renderDocument)}</section>}
     {other.length > 0 && <section className="taxora-other-documents"><h3>Övriga underlag <span className="taxora-section-count">{other.length} st</span></h3>{other.map(renderDocument)}</section>}
   </div>;
