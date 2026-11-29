@@ -95,6 +95,21 @@ public static class AdminCorrections
             var target = AdminEndpoints.Exceptions(db).Where(d => d.Id == id && d.Revision == input.Revision);
             var doc = await target.SingleOrDefaultAsync(ct);
             if (doc is null) return Results.Conflict(new { message = "Ärendet har ändrats eller är inte längre öppet. Uppdatera kön." });
+            // Legacy metadata correction replaces the hint. Never overwrite an owner-confirmed allocation.
+            if (doc.PostingHintsJson is not null)
+            {
+                try
+                {
+                    using var previous = JsonDocument.Parse(doc.PostingHintsJson);
+                    if (previous.RootElement.ValueKind != JsonValueKind.Object ||
+                        previous.RootElement.TryGetProperty("allocation", out var allocation) && allocation.ValueKind != JsonValueKind.Null)
+                        return Results.Conflict(new { message = "Sparad fördelning eller analys måste skyddas. Eskalera ärendet." });
+                }
+                catch (JsonException)
+                {
+                    return Results.Conflict(new { message = "Tidigare analys kunde inte verifieras. Eskalera ärendet." });
+                }
+            }
             if (doc.ContentType is not ("application/pdf" or "image/jpeg" or "image/png" or "image/webp"))
                 return Results.StatusCode(415);
             if (!store.IsConfigured) return Results.StatusCode(503);
