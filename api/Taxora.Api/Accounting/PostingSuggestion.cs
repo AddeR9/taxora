@@ -4,7 +4,7 @@ using Taxora.Api.Data;
 namespace Taxora.Api.Accounting;
 
 // Preliminary taxonomy -> fixed BAS example mapping. Never approve or post automatically.
-public sealed record PostingHint(string Category, string? ExpenseAccount, string? Evidence, string PaymentEvidence, string RuleVersion, string? DocumentKind, bool IsTestDocument);
+public sealed record PostingHint(string Category, string? ExpenseAccount, string? Evidence, string PaymentEvidence, string RuleVersion, string? DocumentKind, bool IsTestDocument, InvoiceLineAssessment? InvoiceLines = null);
 public static class PostingSuggestion
 {
     public static string? Build(DocumentReading reading)
@@ -21,6 +21,6 @@ public static class PostingSuggestion
         var payment = reading.PaymentEvidence is ("card" or "cash" or "unpaid_invoice" or "bank_transfer")
             && !reading.Ambiguous ? reading.PaymentEvidence! : "unknown";
         return JsonSerializer.Serialize(new PostingHint(account is null ? (category == "complex" ? "complex" : "unknown") : category,
-            account, evidence, payment, "bas-example-v2", reading.Kind is "receipt" or "invoice" ? reading.Kind : null, reading.IsTestDocument), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            account, evidence, payment, "bas-example-v2", reading.Kind is "receipt" or "invoice" ? reading.Kind : null, reading.IsTestDocument, InvoiceLineValidation.Assess(reading.InvoiceLines, reading.Gross)), new JsonSerializerOptions(JsonSerializerDefaults.Web));
     }
 }

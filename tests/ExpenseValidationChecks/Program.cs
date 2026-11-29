@@ -58,3 +58,20 @@ Check(zero.SuggestedDeductibleVat == 0m && zero.Questions.SequenceEqual(new[]{"p
 Check(ExpenseReviewGuidance.Build(valid,"5615",250m).State == "special_review", "leasing review");
 Check(ExpenseReviewGuidance.Build(valid,null,250m).State == "special_review", "unknown category review");
 Check(ExpenseReviewGuidance.Build(Validate(test:true),"5611",250m).State == "special_review", "test blocked");
+
+InvoiceLineReading L(string description, decimal? amount, string nature) => new(description, amount, nature);
+var loan = new[] { L("Principal",4923.47m,"loan_principal"), L("Interest",356.18m,"interest"),
+    L("Reminder",60m,"fee"), L("Late interest",37.94m,"interest"), L("Invoice fee",59m,"fee"), L("Rounding",0.41m,"rounding") };
+var loanAssessment = InvoiceLineValidation.Assess(loan,5437m);
+Check(loanAssessment is { Reconciled:true, Sum:5437m }, "loan invoice reconciliation");
+var mixed = new[] { L("Subscription A",249m,"expense"), L("Subscription B",249m,"expense"),
+    L("Subscription C",195m,"expense"), L("Opening fee",100m,"fee"), L("Traffic",6.15m,"expense"),
+    L("Hardware A",215m,"asset_installment"), L("Installment fee",29m,"fee"),
+    L("Hardware B",130m,"asset_installment"), L("Reminder",60m,"fee"), L("Rounding",-0.15m,"rounding") };
+Check(InvoiceLineValidation.Assess(mixed,1233m) is { Reconciled:true, Sum:1233m }, "mixed invoice reconciliation");
+Check(InvoiceLineValidation.Assess(loan,5436m)!.Issues.Contains("line_total_mismatch"), "mismatch");
+Check(InvoiceLineValidation.Assess(new[]{L("Missing",null,"expense")},100m) is { Reconciled:false, Sum:null }, "missing amount");
+Check(InvoiceLineValidation.Assess(new[]{L("Unknown",100m,"unknown")},100m) is { Reconciled:false }, "unknown nature");
+Check(InvoiceLineValidation.Assess(null,100m) is null, "legacy document");
+Check(InvoiceLineValidation.Assess(Array.Empty<InvoiceLineReading>(),100m) is null, "no itemization");
+Console.WriteLine("Invoice line validation checks passed.");
