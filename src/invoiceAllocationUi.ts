@@ -32,3 +32,15 @@ export function grossAllocation(lines:{amount:number|null}[],values:Record<numbe
   if(total<=0||business<0||business>total)return null;
   return {businessAmount:business/100,privateAmount:(total-business)/100,total:total/100};
 }
+
+export function applyPreviousChoices(values:Record<number,string>,choices:{index:number;businessPercent:number}[],lineCount:number) {
+  const next={...values},applied:number[]=[];
+  for(const choice of choices){
+    if(!Number.isInteger(choice.index)||choice.index<0||choice.index>=lineCount||
+      next[choice.index]!==undefined||!Number.isInteger(choice.businessPercent)||
+      choice.businessPercent<0||choice.businessPercent>100)continue;
+    next[choice.index]=String(choice.businessPercent);
+    applied.push(choice.index);
+  }
+  return {values:next,applied};
+}

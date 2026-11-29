@@ -69,7 +69,7 @@ export async function saveInvoiceAllocation(id:string, revision:string, choices:
   return await response.json();
 }
 
-export async function allocationSuggestions(id:string):Promise<{revision:string;choices:LineAllocation[]}> {
+export async function allocationSuggestions(id:string):Promise<{revision:string;choices:LineAllocation[];priceChangedIndices?:number[]}> {
   const response = await checked(await fetch(base+'/'+encodeURIComponent(id)+'/allocation-suggestions',{credentials:'include',cache:'no-store'}));
   return await response.json();
 }

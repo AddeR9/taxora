@@ -237,7 +237,7 @@ public static class AccountingDocumentEndpoints
             var hint = ReadHint(doc);
             if (AllocationView(doc) is null || hint?.InvoiceLines is null || hint.Allocation is not null ||
                 string.IsNullOrWhiteSpace(doc.Supplier) || doc.DocumentDate is null)
-                return Results.Ok(new { revision = doc.Revision, choices = Array.Empty<LineAllocation>() });
+                return Results.Ok(new { revision = doc.Revision, choices = Array.Empty<LineAllocation>(), priceChangedIndices = Array.Empty<int>() });
             var prior = await db.AccountingDocuments.AsNoTracking().Where(d =>
                 d.OrganizationId == owner.Value.Organization && d.Id != id && d.ExcludedAt == null &&
                 d.Supplier == doc.Supplier && d.Currency == "SEK" && d.Kind == doc.Kind &&
@@ -245,7 +245,10 @@ public static class AccountingDocumentEndpoints
                 .OrderByDescending(d => d.DocumentDate).ThenByDescending(d => d.CreatedAt).Take(100).ToListAsync(ct);
             var history = prior.Select(ReadHint).Where(h => h is { IsTestDocument: false, InvoiceLines: not null, Allocation: not null })
                 .Select(h => (h!.InvoiceLines!, h.Allocation!));
-            return Results.Ok(new { revision = doc.Revision, choices = RecurringAllocationRules.Suggest(hint.InvoiceLines,history) });
+            var suggestions = RecurringAllocationRules.SuggestDetailed(hint.InvoiceLines,history);
+            return Results.Ok(new { revision = doc.Revision,
+                choices = suggestions.Select(s=>new LineAllocation(s.Index,s.BusinessPercent)),
+                priceChangedIndices = suggestions.Where(s=>s.PriceChanged).Select(s=>s.Index) });
         }).RequireRateLimiting("profile-update");
 
         // Save owner-confirmed allocation only; no posting or cost summary changes.

@@ -144,3 +144,11 @@ Check(Work(new[]{"line_total_mismatch"},hasPosting:true)=="none","posted protect
 Check(Work(new[]{"line_total_mismatch"},testDoc:true)=="none","test not actionable");
 Check(Work(new[]{"missing_hint"},ordinary:false)=="none","income excluded");
 Console.WriteLine("Admin work routing checks passed.");
+
+var detailed = RecurringAllocationRules.SuggestDetailed(next,new[]{(previous,previousAllocation)});
+Check(detailed.Count==2 && detailed.All(s=>s.PriceChanged),"price changes flagged for recurring matches");
+Check(RecurringAllocationRules.SuggestDetailed(previous,new[]{(previous,previousAllocation)}).All(s=>!s.PriceChanged),"unchanged prices not flagged");
+var changedPlan=InvoiceLineValidation.Assess(new[]{new InvoiceLineReading("Mobilabonnemang 50 GB",269m,"expense","1677")},269m)!;
+Check(RecurringAllocationRules.SuggestDetailed(changedPlan,new[]{(previous,previousAllocation)}).Count==0,"changed plan never inherits earlier allocation");
+Check(RecurringAllocationRules.SuggestDetailed(next,new[]{(previous,previousAllocation),(previous,conflicting)}).Count==1,"conflicting history never prefilled");
+Console.WriteLine("Recurring allocation suggestions checks passed.");
