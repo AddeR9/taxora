@@ -60,12 +60,57 @@ public static class AdminDocumentDiagnostics
         }
         return issues.OrderBy(x=>x).ToArray();
     }
+    private static string Route(AccountingDocument d, PostingHint? h, string[] issues) =>
+        AdminWorkRouting.Classify(d.Status,d.PostingJson != null,d.AnalysisState,d.PostingHintState,
+            d.Kind is ("invoice" or "receipt") && d.IncomeStatementJson == null && d.AnalysisState is not ("manual_akarnet" or "income_review"),
+            h?.IsTestDocument == true,issues);
+
+    private sealed record WorkItem(Guid Id,string Organization,string FileName,string? Supplier,
+        string Kind,string Status,DateOnly? Period,DateTimeOffset CreatedAt,string AnalysisState,
+        string? PostingHintState,string[] Issues,string Work);
+    private static WorkItem Item(AccountingDocument d,string organization)
+    {
+        var hint=Hint(d);var issues=Issues(d,hint);
+        return new(d.Id,organization,d.FileName,d.Supplier,d.Kind,d.Status,d.Period,d.CreatedAt,
+            d.AnalysisState,d.PostingHintState,issues,Route(d,hint,issues));
+    }
+
+    internal static async Task<object> Overview(TaxoraDb db,CancellationToken ct)
+    {
+        var organizations=await db.Organizations.CountAsync(ct);
+        var agencies=await db.AccountingAgencies.CountAsync(ct);
+        var failedDocuments=await AdminEndpoints.Exceptions(db).CountAsync(ct);
+        int documents=0,interpreted=0,analysisFailed=0,adminAction=0,ownerAction=0,specialReview=0,processing=0;
+        var attention=new List<WorkItem>();
+        // Stream once for exact counts without retaining every document in memory.
+        var rows=from d in Active(db) join o in db.Organizations.AsNoTracking() on d.OrganizationId equals o.Id
+            orderby d.CreatedAt descending,d.Id select new { doc=d,organization=o.DisplayName };
+        await foreach(var row in rows.AsAsyncEnumerable().WithCancellation(ct))
+        {
+            var d=row.doc;documents++;
+            if(d.AnalysisState=="failed")analysisFailed++;
+            else if(d.AnalysisModel != null && d.AnalysisState is ("sorted" or "review"))interpreted++;
+            var item=Item(d,row.organization);
+            switch(item.Work)
+            {
+                case "admin_action": adminAction++;if(attention.Count<5)attention.Add(item);break;
+                case "owner_action":ownerAction++;break;
+                case "special_review":specialReview++;break;
+                case "processing":processing++;break;
+            }
+        }
+        var attempts=interpreted+analysisFailed;
+        return new { organizations,agencies,documents,failedDocuments,interpreted,analysisFailed,
+            interpretationRate=attempts==0?(decimal?)null:Math.Round(100m*interpreted/attempts,1),
+            adminAction,ownerAction,specialReview,processing,attention };
+    }
+
     public static void Map(RouteGroupBuilder group)
     {
         group.MapGet("/documents", async (TaxoraDb db, string? q, int? page, string? state, CancellationToken ct) =>
         {
             var term = (q ?? "").Trim().ToLowerInvariant();
-            if (term.Length > 100 || state is not (null or "" or "all" or "needs_review" or "reviewed" or "failed" or "processing")) return Results.BadRequest();
+            if (term.Length > 100 || state is not (null or "" or "all" or "needs_review" or "reviewed" or "failed" or "processing" or "admin_action" or "owner_action" or "special_review")) return Results.BadRequest();
             var query = Active(db);
             if (state == "needs_review") query = query.Where(d=>d.Status == "needs_review");
             if (state == "reviewed") query = query.Where(d=>d.Status == "reviewed");
@@ -75,13 +120,23 @@ public static class AdminDocumentDiagnostics
                 (d.Supplier != null && d.Supplier.ToLower().Contains(term)) ||
                 db.Organizations.Any(o=>o.Id == d.OrganizationId && o.DisplayName.ToLower().Contains(term)));
             var index = Math.Clamp(page ?? 1,1,100000);
-            var total = await query.CountAsync(ct);
-            var rows = await (from d in query join o in db.Organizations.AsNoTracking() on d.OrganizationId equals o.Id
-                orderby d.CreatedAt descending,d.Id select new { doc=d, organization=o.DisplayName })
-                .Skip((index-1)*50).Take(50).ToListAsync(ct);
-            return Results.Ok(new { items=rows.Select(r=>new { r.doc.Id,r.organization,r.doc.FileName,r.doc.Supplier,r.doc.Kind,
-                r.doc.Status,r.doc.Period,r.doc.CreatedAt,r.doc.AnalysisState,r.doc.PostingHintState,
-                issues=Issues(r.doc,Hint(r.doc)) }),total,page=index });
+            var rows = from d in query join o in db.Organizations.AsNoTracking() on d.OrganizationId equals o.Id
+                orderby d.CreatedAt descending,d.Id select new { doc=d, organization=o.DisplayName };
+            if(state is "admin_action" or "owner_action" or "special_review")
+            {
+                int count=0;var items=new List<WorkItem>();
+                await foreach(var row in rows.AsAsyncEnumerable().WithCancellation(ct))
+                {
+                    var item=Item(row.doc,row.organization);
+                    if(item.Work!=state)continue;
+                    if(count >= (index-1)*50 && items.Count<50)items.Add(item);
+                    count++;
+                }
+                return Results.Ok(new {items,total=count,page=index});
+            }
+            var total=await query.CountAsync(ct);
+            var selected=await rows.Skip((index-1)*50).Take(50).ToListAsync(ct);
+            return Results.Ok(new {items=selected.Select(r=>Item(r.doc,r.organization)),total,page=index});
         });
         group.MapGet("/documents/{id:guid}", async (Guid id,TaxoraDb db,AccountingAnalyzer analyzer,CancellationToken ct) =>
         {
@@ -92,7 +147,7 @@ public static class AdminDocumentDiagnostics
             return Results.Ok(new { d.Id,row.organization,d.FileName,d.ContentType,d.Kind,d.Status,d.Period,d.DocumentDate,
                 d.Supplier,d.Currency,d.GrossAmount,d.VatAmount,d.AnalysisState,d.PostingHintState,d.AnalysisModel,
                 d.AIInputTokens,d.AIOutputTokens,d.HintInputTokens,d.HintOutputTokens,d.Revision,
-                hasPosting=d.PostingJson != null, hint=h, issues=Issues(d,h),
+                hasPosting=d.PostingJson != null, hint=h, issues=Issues(d,h), work=Route(d,h,Issues(d,h)),
                 canRetry=analyzer.Enabled && CanRetry(d,h),
                 canPreview=d.ContentType is ("application/pdf" or "image/jpeg" or "image/png" or "image/webp") });
         });

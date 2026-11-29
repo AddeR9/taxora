@@ -129,3 +129,18 @@ var swedish = InvoiceLineValidation.Assess(new[]{
     new InvoiceLineReading("Mobilabonnemang 25 GB",269m,"expense","1677"),
     new InvoiceLineReading("Mobilabonnemang 25 GB",269m,"expense","3880")},538m)!;
 Check(RecurringAllocationRules.Suggest(swedish,new[]{(previous,previousAllocation)}).SequenceEqual(new[]{new LineAllocation(0,100),new LineAllocation(1,0)}),"Swedish descriptions retain exact plan identity");
+
+string Work(string[] issues,string analysis="sorted",string? posting="done",string status="needs_review",bool hasPosting=false,bool ordinary=true,bool testDoc=false) =>
+    Taxora.Api.Admin.AdminWorkRouting.Classify(status,hasPosting,analysis,posting,ordinary,testDoc,issues);
+Check(Work(new[]{"allocation_required","special_classification"})=="owner_action","Comviq owner work");
+Check(Work(new[]{"loan_review","special_classification","invalid_or_missing_vat"})=="special_review","loan not technical failure");
+Check(Work(new[]{"allocation_required","line_total_mismatch"})=="admin_action","technical mismatch takes priority");
+Check(Work(new[]{"missing_lines","special_classification"})=="admin_action","legacy complex needs analysis");
+Check(Work(new[]{"missing_lines"})=="special_review","ordinary legacy not technical");
+Check(Work(Array.Empty<string>(),analysis:"failed")=="admin_action","failed analysis");
+Check(Work(Array.Empty<string>(),posting:"queued")=="processing","queued not actionable");
+Check(Work(new[]{"line_total_mismatch"},status:"reviewed")=="none","reviewed protected");
+Check(Work(new[]{"line_total_mismatch"},hasPosting:true)=="none","posted protected");
+Check(Work(new[]{"line_total_mismatch"},testDoc:true)=="none","test not actionable");
+Check(Work(new[]{"missing_hint"},ordinary:false)=="none","income excluded");
+Console.WriteLine("Admin work routing checks passed.");

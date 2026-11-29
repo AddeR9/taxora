@@ -43,15 +43,7 @@ public static class AdminEndpoints
         AdminDocumentDiagnostics.Map(group);
 
         group.MapGet("/overview", async (TaxoraDb db, CancellationToken ct) =>
-        {
-            var documents = db.AccountingDocuments.AsNoTracking().Where(d => d.ExcludedAt == null);
-            return Results.Ok(new {
-                organizations = await db.Organizations.CountAsync(ct),
-                agencies = await db.AccountingAgencies.CountAsync(ct),
-                documents = await documents.CountAsync(ct),
-                failedDocuments = await Exceptions(db).CountAsync(ct)
-            });
-        });
+            Results.Ok(await AdminDocumentDiagnostics.Overview(db,ct)));
 
         group.MapGet("/organizations", async (TaxoraDb db, string? q, int? page, CancellationToken ct) =>
         {
