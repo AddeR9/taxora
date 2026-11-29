@@ -18,6 +18,7 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
     public DbSet<OrganizationSubscription> OrganizationSubscriptions => Set<OrganizationSubscription>();
     public DbSet<SubscriptionChange> SubscriptionChanges => Set<SubscriptionChange>();
     public DbSet<SyncRun> SyncRuns => Set<SyncRun>();
+    public DbSet<BusinessLoan> BusinessLoans => Set<BusinessLoan>();
     public DbSet<AccountingDocument> AccountingDocuments => Set<AccountingDocument>();
     public DbSet<SourceDocument> SourceDocuments => Set<SourceDocument>();
     public DbSet<AkarnetLoginGrant> AkarnetLoginGrants => Set<AkarnetLoginGrant>();
@@ -29,6 +30,17 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        modelBuilder.Entity<BusinessLoan>(entity =>
+        {
+            entity.HasKey(x => x.Id);
+            entity.Property(x=>x.Label).HasMaxLength(100);
+            entity.Property(x=>x.NormalizedLabel).HasMaxLength(100);
+            entity.Property(x=>x.Lender).HasMaxLength(160);
+            entity.Property(x=>x.ReferenceSuffix).HasMaxLength(4);
+            entity.HasIndex(x=>new { x.OrganizationId,x.NormalizedLabel }).IsUnique();
+            entity.HasOne<Organization>().WithMany().HasForeignKey(x=>x.OrganizationId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<TaxoraUser>().WithMany().HasForeignKey(x=>x.CreatedByUserId).OnDelete(DeleteBehavior.Restrict);
+        });
         modelBuilder.Entity<AgencyNotice>(entity =>
         {
             entity.HasKey(x => x.Id);

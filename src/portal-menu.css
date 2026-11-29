@@ -43,3 +43,5 @@
 .taxora-single-summary{grid-template-columns:1fr!important}
 .taxora-account-dialog .taxora-profile-form{margin-top:0}
 .taxora-notice-list>.portal-minor-action{margin-bottom:10px}
+
+.taxora-loan-register{display:grid;gap:12px}.taxora-loan-register>p{margin:0;color:#526275;font-size:14px;line-height:1.5}.taxora-loan-row{display:grid;gap:5px;border:1px solid #d7dde6;border-radius:8px;padding:12px;overflow-wrap:anywhere}.taxora-loan-row small{color:#526275;font-size:13px}.taxora-loan-row>.taxora-doc-link{justify-self:start;padding-left:0}.taxora-loan-actions{display:flex;justify-content:flex-end;align-items:center;gap:8px;flex-wrap:wrap}.taxora-loan-register .taxora-loan-error{color:#9a332e}.taxora-loan-register>.taxora-doc-primary{justify-self:start}

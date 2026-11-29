@@ -1,3 +1,4 @@
+import { LoanRegister } from './LoanRegister';
 import { PushSettings, usePushSettings } from './PushSettings';
 import { disconnectPush } from './pushApi';
 import { InstallAppButton } from './InstallAppButton';
@@ -37,7 +38,7 @@ export function Portal({ brand, user, onLogout, initialProfile }: { brand: React
   const sv = language === 'sv';
   const push = usePushSettings(user.id);
   const [hideNudge, setHideNudge] = useState(false);
-  type Panel = 'menu' | 'account' | 'center' | 'agency' | 'push' | 'language' | 'support' | 'notices';
+  type Panel = 'menu' | 'account' | 'center' | 'agency' | 'push' | 'language' | 'support' | 'notices' | 'loans';
   const [panel, setPanel] = useState<Panel>('menu');
   const dialog = useRef<HTMLDialogElement>(null);
   const openPanel = (next: Panel) => {
@@ -61,6 +62,7 @@ export function Portal({ brand, user, onLogout, initialProfile }: { brand: React
   const entries: { panel: Panel; icon: string; title: string; detail?: string }[] = [
     { panel: 'account', icon: 'account', title: sv ? 'Kontouppgifter' : 'Account details' },
     { panel: 'center', icon: 'center', title: sv ? 'Redovisningscentral' : 'Reporting centre' },
+    { panel: 'loans', icon: 'loans', title: sv ? 'Lån och finansiering' : 'Loans and financing' },
     { panel: 'agency', icon: 'agency', title: sv ? 'Redovisningsbyrå' : 'Accounting firm' },
     { panel: 'push', icon: 'bell', title: sv ? 'Notiser' : 'Notifications', detail: push.busy ? undefined : push.active ? (sv ? 'Aktiverade' : 'Enabled') : (sv ? 'Ej aktiverade' : 'Not enabled') },
     { panel: 'language', icon: 'language', title: sv ? 'Språk' : 'Language', detail: sv ? 'Svenska' : 'English' },
@@ -172,6 +174,7 @@ export function Portal({ brand, user, onLogout, initialProfile }: { brand: React
           <div className="taxora-menu-footer"><InstallAppButton/><button type="button" className="taxora-menu-logout" disabled={pending || push.busy} onClick={() => void signOut()}><MenuIcon name="logout"/>{pending ? (sv ? 'Loggar ut …' : 'Signing out …') : (sv ? 'Logga ut' : 'Sign out')}</button>{error && <p role="alert">{error}</p>}</div>
         </>}
         {panel === 'account' && <ProfileForm profile={profile} portal="taxi" language={language} onSaved={setProfile}/>}
+        {panel === 'loans' && <LoanRegister/>}
         {panel === 'center' && <ReportingCenterCard busy={pending}/>}
         {panel === 'agency' && <section className="taxora-accounting-card" aria-labelledby="taxora-accounting-title">
           <div className="taxora-accounting-top">
@@ -202,6 +205,7 @@ function MenuIcon({ name }: { name: string }) {
     account: <><circle cx="12" cy="8" r="3"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/></>,
     center: <><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 8h10M7 12h10M7 16h5"/></>,
     agency: <><path d="M4 21V5l8-2 8 2v16M2 21h20M8 8h1m6 0h1M8 12h1m6 0h1M10 21v-5h4v5"/></>,
+    loans: <><path d="M3 9h18L12 3 3 9ZM5 10v8m5-8v8m4-8v8m5-8v8M3 21h18"/></>,
     language: <><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c4 4 4 14 0 18-4-4-4-14 0-18Z"/></>,
     support: <><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4 3c-1 .5-1 1-1 2m0 3h.01"/></>,
     logout: <path d="M10 4H4v16h6m-1-8h12m-4-4 4 4-4 4"/>,

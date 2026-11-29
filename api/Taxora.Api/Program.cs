@@ -550,6 +550,7 @@ app.MapAgencyNoticeEndpoints();
 app.MapAgencyDocumentEndpoints();
 app.MapProfileAndCenterEndpoints();
 app.MapAccountingDocumentEndpoints();
+app.MapBusinessLoanEndpoints();
 app.MapAdminSession();
 app.MapAdminEndpoints();
 
