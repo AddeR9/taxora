@@ -3,6 +3,16 @@ namespace Taxora.Api.Admin;
 // Mutually exclusive work buckets; a technical blocker takes priority over an owner question.
 public static class AdminWorkRouting
 {
+    // A repeatable symptom, not a confirmed root cause. Prioritize a specific blocker.
+    public static string PrimaryIssue(IReadOnlyCollection<string> issues)
+    {
+        string[] priority = ["analysis_failed","posting_failed","line_total_mismatch","invalid_line_amount",
+            "invalid_line","invalid_description","invalid_nature","invalid_total","too_many_lines","kind_mismatch",
+            "missing_hint","missing_lines","allocation_required","missing_period","loan_review","special_classification",
+            "invalid_or_missing_vat"];
+        return priority.FirstOrDefault(issues.Contains) ?? issues.OrderBy(x => x, StringComparer.Ordinal).FirstOrDefault() ?? "unknown_issue";
+    }
+
     public static string Classify(string status, bool hasPosting, string analysisState,
         string? postingState, bool isOrdinary, bool isTest, IReadOnlyCollection<string> issues)
     {
