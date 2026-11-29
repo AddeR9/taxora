@@ -5,7 +5,8 @@ namespace Taxora.Api.Accounting;
 public sealed record InvoiceLineReading(
     [property: JsonPropertyName("description")] string? Description,
     [property: JsonPropertyName("amount")] decimal? Amount,
-    [property: JsonPropertyName("nature")] string? Nature);
+    [property: JsonPropertyName("nature")] string? Nature,
+    [property: JsonPropertyName("subscription_suffix")] string? SubscriptionSuffix = null);
 
 public sealed record InvoiceLineAssessment(
     IReadOnlyList<InvoiceLineReading> Lines, decimal? Sum, IReadOnlyList<string> Issues)
@@ -41,7 +42,8 @@ public static class InvoiceLineValidation
             if (amount is not decimal value || !ValidMoney(value))
             { issues.Add("invalid_line_amount"); allAmounts = false; amount = null; }
             else sum += value;
-            safe.Add(new(description, amount, nature));
+            var suffix = line.SubscriptionSuffix is { Length: 4 } digits && digits.All(c => c is >= '0' and <= '9') ? digits : null;
+            safe.Add(new(description, amount, nature, suffix));
         }
         if (gross is not decimal total || !ValidMoney(total)) issues.Add("invalid_total");
         else if (allAmounts && sum != total) issues.Add("line_total_mismatch");

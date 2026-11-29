@@ -111,3 +111,16 @@ Check(InvoiceAllocationRules.Build(mixedAssessment,1233m,allocations.Select(x =>
 Check(InvoiceAllocationRules.Build(mixedAssessment,1233m,allocations.Select(x => x with {BusinessPercent=101}).ToArray(),Guid.Empty,DateTimeOffset.UtcNow) is null,"invalid percentage");
 Check(InvoiceAllocationRules.Build(mixedAssessment,1232m,allocations,Guid.Empty,DateTimeOffset.UtcNow) is null,"mismatch");
 Console.WriteLine("Invoice allocation checks passed.");
+
+var recurringLines = new[] { new InvoiceLineReading("Mobile 25GB",249m,"expense","1677"), new InvoiceLineReading("Mobile 25GB",249m,"expense","3880") };
+var previous = InvoiceLineValidation.Assess(recurringLines,498m)!;
+var previousAllocation = InvoiceAllocationRules.Build(previous,498m,new[]{new LineAllocation(0,100),new LineAllocation(1,0)},Guid.Empty,DateTimeOffset.UtcNow)!;
+var next = InvoiceLineValidation.Assess(recurringLines.Reverse().Select(l=>l with {Amount=269m}).ToArray(),538m)!;
+Check(RecurringAllocationRules.Suggest(next,new[]{(previous,previousAllocation)}).SequenceEqual(new[]{new LineAllocation(0,0),new LineAllocation(1,100)}),"stable suffix across price and order changes");
+var noSuffix = InvoiceLineValidation.Assess(recurringLines.Select(l=>l with {SubscriptionSuffix=null}).ToArray(),498m)!;
+Check(RecurringAllocationRules.Suggest(noSuffix,new[]{(previous,previousAllocation)}).Count==0,"missing identity");
+var duplicate = InvoiceLineValidation.Assess(new[]{recurringLines[0],recurringLines[0]},498m)!;
+Check(RecurringAllocationRules.Suggest(duplicate,new[]{(previous,previousAllocation)}).Count==0,"duplicate identity");
+var conflicting = previousAllocation with {Choices=new[]{new LineAllocation(0,0),new LineAllocation(1,0)}};
+Check(RecurringAllocationRules.Suggest(next,new[]{(previous,previousAllocation),(previous,conflicting)}).Count==1,"conflicting history suppressed");
+Console.WriteLine("Recurring allocation checks passed.");

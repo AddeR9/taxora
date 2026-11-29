@@ -60,11 +60,16 @@ export type ExpenseGuidance = { state: 'special_review' | 'needs_information'; s
 
 export type LineAllocation = {index:number; businessPercent:number};
 export type SavedAllocation = {choices:LineAllocation[]; businessAmount:number; privateAmount:number};
-export type InvoiceAllocationView = {lines:{description:string|null;amount:number|null;nature:string}[];allocation:SavedAllocation|null};
+export type InvoiceAllocationView = {lines:{description:string|null;amount:number|null;nature:string;subscription_suffix?:string|null}[];allocation:SavedAllocation|null};
 export async function saveInvoiceAllocation(id:string, revision:string, choices:LineAllocation[]):Promise<{revision:string;allocation:SavedAllocation}> {
   const response = await checked(await fetch(base+'/'+encodeURIComponent(id)+'/invoice-allocation',{
     method:'PUT',credentials:'include',cache:'no-store',headers:{'X-Taxora-CSRF':await csrf(),'Content-Type':'application/json'},
     body:JSON.stringify({revision,choices})
   }));
+  return await response.json();
+}
+
+export async function allocationSuggestions(id:string):Promise<{revision:string;choices:LineAllocation[]}> {
+  const response = await checked(await fetch(base+'/'+encodeURIComponent(id)+'/allocation-suggestions',{credentials:'include',cache:'no-store'}));
   return await response.json();
 }

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { DraftDocument } from './AccountingDocuments';
-import { saveInvoiceAllocation } from './accountingDocumentsApi';
+import { saveInvoiceAllocation, allocationSuggestions } from './accountingDocumentsApi';
 import type { SavedAllocation } from './accountingDocumentsApi';
 import { formatDocumentAmount } from './costSummary';
 
@@ -12,12 +12,25 @@ export function InvoiceAllocationCard({doc,busy}:{doc:DraftDocument;busy:boolean
   const [open,setOpen] = useState(false);
   const [pending,setPending] = useState(false);
   const [error,setError] = useState('');
+  const [suggested,setSuggested] = useState<number[]>([]);
   const [confirmed,setConfirmed] = useState(false);
   if (!view) return null;
   const complete = view.lines.every((_,i)=>values[i] !== undefined && values[i] !== '' && /^\d{1,3}$/.test(values[i]) && Number(values[i]) <= 100);
   const money = (n:number)=>formatDocumentAmount(n,'SEK');
   function change(i:number,value:string) {
     setValues(old=>({...old,[i]:value}));setConfirmed(false);setError('');
+  }
+  async function suggest() {
+    if (pending || busy || saved) return;
+    setPending(true);setError('');
+    try {
+      const result = await allocationSuggestions(doc.id);
+      if (result.revision !== revision) {setError('Underlaget har ändrats. Uppdatera sidan.');return;}
+      setValues(old=>{const next={...old};for(const c of result.choices) if(next[c.index]===undefined || next[c.index]==='') next[c.index]=String(c.businessPercent);return next;});
+      setSuggested(result.choices.map(c=>c.index));setConfirmed(false);
+      if (!result.choices.length) setError('Inga entydiga tidigare fördelningar hittades.');
+    } catch {setError('Tidigare fördelningar kunde inte hämtas.');}
+    finally {setPending(false);}
   }
   async function save() {
     if (!complete || !confirmed || !revision || pending || busy || !view) return;
@@ -38,8 +51,10 @@ export function InvoiceAllocationCard({doc,busy}:{doc:DraftDocument;busy:boolean
       <small>Kontrollera originalet och ange företagets andel i procent. 100 = företag, 0 = privat, däremellan blandad användning.</small>
       <a href={'/api/accounting-documents/'+encodeURIComponent(doc.id)+'/original'} target="_blank" rel="noreferrer">Öppna originalunderlag</a>
       <fieldset disabled={busy||pending}>
+        {!saved && <button type="button" className="taxora-doc-link" onClick={suggest}>Föreslå från tidigare fakturor</button>}
+        {suggested.length > 0 && <small>Tidigare fördelningar hittades. Kontrollera alltid förslagen innan du sparar.</small>}
         {view.lines.map((line,i)=><div key={i}>
-          <label>{line.description || 'Fakturarad '+(i+1)} · {line.amount == null?'Okänt belopp':money(line.amount)}
+          <label>{line.description || 'Fakturarad '+(i+1)}{line.subscription_suffix ? ' · …'+line.subscription_suffix : ''} · {line.amount == null?'Okänt belopp':money(line.amount)}
             <input type="text" inputMode="numeric" placeholder="0–100 %" value={values[i] ?? ''} onChange={e=>change(i,e.target.value)}/>
           </label>
           <div><button type="button" className="taxora-doc-link" onClick={()=>change(i,'100')}>Företag</button> · <button type="button" className="taxora-doc-link" onClick={()=>change(i,'0')}>Privat</button></div>

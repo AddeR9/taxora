@@ -225,6 +225,29 @@ public static class AccountingDocumentEndpoints
             });
         }).RequireRateLimiting("profile-update");
 
+        // Suggestions derive only from earlier owner-confirmed documents in the same organization.
+        api.MapGet("/{id:guid}/allocation-suggestions", async (Guid id, HttpContext http, TaxoraDb db, CancellationToken ct) =>
+        {
+            var owner = await Owner(http, db, ct);
+            if (owner is null) return Results.Forbid();
+            http.Response.Headers.CacheControl = "no-store";
+            var doc = await db.AccountingDocuments.AsNoTracking().FirstOrDefaultAsync(d =>
+                d.Id == id && d.OrganizationId == owner.Value.Organization && d.ExcludedAt == null, ct);
+            if (doc is null) return Results.NotFound();
+            var hint = ReadHint(doc);
+            if (AllocationView(doc) is null || hint?.InvoiceLines is null || hint.Allocation is not null ||
+                string.IsNullOrWhiteSpace(doc.Supplier) || doc.DocumentDate is null)
+                return Results.Ok(new { revision = doc.Revision, choices = Array.Empty<LineAllocation>() });
+            var prior = await db.AccountingDocuments.AsNoTracking().Where(d =>
+                d.OrganizationId == owner.Value.Organization && d.Id != id && d.ExcludedAt == null &&
+                d.Supplier == doc.Supplier && d.Currency == "SEK" && d.Kind == doc.Kind &&
+                d.AnalysisState == "sorted" && d.DocumentDate < doc.DocumentDate && d.PostingHintsJson != null)
+                .OrderByDescending(d => d.DocumentDate).ThenByDescending(d => d.CreatedAt).Take(100).ToListAsync(ct);
+            var history = prior.Select(ReadHint).Where(h => h is { IsTestDocument: false, InvoiceLines: not null, Allocation: not null })
+                .Select(h => (h!.InvoiceLines!, h.Allocation!));
+            return Results.Ok(new { revision = doc.Revision, choices = RecurringAllocationRules.Suggest(hint.InvoiceLines,history) });
+        }).RequireRateLimiting("profile-update");
+
         // Save owner-confirmed allocation only; no posting or cost summary changes.
         api.MapPut("/{id:guid}/invoice-allocation", async (Guid id, AllocationInput input,
             HttpContext http, IAntiforgery antiforgery, TaxoraDb db, CancellationToken ct) =>
