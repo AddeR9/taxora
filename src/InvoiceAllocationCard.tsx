@@ -1,11 +1,11 @@
 import { useState } from 'react';
 import type { DraftDocument } from './AccountingDocuments';
-import { saveInvoiceAllocation, allocationSuggestions } from './accountingDocumentsApi';
-import type { SavedAllocation } from './accountingDocumentsApi';
+import { allocationSuggestions } from './accountingDocumentsApi';
+import type { SavedAllocation, LineAllocation } from './accountingDocumentsApi';
 import { formatDocumentAmount } from './costSummary';
 import { grossAllocation, invoiceLineLabel, validBusinessPercent, applyPreviousChoices } from './invoiceAllocationUi';
 
-export function InvoiceAllocationCard({doc,busy}:{doc:DraftDocument;busy:boolean}) {
+export function InvoiceAllocationCard({doc,busy,onSave}:{doc:DraftDocument;busy:boolean;onSave:(id:string,revision:string,choices:LineAllocation[])=>Promise<{revision:string;allocation:SavedAllocation}>}) {
   const view=doc.invoiceAllocation;
   const [revision,setRevision]=useState(doc.revision??'');
   const [saved,setSaved]=useState<SavedAllocation|null>(view?.allocation??null);
@@ -50,7 +50,7 @@ export function InvoiceAllocationCard({doc,busy}:{doc:DraftDocument;busy:boolean
     if(!summary||!confirmed||!revision||pending||suggesting||busy||!view)return;
     setPending(true);setError('');
     try{
-      const result=await saveInvoiceAllocation(doc.id,revision,view.lines.map((_,index)=>({index,businessPercent:Number(values[index]??'0')})));
+      const result=await onSave(doc.id,revision,view.lines.map((_,index)=>({index,businessPercent:Number(values[index]??'0')})));
       setRevision(result.revision);setSaved(result.allocation);
       setValues(Object.fromEntries(result.allocation.choices.map(c=>[c.index,String(c.businessPercent)])));
       setConfirmed(false);setOpen(false);setNotice('');
@@ -59,7 +59,7 @@ export function InvoiceAllocationCard({doc,busy}:{doc:DraftDocument;busy:boolean
   }
   return <div className="taxora-expense-preview taxora-invoice-allocation">
     <button type="button" className="taxora-doc-link taxora-allocation-toggle" aria-expanded={open} disabled={busy||pending||suggesting} onClick={toggle}>{open?'Stäng fördelning':saved?'Ändra sparad fördelning':'Komplettera fakturan'}</button>
-    {saved&&!open&&<small role="status">Företag: {money(saved.businessAmount)} · Ej bokfört</small>}
+    {saved&&!open&&<small role="status">Fördelning bekräftad · Företag: {money(saved.businessAmount)} · Privat: {money(saved.privateAmount)} · Ej bokfört</small>}
     {open&&<div className="taxora-expense-panel taxora-allocation-panel">
       <strong>Vilka poster tillhör företaget?</strong>
       <small>Markera företagets poster. Omarkerade poster räknas som privata när du bekräftar.</small>
