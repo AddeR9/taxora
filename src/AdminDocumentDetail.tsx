@@ -7,10 +7,10 @@ const labels:Record<string,string>={analysis_failed:'AI-tolkning misslyckades',p
 export const diagnosticLabel=(code:string)=>labels[code]??code;
 const nature:Record<string,string>={expense:'Utgift',loan_principal:'Amortering',interest:'Ränta',fee:'Avgift',asset_installment:'Delbetalning tillgång',rounding:'Avrundning',unknown:'Okänd'};
 type Hint={category:string;expenseAccount:string|null;ruleVersion:string;paymentEvidence:string;invoiceLines?:{lines:{description:string|null;amount:number|null;nature:string;subscription_suffix?:string|null}[];sum:number|null;issues:string[]};allocation?:{choices:{index:number;businessPercent:number}[];businessAmount:number;privateAmount:number}};
-type Detail={id:string;organization:string;fileName:string;kind:string;status:string;period:string|null;documentDate:string|null;supplier:string|null;currency:string|null;grossAmount:number|null;vatAmount:number|null;analysisState:string;postingHintState:string|null;analysisModel:string|null;aiInputTokens:number|null;aiOutputTokens:number|null;hintInputTokens:number|null;hintOutputTokens:number|null;revision:string;hasPosting:boolean;hint:Hint|null;issues:string[];canRetry:boolean;canPreview:boolean};
+type Detail={id:string;organization:string;fileName:string;kind:string;status:string;period:string|null;documentDate:string|null;supplier:string|null;currency:string|null;grossAmount:number|null;vatAmount:number|null;analysisState:string;postingHintState:string|null;analysisModel:string|null;aiInputTokens:number|null;aiOutputTokens:number|null;hintInputTokens:number|null;hintOutputTokens:number|null;revision:string;hasPosting:boolean;hint:Hint|null;issues:string[];canRetry:boolean;canCorrect?:boolean;canPreview:boolean;work?:string;primaryIssue?:string};
 const number=(n:number|null|undefined)=>n==null?'Saknas':n.toLocaleString('sv-SE');
 const money=(n:number|null|undefined)=>n==null?'Saknas':n.toLocaleString('sv-SE',{minimumFractionDigits:2,maximumFractionDigits:2});
-export function AdminDocumentDetail({id,onBack}:{id:string;onBack:()=>void}){
+export function AdminDocumentDetail({id,onBack,onCorrect}:{id:string;onBack:()=>void;onCorrect:()=>void}){
   const [detail,setDetail]=useState<Detail|null>(null);
   const [preview,setPreview]=useState(false);
   const [confirmed,setConfirmed]=useState(false);
@@ -41,22 +41,28 @@ export function AdminDocumentDetail({id,onBack}:{id:string;onBack:()=>void}){
     finally{setBusy(false);}
   }
   const h=detail?.hint;
+  const route=detail?.work;
+  const nextStep=route==='admin_action'?(detail?.canCorrect?'Kontrollera originalet och rätta de tolkade uppgifterna.':detail?.canRetry?'Kontrollera originalet. Du kan köra om klassificeringen om den är fel.':'Undersök originalet och analysresultatet. Eskalera till utveckling om felet inte kan rättas här.'):route==='owner_action'?'Företagaren behöver komplettera. Ändra inte företagarens val.':route==='special_review'?'Kräver separat bokföringsbedömning. Ingen automatisk kontering eller adminrättning.':route==='processing'?'Analys pågår. Uppdatera detaljer när den är klar.':'Ingen identifierad adminåtgärd.';
+  const routeLabel=route==='admin_action'?'Behöver åtgärdas':route==='owner_action'?'Inväntar företagare':route==='special_review'?'Särskild bedömning':route==='processing'?'Bearbetas':'Ingen identifierad åtgärd';
   return <section className="support-workbench">
     <div className="support-controls support-navigation"><button type="button" onClick={onBack} disabled={busy}>Tillbaka till underlag</button><button type="button" disabled={busy} onClick={()=>setRefresh(n=>n+1)}>Uppdatera detaljer</button></div>
     {error&&<p role="alert" className="taxora-admin-error">{error}</p>}
     {notice&&<p role="status">{notice}</p>}
     {!detail&&!error&&<p role="status">Hämtar underlaget…</p>}
     {detail&&<>
-      <section className="support-card"><h2>{detail.supplier||detail.fileName}</h2><p>{detail.organization} · {detail.fileName} · {detail.period?.slice(0,7)??'Okänd period'}</p><small>{detail.id}</small><h3>Diagnostik</h3>
-        {detail.issues.length?<ul>{detail.issues.map(code=><li key={code}>{diagnosticLabel(code)}</li>)}</ul>:<p>Inga diagnostiska varningar. Detta innebär inte att underlaget är godkänt.</p>}
-        <p>Dokument: {detail.status} · AI: {detail.analysisState} · Klassificering: {detail.postingHintState??'Saknas'} · Kontering: {detail.hasPosting?'Finns':'Saknas'}</p>
+      <section className="support-card"><h2>{detail.supplier||detail.fileName}</h2><p>{detail.organization} · {detail.fileName} · {detail.period?.slice(0,7)??'Okänd period'}</p><div className="taxora-admin-case-next"><strong>{routeLabel}</strong>{detail.issues.length>0&&<p>{diagnosticLabel(detail.primaryIssue??detail.issues[0])}</p>}<p>{nextStep}</p>
+          {detail.canCorrect&&route==='admin_action'&&<button type="button" className="support-primary" disabled={busy} onClick={onCorrect}>Korrigera tolkningen</button>}
+          {detail.canRetry&&route==='admin_action'&&<div className="taxora-admin-retry"><label className="support-check"><input type="checkbox" checked={confirmed} disabled={busy} onChange={e=>setConfirmed(e.target.checked)}/> Kör ny AI-klassificering och fakturaradsanalys (nytt AI-anrop).</label><button type="button" disabled={!confirmed||busy} onClick={()=>void retry()}>Tolka om klassificering</button><small>Original och metadata bevaras. Sparade fördelningar och granskade underlag skyddas.</small></div>}
+        </div>
+        <details><summary>Visa diagnostik ({detail.issues.length})</summary>
+          {detail.issues.length?<ul>{detail.issues.map(code=><li key={code}>{diagnosticLabel(code)}</li>)}</ul>:<p>Inga diagnostiska varningar. Detta innebär inte att underlaget är godkänt.</p>}
+          <p>Dokument: {detail.status} · AI: {detail.analysisState} · Klassificering: {detail.postingHintState??'Saknas'} · Kontering: {detail.hasPosting?'Finns':'Saknas'}</p><small>{detail.id}</small>
+        </details>
       </section>
       <div className="support-compare"><section className="support-card support-preview"><h3>Original</h3>{detail.canPreview?(preview?<AgencyOriginalPreview url={url+'/original'} fileName={detail.fileName}/>:<button type="button" onClick={()=>setPreview(true)}>Visa original</button>):<p>Filformatet kan inte förhandsvisas här.</p>}</section>
       <section className="support-card"><h3>Tolkade uppgifter</h3><dl><dt>Dokumenttyp</dt><dd>{detail.kind}</dd><dt>Datum</dt><dd>{detail.documentDate??'Saknas'}</dd><dt>Belopp ({detail.currency??'okänd valuta'})</dt><dd>{money(detail.grossAmount)}</dd><dt>Moms</dt><dd>{money(detail.vatAmount)}</dd><dt>Kategori</dt><dd>{h?.category??'Saknas'}</dd><dt>Föreslaget kostnadskonto</dt><dd>{h?.expenseAccount??'Saknas'}</dd><dt>Betalningsindikation</dt><dd>{h?.paymentEvidence??'Saknas'}</dd><dt>Regelversion</dt><dd>{h?.ruleVersion??'Saknas'}</dd></dl></section></div>
       <section className="support-card"><h3>Fakturarader</h3>{h?.invoiceLines?<><div className="taxora-admin-scroll"><table><thead><tr><th>Rad</th><th>Typ</th><th>Belopp</th><th>Företagsandel</th></tr></thead><tbody>{h.invoiceLines.lines.map((l,i)=><tr key={i}><td>{l.description??'Saknas'}{l.subscription_suffix?' · …'+l.subscription_suffix:''}</td><td>{nature[l.nature]??l.nature}</td><td>{money(l.amount)}</td><td>{h.allocation?.choices.find(c=>c.index===i)?.businessPercent??'–'}{h.allocation?.choices.some(c=>c.index===i)?' %':''}</td></tr>)}</tbody></table></div><p>Radsumma: {money(h.invoiceLines.sum)}</p>{h.allocation&&<p>Sparad bruttofördelning: företag {money(h.allocation.businessAmount)} · privat {money(h.allocation.privateAmount)}</p>}</>:<p>Ingen sparad fakturaradsanalys.</p>}</section>
-      <section className="support-card"><h3>AI och analysresultat</h3><p>Modell: {detail.analysisModel??'Saknas'}</p><p>Dokumenttolkning: {number(detail.aiInputTokens)} input · {number(detail.aiOutputTokens)} output tokens</p><p>Separat klassificering: {number(detail.hintInputTokens)} input · {number(detail.hintOutputTokens)} output tokens</p><details><summary>Visa sparat analysresultat (JSON)</summary><pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{JSON.stringify(h,null,2)}</pre></details>
-        {detail.canRetry&&<><label className="support-check"><input type="checkbox" checked={confirmed} disabled={busy} onChange={e=>setConfirmed(e.target.checked)}/> Jag vill köra ny AI-klassificering och fakturaradsanalys. Ett nytt AI-anrop görs.</label><button type="button" disabled={!confirmed||busy} onClick={()=>void retry()}>Tolka om klassificering</button><small>Original och dokumentmetadata bevaras. Sparade fördelningar och granskade underlag skyddas.</small></>}
-      </section>
+      <section className="support-card"><details><summary>Tekniska detaljer och AI-statistik</summary><p>Modell: {detail.analysisModel??'Saknas'}</p><p>Dokumenttolkning: {number(detail.aiInputTokens)} input · {number(detail.aiOutputTokens)} output tokens</p><p>Separat klassificering: {number(detail.hintInputTokens)} input · {number(detail.hintOutputTokens)} output tokens</p><details><summary>Visa sparat analysresultat (JSON)</summary><pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{JSON.stringify(h,null,2)}</pre></details></details></section>
     </>}
   </section>;
 }
