@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import type { DraftDocument } from './AccountingDocuments';
 import { allocationSuggestions } from './accountingDocumentsApi';
 import type { SavedAllocation, LineAllocation } from './accountingDocumentsApi';
@@ -6,6 +6,7 @@ import { formatDocumentAmount } from './costSummary';
 import { grossAllocation, invoiceLineLabel, validBusinessPercent, applyPreviousChoices } from './invoiceAllocationUi';
 
 export function InvoiceAllocationCard({doc,busy,onSave}:{doc:DraftDocument;busy:boolean;onSave:(id:string,revision:string,choices:LineAllocation[])=>Promise<{revision:string;allocation:SavedAllocation}>}) {
+  const panelId=useId();
   const view=doc.invoiceAllocation;
   const [revision,setRevision]=useState(doc.revision??'');
   const [saved,setSaved]=useState<SavedAllocation|null>(view?.allocation??null);
@@ -58,9 +59,26 @@ export function InvoiceAllocationCard({doc,busy,onSave}:{doc:DraftDocument;busy:
     finally{setPending(false);}
   }
   return <div className="taxora-expense-preview taxora-invoice-allocation">
-    <button type="button" className="taxora-doc-link taxora-allocation-toggle" aria-expanded={open} disabled={busy||pending||suggesting} onClick={toggle}>{open?'Stäng fördelning':saved?'Ändra sparad fördelning':'Komplettera fakturan'}</button>
-    {saved&&!open&&<small role="status">Fördelning bekräftad · Företag: {money(saved.businessAmount)} · Privat: {money(saved.privateAmount)} · Ej bokfört</small>}
-    {open&&<div className="taxora-expense-panel taxora-allocation-panel">
+    <div className="taxora-allocation-summary">
+      <div className="taxora-allocation-summary-info">
+        <div className="taxora-allocation-statuses" role="status">
+          <span className={'taxora-allocation-status'+(saved?' is-confirmed':' is-pending')}>
+            {saved?<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="8"/><path d="m6.5 10 2.3 2.3 4.7-5"/></svg>:<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><circle cx="10" cy="10" r="8"/><path d="M10 6v4.5M10 14h.01"/></svg>}
+            {saved?'Fördelning bekräftad':'Behöver fördelas'}
+          </span>
+          {saved&&<span className="taxora-allocation-posting-status">Ej bokfört</span>}
+        </div>
+        {saved?<dl className="taxora-allocation-summary-amounts">
+          <div><dt>Företagets andel</dt><dd>{money(saved.businessAmount)}</dd></div>
+          <div><dt>Privat andel</dt><dd>{money(saved.privateAmount)}</dd></div>
+        </dl>:<small className="taxora-allocation-summary-hint">Välj vilka poster som tillhör företaget.</small>}
+      </div>
+      <button type="button" className={'taxora-allocation-action'+(!saved&&!open?' is-primary':'')} aria-expanded={open} aria-controls={open?panelId:undefined} disabled={busy||pending||suggesting} onClick={toggle}>
+        {open?'Stäng':saved?'Ändra fördelning':'Fördela fakturan'}
+        {saved&&!open?<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m12.5 4 3.5 3.5M4 16l1-4L13.5 3.5a1.8 1.8 0 0 1 2.5 0l.5.5a1.8 1.8 0 0 1 0 2.5L8 15l-4 1Z"/></svg>:<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={open?'m5 12 5-5 5 5':'m5 8 5 5 5-5'}/></svg>}
+      </button>
+    </div>
+    {open&&<div id={panelId} className="taxora-expense-panel taxora-allocation-panel">
       <strong>Vilka poster tillhör företaget?</strong>
       <small>Markera företagets poster. Omarkerade poster räknas som privata när du bekräftar.</small>
       <div className="taxora-allocation-tools"><a href={'/api/accounting-documents/'+encodeURIComponent(doc.id)+'/original'} target="_blank" rel="noreferrer">Visa original</a>
