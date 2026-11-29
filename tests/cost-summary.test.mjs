@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { costSummary, isCostDocument, formatDocumentDate, formatDocumentAmount } from '../src/costSummary.ts';
+import { costSummary, isCostDocument, isPrivateDocument, formatDocumentDate, formatDocumentAmount } from '../src/costSummary.ts';
 const expense = (id, amount = 1024.02, extra = {}) => ({id,kind:'invoice',analysisState:'sorted',status:'needs_review',isExpenseCandidate:true,currency:'SEK',grossAmount:amount,supplier:'Test supplier',documentDate:'2024-05-02',...extra});
 test('sum in cents, not floating point; include real explicit zero', () => {
   assert.equal(costSummary([expense('a',0.1),expense('b',0.2)]).total,0.3);
@@ -29,4 +29,43 @@ test('Swedish date and currency presentation', () => {
   assert.equal(formatDocumentDate('2024-05-02'),'2 maj');
   assert.match(formatDocumentAmount(1024.02,'SEK'),/1\s024,02 kr/);
   assert.equal(formatDocumentAmount(2,'EUR'),'2,00 EUR');
+});
+
+const allocated = (id, businessAmount, privateAmount, extra = {}) => expense(id,1251,{
+  isExpenseCandidate:false,
+  invoiceAllocation:{allocation:{businessAmount,privateAmount}},
+  ...extra
+});
+test('confirmed Comviq split uses only business gross share and resolves the summary', () => {
+  const d=allocated('comviq',410,841);
+  assert.equal(isCostDocument(d),true);
+  assert.deepEqual(costSummary([d]),{total:410,included:1,omitted:0,unclassified:0,incomplete:false});
+  assert.equal(costSummary([allocated('comviq',195,1056)]).total,195);
+});
+test('private confirmed documents resolve without counting original gross', () => {
+  const d=allocated('private',0,1251);
+  assert.equal(isPrivateDocument(d),true);
+  assert.equal(isCostDocument(d),false);
+  assert.equal(costSummary([d]).total,0);
+  assert.equal(costSummary([d]).incomplete,false);
+  assert.equal(costSummary([d,expense('other',10)]).total,10);
+});
+test('unconfirmed and inconsistent splits never fall back to full gross', () => {
+  for (const d of [
+    allocated('a',410,841,{invoiceAllocation:{allocation:null},isExpenseCandidate:true}),
+    allocated('a',410,840,{isExpenseCandidate:true}),
+    allocated('a',410,841,{analysisState:'processing'}),
+    allocated('a',410,841,{currency:'EUR'}),
+  ]) {
+    assert.equal(isCostDocument(d),false);
+    assert.equal(costSummary([d]).total,null);
+    assert.equal(costSummary([d]).incomplete,true);
+  }
+});
+test('possible duplicates use original invoice fingerprint even with different shares', () => {
+  const result=costSummary([allocated('a',410,841),allocated('b',195,1056)]);
+  assert.equal(result.total,null);
+  assert.equal(result.omitted,2);
+  assert.equal(result.incomplete,true);
+  assert.equal(costSummary([allocated('a',410,841),allocated('b',0,1251)]).total,null);
 });
