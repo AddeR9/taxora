@@ -7,7 +7,13 @@ public static class RecurringAllocationRules
     {
         if (line.Nature != "expense" || line.SubscriptionSuffix is not { Length: 4 } suffix ||
             !suffix.All(c => c is >= '0' and <= '9') || string.IsNullOrWhiteSpace(line.Description)) return null;
-        return line.Description.Trim().ToUpperInvariant() + "|" + suffix;
+        var description = line.Description.Trim().ToUpperInvariant();
+        // Preserve safe matching when the display language changes; exact plan capacity still required.
+        var mobile = System.Text.RegularExpressions.Regex.Match(description,
+            @"^(?:MOBILE(?: SUBSCRIPTION)?|MOBILABONNEMANG),?\s*(\d+)\s*GB$",
+            System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        if (mobile.Success) description = "MOBILABONNEMANG " + mobile.Groups[1].Value + " GB";
+        return description + "|" + suffix;
     }
 
     public static IReadOnlyList<LineAllocation> Suggest(InvoiceLineAssessment current,

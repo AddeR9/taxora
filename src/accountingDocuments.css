@@ -181,3 +181,24 @@
 .taxora-expense-panel th,.taxora-expense-panel td{padding:8px 4px;border-bottom:1px solid #e4e9ee;text-align:right}
 .taxora-expense-panel th:first-child,.taxora-expense-panel td:first-child{text-align:left}
 .taxora-expense-panel [role=alert]{color:#9a332e}
+
+/* Compact invoice allocation: one row per original charge, advanced percentages on demand. */
+.taxora-allocation-panel{gap:10px}
+.taxora-allocation-panel fieldset{gap:10px}
+.taxora-allocation-tools{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 12px}
+.taxora-allocation-tools a,.taxora-allocation-tools button{font-size:13px}
+.taxora-allocation-rows{border:1px solid #e4e9ee;border-radius:6px;overflow:hidden}
+.taxora-allocation-row+.taxora-allocation-row{border-top:1px solid #e4e9ee}
+.taxora-allocation-row.is-selected{background:#edf4fa}
+.taxora-allocation-panel label.taxora-allocation-choice{display:grid;grid-template-columns:20px minmax(0,1fr) auto;align-items:center;gap:10px;padding:8px 10px;min-height:44px;box-sizing:border-box;cursor:pointer;font-size:13px}
+.taxora-allocation-choice input{width:18px;height:18px;margin:0;accent-color:#0c2344}
+.taxora-allocation-name{overflow-wrap:anywhere;display:grid;gap:2px}
+.taxora-allocation-name small{font-weight:400;font-size:11px}
+.taxora-allocation-amount{font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:600}
+.taxora-allocation-panel label.taxora-allocation-percent{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:0 10px 8px 40px;font-size:12px;font-weight:400}
+.taxora-allocation-panel .taxora-allocation-percent input[type=text]{width:64px;min-height:36px}
+.taxora-allocation-advanced{justify-self:start;font-size:12px}
+.taxora-allocation-totals{border-top:1px solid #d7dde6;padding-top:10px}
+.taxora-allocation-totals div:first-child{font-weight:700}
+.taxora-allocation-totals div:last-child{border-top:1px solid #e4e9ee;padding-top:6px}
+@media(max-width:480px){.taxora-allocation-panel{padding:10px}.taxora-allocation-panel label.taxora-allocation-choice{gap:7px;padding:8px;font-size:12px}}

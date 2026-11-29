@@ -124,3 +124,8 @@ Check(RecurringAllocationRules.Suggest(duplicate,new[]{(previous,previousAllocat
 var conflicting = previousAllocation with {Choices=new[]{new LineAllocation(0,0),new LineAllocation(1,0)}};
 Check(RecurringAllocationRules.Suggest(next,new[]{(previous,previousAllocation),(previous,conflicting)}).Count==1,"conflicting history suppressed");
 Console.WriteLine("Recurring allocation checks passed.");
+
+var swedish = InvoiceLineValidation.Assess(new[]{
+    new InvoiceLineReading("Mobilabonnemang 25 GB",269m,"expense","1677"),
+    new InvoiceLineReading("Mobilabonnemang 25 GB",269m,"expense","3880")},538m)!;
+Check(RecurringAllocationRules.Suggest(swedish,new[]{(previous,previousAllocation)}).SequenceEqual(new[]{new LineAllocation(0,100),new LineAllocation(1,0)}),"Swedish descriptions retain exact plan identity");
