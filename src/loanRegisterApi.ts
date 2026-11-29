@@ -18,3 +18,10 @@ export async function listBusinessLoans():Promise<BusinessLoan[]>{
 }
 export const createBusinessLoan=(input:{label:string;lender:string;referenceSuffix:string|null;confirmed:boolean})=>write('','POST',input);
 export const archiveBusinessLoan=(id:string,revision:string)=>write('/'+encodeURIComponent(id)+'/archive','PUT',{revision,confirmed:true});
+
+export type LoanNotice={documentId:string;documentDate:string;principal:number;interest:number;fees:number;rounding:number;reportedBalance:number|null;balanceBasis:string|null;expectedBefore:number|null;expectedAfter:number|null;comparison:'first'|'unknown'|'multiple'|'gap'|'consistent'|'difference';difference:number|null};
+export type LoanHistory={notices:LoanNotice[]};
+export async function getLoanHistory(id:string):Promise<LoanHistory>{
+  const response=await checked(await fetch(base+'/'+encodeURIComponent(id)+'/history',{credentials:'include',cache:'no-store'}));
+  return response.json();
+}

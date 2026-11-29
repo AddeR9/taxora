@@ -36,6 +36,43 @@ public static class BusinessLoanEndpoints
                 .OrderBy(l=>l.ArchivedAt!=null).ThenBy(l=>l.Label).ToListAsync(ct);
             return Results.Ok(loans.Select(Dto));
         });
+        // Read-only history of explicitly linked and owner-confirmed notices.
+        // Never creates a balance entry, infers payment or changes the loan.
+        api.MapGet("/{id:guid}/history",async(Guid id,HttpContext http,TaxoraDb db,CancellationToken ct)=>
+        {
+            var owner=await Owner(http,db,ct);
+            if(owner is null)return Results.StatusCode(403);
+            http.Response.Headers.CacheControl="no-store";
+            var loan=await db.BusinessLoans.AsNoTracking().SingleOrDefaultAsync(l=>l.Id==id&&l.OrganizationId==owner.Value.Organization,ct);
+            if(loan is null)return Results.NotFound();
+            var evidence=new List<LoanNoticeEvidence>();
+            var options=new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+            var today=DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow,"Europe/Stockholm").DateTime);
+            var docs=db.AccountingDocuments.AsNoTracking().Where(d=>d.OrganizationId==owner.Value.Organization&&d.ExcludedAt==null&&
+                d.Kind=="invoice"&&d.AnalysisState=="sorted"&&d.PostingHintState=="done"&&d.IncomeStatementJson==null&&
+                d.PostingHintsJson!=null&&d.DocumentDate!=null&&d.Currency=="SEK"&&
+                (d.Status=="needs_review"||d.Status=="reviewed"));
+            await foreach(var d in docs.AsAsyncEnumerable().WithCancellation(ct))
+            {
+                PostingHint? hint;
+                try{hint=System.Text.Json.JsonSerializer.Deserialize<PostingHint>(d.PostingHintsJson!,options);}
+                catch(System.Text.Json.JsonException){continue;}
+                if(hint is null||hint.IsTestDocument||hint.DocumentKind!="invoice"||hint.Allocation!=null||
+                    hint.LoanConfirmation?.LoanId!=loan.Id||hint.LoanIdentity is null||
+                    d.GrossAmount is not decimal gross||d.DocumentDate is not DateOnly date||
+                    d.VatAmount is not (null or 0m))continue;
+                var validation=ExpenseDocumentValidation.Validate(d.Kind,date,d.Supplier,d.Currency,gross,d.VatAmount??0m,false,false,today);
+                if(!validation.IsStructurallyValid||LoanPostingPreview.Breakdown(hint.InvoiceLines,gross) is not { } split)continue;
+                var identity=hint.LoanIdentity;
+                // Validate stored evidence again. Missing balance is still a history observation.
+                var verified=LoanRegistrationRules.Extract(new LoanIdentityReading(identity.ContractSuffix,identity.VehicleModel,
+                    identity.VehicleRegistration,identity.ReportedBalance,identity.BalanceBasis),hint.InvoiceLines,gross);
+                if(verified is null)continue;
+                evidence.Add(new(d.Id,date,split.Principal,split.Interest,split.Fees,split.Rounding,
+                    verified.ReportedBalance,verified.BalanceBasis));
+            }
+            return Results.Ok(LoanBalanceRules.Build(evidence));
+        });
         api.MapPost("",async(CreateInput input,HttpContext http,TaxoraDb db,IAntiforgery csrf,CancellationToken ct)=>
         {
             var owner=await Owner(http,db,ct);

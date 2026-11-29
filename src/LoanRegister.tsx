@@ -1,3 +1,4 @@
+import { LoanHistoryCard } from './LoanHistoryCard';
 import { useEffect,useState } from 'react';
 import { listBusinessLoans,createBusinessLoan,archiveBusinessLoan } from './loanRegisterApi';
 import type { BusinessLoan } from './loanRegisterApi';
@@ -31,12 +32,13 @@ export function LoanRegister(){
     finally{setBusy(false);}
   }
   return <section className="taxora-loan-register">
-    <p>Registrera företagets lån en gång. Här sparas avtalens identitet, inte skuldsaldon eller betalningar.</p>
+    <p>Företagets lån och kapitalskuld enligt kopplade avier. Beloppen är inte avstämda mot bankbetalningar.</p>
     {loading&&<p role="status">Hämtar lån …</p>}
     {error&&<p role="alert" className="taxora-loan-error">{error}</p>}
     {!loading&&activeLoans.length===0&&<p className="taxora-loan-empty">Inga aktiva lån registrerade.</p>}
     {activeLoans.map(loan=><article key={loan.id} className="taxora-loan-row">
       <strong>{loan.label}</strong><small>{loan.lender}{loan.vehicleId?' · Fordon kopplat':''}{loan.referenceSuffix?' · Avtal …'+loan.referenceSuffix:''}</small>
+      <LoanHistoryCard loanId={loan.id}/>
       {archive===loan.id?<><small>Arkivera lånet? Historiken sparas. Det innebär inte att skulden är betald.</small>
         <div className="taxora-loan-actions"><button type="button" className="taxora-doc-link" disabled={busy} onClick={()=>setArchive(null)}>Avbryt</button><button type="button" className="taxora-doc-primary" disabled={busy} onClick={()=>void archiveLoan(loan)}>Arkivera</button></div></>:<button type="button" className="taxora-doc-link" disabled={busy} onClick={()=>setArchive(loan.id)}>Arkivera lån</button>}
     </article>)}
@@ -50,6 +52,6 @@ export function LoanRegister(){
       <label className="taxora-expense-confirm"><input type="checkbox" checked={confirmed} disabled={busy} onChange={e=>setConfirmed(e.target.checked)}/>Jag bekräftar att lånet tillhör företaget.</label>
       <div className="taxora-loan-actions"><button type="button" className="taxora-doc-link" disabled={busy} onClick={()=>{setForm(false);setConfirmed(false);}}>Avbryt</button><button type="submit" className="taxora-doc-primary" disabled={busy||!confirmed||!label.trim()||!lender.trim()||!!suffix&&!/^\d{4}$/.test(suffix)}>{busy?'Sparar …':'Spara lån'}</button></div>
     </form>}
-    {archivedLoans.length>0&&<><button type="button" className="taxora-doc-link" aria-expanded={showArchived} onClick={()=>setShowArchived(!showArchived)}>Arkiverade lån ({archivedLoans.length})</button>{showArchived&&archivedLoans.map(loan=><article key={loan.id} className="taxora-loan-row"><strong>{loan.label}</strong><small>{loan.lender} · Arkiverat</small></article>)}</>}
+    {archivedLoans.length>0&&<><button type="button" className="taxora-doc-link" aria-expanded={showArchived} onClick={()=>setShowArchived(!showArchived)}>Arkiverade lån ({archivedLoans.length})</button>{showArchived&&archivedLoans.map(loan=><article key={loan.id} className="taxora-loan-row"><strong>{loan.label}</strong><small>{loan.lender} · Arkiverat</small><LoanHistoryCard loanId={loan.id}/></article>)}</>}
   </section>;
 }

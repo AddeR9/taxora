@@ -197,3 +197,20 @@ Check(LoanRegistrationRules.Match(proposal,new[]{loanCandidate with {VehicleMode
 Check(LoanRegistrationRules.Match(proposal,new[]{loanCandidate with {Lender="Annan Bank"}}).State=="new","lender must match exactly, not suffix alone");
 Check(LoanRegistrationRules.Match(null,new[]{loanCandidate}).State=="unavailable","missing identity never matched");
 Console.WriteLine("Loan match checks passed.");
+
+LoanNoticeEvidence Notice(int month,decimal? balance,string? basis="after_payment",decimal principal=4000m)=>
+    new(Guid.NewGuid(),new DateOnly(2025,month,5),principal,450m,50m,0m,balance,basis);
+var julyNotice=Notice(7,76000m);
+var augustNotice=Notice(8,72000m);
+var timeline=LoanBalanceRules.Build(new[]{augustNotice,julyNotice}).Notices;
+Check(timeline.Count==2&&timeline[0] is {Comparison:"consistent",Difference:0m,ExpectedBefore:76000m,ExpectedAfter:72000m},"ordered matching notice balances");
+Check(LoanBalanceRules.Build(new[]{julyNotice,Notice(8,76000m,"before_payment")}).Notices[0] is {Comparison:"consistent",ExpectedAfter:72000m},"before-payment balance normalized");
+Check(LoanBalanceRules.Build(new[]{julyNotice,Notice(8,73000m)}).Notices[0] is {Comparison:"difference",Difference:1000m},"difference surfaced not silently adjusted");
+Check(LoanBalanceRules.Build(new[]{julyNotice,Notice(9,68000m)}).Notices[0].Comparison=="gap","missing month not reconciled");
+Check(LoanBalanceRules.Build(new[]{julyNotice,Notice(7,75000m),augustNotice}).Notices.All(n=>n.Comparison=="multiple"),"multiple notices block adjacent comparisons");
+Check(LoanBalanceRules.Build(new[]{julyNotice,Notice(8,null)}).Notices[0] is {Comparison:"unknown",ExpectedAfter:null},"missing balance not inferred");
+Check(LoanBalanceRules.Build(new[]{Notice(7,76000m,"unspecified"),augustNotice}).Notices[0].Comparison=="unknown","unknown basis not compared");
+Check(LoanBalanceRules.Build(new[]{Notice(7,100m,"before_payment")}).Notices[0] is {Comparison:"unknown",ExpectedAfter:null},"negative expected balance rejected");
+Check(LoanBalanceRules.Build(new[]{julyNotice,julyNotice}).Notices.Count==0,"ambiguous repeated ID not counted");
+Check(LoanBalanceRules.Build(Array.Empty<LoanNoticeEvidence>()).Notices.Count==0,"empty history");
+Console.WriteLine("Loan notice comparison checks passed.");
