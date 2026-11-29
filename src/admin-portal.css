@@ -52,3 +52,31 @@
 .taxora-admin-secondary button{display:flex;align-items:center;justify-content:space-between;gap:8px;text-align:left;font-size:14px}
 @media(max-width:1050px){.taxora-admin-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:480px){.taxora-admin-kpis>button,.taxora-admin-kpis>div{padding:10px;min-height:130px}.taxora-admin-kpis strong{font-size:25px}.taxora-admin-secondary{grid-template-columns:minmax(0,1fr)}}
+
+/* Unified triage: owner of the next action first, diagnostics on demand. */
+.taxora-admin-triage{display:grid;gap:12px;margin:0 0 18px}
+.taxora-admin-work-filters{display:flex;flex-wrap:wrap;gap:8px}
+.taxora-admin-work-filters button{min-height:44px;font-size:13px;font-weight:600}
+.taxora-admin-work-filters button[aria-pressed=true]{background:#0c2344;border-color:#0c2344;color:#fff}
+.taxora-admin-problem-groups{display:grid;gap:12px}
+.taxora-admin-group-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr));gap:10px}
+.taxora-admin-group-grid button{display:flex;align-items:center;justify-content:space-between;gap:12px;text-align:left;min-height:76px}
+.taxora-admin-group-grid button>span{display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}
+.taxora-admin-group-grid button small{font-size:12px;color:#52677b}
+.taxora-admin-group-grid button>strong{font-size:24px;font-variant-numeric:tabular-nums}
+.taxora-admin-group-grid button[aria-pressed=true]{border:2px solid #0c2344;background:#edf4fa}
+.taxora-admin-group-grid button:hover,.taxora-admin-document-row:hover{background:#edf4fa}
+.taxora-admin-document-list{margin-top:12px;display:grid}
+.taxora-admin button.taxora-admin-document-row{display:grid;grid-template-columns:32px minmax(0,1.2fr) minmax(0,1fr) auto;align-items:center;gap:12px;text-align:left;border:0;border-bottom:1px solid #e4e9ee;border-radius:0;padding:14px 6px;min-height:64px;width:100%}
+.taxora-admin-document-icon{display:grid;place-items:center;width:30px;height:30px;border-radius:6px;background:#edf0f4;color:#52677b;font-weight:700}
+.taxora-admin-document-icon.is-attention{background:#fff1e5;color:#98512d}
+.taxora-admin-document-identity,.taxora-admin-document-state{display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}
+.taxora-admin-document-identity small,.taxora-admin-document-state small{font-size:12px;color:#52677b}
+.taxora-admin-document-state strong{font-size:13px}
+.taxora-admin-document-open{font-size:13px;font-weight:650;white-space:nowrap}
+.taxora-admin-case-next{display:grid;gap:10px;background:#f4f6f9;border:1px solid #d7dde6;border-radius:8px;padding:14px;margin:14px 0}
+.taxora-admin-case-next p{margin:0;line-height:1.45}
+.taxora-admin-case-next button{justify-self:start;min-height:44px}
+.taxora-admin-retry{display:grid;gap:8px}
+.taxora-admin-retry small{color:#52677b}
+@media(max-width:650px){.taxora-admin button.taxora-admin-document-row{grid-template-columns:30px minmax(0,1fr) auto;gap:8px}.taxora-admin-document-state{grid-column:2;grid-row:2}.taxora-admin-document-open{grid-column:3;grid-row:1 / span 2}.taxora-admin-document-open span{font-size:20px}.taxora-admin-document-icon{align-self:start}}
