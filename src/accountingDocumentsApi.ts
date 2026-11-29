@@ -1,6 +1,6 @@
 import type { DocumentKind, DraftDocument } from './AccountingDocuments';
 
-type StoredDocument = { id: string; fileName: string; period: string | null; kind: DocumentKind; analysisState: string; status: string; supplier?: string; documentDate?: string; grossAmount?: number; vatAmount?: number; currency?: string; incomeStatementJson?: string | null; isExpenseCandidate?: boolean; expenseValidation?: ExpenseValidation | null; expenseAccountHint?: string | null; expenseGuidance?: ExpenseGuidance | null; revision?: string; hasPosting?: boolean };
+type StoredDocument = { id: string; fileName: string; period: string | null; kind: DocumentKind; analysisState: string; status: string; supplier?: string; documentDate?: string; grossAmount?: number; vatAmount?: number; currency?: string; incomeStatementJson?: string | null; isExpenseCandidate?: boolean; expenseValidation?: ExpenseValidation | null; expenseAccountHint?: string | null; expenseGuidance?: ExpenseGuidance | null; revision?: string; hasPosting?: boolean; invoiceAllocation?: InvoiceAllocationView | null };
 const base = '/api/accounting-documents';
 export class DocumentRequestError extends Error {
   constructor(message: string, public readonly code?: string) { super(message); }
@@ -57,3 +57,14 @@ export async function previewExpense(id: string, input: {expenseAccount:string; 
 }
 
 export type ExpenseGuidance = { state: 'special_review' | 'needs_information'; suggestedAccount: string | null; suggestedDeductibleVat: number | null; questions: string[] };
+
+export type LineAllocation = {index:number; businessPercent:number};
+export type SavedAllocation = {choices:LineAllocation[]; businessAmount:number; privateAmount:number};
+export type InvoiceAllocationView = {lines:{description:string|null;amount:number|null;nature:string}[];allocation:SavedAllocation|null};
+export async function saveInvoiceAllocation(id:string, revision:string, choices:LineAllocation[]):Promise<{revision:string;allocation:SavedAllocation}> {
+  const response = await checked(await fetch(base+'/'+encodeURIComponent(id)+'/invoice-allocation',{
+    method:'PUT',credentials:'include',cache:'no-store',headers:{'X-Taxora-CSRF':await csrf(),'Content-Type':'application/json'},
+    body:JSON.stringify({revision,choices})
+  }));
+  return await response.json();
+}

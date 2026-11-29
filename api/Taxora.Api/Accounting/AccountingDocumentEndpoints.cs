@@ -16,6 +16,8 @@ public sealed record ExpensePreviewInput(string? ExpenseAccount, string? Payment
 public sealed record LoanPreviewInput(Guid Revision, string? LoanAccount, string? PaymentAccount,
     bool LoanConfirmed, bool PaymentConfirmed, bool NoVatConfirmed, bool FeeTreatmentConfirmed);
 
+public sealed record AllocationInput(Guid Revision, LineAllocation[]? Choices);
+
 public static class AccountingDocumentEndpoints
 {
     private const int MaxBytes = 25 * 1024 * 1024;
@@ -89,10 +91,22 @@ public static class AccountingDocumentEndpoints
         return ExpenseReviewGuidance.Build(validation, ExpenseAccountHint(d), d.VatAmount);
     }
 
+    private static object? AllocationView(AccountingDocument d)
+    {
+        var hint = ReadHint(d);
+        if (d.Kind is not ("receipt" or "invoice") || d.AnalysisState != "sorted" || d.Status != "needs_review" ||
+            d.PostingJson != null || d.IncomeStatementJson != null || hint is null || hint.IsTestDocument ||
+            hint.DocumentKind != d.Kind || d.Currency != "SEK" || d.GrossAmount is not decimal gross ||
+            !InvoiceAllocationRules.NeedsAllocation(hint.InvoiceLines, hint.Category) ||
+            InvoiceLineValidation.Assess(hint.InvoiceLines!.Lines.ToArray(), gross) is not { Reconciled: true }) return null;
+        return new { lines = hint.InvoiceLines.Lines, allocation = hint.Allocation is null ? null : new {
+            hint.Allocation.Choices, hint.Allocation.BusinessAmount, hint.Allocation.PrivateAmount } };
+    }
+
     private static object Dto(AccountingDocument d) => new
     {
         d.Id, d.FileName, d.ContentType, d.ByteLength, d.Kind, d.Period, d.Status, d.CreatedAt,
-        d.AnalysisState, d.DocumentDate, d.Supplier, d.Currency, d.GrossAmount, d.VatAmount, d.ReviewedAt, d.IncomeStatementJson, isExpenseCandidate = IsExpenseCandidate(d), expenseValidation = ExpenseValidation(d), expenseAccountHint = ExpenseAccountHint(d), expenseGuidance = Guidance(d), d.Revision, hasPosting = d.PostingJson != null
+        d.AnalysisState, d.DocumentDate, d.Supplier, d.Currency, d.GrossAmount, d.VatAmount, d.ReviewedAt, d.IncomeStatementJson, isExpenseCandidate = IsExpenseCandidate(d), expenseValidation = ExpenseValidation(d), expenseAccountHint = ExpenseAccountHint(d), expenseGuidance = Guidance(d), d.Revision, hasPosting = d.PostingJson != null, invoiceAllocation = AllocationView(d)
     };
 
     private static string? Detect(byte[] b)
@@ -198,7 +212,7 @@ public static class AccountingDocumentEndpoints
                 d.Id == id && d.OrganizationId == owner.Value.Organization &&
                 d.ExcludedAt == null && d.PostingJson == null, ct);
             if (doc is null) return Results.NotFound();
-            if (ReadHint(doc)?.InvoiceLines?.Lines.Any(l => l.Nature is "loan_principal" or "asset_installment") == true)
+            if (AllocationView(doc) is not null || ReadHint(doc)?.InvoiceLines?.Lines.Any(l => l.Nature is "loan_principal" or "asset_installment") == true)
                 return Results.Conflict(new { code = "special_review_required" });
             var validation = ExpenseValidation(doc);
             if (validation is null || doc.GrossAmount is not decimal gross || doc.VatAmount is not decimal vat)
@@ -209,6 +223,34 @@ public static class AccountingDocumentEndpoints
                 preview = ExpensePostingPreview.Build(validation, gross, vat, input.ExpenseAccount,
                     input.PaymentAccount, input.DeductibleVat, input.PaymentConfirmed, input.VatConfirmed)
             });
+        }).RequireRateLimiting("profile-update");
+
+        // Save owner-confirmed allocation only; no posting or cost summary changes.
+        api.MapPut("/{id:guid}/invoice-allocation", async (Guid id, AllocationInput input,
+            HttpContext http, IAntiforgery antiforgery, TaxoraDb db, CancellationToken ct) =>
+        {
+            var owner = await Owner(http, db, ct);
+            if (owner is null) return Results.Forbid();
+            if (!await antiforgery.IsRequestValidAsync(http)) return Results.BadRequest();
+            http.Response.Headers.CacheControl = "no-store";
+            var doc = await db.AccountingDocuments.AsNoTracking().FirstOrDefaultAsync(d =>
+                d.Id == id && d.OrganizationId == owner.Value.Organization && d.ExcludedAt == null &&
+                d.PostingJson == null && d.Status == "needs_review", ct);
+            if (doc is null) return Results.NotFound();
+            if (doc.Revision != input.Revision) return Results.Conflict(new { code = "stale_revision" });
+            if (AllocationView(doc) is null || doc.GrossAmount is not decimal gross || ReadHint(doc) is not { } hint)
+                return Results.Conflict(new { code = "allocation_unavailable" });
+            var allocation = InvoiceAllocationRules.Build(hint.InvoiceLines, gross, input.Choices, owner.Value.User, DateTimeOffset.UtcNow);
+            if (allocation is null) return Results.BadRequest(new { code = "invalid_allocation" });
+            var json = System.Text.Json.JsonSerializer.Serialize(hint with { Allocation = allocation },
+                new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+            var revision = Guid.NewGuid();
+            var count = await db.AccountingDocuments.Where(d => d.Id == id && d.OrganizationId == owner.Value.Organization &&
+                d.Revision == input.Revision && d.ExcludedAt == null && d.PostingJson == null && d.Status == "needs_review" &&
+                d.AnalysisState == "sorted" && d.PostingHintState != "processing" && d.PostingHintState != "queued")
+                .ExecuteUpdateAsync(s => s.SetProperty(d => d.PostingHintsJson, json).SetProperty(d => d.Revision, revision), ct);
+            if (count != 1) return Results.Conflict(new { code = "stale_revision" });
+            return Results.Ok(new { revision, allocation = new { allocation.Choices, allocation.BusinessAmount, allocation.PrivateAmount } });
         }).RequireRateLimiting("profile-update");
 
         // Separate read-only loan preview; never updates a balance or posts a journal.

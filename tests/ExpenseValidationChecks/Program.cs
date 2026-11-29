@@ -99,3 +99,15 @@ Check(LoanPreview(InvoiceLineValidation.Assess(mixed,1233m)).Lines.Count == 0, "
 Check(LoanPostingPreview.Build(Validate(kind:"invoice",gross:5437m,vat:0m,test:true), loanAssessment,
     5437m,null,"2350","1930",true,true,true,true).Lines.Count == 0, "test original blocked");
 Console.WriteLine("Loan posting preview checks passed.");
+
+var mixedAssessment = InvoiceLineValidation.Assess(mixed,1233m);
+Check(InvoiceAllocationRules.NeedsAllocation(mixedAssessment,"complex"), "mixed requires owner");
+Check(!InvoiceAllocationRules.NeedsAllocation(loanAssessment,"complex"), "loan not mixed");
+var allocations = mixed.Select((l,i) => new LineAllocation(i,i == 0 ? 100 : i == 1 ? 50 : 0)).ToArray();
+var allocated = InvoiceAllocationRules.Build(mixedAssessment,1233m,allocations,Guid.Empty,DateTimeOffset.UtcNow);
+Check(allocated is { BusinessAmount:373.50m, PrivateAmount:859.50m }, "mixed gross allocation");
+Check(InvoiceAllocationRules.Build(mixedAssessment,1233m,allocations.Skip(1).ToArray(),Guid.Empty,DateTimeOffset.UtcNow) is null,"missing allocation");
+Check(InvoiceAllocationRules.Build(mixedAssessment,1233m,allocations.Select(x => x with {Index=0}).ToArray(),Guid.Empty,DateTimeOffset.UtcNow) is null,"duplicate index");
+Check(InvoiceAllocationRules.Build(mixedAssessment,1233m,allocations.Select(x => x with {BusinessPercent=101}).ToArray(),Guid.Empty,DateTimeOffset.UtcNow) is null,"invalid percentage");
+Check(InvoiceAllocationRules.Build(mixedAssessment,1232m,allocations,Guid.Empty,DateTimeOffset.UtcNow) is null,"mismatch");
+Console.WriteLine("Invoice allocation checks passed.");
