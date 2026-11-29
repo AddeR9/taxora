@@ -66,9 +66,7 @@ public static class AdminDocumentDiagnostics
             h?.IsTestDocument == true,issues);
 
     private sealed record ProblemGroup(string Key,string Supplier,string Kind,string Issue,int Count);
-    private static string GroupKey(WorkItem item) => Convert.ToHexString(SHA256.HashData(
-        System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new[] {
-            (item.Supplier ?? "").Trim().ToUpperInvariant(),item.Kind,item.PrimaryIssue },JsonOptions))));
+    private static string GroupKey(WorkItem item) => AdminWorkRouting.ProblemKey(item.Supplier,item.Kind,item.PrimaryIssue);
     private static bool CanCorrect(AccountingDocument d, PostingHint? h) =>
         d.Status == "needs_review" && d.PostingJson == null && d.IncomeStatementJson == null &&
         d.AnalysisState is not ("manual_akarnet" or "queued" or "processing") &&
@@ -148,7 +146,7 @@ public static class AdminDocumentDiagnostics
                         var key=GroupKey(item);
                         if(groups.TryGetValue(key,out var existing))groups[key]=existing with { Count=existing.Count+1 };
                         else groups[key]=new(key,string.IsNullOrWhiteSpace(item.Supplier)?"Okänd leverantör":item.Supplier.Trim(),item.Kind,item.PrimaryIssue,1);
-                        if(!string.IsNullOrEmpty(problem) && key!=problem)continue;
+                        if(!string.IsNullOrEmpty(problem) && !string.Equals(key,problem,StringComparison.OrdinalIgnoreCase))continue;
                     }
                     if(count >= (index-1)*50 && items.Count<50)items.Add(item);
                     count++;
