@@ -7,7 +7,7 @@ public sealed record LoanBreakdown(decimal Principal, decimal Interest, decimal 
 {
     public decimal CostAmount => Interest + Fees + Rounding;
 }
-public sealed record LoanConfirmation(Guid UserId, DateTimeOffset ConfirmedAt);
+public sealed record LoanConfirmation(Guid UserId, DateTimeOffset ConfirmedAt, Guid? LoanId = null);
 
 public static class LoanPostingPreview
 {

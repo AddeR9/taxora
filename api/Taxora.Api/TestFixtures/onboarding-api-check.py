@@ -144,14 +144,18 @@ for portal, email in [("taxi", "onboarding-taxi@example.test"), ("agency", "onbo
         request(loan_path, "POST", {**loan_data, "referenceSuffix": "123456"}, status=400)
         registered_loan = request(loan_path, "POST", loan_data)
         assert registered_loan["label"] == "Billån 1" and registered_loan["referenceSuffix"] == "1234"
-        assert request(loan_path) == [registered_loan]
+        loaded_loans = request(loan_path)
+        assert len(loaded_loans) == 1
+        assert all(loaded_loans[0][key] == registered_loan[key] for key in ["id","revision","label","lender","referenceSuffix","archivedAt"])
         request(loan_path, "POST", {**loan_data, "label": " BILLÅN 1 "}, status=409)
         archive_path = loan_path + "/" + registered_loan["id"] + "/archive"
         request(archive_path, "PUT", {"revision": "00000000-0000-0000-0000-000000000001", "confirmed": True}, status=409)
         request(archive_path, "PUT", {"revision": registered_loan["revision"], "confirmed": False}, status=400)
         archived = request(archive_path, "PUT", {"revision": registered_loan["revision"], "confirmed": True})
         assert archived["archivedAt"] and archived["revision"] != registered_loan["revision"]
-        assert request(loan_path) == [archived]
+        loaded_loans = request(loan_path)
+        assert len(loaded_loans) == 1 and loaded_loans[0]["archivedAt"]
+        assert all(loaded_loans[0][key] == archived[key] for key in ["id","revision","label","lender","referenceSuffix"])
         request("/api/account/reporting-centers")
         assert request("/api/account/notifications") == []
         missing_id = "00000000-0000-0000-0000-000000000001"

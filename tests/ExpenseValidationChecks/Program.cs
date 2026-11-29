@@ -175,3 +175,13 @@ Check(LoanPostingPreview.Breakdown(mixedAssessment,1233m) is null,"mixed invoice
 Check(LoanPostingPreview.Breakdown(loanAssessment,5436m) is null,"mismatched loan total rejected");
 Check(LoanPostingPreview.Breakdown(InvoiceLineValidation.Assess(new[]{new InvoiceLineReading("Amortering",100m,"loan_principal")},100m),100m) is {CostAmount:0m},"principal only zero cost");
 Console.WriteLine("Financing breakdown checks passed.");
+
+var identity=LoanRegistrationRules.Extract(new LoanIdentityReading("0123","Testbil","ABC12D",76490.17m,"after_payment"),loanAssessment,5437m);
+Check(identity is {ContractSuffix:"0123",VehicleRegistration:"ABC12D",ReportedBalance:76490.17m,BalanceBasis:"after_payment"},"visible financing evidence retained");
+var proposal=LoanRegistrationRules.Propose("Valfri Bank",identity);
+Check(proposal is {Label:"Valfri Bank · 0123",Lender:"Valfri Bank",ReferenceSuffix:"0123"},"generic lender proposal");
+Check(LoanRegistrationRules.Extract(new LoanIdentityReading("123456",null,null,null,null),loanAssessment,5437m) is null,"no full contract identifiers");
+Check(LoanRegistrationRules.Extract(new LoanIdentityReading("0123",null,null,null,null),mixedAssessment,1233m) is null,"no proposal for mixed invoice");
+Check(LoanRegistrationRules.Extract(new LoanIdentityReading("0123",null,"invalid",-1m,"after_payment"),loanAssessment,5437m) is {VehicleRegistration:null,ReportedBalance:null},"invalid optional values omitted");
+Check(LoanRegistrationRules.Extract(new LoanIdentityReading("0123",null,null,200m,null),loanAssessment,5437m) is {ReportedBalance:null},"balance without basis omitted");
+Console.WriteLine("Loan registration proposal checks passed.");

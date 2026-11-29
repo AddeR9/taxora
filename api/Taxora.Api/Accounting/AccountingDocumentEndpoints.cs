@@ -16,7 +16,7 @@ public sealed record ExpensePreviewInput(string? ExpenseAccount, string? Payment
 public sealed record LoanPreviewInput(Guid Revision, string? LoanAccount, string? PaymentAccount,
     bool LoanConfirmed, bool PaymentConfirmed, bool NoVatConfirmed, bool FeeTreatmentConfirmed);
 
-public sealed record LoanConfirmationInput(Guid Revision, bool Confirmed);
+public sealed record LoanConfirmationInput(Guid Revision, bool Confirmed, bool RegisterLoan = false);
 
 public sealed record AllocationInput(Guid Revision, LineAllocation[]? Choices);
 
@@ -122,7 +122,8 @@ public static class AccountingDocumentEndpoints
     {
         var hint=ReadHint(d);
         var split=FinancingBreakdown(d,hint);
-        return split is null ? null : new { breakdown=split, confirmed=hint!.LoanConfirmation!=null };
+        return split is null ? null : new { breakdown=split, confirmed=hint!.LoanConfirmation!=null,
+            loanId=hint.LoanConfirmation?.LoanId, proposal=LoanRegistrationRules.Propose(d.Supplier,hint.LoanIdentity) };
     }
 
     private static object Dto(AccountingDocument d) => new
@@ -318,13 +319,34 @@ public static class AccountingDocumentEndpoints
             var hint=ReadHint(doc);
             if(FinancingBreakdown(doc,hint) is not { } split || hint is null)
                 return Results.Conflict(new { code="loan_validation_unavailable" });
+            var proposal=LoanRegistrationRules.Propose(doc.Supplier,hint.LoanIdentity);
+            var loanId=hint.LoanConfirmation?.LoanId;
+            await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
+            if(input.RegisterLoan)
+            {
+                if(proposal is null || loanId!=null)return Results.Conflict(new {message="Registreringsförslaget är inte tillgängligt."});
+                var normalizedLender=proposal.Lender.ToUpperInvariant();
+                // Do not guess whether an existing or archived loan with similar identity is the same contract.
+                if(await db.BusinessLoans.AnyAsync(l=>l.OrganizationId==owner.Value.Organization &&
+                    l.Lender.ToUpper()==normalizedLender && (l.ReferenceSuffix==proposal.ReferenceSuffix||l.ReferenceSuffix==null),ct))
+                    return Results.Conflict(new {message="Ett möjligt befintligt lån finns redan. Bekräfta avin utan nyregistrering tills lånen kan kopplas säkert."});
+                var created=new BusinessLoan {OrganizationId=owner.Value.Organization,CreatedByUserId=owner.Value.User,
+                    Label=proposal.Label,NormalizedLabel=proposal.Label.ToUpperInvariant(),Lender=proposal.Lender,ReferenceSuffix=proposal.ReferenceSuffix};
+                db.BusinessLoans.Add(created);
+                try{await db.SaveChangesAsync(ct);}
+                catch(DbUpdateException ex) when(ex.InnerException is PostgresException {SqlState:"23505" or "40001"})
+                {return Results.Conflict(new {message="Lånet kan redan vara registrerat. Uppdatera sidan."});}
+                loanId=created.Id;
+            }
             var next=Guid.NewGuid();
             var json=System.Text.Json.JsonSerializer.Serialize(hint with {
-                LoanConfirmation=new LoanConfirmation(owner.Value.User,DateTimeOffset.UtcNow) },
+                LoanConfirmation=new LoanConfirmation(owner.Value.User,DateTimeOffset.UtcNow,loanId) },
                 new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
             var count=await target.ExecuteUpdateAsync(s=>s.SetProperty(d=>d.PostingHintsJson,json).SetProperty(d=>d.Revision,next),ct);
             if(count!=1)return Results.Conflict(new { code="stale_revision" });
-            return Results.Ok(new { revision=next, financing=new { breakdown=split,confirmed=true } });
+            try{await tx.CommitAsync(ct);}
+            catch(PostgresException ex) when(ex.SqlState=="40001"){return Results.Conflict(new {message="Underlaget har ändrats. Uppdatera sidan."});}
+            return Results.Ok(new { revision=next, financing=new { breakdown=split,confirmed=true,loanId,proposal } });
         }).RequireRateLimiting("profile-update");
 
         // Separate read-only loan preview; never updates a balance or posts a journal.

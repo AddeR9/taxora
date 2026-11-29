@@ -74,11 +74,12 @@ export async function allocationSuggestions(id:string):Promise<{revision:string;
   return await response.json();
 }
 
-export type FinancingView={breakdown:{principal:number;interest:number;fees:number;rounding:number;total:number;costAmount:number};confirmed:boolean};
-export async function confirmLoan(id:string,revision:string):Promise<{revision:string;financing:FinancingView}>{
+export type LoanRegistrationProposal={label:string;lender:string;referenceSuffix:string;vehicleModel:string|null;vehicleRegistration:string|null;reportedBalance:number|null;balanceBasis:string|null};
+export type FinancingView={breakdown:{principal:number;interest:number;fees:number;rounding:number;total:number;costAmount:number};confirmed:boolean;loanId?:string|null;proposal?:LoanRegistrationProposal|null};
+export async function confirmLoan(id:string,revision:string,registerLoan=false):Promise<{revision:string;financing:FinancingView}>{
   const response=await checked(await fetch(base+'/'+encodeURIComponent(id)+'/loan-confirmation',{
     method:'PUT',credentials:'include',cache:'no-store',headers:{'X-Taxora-CSRF':await csrf(),'Content-Type':'application/json'},
-    body:JSON.stringify({revision,confirmed:true})
+    body:JSON.stringify({revision,confirmed:true,registerLoan})
   }));
   return await response.json();
 }

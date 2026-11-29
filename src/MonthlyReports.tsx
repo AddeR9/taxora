@@ -133,11 +133,11 @@ export function MonthlyReports({ reports, onReportsChanged }: {
       return result;
     } finally { locked.current = false; setBusy(false); }
   };
-  const confirmLoanDocument = async (id:string,documentRevision:string)=>{
+  const confirmLoanDocument = async (id:string,documentRevision:string,registerLoan=false)=>{
     if(locked.current)throw new Error('En annan dokumentåtgärd pågår.');
     locked.current=true;revision.current++;setBusy(true);setError('');
     try{
-      const result=await confirmLoan(id,documentRevision);
+      const result=await confirmLoan(id,documentRevision,registerLoan);
       setDocuments(old=>old.map(d=>d.id===id?{...d,revision:result.revision,financing:result.financing}:d));
       return result;
     }finally{locked.current=false;setBusy(false);}
