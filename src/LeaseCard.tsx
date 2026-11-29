@@ -1,3 +1,4 @@
+import { DocumentReviewAction } from './DocumentReviewAction';
 import { useState } from 'react';
 import type { DraftDocument } from './AccountingDocuments';
 import type { LeaseView } from './accountingDocumentsApi';
@@ -17,9 +18,13 @@ export function LeaseCard({doc,busy,onConfirm}:{doc:DraftDocument;busy:boolean;o
     finally{setPending(false);}
   }
   return <div className="taxora-expense-preview taxora-financing">
-    <button className="taxora-doc-link" type="button" aria-expanded={open} disabled={busy||pending} onClick={()=>setOpen(!open)}>{open?'Dölj leasingunderlag':lease.confirmed?'Visa bekräftad leasingavi':periodic?'Kontrollera leasingavi':'Leasing – särskild bedömning'}</button>
-    <small>{lease.confirmed?'Bekräftad utgift inkl. moms · ej bokförd':periodic?'Löpande leasingavgift identifierad':'Räknas inte med i utgiftssumman ännu.'}</small>
-    {open&&<div className="taxora-expense-panel">
+    <div className="taxora-allocation-summary taxora-financing-overview">
+      <div className="taxora-allocation-summary-info">
+        <span className={'taxora-allocation-status'+(lease.confirmed?' is-confirmed':' is-pending')}>{lease.confirmed?'Bekräftad leasingavi':periodic?'Behöver kontrolleras':'Särskild bedömning'}</span>
+        <small className="taxora-allocation-summary-hint">{lease.confirmed?'Utgift inkl. moms · ej bokförd':periodic?'Löpande leasingavgift identifierad':'Räknas inte med i utgiftssumman ännu.'}</small>
+      </div>
+      <DocumentReviewAction open={open} disabled={busy||pending} primary={!lease.confirmed} onToggle={()=>setOpen(!open)} label={lease.confirmed?'Visa leasingavi':'Kontrollera leasingavi'}>
+        <div className="taxora-expense-panel">
       <strong>Leasingunderlag</strong>
       <dl>{lease.lines?.map((l,i)=><div key={i}><dt>{l.description||labels[l.nature]||'Okänd rad'}<small> {labels[l.nature]||''}</small></dt><dd>{money(l.amount)}</dd></div>)}
       <div><dt>Totalt</dt><dd>{money(doc.grossAmount)}</dd></div><div><dt>Moms enligt underlaget</dt><dd>{money(doc.vatAmount)}</dd></div></dl>
@@ -30,6 +35,8 @@ export function LeaseCard({doc,busy,onConfirm}:{doc:DraftDocument;busy:boolean;o
         <small>Beloppet visas inklusive moms. Ingen avdragsrätt eller bokföringsmässig klassificering fastställs här.</small>
       </>}
       {error&&<p role="alert">{error}</p>}
-    </div>}
+        </div>
+      </DocumentReviewAction>
+    </div>
   </div>;
 }

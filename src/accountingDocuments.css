@@ -228,3 +228,7 @@
 @media(max-width:480px){.taxora-allocation-summary{padding:10px;gap:10px}.taxora-allocation-summary-info{flex-basis:100%}.taxora-allocation-summary-amounts{gap:8px 18px}.taxora-allocation-action{width:100%}}
 
 .taxora-financing-summary{display:flex;flex-wrap:wrap;gap:8px 20px;font-size:13px;color:#52677b;padding:4px 0 8px}.taxora-financing-summary span{display:flex;gap:6px;align-items:baseline}.taxora-financing-summary strong{color:#0c2344;font-variant-numeric:tabular-nums}.taxora-financing>small{color:#617286;font-size:12px;display:block;margin-bottom:8px}
+
+/* Match the already established invoice allocation action. Review is an action, not a heading. */
+.taxora-financing-overview{align-items:center}.taxora-financing-overview .taxora-allocation-summary-info{min-width:0}.taxora-financing-overview .taxora-financing-summary{padding:5px 0;gap:6px 18px}.taxora-financing-overview>.taxora-review-action{margin-left:auto}.taxora-financing-overview>div[id]{flex-basis:100%;min-width:0}.taxora-financing-overview>div[id][hidden]{display:none}.taxora-financing-overview .taxora-expense-panel{margin-top:0}.taxora-review-action{min-height:44px}.taxora-expense-preview>.taxora-review-action{margin:4px 0 8px}
+@media(max-width:480px){.taxora-financing-overview>.taxora-review-action{width:100%;margin-left:0}.taxora-financing-overview .taxora-financing-summary{gap:6px 12px}}

@@ -161,7 +161,7 @@ export function MonthlyDocuments({ documents, months, onUpdate, onRemove, busy, 
     {showFilters && <div className="taxora-doc-filters" aria-label="Filtrera kostnadsunderlag">
       {([['all','Alla'],['receipt','Kvitton'],['invoice','Fakturor']] as const).map(([key,label]) => <button type="button" key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>{label}</button>)}
     </div>}
-    {visible.length === 0 && <p className="taxora-doc-empty">{costs.length ? 'Inga underlag av den valda typen.' : 'Inga identifierade kostnadsunderlag'}</p>}
+    {visible.length === 0 && <p className="taxora-doc-empty">{costs.length ? 'Inga underlag av den valda typen.' : financing.length||leases.length?'Inga övriga kostnadsunderlag':'Inga identifierade kostnadsunderlag'}</p>}
     {visible.map(renderDocument)}
     {financing.length > 0 && <section className="taxora-other-documents"><h3>Finansieringsunderlag <span className="taxora-section-count">{financing.length} st</span></h3>{financing.map(renderDocument)}</section>}
     {leases.length>0&&<section className="taxora-other-documents"><h3>Leasingunderlag <span className="taxora-section-count">{leases.length} st</span></h3>{leases.map(renderDocument)}</section>}
