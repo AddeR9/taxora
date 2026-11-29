@@ -161,3 +161,10 @@ Check(Primary("posting_failed","analysis_failed")=="analysis_failed","failed ana
 Check(Primary("unknown_z","unknown_a")=="unknown_a","deterministic unknown diagnostic");
 Check(Primary()=="unknown_issue","empty diagnostics safe");
 Console.WriteLine("Admin primary diagnostic symptom checks passed.");
+
+string Problem(string? supplier,string kind,string issue) => Taxora.Api.Admin.AdminWorkRouting.ProblemKey(supplier,kind,issue);
+Check(Problem(" Comviq ","invoice","missing_lines")==Problem("COMVIQ","invoice","missing_lines"),"normalize supplier case and outer spaces");
+Check(Problem("Comviq","invoice","missing_lines")!=Problem("Comviq","receipt","missing_lines"),"document types stay separate");
+Check(Problem("Comviq","invoice","missing_lines")!=Problem("Comviq","invoice","line_total_mismatch"),"distinct symptoms stay separate");
+Check(Problem(null,"invoice","missing_lines")!=Problem("Comviq","invoice","missing_lines"),"unknown supplier stays separate");
+Console.WriteLine("Admin problem group identity checks passed.");
