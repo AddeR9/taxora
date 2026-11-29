@@ -75,3 +75,27 @@ Check(InvoiceLineValidation.Assess(new[]{L("Unknown",100m,"unknown")},100m) is {
 Check(InvoiceLineValidation.Assess(null,100m) is null, "legacy document");
 Check(InvoiceLineValidation.Assess(Array.Empty<InvoiceLineReading>(),100m) is null, "no itemization");
 Console.WriteLine("Invoice line validation checks passed.");
+
+ExpenseDraftResult LoanPreview(InvoiceLineAssessment? assessment = null, decimal? vat = null,
+    bool loanConfirmed = true, bool paymentConfirmed = true, bool noVatConfirmed = true,
+    bool feeConfirmed = true, string? account = "2350") =>
+    LoanPostingPreview.Build(Validate(kind:"invoice", gross:5437m, vat:0m),
+        assessment ?? loanAssessment, 5437m, vat, account, "1930", loanConfirmed,
+        paymentConfirmed, noVatConfirmed, feeConfirmed);
+var loanPreview = LoanPreview();
+Check(loanPreview.HasBalancedPreview, "loan preview balanced");
+Check(loanPreview.Lines.Single(l => l.Account == "2350").Debit == 4923.47m, "principal reduces liability");
+Check(loanPreview.Lines.Single(l => l.Account == "8410").Debit == 394.12m, "interest separate");
+Check(loanPreview.Lines.Single(l => l.Account == "6991").Debit == 119m, "fees separate");
+Check(loanPreview.Lines.Single(l => l.Account == "3740").Debit == 0.41m, "rounding separate");
+Check(loanPreview.Lines.Single(l => l.Account == "1930").Credit == 5437m, "payment total");
+Check(LoanPreview(noVatConfirmed:false).Lines.Count == 0, "missing VAT confirmation");
+Check(LoanPreview(vat:1m).Lines.Count == 0, "positive VAT blocked");
+Check(LoanPreview(loanConfirmed:false).Lines.Count == 0, "missing loan confirmation");
+Check(LoanPreview(paymentConfirmed:false).Lines.Count == 0, "missing payment confirmation");
+Check(LoanPreview(feeConfirmed:false).Lines.Count == 0, "missing fee confirmation");
+Check(LoanPreview(account:"5611").Lines.Count == 0, "expense account cannot represent principal");
+Check(LoanPreview(InvoiceLineValidation.Assess(mixed,1233m)).Lines.Count == 0, "mixed invoice blocked");
+Check(LoanPostingPreview.Build(Validate(kind:"invoice",gross:5437m,vat:0m,test:true), loanAssessment,
+    5437m,null,"2350","1930",true,true,true,true).Lines.Count == 0, "test original blocked");
+Console.WriteLine("Loan posting preview checks passed.");

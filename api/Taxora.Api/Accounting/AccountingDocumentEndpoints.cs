@@ -13,6 +13,9 @@ public sealed record AccountingDocumentUpdate(string? Month, string? Kind);
 public sealed record ExpensePreviewInput(string? ExpenseAccount, string? PaymentAccount,
     decimal? DeductibleVat, bool PaymentConfirmed, bool VatConfirmed);
 
+public sealed record LoanPreviewInput(Guid Revision, string? LoanAccount, string? PaymentAccount,
+    bool LoanConfirmed, bool PaymentConfirmed, bool NoVatConfirmed, bool FeeTreatmentConfirmed);
+
 public static class AccountingDocumentEndpoints
 {
     private const int MaxBytes = 25 * 1024 * 1024;
@@ -59,6 +62,13 @@ public static class AccountingDocumentEndpoints
         var now = TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow, "Europe/Stockholm");
         return ExpenseDocumentValidation.Validate(d.Kind, d.DocumentDate, d.Supplier, d.Currency,
             d.GrossAmount, d.VatAmount, false, hint.IsTestDocument, DateOnly.FromDateTime(now.DateTime));
+    }
+
+    private static PostingHint? ReadHint(AccountingDocument d)
+    {
+        try { return d.PostingHintsJson is null ? null : System.Text.Json.JsonSerializer.Deserialize<PostingHint>(d.PostingHintsJson,
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)); }
+        catch (System.Text.Json.JsonException) { return null; }
     }
 
     private static string? ExpenseAccountHint(AccountingDocument d)
@@ -188,6 +198,8 @@ public static class AccountingDocumentEndpoints
                 d.Id == id && d.OrganizationId == owner.Value.Organization &&
                 d.ExcludedAt == null && d.PostingJson == null, ct);
             if (doc is null) return Results.NotFound();
+            if (ReadHint(doc)?.InvoiceLines?.Lines.Any(l => l.Nature is "loan_principal" or "asset_installment") == true)
+                return Results.Conflict(new { code = "special_review_required" });
             var validation = ExpenseValidation(doc);
             if (validation is null || doc.GrossAmount is not decimal gross || doc.VatAmount is not decimal vat)
                 return Results.Conflict(new { code = "expense_validation_unavailable" });
@@ -197,6 +209,35 @@ public static class AccountingDocumentEndpoints
                 preview = ExpensePostingPreview.Build(validation, gross, vat, input.ExpenseAccount,
                     input.PaymentAccount, input.DeductibleVat, input.PaymentConfirmed, input.VatConfirmed)
             });
+        }).RequireRateLimiting("profile-update");
+
+        // Separate read-only loan preview; never updates a balance or posts a journal.
+        api.MapPost("/{id:guid}/loan-preview", async (Guid id, LoanPreviewInput input,
+            HttpContext http, IAntiforgery antiforgery, TaxoraDb db, CancellationToken ct) =>
+        {
+            var owner = await Owner(http, db, ct);
+            if (owner is null) return Results.Forbid();
+            if (!await antiforgery.IsRequestValidAsync(http)) return Results.BadRequest();
+            http.Response.Headers.CacheControl = "no-store";
+            var doc = await db.AccountingDocuments.AsNoTracking().FirstOrDefaultAsync(d =>
+                d.Id == id && d.OrganizationId == owner.Value.Organization && d.ExcludedAt == null &&
+                d.PostingJson == null && d.Status == "needs_review", ct);
+            if (doc is null) return Results.NotFound();
+            if (doc.Revision != input.Revision) return Results.Conflict(new { code = "stale_revision" });
+            var hint = ReadHint(doc);
+            if (doc.Kind != "invoice" || doc.AnalysisState != "sorted" || doc.IncomeStatementJson != null ||
+                hint is null || hint.DocumentKind != doc.Kind || doc.GrossAmount is not decimal gross ||
+                hint.InvoiceLines is null)
+                return Results.Conflict(new { code = "loan_validation_unavailable" });
+            var now = TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow, "Europe/Stockholm");
+            // Missing VAT remains unknown in storage. Zero is used only for this explicitly confirmed calculation.
+            var validation = ExpenseDocumentValidation.Validate(doc.Kind, doc.DocumentDate, doc.Supplier,
+                doc.Currency, gross, doc.VatAmount ?? (input.NoVatConfirmed ? 0m : null),
+                false, hint.IsTestDocument, DateOnly.FromDateTime(now.DateTime));
+            return Results.Ok(new { revision = doc.Revision, ruleVersion = LoanPostingPreview.RuleVersion,
+                preview = LoanPostingPreview.Build(validation, hint.InvoiceLines, gross, doc.VatAmount,
+                    input.LoanAccount, input.PaymentAccount, input.LoanConfirmed, input.PaymentConfirmed,
+                    input.NoVatConfirmed, input.FeeTreatmentConfirmed) });
         }).RequireRateLimiting("profile-update");
 
         api.MapGet("/{id:guid}/original", async (Guid id, HttpContext http, TaxoraDb db, IAccountingObjectStore store, CancellationToken ct) =>
