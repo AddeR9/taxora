@@ -85,8 +85,8 @@ public static class AdminDocumentDiagnostics
         });
         group.MapGet("/documents/{id:guid}", async (Guid id,TaxoraDb db,AccountingAnalyzer analyzer,CancellationToken ct) =>
         {
-            var row = await (from d in Active(db) join o in db.Organizations.AsNoTracking() on d.OrganizationId equals o.Id
-                where d.Id == id select new { doc=d,organization=o.DisplayName }).SingleOrDefaultAsync(ct);
+            var row = await (from document in Active(db) join o in db.Organizations.AsNoTracking() on document.OrganizationId equals o.Id
+                where document.Id == id select new { doc=document,organization=o.DisplayName }).SingleOrDefaultAsync(ct);
             if (row is null) return Results.NotFound();
             var d = row.doc; var h = Hint(d);
             return Results.Ok(new { d.Id,row.organization,d.FileName,d.ContentType,d.Kind,d.Status,d.Period,d.DocumentDate,
