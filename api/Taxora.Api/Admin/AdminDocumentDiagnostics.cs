@@ -1,0 +1,143 @@
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.EntityFrameworkCore;
+using Taxora.Api.Accounting;
+using Taxora.Api.Data;
+
+namespace Taxora.Api.Admin;
+
+// Existing admin group grants these routes to MFA-authenticated superadmins only.
+public static class AdminDocumentDiagnostics
+{
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    public sealed record RetryInput(Guid Revision, bool Confirmed);
+    private static IQueryable<AccountingDocument> Active(TaxoraDb db) =>
+        db.AccountingDocuments.AsNoTracking().Where(d => d.ExcludedAt == null);
+    private static PostingHint? Hint(AccountingDocument d)
+    {
+        try { return d.PostingHintsJson is null ? null : JsonSerializer.Deserialize<PostingHint>(d.PostingHintsJson, JsonOptions); }
+        catch (JsonException) { return null; }
+    }
+    private static bool CanRetry(AccountingDocument d, PostingHint? h) =>
+        d.Status == "needs_review" && d.PostingJson == null && d.IncomeStatementJson == null &&
+        d.AnalysisState == "sorted" && d.PostingHintState is not ("processing" or "queued") &&
+        h?.Allocation is null && h?.IsTestDocument != true &&
+        (d.PostingHintsJson == null || h != null) &&
+        d.ContentType is ("application/pdf" or "image/jpeg" or "image/png" or "image/webp");
+    private static string[] Issues(AccountingDocument d, PostingHint? h)
+    {
+        var issues = new HashSet<string>();
+        if (d.AnalysisState == "failed") issues.Add("analysis_failed");
+        if (d.PostingHintState == "failed") issues.Add("posting_failed");
+        if (d.AnalysisState is ("queued" or "processing") || d.PostingHintState is ("queued" or "processing"))
+        { issues.Add("processing"); return issues.ToArray(); }
+        if (d.AnalysisState == "manual_akarnet" || d.IncomeStatementJson != null || d.AnalysisState == "income_review" ||
+            d.PostingJson != null || d.Status == "reviewed") return issues.ToArray();
+        if (d.Period is null) issues.Add("missing_period");
+        if (h is null) issues.Add("missing_hint");
+        else
+        {
+            if (h.IsTestDocument) issues.Add("test_document");
+            if (h.DocumentKind != d.Kind) issues.Add("kind_mismatch");
+            if (h.Category is "complex" or "unknown" || h.ExpenseAccount is null) issues.Add("special_classification");
+            if (h.InvoiceLines is null) issues.Add("missing_lines");
+            else
+            {
+                foreach (var issue in h.InvoiceLines.Issues) issues.Add(issue);
+                if (d.GrossAmount is decimal gross && InvoiceLineValidation.Assess(h.InvoiceLines.Lines.ToArray(), gross) is { } check)
+                    foreach (var issue in check.Issues) issues.Add(issue);
+                if (InvoiceAllocationRules.NeedsAllocation(h.InvoiceLines,h.Category) && h.Allocation is null) issues.Add("allocation_required");
+                if (h.InvoiceLines.Lines.Any(l => l.Nature == "loan_principal")) issues.Add("loan_review");
+            }
+        }
+        if (d.Kind is "invoice" or "receipt")
+        {
+            var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow,"Europe/Stockholm").DateTime);
+            foreach (var issue in ExpenseDocumentValidation.Validate(d.Kind,d.DocumentDate,d.Supplier,d.Currency,
+                d.GrossAmount,d.VatAmount,d.AnalysisState == "review",h?.IsTestDocument == true,today).Issues) issues.Add(issue);
+        }
+        return issues.OrderBy(x=>x).ToArray();
+    }
+    public static void Map(RouteGroupBuilder group)
+    {
+        group.MapGet("/documents", async (TaxoraDb db, string? q, int? page, string? state, CancellationToken ct) =>
+        {
+            var term = (q ?? "").Trim().ToLowerInvariant();
+            if (term.Length > 100 || state is not (null or "" or "all" or "needs_review" or "reviewed" or "failed" or "processing")) return Results.BadRequest();
+            var query = Active(db);
+            if (state == "needs_review") query = query.Where(d=>d.Status == "needs_review");
+            if (state == "reviewed") query = query.Where(d=>d.Status == "reviewed");
+            if (state == "failed") query = query.Where(d=>d.AnalysisState == "failed" || d.PostingHintState == "failed");
+            if (state == "processing") query = query.Where(d=>d.AnalysisState == "queued" || d.AnalysisState == "processing" || d.PostingHintState == "queued" || d.PostingHintState == "processing");
+            if (term.Length > 0) query = query.Where(d=>d.FileName.ToLower().Contains(term) ||
+                (d.Supplier != null && d.Supplier.ToLower().Contains(term)) ||
+                db.Organizations.Any(o=>o.Id == d.OrganizationId && o.DisplayName.ToLower().Contains(term)));
+            var index = Math.Clamp(page ?? 1,1,100000);
+            var total = await query.CountAsync(ct);
+            var rows = await (from d in query join o in db.Organizations.AsNoTracking() on d.OrganizationId equals o.Id
+                orderby d.CreatedAt descending,d.Id select new { doc=d, organization=o.DisplayName })
+                .Skip((index-1)*50).Take(50).ToListAsync(ct);
+            return Results.Ok(new { items=rows.Select(r=>new { r.doc.Id,r.organization,r.doc.FileName,r.doc.Supplier,r.doc.Kind,
+                r.doc.Status,r.doc.Period,r.doc.CreatedAt,r.doc.AnalysisState,r.doc.PostingHintState,
+                issues=Issues(r.doc,Hint(r.doc)) }),total,page=index });
+        });
+        group.MapGet("/documents/{id:guid}", async (Guid id,TaxoraDb db,AccountingAnalyzer analyzer,CancellationToken ct) =>
+        {
+            var row = await (from d in Active(db) join o in db.Organizations.AsNoTracking() on d.OrganizationId equals o.Id
+                where d.Id == id select new { doc=d,organization=o.DisplayName }).SingleOrDefaultAsync(ct);
+            if (row is null) return Results.NotFound();
+            var d = row.doc; var h = Hint(d);
+            return Results.Ok(new { d.Id,row.organization,d.FileName,d.ContentType,d.Kind,d.Status,d.Period,d.DocumentDate,
+                d.Supplier,d.Currency,d.GrossAmount,d.VatAmount,d.AnalysisState,d.PostingHintState,d.AnalysisModel,
+                d.AIInputTokens,d.AIOutputTokens,d.HintInputTokens,d.HintOutputTokens,d.Revision,
+                hasPosting=d.PostingJson != null, hint=h, issues=Issues(d,h),
+                canRetry=analyzer.Enabled && CanRetry(d,h),
+                canPreview=d.ContentType is ("application/pdf" or "image/jpeg" or "image/png" or "image/webp") });
+        });
+        group.MapGet("/documents/{id:guid}/original", async (Guid id,HttpContext http,TaxoraDb db,
+            IAccountingObjectStore store,IConfiguration config,CancellationToken ct) =>
+        {
+            var d = await Active(db).SingleOrDefaultAsync(d=>d.Id==id,ct);
+            if (d is null) return Results.NotFound();
+            if (d.ContentType is not ("application/pdf" or "image/jpeg" or "image/png" or "image/webp")) return Results.StatusCode(415);
+            if (!store.IsConfigured) return Results.StatusCode(503);
+            var bytes=await store.ReadAsync(d.ObjectKey,ct);
+            if (bytes.LongLength!=d.ByteLength || Convert.ToHexString(SHA256.HashData(bytes))!=d.Sha256)
+                return Results.Problem("Originalets integritet kunde inte verifieras.");
+            if (!Guid.TryParse(http.User.FindFirstValue(ClaimTypes.NameIdentifier),out var actor) ||
+                await AdminSession.ActiveRole(http,actor,config)!="superadmin") return Results.StatusCode(403);
+            if (!await Active(db).AnyAsync(x=>x.Id==id && x.Revision==d.Revision,ct)) return Results.Conflict();
+            http.Response.Headers["X-Content-Type-Options"]="nosniff";
+            return Results.File(bytes,d.ContentType,d.FileName);
+        });
+        // Re-run classification and line extraction through the legacy hint worker, preserving existing metadata.
+        group.MapPost("/documents/{id:guid}/retry", async (Guid id,RetryInput input,HttpContext http,TaxoraDb db,
+            IAntiforgery csrf,AccountingAnalyzer analyzer,CancellationToken ct) =>
+        {
+            if (!Guid.TryParse(http.User.FindFirstValue(ClaimTypes.NameIdentifier),out var actor)) return Results.Unauthorized();
+            if (!input.Confirmed || !await csrf.IsRequestValidAsync(http)) return Results.BadRequest();
+            if (!analyzer.Enabled) return Results.Conflict(new { message="AI-tolkning är inte aktiverad." });
+            var target=Active(db).Where(d=>d.Id==id && d.Revision==input.Revision);
+            var d=await target.SingleOrDefaultAsync(ct);
+            if (d is null || !CanRetry(d,Hint(d))) return Results.Conflict(new { message="Underlaget kan inte tolkas om i nuvarande status." });
+            var next=Guid.NewGuid();var now=DateTimeOffset.UtcNow;
+            var before=JsonSerializer.Serialize(new { d.Revision,d.AnalysisState,d.PostingHintState,d.PostingHintsJson },JsonOptions);
+            var after=JsonSerializer.Serialize(new { Revision=next,d.AnalysisState,PostingHintState="queued",d.PostingHintsJson },JsonOptions);
+            await using var tx=await db.Database.BeginTransactionAsync(ct);
+            var count=await target.Where(x=>x.Status=="needs_review" && x.PostingJson==null && x.IncomeStatementJson==null &&
+                x.AnalysisState=="sorted" && x.PostingHintState==d.PostingHintState)
+                .ExecuteUpdateAsync(s=>s.SetProperty(x=>x.PostingHintState,"queued")
+                    .SetProperty(x=>x.PostingHintStartedAt,(DateTimeOffset?)null).SetProperty(x=>x.Revision,next),ct);
+            if (count!=1) return Results.Conflict();
+            var reason="Begärt ny AI-klassificering";
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO "AdminDocumentCorrections" ("Id","DocumentId","ActorId","CreatedAt","PreviousRevision","NextRevision","BeforeJson","AfterJson","Reason")
+                VALUES ({Guid.NewGuid()},{id},{actor},{now},{input.Revision},{next},{before},{after},{reason})
+                """,ct);
+            await tx.CommitAsync(ct);
+            return Results.Ok(new { revision=next,message="Underlaget har lagts i kö för ny klassificering." });
+        }).RequireRateLimiting("profile-update");
+    }
+}

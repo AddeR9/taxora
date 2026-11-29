@@ -41,6 +41,9 @@ ordinary(missing,status=403)
 ordinary(missing+"/original",status=403)
 ordinary(missing+"/correct","POST",{},status=403)
 ordinary("/api/admin/corrections",status=403)
+ordinary("/api/admin/documents",status=403)
+ordinary("/api/admin/documents/a8100000-0000-4000-8000-000000000099",status=403)
+ordinary("/api/admin/documents/a8100000-0000-4000-8000-000000000099/retry","POST",{},status=403)
 ordinary(session,"POST",{"code":otp()},status=403)
 for role in ["support","superadmin"]:
     r=login(f"admin-{role}-ci@example.test")
@@ -58,8 +61,11 @@ for role in ["support","superadmin"]:
     r(missing+"/original",status=404)
     r("/api/admin/corrections",status=200 if role=="superadmin" else 403)
     r(missing+"/correct","POST",{},status=400 if role=="superadmin" else 403)
-    for endpoint in ["overview","organizations","agencies"]:
+    for endpoint in ["overview","organizations","agencies","documents"]:
         r("/api/admin/"+endpoint,status=200 if role=="superadmin" else 403)
+    r("/api/admin/documents/a8100000-0000-4000-8000-000000000099",status=404 if role=="superadmin" else 403)
+    r("/api/admin/documents/a8100000-0000-4000-8000-000000000099/original",status=404 if role=="superadmin" else 403)
+    r("/api/admin/documents/a8100000-0000-4000-8000-000000000099/retry","POST",{},status=400 if role=="superadmin" else 403)
     r(session,"POST",{"code":code},status=400)
     r("/api/auth/logout","POST")
     r(queue,status=401)
