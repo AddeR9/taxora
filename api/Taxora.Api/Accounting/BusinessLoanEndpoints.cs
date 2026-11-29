@@ -18,7 +18,7 @@ public static class BusinessLoanEndpoints
         return (user,memberships[0].OrganizationId);
     }
     private static object Dto(BusinessLoan loan)=>new {loan.Id,loan.Label,loan.Lender,loan.ReferenceSuffix,
-        loan.Revision,loan.CreatedAt,loan.ArchivedAt};
+        loan.VehicleId,loan.Revision,loan.CreatedAt,loan.ArchivedAt};
     private static string? Clean(string? value,int maximum)
     {
         var trimmed=value?.Trim();
@@ -30,7 +30,7 @@ public static class BusinessLoanEndpoints
         api.MapGet("",async(HttpContext http,TaxoraDb db,CancellationToken ct)=>
         {
             var owner=await Owner(http,db,ct);
-            if(owner is null)return Results.Forbid();
+            if(owner is null)return Results.StatusCode(403);
             http.Response.Headers.CacheControl="no-store";
             var loans=await db.BusinessLoans.AsNoTracking().Where(l=>l.OrganizationId==owner.Value.Organization)
                 .OrderBy(l=>l.ArchivedAt!=null).ThenBy(l=>l.Label).ToListAsync(ct);
@@ -39,7 +39,7 @@ public static class BusinessLoanEndpoints
         api.MapPost("",async(CreateInput input,HttpContext http,TaxoraDb db,IAntiforgery csrf,CancellationToken ct)=>
         {
             var owner=await Owner(http,db,ct);
-            if(owner is null)return Results.Forbid();
+            if(owner is null)return Results.StatusCode(403);
             http.Response.Headers.CacheControl="no-store";
             if(!await csrf.IsRequestValidAsync(http)||!input.Confirmed)return Results.BadRequest();
             var label=Clean(input.Label,100);var lender=Clean(input.Lender,160);
@@ -59,7 +59,7 @@ public static class BusinessLoanEndpoints
         api.MapPut("/{id:guid}/archive",async(Guid id,ArchiveInput input,HttpContext http,TaxoraDb db,IAntiforgery csrf,CancellationToken ct)=>
         {
             var owner=await Owner(http,db,ct);
-            if(owner is null)return Results.Forbid();
+            if(owner is null)return Results.StatusCode(403);
             http.Response.Headers.CacheControl="no-store";
             if(!await csrf.IsRequestValidAsync(http)||!input.Confirmed)return Results.BadRequest();
             var target=db.BusinessLoans.Where(l=>l.Id==id&&l.OrganizationId==owner.Value.Organization);

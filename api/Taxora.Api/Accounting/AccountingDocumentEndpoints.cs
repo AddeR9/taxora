@@ -16,7 +16,7 @@ public sealed record ExpensePreviewInput(string? ExpenseAccount, string? Payment
 public sealed record LoanPreviewInput(Guid Revision, string? LoanAccount, string? PaymentAccount,
     bool LoanConfirmed, bool PaymentConfirmed, bool NoVatConfirmed, bool FeeTreatmentConfirmed);
 
-public sealed record LoanConfirmationInput(Guid Revision, bool Confirmed, bool RegisterLoan = false);
+public sealed record LoanConfirmationInput(Guid Revision, bool Confirmed, bool RegisterLoan = false, bool RegisterVehicle = false);
 
 public sealed record AllocationInput(Guid Revision, LineAllocation[]? Choices);
 
@@ -322,6 +322,8 @@ public static class AccountingDocumentEndpoints
             var proposal=LoanRegistrationRules.Propose(doc.Supplier,hint.LoanIdentity);
             var loanId=hint.LoanConfirmation?.LoanId;
             await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
+            Guid? vehicleId=null;
+            if(input.RegisterVehicle && !input.RegisterLoan)return Results.BadRequest(new {message="Registrera fordonet tillsammans med lånet."});
             if(input.RegisterLoan)
             {
                 if(proposal is null || loanId!=null)return Results.Conflict(new {message="Registreringsförslaget är inte tillgängligt."});
@@ -330,8 +332,27 @@ public static class AccountingDocumentEndpoints
                 if(await db.BusinessLoans.AnyAsync(l=>l.OrganizationId==owner.Value.Organization &&
                     l.Lender.ToUpper()==normalizedLender && (l.ReferenceSuffix==proposal.ReferenceSuffix||l.ReferenceSuffix==null),ct))
                     return Results.Conflict(new {message="Ett möjligt befintligt lån finns redan. Bekräfta avin utan nyregistrering tills lånen kan kopplas säkert."});
+                if(input.RegisterVehicle)
+                {
+                    var registration=BusinessVehicleEndpoints.NormalizeRegistration(proposal.VehicleRegistration);
+                    if(registration is null)return Results.BadRequest(new {message="Registreringsnummer saknas."});
+                    var existing=await db.BusinessVehicles.SingleOrDefaultAsync(v=>v.OrganizationId==owner.Value.Organization&&v.Registration==registration,ct);
+                    if(existing!=null)
+                    {
+                        if(existing.Model!=null&&proposal.VehicleModel!=null&&!string.Equals(existing.Model,proposal.VehicleModel,StringComparison.OrdinalIgnoreCase))
+                            return Results.Conflict(new {message="Fordonets modell skiljer sig från registret. Kontrollera uppgifterna."});
+                        vehicleId=existing.Id;
+                    }
+                    else
+                    {
+                        var vehicle=new BusinessVehicle {OrganizationId=owner.Value.Organization,CreatedByUserId=owner.Value.User,
+                            Registration=registration,Model=proposal.VehicleModel};
+                        db.BusinessVehicles.Add(vehicle);
+                        vehicleId=vehicle.Id;
+                    }
+                }
                 var created=new BusinessLoan {OrganizationId=owner.Value.Organization,CreatedByUserId=owner.Value.User,
-                    Label=proposal.Label,NormalizedLabel=proposal.Label.ToUpperInvariant(),Lender=proposal.Lender,ReferenceSuffix=proposal.ReferenceSuffix};
+                    Label=proposal.Label,NormalizedLabel=proposal.Label.ToUpperInvariant(),Lender=proposal.Lender,ReferenceSuffix=proposal.ReferenceSuffix,VehicleId=vehicleId};
                 db.BusinessLoans.Add(created);
                 try{await db.SaveChangesAsync(ct);}
                 catch(DbUpdateException ex) when(ex.InnerException is PostgresException {SqlState:"23505" or "40001"})

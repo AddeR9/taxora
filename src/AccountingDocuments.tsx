@@ -109,7 +109,7 @@ export function MonthlyDocuments({ documents, months, onUpdate, onRemove, busy, 
   onUpdate: (id: string, changes: Partial<Pick<DraftDocument, 'month' | 'kind'>>) => void;
   onRemove: (id: string) => void;
   onAllocate: (id: string, revision: string, choices: LineAllocation[]) => Promise<{revision: string; allocation: SavedAllocation}>;
-  onConfirmLoan: (id:string, revision:string,registerLoan?:boolean)=>Promise<{revision:string;financing:FinancingView}>;
+  onConfirmLoan: (id:string, revision:string,registerLoan?:boolean,registerVehicle?:boolean)=>Promise<{revision:string;financing:FinancingView}>;
 }) {
   const [filter, setFilter] = useState<'all' | 'receipt' | 'invoice'>('all');
   const [editing, setEditing] = useState<string | null>(null);

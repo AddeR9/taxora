@@ -9,6 +9,7 @@ public sealed class BusinessLoan
     public required string NormalizedLabel { get; set; }
     public required string Lender { get; set; }
     public string? ReferenceSuffix { get; set; }
+    public Guid? VehicleId { get; set; }
     public Guid Revision { get; set; } = Guid.NewGuid();
     public Guid CreatedByUserId { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;

@@ -58,6 +58,7 @@ for portal, email in [("taxi", "onboarding-taxi@example.test"), ("agency", "onbo
     request("/api/agencies/clients")
     if portal == "agency":
         request("/api/business-loans", status=403)
+        request("/api/business-vehicles", status=403)
         # Agency onboarding must not provision an unrelated taxi organization.
         assert not request("/api/account/profile?portal=taxi")["complete"]
         overview = "/api/agencies/clients/monthly-overview?month=2026-10"
@@ -86,6 +87,7 @@ for portal, email in [("taxi", "onboarding-taxi@example.test"), ("agency", "onbo
         customer = session(customer_email)
         customer("/api/account/profile?portal=taxi", "PUT", data)
         assert customer("/api/business-loans") == []
+        assert customer("/api/business-vehicles") == []
         customer("/api/business-loans/" + registered_loan["id"] + "/archive", "PUT", {"revision": registered_loan["revision"], "confirmed": True}, status=404)
         assert customer(overview) == []
         request("/api/agencies/" + firms[0]["id"] + "/invite-customer", "POST", {"email": customer_email})
@@ -137,6 +139,14 @@ for portal, email in [("taxi", "onboarding-taxi@example.test"), ("agency", "onbo
         assert request(notices + "?unread=false")["rows"] == []
         customer("/api/auth/logout", "POST")
     else:
+        vehicle_path = "/api/business-vehicles"
+        assert request(vehicle_path) == []
+        request(vehicle_path, "POST", {"registration":"ABC12D","model":"Testbil","confirmed":False}, status=400)
+        request(vehicle_path, "POST", {"registration":"invalid","confirmed":True}, status=400)
+        vehicle = request(vehicle_path, "POST", {"registration":"abc 12d","model":"Testbil","confirmed":True})
+        assert vehicle["registration"] == "ABC12D"
+        assert request(vehicle_path)[0]["id"] == vehicle["id"]
+        request(vehicle_path, "POST", {"registration":"ABC12D","confirmed":True}, status=409)
         loan_path = "/api/business-loans"
         assert request(loan_path) == []
         loan_data = {"label": "Billån 1", "lender": "Test Finans", "referenceSuffix": "1234", "confirmed": True}

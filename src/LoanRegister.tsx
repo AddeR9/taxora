@@ -36,7 +36,7 @@ export function LoanRegister(){
     {error&&<p role="alert" className="taxora-loan-error">{error}</p>}
     {!loading&&activeLoans.length===0&&<p className="taxora-loan-empty">Inga aktiva lån registrerade.</p>}
     {activeLoans.map(loan=><article key={loan.id} className="taxora-loan-row">
-      <strong>{loan.label}</strong><small>{loan.lender}{loan.referenceSuffix?' · Avtal …'+loan.referenceSuffix:''}</small>
+      <strong>{loan.label}</strong><small>{loan.lender}{loan.vehicleId?' · Fordon kopplat':''}{loan.referenceSuffix?' · Avtal …'+loan.referenceSuffix:''}</small>
       {archive===loan.id?<><small>Arkivera lånet? Historiken sparas. Det innebär inte att skulden är betald.</small>
         <div className="taxora-loan-actions"><button type="button" className="taxora-doc-link" disabled={busy} onClick={()=>setArchive(null)}>Avbryt</button><button type="button" className="taxora-doc-primary" disabled={busy} onClick={()=>void archiveLoan(loan)}>Arkivera</button></div></>:<button type="button" className="taxora-doc-link" disabled={busy} onClick={()=>setArchive(loan.id)}>Arkivera lån</button>}
     </article>)}

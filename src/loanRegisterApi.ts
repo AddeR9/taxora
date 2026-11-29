@@ -1,4 +1,4 @@
-export type BusinessLoan={id:string;label:string;lender:string;referenceSuffix:string|null;revision:string;createdAt:string;archivedAt:string|null};
+export type BusinessLoan={id:string;label:string;lender:string;referenceSuffix:string|null;vehicleId?:string|null;revision:string;createdAt:string;archivedAt:string|null};
 const base='/api/business-loans';
 async function checked(response:Response){
   if(response.ok)return response;
