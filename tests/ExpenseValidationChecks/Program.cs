@@ -214,3 +214,17 @@ Check(LoanBalanceRules.Build(new[]{Notice(7,100m,"before_payment")}).Notices[0] 
 Check(LoanBalanceRules.Build(new[]{julyNotice,julyNotice}).Notices.Count==0,"ambiguous repeated ID not counted");
 Check(LoanBalanceRules.Build(Array.Empty<LoanNoticeEvidence>()).Notices.Count==0,"empty history");
 Console.WriteLine("Loan notice comparison checks passed.");
+
+var leaseLines=InvoiceLineValidation.Assess(new[]{new InvoiceLineReading("Månadshyra",5000m,"lease_periodic"),new InvoiceLineReading("Aviavgift",50m,"fee")},5050m);
+Check(LeaseRules.Breakdown(leaseLines,5050m) is {PeriodicAmount:5000m,Fees:50m,Total:5050m},"ordinary lease gross split");
+Check(LeaseRules.IsLease("complex",leaseLines),"mixed category with lease line still routed as lease");
+Check(LeaseRules.Breakdown(leaseLines,5049m) is null,"lease total mismatch");
+foreach(var special in new[]{"lease_initial","lease_deposit","lease_buyout","lease_other","loan_principal","asset_installment","expense"})
+{
+    var complexLease=InvoiceLineValidation.Assess(new[]{new InvoiceLineReading("Månadshyra",5000m,"lease_periodic"),new InvoiceLineReading("Annan post",1000m,special)},6000m);
+    Check(LeaseRules.Breakdown(complexLease,6000m) is null,"special line excluded "+special);
+    Check(!InvoiceAllocationRules.NeedsAllocation(complexLease,"complex"),"no gross allocation bypass "+special);
+}
+Check(LoanPostingPreview.Breakdown(leaseLines,5050m) is null,"lease never loan");
+Check(LeaseRules.Breakdown(null,5050m) is null,"legacy lease not guessed");
+Console.WriteLine("Lease validation checks passed.");

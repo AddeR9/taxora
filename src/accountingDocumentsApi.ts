@@ -1,6 +1,6 @@
 import type { DocumentKind, DraftDocument } from './AccountingDocuments';
 
-type StoredDocument = { id: string; fileName: string; period: string | null; kind: DocumentKind; analysisState: string; status: string; supplier?: string; documentDate?: string; grossAmount?: number; vatAmount?: number; currency?: string; incomeStatementJson?: string | null; isExpenseCandidate?: boolean; expenseValidation?: ExpenseValidation | null; expenseAccountHint?: string | null; expenseGuidance?: ExpenseGuidance | null; revision?: string; hasPosting?: boolean; invoiceAllocation?: InvoiceAllocationView | null; financing?: FinancingView | null };
+type StoredDocument = { id: string; fileName: string; period: string | null; kind: DocumentKind; analysisState: string; status: string; supplier?: string; documentDate?: string; grossAmount?: number; vatAmount?: number; currency?: string; incomeStatementJson?: string | null; isExpenseCandidate?: boolean; expenseValidation?: ExpenseValidation | null; expenseAccountHint?: string | null; expenseGuidance?: ExpenseGuidance | null; revision?: string; hasPosting?: boolean; invoiceAllocation?: InvoiceAllocationView | null; financing?: FinancingView | null; lease?: LeaseView | null };
 const base = '/api/accounting-documents';
 export class DocumentRequestError extends Error {
   constructor(message: string, public readonly code?: string) { super(message); }
@@ -88,4 +88,13 @@ export async function confirmLoan(id:string,revision:string,registerLoan=false,r
     body:JSON.stringify({revision,confirmed:true,registerLoan,registerVehicle,existingLoanId,existingLoanRevision})
   }));
   return await response.json();
+}
+
+export type LeaseView={state:'periodic'|'special_review';breakdown:{periodicAmount:number;fees:number;rounding:number;total:number}|null;confirmed:boolean;lines?:{description:string|null;amount:number|null;nature:string}[]|null};
+export async function confirmLease(id:string,revision:string):Promise<{revision:string;lease:LeaseView}>{
+  const response=await checked(await fetch(base+'/'+encodeURIComponent(id)+'/lease-confirmation',{
+    method:'PUT',credentials:'include',cache:'no-store',headers:{'X-Taxora-CSRF':await csrf(),'Content-Type':'application/json'},
+    body:JSON.stringify({revision,confirmed:true})
+  }));
+  return response.json();
 }

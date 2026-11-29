@@ -35,7 +35,7 @@ public static class InvoiceLineValidation
             if (string.IsNullOrWhiteSpace(description) || description.Length > 180 || description.Any(char.IsControl))
             { issues.Add("invalid_description"); description = null; }
             var nature = line.Nature;
-            if (nature is not ("expense" or "loan_principal" or "interest" or "fee" or "asset_installment" or "rounding" or "unknown"))
+            if (nature is not ("expense" or "loan_principal" or "interest" or "fee" or "asset_installment" or "rounding" or "unknown" or "lease_periodic" or "lease_initial" or "lease_deposit" or "lease_buyout" or "lease_other"))
             { issues.Add("invalid_nature"); nature = "unknown"; }
             if (nature == "unknown") issues.Add("unknown_nature");
             var amount = line.Amount;

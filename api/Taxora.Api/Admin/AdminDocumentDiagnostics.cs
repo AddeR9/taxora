@@ -23,7 +23,7 @@ public static class AdminDocumentDiagnostics
     private static bool CanRetry(AccountingDocument d, PostingHint? h) =>
         d.Status == "needs_review" && d.PostingJson == null && d.IncomeStatementJson == null &&
         d.AnalysisState == "sorted" && d.PostingHintState is not ("processing" or "queued") &&
-        h?.Allocation is null && h?.LoanConfirmation is null && h?.IsTestDocument != true &&
+        h?.Allocation is null && h?.LoanConfirmation is null && h?.LeaseConfirmation is null && h?.IsTestDocument != true &&
         (d.PostingHintsJson == null || h != null) &&
         d.ContentType is ("application/pdf" or "image/jpeg" or "image/png" or "image/webp");
     private static string[] Issues(AccountingDocument d, PostingHint? h)
@@ -42,6 +42,7 @@ public static class AdminDocumentDiagnostics
             if (h.IsTestDocument) issues.Add("test_document");
             if (h.DocumentKind != d.Kind) issues.Add("kind_mismatch");
             if (h.Category is "complex" or "unknown" || h.ExpenseAccount is null) issues.Add("special_classification");
+            if (LeaseRules.IsLease(h.Category,h.InvoiceLines)) issues.Add("lease_review");
             if (h.InvoiceLines is null) issues.Add("missing_lines");
             else
             {
@@ -72,7 +73,7 @@ public static class AdminDocumentDiagnostics
         d.AnalysisState is not ("manual_akarnet" or "queued" or "processing") &&
         d.PostingHintState is not ("queued" or "processing") &&
         (d.AnalysisState == "failed" || d.PostingHintState == "failed") &&
-        h?.Allocation is null && h?.LoanConfirmation is null && (d.PostingHintsJson == null || h != null) &&
+        h?.Allocation is null && h?.LoanConfirmation is null && h?.LeaseConfirmation is null && (d.PostingHintsJson == null || h != null) &&
         d.ContentType is ("application/pdf" or "image/jpeg" or "image/png" or "image/webp");
 
     private sealed record WorkItem(Guid Id,string Organization,string FileName,string? Supplier,

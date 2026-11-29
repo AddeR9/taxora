@@ -10,7 +10,7 @@ public static class InvoiceAllocationRules
     public static bool NeedsAllocation(InvoiceLineAssessment? assessment, string? category) =>
         category == "complex" && assessment is { Reconciled: true } &&
         assessment.Lines.Count > 1 && assessment.Lines.Any(l => l.Nature is "expense" or "asset_installment") &&
-        !assessment.Lines.Any(l => l.Nature == "loan_principal");
+        !assessment.Lines.Any(l => l.Nature == "loan_principal" || LeaseRules.IsLeaseLine(l.Nature));
 
     public static InvoiceAllocation? Build(InvoiceLineAssessment? assessment, decimal gross,
         LineAllocation[]? choices, Guid userId, DateTimeOffset now)

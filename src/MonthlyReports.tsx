@@ -5,7 +5,7 @@ import { ReportActionsMenu } from './ReportActionsMenu';
 import { costSummary, formatDocumentAmount } from './costSummary';
 import { DocumentUpload, MonthlyDocuments, isIncomeDocument } from './AccountingDocuments';
 import type { DraftDocument } from './AccountingDocuments';
-import { listDocuments, uploadDocument, saveDocument, excludeDocument, retryIncomeDocument, DocumentRequestError, saveInvoiceAllocation, confirmLoan } from './accountingDocumentsApi';
+import { listDocuments, uploadDocument, saveDocument, excludeDocument, retryIncomeDocument, DocumentRequestError, saveInvoiceAllocation, confirmLoan, confirmLease } from './accountingDocumentsApi';
 import type { LineAllocation } from './accountingDocumentsApi';
 import './accountingDocuments.css';
 import { getReportDetails, reportDownloadUrl } from './connectionApi';
@@ -139,6 +139,15 @@ export function MonthlyReports({ reports, onReportsChanged }: {
     try{
       const result=await confirmLoan(id,documentRevision,registerLoan,registerVehicle,existingLoanId,existingLoanRevision);
       setDocuments(old=>old.map(d=>d.id===id?{...d,revision:result.revision,financing:result.financing}:d));
+      return result;
+    }finally{locked.current=false;setBusy(false);}
+  };
+  const confirmLeaseDocument=async(id:string,documentRevision:string)=>{
+    if(locked.current)throw new Error('En annan dokumentåtgärd pågår.');
+    locked.current=true;revision.current++;setBusy(true);setError('');
+    try{
+      const result=await confirmLease(id,documentRevision);
+      setDocuments(old=>old.map(d=>d.id===id?{...d,revision:result.revision,lease:result.lease}:d));
       return result;
     }finally{locked.current=false;setBusy(false);}
   };
@@ -342,7 +351,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
                 {possibleOverlap && <small className="taxora-overlap-note">Intäkter visas separat tills eventuella överlappningar har kontrollerats.</small>}
               </section>}
               {!hasDocuments && <p className="taxora-doc-empty">Inga underlag ännu.</p>}
-              {hasDocuments && <MonthlyDocuments documents={otherDocuments} months={documentMonths} onUpdate={updateDocument} onRemove={removeDocument} busy={busy} onAllocate={allocateDocument} onConfirmLoan={confirmLoanDocument}/>}
+              {hasDocuments && <MonthlyDocuments documents={otherDocuments} months={documentMonths} onUpdate={updateDocument} onRemove={removeDocument} busy={busy} onAllocate={allocateDocument} onConfirmLoan={confirmLoanDocument} onConfirmLease={confirmLeaseDocument}/>}
             </>}
           </div>
         </article>;

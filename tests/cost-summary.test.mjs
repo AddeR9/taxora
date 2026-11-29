@@ -86,3 +86,12 @@ test('unconfirmed and inconsistent financing never count gross even with expense
 test('duplicate financing notices omitted by original gross fingerprint',()=>{
  assert.equal(costSummary([financing(),financing(true,{id:'duplicate'})]).total,null);
 });
+
+const leaseDoc=(confirmed,state='periodic')=>expense('lease',5050,{isExpenseCandidate:true,lease:{state,confirmed,breakdown:{periodicAmount:5000,fees:50,rounding:0,total:5050}}});
+test('lease only included after explicit confirmation and valid total',()=>{
+ assert.equal(costSummary([leaseDoc(true)]).total,5050);
+ assert.equal(costSummary([leaseDoc(false)]).total,null);
+ assert.equal(costSummary([leaseDoc(true,'special_review')]).total,null);
+ const invalid=leaseDoc(true);invalid.lease.breakdown.total=6000;
+ assert.equal(costSummary([invalid]).total,null);
+});
