@@ -15,6 +15,10 @@ public sealed record LoanIdentity(string ContractSuffix,string? VehicleModel,str
 public sealed record LoanRegistrationProposal(string Label,string Lender,string ReferenceSuffix,
     string? VehicleModel,string? VehicleRegistration,decimal? ReportedBalance,string? BalanceBasis);
 
+public sealed record LoanMatchCandidate(Guid Id,Guid Revision,string Label,string Lender,string? ReferenceSuffix,
+    bool Archived,string? VehicleRegistration,string? VehicleModel);
+public sealed record LoanMatchResult(string State,LoanMatchCandidate? Candidate = null);
+
 public static class LoanRegistrationRules
 {
     private static string? Clean(string? value,int limit)
@@ -33,6 +37,23 @@ public static class LoanRegistrationRules
         var balance=reading.ReportedBalance is decimal b&&b>=0&&b<=9999999999999999m&&decimal.Round(b,2)==b&&basis!=null?reading.ReportedBalance:null;
         return new(suffix,model,registration,balance,balance is null?null:basis);
     }
+    // Only propose; the owner must compare the original agreement before binding.
+    public static LoanMatchResult Match(LoanRegistrationProposal? proposal,IEnumerable<LoanMatchCandidate> candidates)
+    {
+        if(proposal is null)return new("unavailable");
+        var possible=candidates.Where(c=>string.Equals(c.Lender.Trim(),proposal.Lender.Trim(),StringComparison.OrdinalIgnoreCase) &&
+            (c.ReferenceSuffix==proposal.ReferenceSuffix || c.ReferenceSuffix==null)).ToArray();
+        if(possible.Length==0)return new("new");
+        if(possible.Length!=1)return new("review");
+        var match=possible[0];
+        if(match.Archived||match.ReferenceSuffix!=proposal.ReferenceSuffix)return new("review");
+        if(match.VehicleRegistration!=null&&proposal.VehicleRegistration!=null&&
+            !string.Equals(match.VehicleRegistration,proposal.VehicleRegistration,StringComparison.OrdinalIgnoreCase))return new("review");
+        if(match.VehicleModel!=null&&proposal.VehicleModel!=null&&
+            !string.Equals(match.VehicleModel,proposal.VehicleModel,StringComparison.OrdinalIgnoreCase))return new("review");
+        return new("match",match);
+    }
+
     public static LoanRegistrationProposal? Propose(string? lender,LoanIdentity? identity)
     {
         var clean=Clean(lender,160);

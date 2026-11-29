@@ -76,10 +76,16 @@ export async function allocationSuggestions(id:string):Promise<{revision:string;
 
 export type LoanRegistrationProposal={label:string;lender:string;referenceSuffix:string;vehicleModel:string|null;vehicleRegistration:string|null;reportedBalance:number|null;balanceBasis:string|null};
 export type FinancingView={breakdown:{principal:number;interest:number;fees:number;rounding:number;total:number;costAmount:number};confirmed:boolean;loanId?:string|null;proposal?:LoanRegistrationProposal|null};
-export async function confirmLoan(id:string,revision:string,registerLoan=false,registerVehicle=false):Promise<{revision:string;financing:FinancingView}>{
+export type LoanMatchCandidate={id:string;revision:string;label:string;lender:string;referenceSuffix:string|null;vehicleRegistration:string|null;vehicleModel:string|null};
+export type LoanMatch={state:'new'|'match'|'review'|'unavailable'|'linked';candidate?:LoanMatchCandidate|null};
+export async function getLoanMatch(id:string):Promise<{revision:string;match:LoanMatch}>{
+  const response=await checked(await fetch(base+'/'+encodeURIComponent(id)+'/loan-match',{credentials:'include',cache:'no-store'}));
+  return response.json();
+}
+export async function confirmLoan(id:string,revision:string,registerLoan=false,registerVehicle=false,existingLoanId?:string,existingLoanRevision?:string):Promise<{revision:string;financing:FinancingView}>{
   const response=await checked(await fetch(base+'/'+encodeURIComponent(id)+'/loan-confirmation',{
     method:'PUT',credentials:'include',cache:'no-store',headers:{'X-Taxora-CSRF':await csrf(),'Content-Type':'application/json'},
-    body:JSON.stringify({revision,confirmed:true,registerLoan,registerVehicle})
+    body:JSON.stringify({revision,confirmed:true,registerLoan,registerVehicle,existingLoanId,existingLoanRevision})
   }));
   return await response.json();
 }

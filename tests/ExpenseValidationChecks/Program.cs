@@ -185,3 +185,15 @@ Check(LoanRegistrationRules.Extract(new LoanIdentityReading("0123",null,null,nul
 Check(LoanRegistrationRules.Extract(new LoanIdentityReading("0123",null,"invalid",-1m,"after_payment"),loanAssessment,5437m) is {VehicleRegistration:null,ReportedBalance:null},"invalid optional values omitted");
 Check(LoanRegistrationRules.Extract(new LoanIdentityReading("0123",null,null,200m,null),loanAssessment,5437m) is {ReportedBalance:null},"balance without basis omitted");
 Console.WriteLine("Loan registration proposal checks passed.");
+
+var loanCandidate=new LoanMatchCandidate(Guid.NewGuid(),Guid.NewGuid(),"Billån","VALFRI BANK","0123",false,"ABC12D","Testbil");
+Check(LoanRegistrationRules.Match(proposal,new[]{loanCandidate}) is {State:"match"},"unique lender and suffix with consistent vehicle suggests match");
+Check(LoanRegistrationRules.Match(proposal,Array.Empty<LoanMatchCandidate>()).State=="new","no candidate suggests new");
+Check(LoanRegistrationRules.Match(proposal,new[]{loanCandidate,loanCandidate with {Id=Guid.NewGuid()}}).State=="review","ambiguous matches blocked");
+Check(LoanRegistrationRules.Match(proposal,new[]{loanCandidate with {Archived=true}}).State=="review","archived loan never suggested");
+Check(LoanRegistrationRules.Match(proposal,new[]{loanCandidate with {ReferenceSuffix=null}}).State=="review","unidentified existing loan blocks registration");
+Check(LoanRegistrationRules.Match(proposal,new[]{loanCandidate with {VehicleRegistration="DEF456"}}).State=="review","conflicting registration blocks match");
+Check(LoanRegistrationRules.Match(proposal,new[]{loanCandidate with {VehicleModel="Annan bil"}}).State=="review","conflicting model blocks match");
+Check(LoanRegistrationRules.Match(proposal,new[]{loanCandidate with {Lender="Annan Bank"}}).State=="new","lender must match exactly, not suffix alone");
+Check(LoanRegistrationRules.Match(null,new[]{loanCandidate}).State=="unavailable","missing identity never matched");
+Console.WriteLine("Loan match checks passed.");

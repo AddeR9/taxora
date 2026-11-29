@@ -16,7 +16,7 @@ public sealed record ExpensePreviewInput(string? ExpenseAccount, string? Payment
 public sealed record LoanPreviewInput(Guid Revision, string? LoanAccount, string? PaymentAccount,
     bool LoanConfirmed, bool PaymentConfirmed, bool NoVatConfirmed, bool FeeTreatmentConfirmed);
 
-public sealed record LoanConfirmationInput(Guid Revision, bool Confirmed, bool RegisterLoan = false, bool RegisterVehicle = false);
+public sealed record LoanConfirmationInput(Guid Revision, bool Confirmed, bool RegisterLoan = false, bool RegisterVehicle = false, Guid? ExistingLoanId = null, Guid? ExistingLoanRevision = null);
 
 public sealed record AllocationInput(Guid Revision, LineAllocation[]? Choices);
 
@@ -116,6 +116,21 @@ public static class AccountingDocumentEndpoints
         var metadata=ExpenseDocumentValidation.Validate(d.Kind,d.DocumentDate,d.Supplier,d.Currency,gross,
             d.VatAmount??0m,false,hint.IsTestDocument,today);
         return metadata.IsStructurallyValid ? LoanPostingPreview.Breakdown(hint.InvoiceLines,gross) : null;
+    }
+
+    private static async Task<LoanMatchResult> MatchLoan(TaxoraDb db,Guid organization,LoanRegistrationProposal? proposal,CancellationToken ct)
+    {
+        if(proposal is null)return new("unavailable");
+        // Scope both sides of the lookup to the current tenant. Keep archived loans in
+        // collision detection; never silently reactivate or attach them.
+        var candidates=await (from l in db.BusinessLoans.AsNoTracking()
+            where l.OrganizationId==organization
+            join v in db.BusinessVehicles.AsNoTracking().Where(v=>v.OrganizationId==organization)
+                on l.VehicleId equals (Guid?)v.Id into vehicles
+            from v in vehicles.DefaultIfEmpty()
+            select new LoanMatchCandidate(l.Id,l.Revision,l.Label,l.Lender,l.ReferenceSuffix,l.ArchivedAt!=null,
+                v==null?null:v.Registration,v==null?null:v.Model)).ToListAsync(ct);
+        return LoanRegistrationRules.Match(proposal,candidates);
     }
 
     private static object? FinancingView(AccountingDocument d)
@@ -302,6 +317,21 @@ public static class AccountingDocumentEndpoints
             return Results.Ok(new { revision, allocation = new { allocation.Choices, allocation.BusinessAmount, allocation.PrivateAmount } });
         }).RequireRateLimiting("profile-update");
 
+        // Read-only, on-demand matching; no extra AI call and no document changes.
+        api.MapGet("/{id:guid}/loan-match",async(Guid id,HttpContext http,TaxoraDb db,CancellationToken ct)=>
+        {
+            var owner=await Owner(http,db,ct);
+            if(owner is null)return Results.StatusCode(403);
+            http.Response.Headers.CacheControl="no-store";
+            var doc=await db.AccountingDocuments.AsNoTracking().SingleOrDefaultAsync(d=>d.Id==id&&d.OrganizationId==owner.Value.Organization&&d.ExcludedAt==null,ct);
+            if(doc is null)return Results.NotFound();
+            var hint=ReadHint(doc);
+            if(FinancingBreakdown(doc,hint) is null||hint is null)return Results.Conflict(new {code="loan_validation_unavailable"});
+            var match=hint.LoanConfirmation?.LoanId!=null?new LoanMatchResult("linked"):
+                await MatchLoan(db,owner.Value.Organization,LoanRegistrationRules.Propose(doc.Supplier,hint.LoanIdentity),ct);
+            return Results.Ok(new {revision=doc.Revision,match});
+        });
+
         // Confirm only a fully business-related loan notice with no VAT to deduct.
         // Persist the owner's acknowledgement, never create a journal or adjust loan balances.
         api.MapPut("/{id:guid}/loan-confirmation", async (Guid id,LoanConfirmationInput input,
@@ -323,15 +353,24 @@ public static class AccountingDocumentEndpoints
             var loanId=hint.LoanConfirmation?.LoanId;
             await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
             Guid? vehicleId=null;
+            if(input.ExistingLoanId.HasValue!=input.ExistingLoanRevision.HasValue ||
+                (input.ExistingLoanId!=null&&input.RegisterLoan))return Results.BadRequest();
+            if(input.ExistingLoanId!=null)
+            {
+                if(loanId!=null)return Results.Conflict(new {message="Avin är redan kopplad till ett lån."});
+                var match=await MatchLoan(db,owner.Value.Organization,proposal,ct);
+                if(match.State!="match"||match.Candidate?.Id!=input.ExistingLoanId||
+                    match.Candidate?.Revision!=input.ExistingLoanRevision)
+                    return Results.Conflict(new {message="Låneförslaget har ändrats eller är osäkert. Uppdatera sidan."});
+                loanId=match.Candidate!.Id;
+            }
             if(input.RegisterVehicle && !input.RegisterLoan)return Results.BadRequest(new {message="Registrera fordonet tillsammans med lånet."});
             if(input.RegisterLoan)
             {
                 if(proposal is null || loanId!=null)return Results.Conflict(new {message="Registreringsförslaget är inte tillgängligt."});
-                var normalizedLender=proposal.Lender.ToUpperInvariant();
-                // Do not guess whether an existing or archived loan with similar identity is the same contract.
-                if(await db.BusinessLoans.AnyAsync(l=>l.OrganizationId==owner.Value.Organization &&
-                    l.Lender.ToUpper()==normalizedLender && (l.ReferenceSuffix==proposal.ReferenceSuffix||l.ReferenceSuffix==null),ct))
-                    return Results.Conflict(new {message="Ett möjligt befintligt lån finns redan. Bekräfta avin utan nyregistrering tills lånen kan kopplas säkert."});
+                // Use the identical matching rule for suggestions and writes.
+                if((await MatchLoan(db,owner.Value.Organization,proposal,ct)).State!="new")
+                    return Results.Conflict(new {message="Ett möjligt befintligt lån finns redan. Uppdatera låneförslaget."});
                 if(input.RegisterVehicle)
                 {
                     var registration=BusinessVehicleEndpoints.NormalizeRegistration(proposal.VehicleRegistration);
