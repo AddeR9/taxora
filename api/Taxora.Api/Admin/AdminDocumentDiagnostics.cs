@@ -65,14 +65,26 @@ public static class AdminDocumentDiagnostics
             d.Kind is ("invoice" or "receipt") && d.IncomeStatementJson == null && d.AnalysisState is not ("manual_akarnet" or "income_review"),
             h?.IsTestDocument == true,issues);
 
+    private sealed record ProblemGroup(string Key,string Supplier,string Kind,string Issue,int Count);
+    private static string GroupKey(WorkItem item) => Convert.ToHexString(SHA256.HashData(
+        System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new[] {
+            (item.Supplier ?? "").Trim().ToUpperInvariant(),item.Kind,item.PrimaryIssue },JsonOptions))));
+    private static bool CanCorrect(AccountingDocument d, PostingHint? h) =>
+        d.Status == "needs_review" && d.PostingJson == null && d.IncomeStatementJson == null &&
+        d.AnalysisState is not ("manual_akarnet" or "queued" or "processing") &&
+        d.PostingHintState is not ("queued" or "processing") &&
+        (d.AnalysisState == "failed" || d.PostingHintState == "failed") &&
+        h?.Allocation is null && (d.PostingHintsJson == null || h != null) &&
+        d.ContentType is ("application/pdf" or "image/jpeg" or "image/png" or "image/webp");
+
     private sealed record WorkItem(Guid Id,string Organization,string FileName,string? Supplier,
         string Kind,string Status,DateOnly? Period,DateTimeOffset CreatedAt,string AnalysisState,
-        string? PostingHintState,string[] Issues,string Work);
+        string? PostingHintState,string[] Issues,string Work,string PrimaryIssue);
     private static WorkItem Item(AccountingDocument d,string organization)
     {
         var hint=Hint(d);var issues=Issues(d,hint);
         return new(d.Id,organization,d.FileName,d.Supplier,d.Kind,d.Status,d.Period,d.CreatedAt,
-            d.AnalysisState,d.PostingHintState,issues,Route(d,hint,issues));
+            d.AnalysisState,d.PostingHintState,issues,Route(d,hint,issues),AdminWorkRouting.PrimaryIssue(issues));
     }
 
     internal static async Task<object> Overview(TaxoraDb db,CancellationToken ct)
@@ -107,10 +119,11 @@ public static class AdminDocumentDiagnostics
 
     public static void Map(RouteGroupBuilder group)
     {
-        group.MapGet("/documents", async (TaxoraDb db, string? q, int? page, string? state, CancellationToken ct) =>
+        group.MapGet("/documents", async (TaxoraDb db, string? q, int? page, string? state, string? problem, CancellationToken ct) =>
         {
             var term = (q ?? "").Trim().ToLowerInvariant();
             if (term.Length > 100 || state is not (null or "" or "all" or "needs_review" or "reviewed" or "failed" or "processing" or "admin_action" or "owner_action" or "special_review")) return Results.BadRequest();
+            if (!string.IsNullOrEmpty(problem) && (state != "admin_action" || problem.Length != 64 || !problem.All(Uri.IsHexDigit))) return Results.BadRequest();
             var query = Active(db);
             if (state == "needs_review") query = query.Where(d=>d.Status == "needs_review");
             if (state == "reviewed") query = query.Where(d=>d.Status == "reviewed");
@@ -125,14 +138,23 @@ public static class AdminDocumentDiagnostics
             if(state is "admin_action" or "owner_action" or "special_review")
             {
                 int count=0;var items=new List<WorkItem>();
+                var groups = new Dictionary<string,ProblemGroup>(StringComparer.Ordinal);
                 await foreach(var row in rows.AsAsyncEnumerable().WithCancellation(ct))
                 {
                     var item=Item(row.doc,row.organization);
                     if(item.Work!=state)continue;
+                    if(state=="admin_action")
+                    {
+                        var key=GroupKey(item);
+                        if(groups.TryGetValue(key,out var existing))groups[key]=existing with { Count=existing.Count+1 };
+                        else groups[key]=new(key,string.IsNullOrWhiteSpace(item.Supplier)?"Okänd leverantör":item.Supplier.Trim(),item.Kind,item.PrimaryIssue,1);
+                        if(!string.IsNullOrEmpty(problem) && key!=problem)continue;
+                    }
                     if(count >= (index-1)*50 && items.Count<50)items.Add(item);
                     count++;
                 }
-                return Results.Ok(new {items,total=count,page=index});
+                return Results.Ok(new {items,total=count,page=index,groupCount=groups.Count,
+                    groups=groups.Values.OrderByDescending(g=>g.Count).ThenBy(g=>g.Key,StringComparer.Ordinal).Take(20).ToArray()});
             }
             var total=await query.CountAsync(ct);
             var selected=await rows.Skip((index-1)*50).Take(50).ToListAsync(ct);
@@ -148,7 +170,8 @@ public static class AdminDocumentDiagnostics
                 d.Supplier,d.Currency,d.GrossAmount,d.VatAmount,d.AnalysisState,d.PostingHintState,d.AnalysisModel,
                 d.AIInputTokens,d.AIOutputTokens,d.HintInputTokens,d.HintOutputTokens,d.Revision,
                 hasPosting=d.PostingJson != null, hint=h, issues=Issues(d,h), work=Route(d,h,Issues(d,h)),
-                canRetry=analyzer.Enabled && CanRetry(d,h),
+                canRetry=analyzer.Enabled && CanRetry(d,h), canCorrect=CanCorrect(d,h),
+                primaryIssue=AdminWorkRouting.PrimaryIssue(Issues(d,h)),
                 canPreview=d.ContentType is ("application/pdf" or "image/jpeg" or "image/png" or "image/webp") });
         });
         group.MapGet("/documents/{id:guid}/original", async (Guid id,HttpContext http,TaxoraDb db,
