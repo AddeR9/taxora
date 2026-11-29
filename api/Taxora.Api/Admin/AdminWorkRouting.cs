@@ -13,6 +13,11 @@ public static class AdminWorkRouting
         return priority.FirstOrDefault(issues.Contains) ?? issues.OrderBy(x => x, StringComparer.Ordinal).FirstOrDefault() ?? "unknown_issue";
     }
 
+    public static string ProblemKey(string? supplier,string kind,string primaryIssue) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(System.Text.Json.JsonSerializer.Serialize(new[] {
+                (supplier ?? "").Trim().ToUpperInvariant(),kind,primaryIssue }))));
+
     public static string Classify(string status, bool hasPosting, string analysisState,
         string? postingState, bool isOrdinary, bool isTest, IReadOnlyCollection<string> issues)
     {
