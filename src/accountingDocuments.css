@@ -162,3 +162,22 @@
  .taxora-month-overview-value strong{font-size:14px}
  .taxora-month-overview-value small{font-size:11px}
 }
+
+/* Guided owner posting preview; collapsed by default to preserve month layout. */
+.taxora-expense-preview{padding:0 0 6px}
+.taxora-expense-preview>.taxora-doc-link{min-height:44px;text-align:left}
+.taxora-expense-panel{display:grid;gap:12px;padding:14px;border:1px solid #d7dde6;border-radius:7px;background:#fff;color:#0c2344;font-size:14px;min-width:0}
+.taxora-expense-panel small{color:#617286;line-height:1.5}
+.taxora-expense-panel a{color:#0c2344;text-decoration:underline}
+.taxora-expense-panel fieldset{display:grid;gap:12px;border:0;padding:0;margin:0;min-width:0}
+.taxora-expense-panel label{display:grid;gap:5px;font-weight:600;min-width:0}
+.taxora-expense-panel select,.taxora-expense-panel input[type=text]{min-height:44px;padding:8px;border:1px solid #d7dde6;border-radius:5px;background:white;color:#0c2344;font:inherit;width:100%;box-sizing:border-box}
+.taxora-expense-panel label.taxora-expense-confirm{display:flex;align-items:flex-start;gap:8px;font-weight:400;line-height:1.5}
+.taxora-expense-confirm input{flex-shrink:0;min-width:18px;min-height:18px}
+.taxora-expense-panel dl{margin:0;display:grid;gap:6px}
+.taxora-expense-panel dl div{display:flex;justify-content:space-between;gap:8px}
+.taxora-expense-panel dd{margin:0;font-weight:600}
+.taxora-expense-panel table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;margin:10px 0}
+.taxora-expense-panel th,.taxora-expense-panel td{padding:8px 4px;border-bottom:1px solid #e4e9ee;text-align:right}
+.taxora-expense-panel th:first-child,.taxora-expense-panel td:first-child{text-align:left}
+.taxora-expense-panel [role=alert]{color:#9a332e}

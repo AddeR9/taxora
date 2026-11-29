@@ -10,6 +10,8 @@ using Taxora.Api.Connections;
 namespace Taxora.Api.Accounting;
 
 public sealed record AccountingDocumentUpdate(string? Month, string? Kind);
+public sealed record ExpensePreviewInput(string? ExpenseAccount, string? PaymentAccount,
+    decimal? DeductibleVat, bool PaymentConfirmed, bool VatConfirmed);
 
 public static class AccountingDocumentEndpoints
 {
@@ -40,10 +42,47 @@ public static class AccountingDocumentEndpoints
         catch (System.Text.Json.JsonException) { return false; }
     }
 
+    // Read-only validation of stored metadata. Never changes review or posting state.
+    private static ExpenseValidationResult? ExpenseValidation(AccountingDocument d)
+    {
+        if (d.Kind is not ("receipt" or "invoice") || d.IncomeStatementJson != null ||
+            d.AnalysisState != "sorted") return null;
+        PostingHint? hint;
+        try
+        {
+            hint = d.PostingHintsJson is null ? null :
+                System.Text.Json.JsonSerializer.Deserialize<PostingHint>(d.PostingHintsJson,
+                    new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        }
+        catch (System.Text.Json.JsonException) { return null; }
+        if (hint is null || hint.DocumentKind != d.Kind) return null;
+        var now = TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow, "Europe/Stockholm");
+        return ExpenseDocumentValidation.Validate(d.Kind, d.DocumentDate, d.Supplier, d.Currency,
+            d.GrossAmount, d.VatAmount, false, hint.IsTestDocument, DateOnly.FromDateTime(now.DateTime));
+    }
+
+    private static string? ExpenseAccountHint(AccountingDocument d)
+    {
+        if (d.PostingHintsJson is null || d.PostingJson != null) return null;
+        try
+        {
+            var hint = System.Text.Json.JsonSerializer.Deserialize<PostingHint>(d.PostingHintsJson,
+                new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+            return hint is { IsTestDocument: false } && hint.DocumentKind == d.Kind ? hint.ExpenseAccount : null;
+        }
+        catch (System.Text.Json.JsonException) { return null; }
+    }
+
+    private static ExpenseGuidance? Guidance(AccountingDocument d)
+    {
+        if (d.PostingJson != null || ExpenseValidation(d) is not { } validation) return null;
+        return ExpenseReviewGuidance.Build(validation, ExpenseAccountHint(d), d.VatAmount);
+    }
+
     private static object Dto(AccountingDocument d) => new
     {
         d.Id, d.FileName, d.ContentType, d.ByteLength, d.Kind, d.Period, d.Status, d.CreatedAt,
-        d.AnalysisState, d.DocumentDate, d.Supplier, d.Currency, d.GrossAmount, d.VatAmount, d.ReviewedAt, d.IncomeStatementJson, isExpenseCandidate = IsExpenseCandidate(d)
+        d.AnalysisState, d.DocumentDate, d.Supplier, d.Currency, d.GrossAmount, d.VatAmount, d.ReviewedAt, d.IncomeStatementJson, isExpenseCandidate = IsExpenseCandidate(d), expenseValidation = ExpenseValidation(d), expenseAccountHint = ExpenseAccountHint(d), expenseGuidance = Guidance(d), d.Revision, hasPosting = d.PostingJson != null
     };
 
     private static string? Detect(byte[] b)
@@ -136,6 +175,29 @@ public static class AccountingDocumentEndpoints
             http.Response.Headers.CacheControl = "no-store";
             return Results.Created($"/api/accounting-documents/{id}/original", Dto(doc));
         }).WithMetadata(new RequestSizeLimitAttribute(MaxBytes + 1024 * 1024)).RequireRateLimiting("profile-update");
+
+        // Owner-only calculation: no changes to the document, review, or ledger.
+        api.MapPost("/{id:guid}/expense-preview", async (Guid id, ExpensePreviewInput input,
+            HttpContext http, IAntiforgery antiforgery, TaxoraDb db, CancellationToken ct) =>
+        {
+            var owner = await Owner(http, db, ct);
+            if (owner is null) return Results.Forbid();
+            if (!await antiforgery.IsRequestValidAsync(http)) return Results.BadRequest();
+            http.Response.Headers.CacheControl = "no-store";
+            var doc = await db.AccountingDocuments.AsNoTracking().FirstOrDefaultAsync(d =>
+                d.Id == id && d.OrganizationId == owner.Value.Organization &&
+                d.ExcludedAt == null && d.PostingJson == null, ct);
+            if (doc is null) return Results.NotFound();
+            var validation = ExpenseValidation(doc);
+            if (validation is null || doc.GrossAmount is not decimal gross || doc.VatAmount is not decimal vat)
+                return Results.Conflict(new { code = "expense_validation_unavailable" });
+            return Results.Ok(new {
+                revision = doc.Revision,
+                ruleVersion = ExpensePostingPreview.RuleVersion,
+                preview = ExpensePostingPreview.Build(validation, gross, vat, input.ExpenseAccount,
+                    input.PaymentAccount, input.DeductibleVat, input.PaymentConfirmed, input.VatConfirmed)
+            });
+        }).RequireRateLimiting("profile-update");
 
         api.MapGet("/{id:guid}/original", async (Guid id, HttpContext http, TaxoraDb db, IAccountingObjectStore store, CancellationToken ct) =>
         {

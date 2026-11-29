@@ -1,0 +1,60 @@
+using Taxora.Api.Accounting;
+
+var today = new DateOnly(2026, 11, 28);
+ExpenseValidationResult Validate(string? kind = "receipt", decimal? gross = 1250m,
+    decimal? vat = 250m, string? currency = "SEK", bool ambiguous = false,
+    bool test = false, string? supplier = "Example AB", DateOnly? date = null,
+    bool missingDate = false) => ExpenseDocumentValidation.Validate(kind,
+        missingDate ? null : date ?? today, supplier, currency, gross, vat, ambiguous, test, today);
+void Check(bool ok, string name) { if (!ok) throw new Exception("Failed: " + name); }
+void Reject(ExpenseValidationResult result, string issue) =>
+    Check(!result.IsStructurallyValid && result.Issues.Contains(issue), issue);
+
+Check(Validate() is { IsStructurallyValid: true, NetAmount: 1000m }, "ordinary receipt");
+Check(Validate(kind: "invoice", vat: 0m) is { IsStructurallyValid: true, NetAmount: 1250m }, "explicit zero VAT");
+Reject(Validate(vat: null), "invalid_or_missing_vat");
+Reject(Validate(gross: null), "invalid_gross_amount");
+Reject(Validate(gross: 0), "invalid_gross_amount");
+Reject(Validate(gross: -100), "invalid_gross_amount");
+Reject(Validate(gross: 1.001m), "invalid_gross_amount");
+Reject(Validate(vat: -1), "invalid_or_missing_vat");
+Reject(Validate(vat: 1251), "vat_exceeds_gross");
+Check(Validate(vat: 1251).NetAmount is null, "no invalid net");
+Reject(Validate(currency: "EUR"), "unsupported_or_missing_currency");
+Reject(Validate(currency: null), "unsupported_or_missing_currency");
+Reject(Validate(test: true), "test_document");
+Reject(Validate(ambiguous: true), "ambiguous_document");
+Reject(Validate(kind: "other"), "unsupported_document_kind");
+Reject(Validate(missingDate: true), "missing_or_future_date");
+Reject(Validate(date: today.AddDays(1)), "missing_or_future_date");
+Reject(Validate(supplier: " "), "invalid_supplier");
+Check(Validate(gross: decimal.MaxValue).NetAmount is null, "overflow guard");
+Console.WriteLine("Expense structural validation checks passed.");
+
+var valid = Validate();
+ExpenseDraftResult Preview(string? payment = "1930", decimal? deductible = 250m,
+    bool paymentConfirmed = true, bool vatConfirmed = true, string? expense = "5611") =>
+    ExpensePostingPreview.Build(valid, 1250m, 250m, expense, payment, deductible, paymentConfirmed, vatConfirmed);
+var full = Preview();
+Check(full.HasBalancedPreview && full.Lines.SequenceEqual(new ExpenseDraftLine[] {
+    new("5611",1000m,0), new("2641",250m,0), new("1930",0,1250m) }), "full VAT preview");
+var partial = Preview(deductible: 125m, payment: "2440");
+Check(partial.HasBalancedPreview && partial.Lines[0].Debit == 1125m, "partial deduction");
+Check(Preview(deductible: 0m).Lines.Count == 2, "zero deduction");
+Check(Preview(payment: "2018").HasBalancedPreview, "owner paid");
+Check(Preview(paymentConfirmed: false).Lines.Count == 0, "unconfirmed payment");
+Check(Preview(vatConfirmed: false).Lines.Count == 0, "unconfirmed VAT");
+Check(Preview(deductible: 251m).Lines.Count == 0, "excess deduction");
+Check(Preview(expense: "9999").Lines.Count == 0, "unknown expense");
+Check(Preview(payment: null).Lines.Count == 0, "missing payment");
+Check(ExpensePostingPreview.Build(Validate(test:true),1250m,250m,"5611","1930",250m,true,true).Lines.Count == 0, "test document blocked");
+Check(ExpensePostingPreview.Build(valid,decimal.MaxValue,decimal.MinValue,"5611","1930",0,true,true).Lines.Count == 0, "extreme amounts");
+Console.WriteLine("Expense posting preview checks passed.");
+
+var guided = ExpenseReviewGuidance.Build(valid,"5611",250m);
+Check(guided.State == "needs_information" && guided.SuggestedAccount == "5611" && guided.SuggestedDeductibleVat is null && guided.Questions.Contains("vat_review"), "no inferred positive deduction");
+var zero = ExpenseReviewGuidance.Build(Validate(vat:0m),"5612",0m);
+Check(zero.SuggestedDeductibleVat == 0m && zero.Questions.SequenceEqual(new[]{"payment"}), "explicit zero VAT");
+Check(ExpenseReviewGuidance.Build(valid,"5615",250m).State == "special_review", "leasing review");
+Check(ExpenseReviewGuidance.Build(valid,null,250m).State == "special_review", "unknown category review");
+Check(ExpenseReviewGuidance.Build(Validate(test:true),"5611",250m).State == "special_review", "test blocked");
