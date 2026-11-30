@@ -48,9 +48,32 @@ public sealed class BankAiWorker(IServiceScopeFactory scopes,BankTransactionAnal
             // Do not transmit numeric identifiers or raw account references. Conservative redaction.
             var candidates=rows.Where(t=>!learned.ContainsKey(BankReviewLearning.Key(t.Description))&&BankMerchantRules.Suggest(t.Description,t.Amount).Queue=="review"
                 &&!string.IsNullOrWhiteSpace(t.Description)&&t.Description.Length<=500&&!t.Description.Any(char.IsControl))
-                .Select(t=>new BankAiCandidate(t.Id,System.Text.RegularExpressions.Regex.Replace(t.Description,@"\d{4,}","[nummer]")))
+                .Select(t=>new BankAiCandidate(t.Id, BankAiPrivacy.Minimize(t.Description)))
+                .Where(t=>t.Description.Length>0)
                 .Take(BankTransactionAnalyzer.MaxBatchSize+1).ToArray();
             var batch=candidates.Take(BankTransactionAnalyzer.MaxBatchSize).ToArray();
+            // Reserve paid attempts before contacting the provider, including failed attempts.
+            // A transaction-scoped advisory lock serializes reservations across replicas.
+            if(batch.Length>0)
+            {
+                await using var budgetTx=await db.Database.BeginTransactionAsync(ct);
+                await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtext({org.ToString()}))",ct);
+                var day=DateTimeOffset.UtcNow.UtcDateTime.Date;
+                var limit=Math.Clamp(config.GetValue<int?>("AccountingAI:BankDailyBatchLimit")??10,1,100);
+                var reserved=await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    INSERT INTO "BankAiDailyBudget" ("OrganizationId","Day","Attempts") VALUES ({org},{DateOnly.FromDateTime(day)},1)
+                    ON CONFLICT ("OrganizationId","Day") DO UPDATE SET "Attempts"="BankAiDailyBudget"."Attempts"+1
+                    WHERE "BankAiDailyBudget"."Attempts"<{limit}
+                    """,ct);
+                await budgetTx.CommitAsync(ct);
+                if(reserved!=1)
+                {
+                    await db.Database.ExecuteSqlInterpolatedAsync($"""
+                        UPDATE "BankAiJobs" SET "State"='failed',"UpdatedAt"=now() WHERE "BatchId"={id} AND "State"='processing'
+                        """,ct);
+                    return;
+                }
+            }
             if(batch.Length>0)
             {
                 var suggestions=await analyzer.ClassifyAsync(batch,ct);
