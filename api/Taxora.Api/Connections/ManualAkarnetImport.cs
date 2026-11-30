@@ -38,7 +38,7 @@ public static class ManualAkarnetImport
         }
         catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
         {
-            return Results.BadRequest(new { message = "Åkarnet-rapporten kunde inte beräknas säkert. Kontrollera originalet och försök igen." });
+            return Results.BadRequest(new { message = "Excel-filen kunde inte identifieras som en giltig Åkarnet-rapport. Är det ett kontoutdrag? Använd Importera kontoutdrag." });
         }
         finally { if (temp is not null) try { File.Delete(temp); } catch { } }
 

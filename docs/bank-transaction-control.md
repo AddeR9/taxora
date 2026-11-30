@@ -32,3 +32,15 @@ D: Underlagsmatchning, bankavstämning, kontering och adminregler; särskilda ko
 - Faktiska portalåtgärder och persistenta API:er. Kontroller sparas som versionshistorik, även ändring/återställning; massbekräftelse begränsad till 500 granskade rader. Ingen automatisk klassificering blir bokföring. Inbetalningar och överföringar hålls separat.
 - Manuell kostnad lagras som utkast, med valfritt befintligt dokument. Utkasten visas separat och inkluderas inte i bokförda månadssummor innan säker underlagsmatchning byggts. Inga momsavdrag eller ledger writes. Direkt filuppladdning sker i steg 1.
 - Import via separat kontoutdragsdialog som öppnas från steg 1, standardiserad CSV. Native bankadapter, samlad filrouter, manuell utkaständring och matchning återstår. UI och EF verifieras i CI före staging.
+
+## Native bank format foundation
+Skandia v1 is the first approved layout, based on the observed export structure only.
+ExcelDataReader reads XLS/XLSX with bounded input, exact header and period metadata.
+Signed amounts, dates, consecutive balances, row order and existing canonical CSV
+fingerprint are validated before persistence. Original workbook bytes and template ID
+are retained separately; the original is downloadable by the owning organization.
+General upload routes recognised bank spreadsheets to account confirmation; unknown
+bank formats fail safely rather than being accepted as Åkarnet. CSV remains supported.
+No customer file or transaction values are included in Git. Synthetic tests only.
+Next increment: privacy-filtered schema-only AI proposal, versioned database template
+registry and explicit admin approval; no unknown layout is automatically trusted.

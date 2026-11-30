@@ -74,6 +74,8 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
             b.Property<DateOnly>("PeriodEnd").HasColumnType("date");
             b.Property<string>("Fingerprint").IsRequired().HasMaxLength(64).HasColumnType("character varying(64)");
             b.Property<string>("OriginalCsv").IsRequired().HasColumnType("text");
+            b.Property<byte[]>("OriginalWorkbook").HasColumnType("bytea");
+            b.Property<string>("WorkbookFormat").HasColumnType("text");
             b.Property<int>("RowCount").HasColumnType("integer");
             b.Property<Guid>("CreatedByUserId").HasColumnType("uuid");
             b.Property<DateTimeOffset>("CreatedAt").HasColumnType("timestamp with time zone");

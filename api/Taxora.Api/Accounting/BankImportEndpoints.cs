@@ -10,7 +10,8 @@ namespace Taxora.Api.Accounting;
 public static class BankImportEndpoints
 {
     public sealed record AccountInput(string? Label, string? Kind, bool Confirmed);
-    public sealed record ImportInput(Guid AccountId, DateOnly PeriodStart, DateOnly PeriodEnd, string? Csv, bool Confirmed);
+    public sealed record ImportInput(Guid AccountId, DateOnly PeriodStart, DateOnly PeriodEnd, string? Csv, bool Confirmed, string? WorkbookBase64 = null);
+    public sealed record WorkbookInput(string? WorkbookBase64);
     private static async Task<(Guid User, Guid Organization)?> Owner(HttpContext http, TaxoraDb db, CancellationToken ct)
     {
         if (!Guid.TryParse(http.User.FindFirstValue(ClaimTypes.NameIdentifier), out var user)) return null;
@@ -20,7 +21,7 @@ public static class BankImportEndpoints
     }
     private static object AccountDto(BankImportAccount a) => new { a.Id, a.Label, a.Kind, currency = "SEK" };
     private static object BatchDto(BankImportBatch b, bool alreadyImported = false) => new {
-        b.Id, b.AccountId, b.PeriodStart, b.PeriodEnd, b.RowCount, b.CreatedAt, currency = "SEK", alreadyImported
+        b.Id, b.AccountId, b.PeriodStart, b.PeriodEnd, b.RowCount, b.CreatedAt, currency = "SEK", workbookFormat=b.WorkbookFormat, alreadyImported
     };
     public sealed record ReviewInput(Guid TransactionId, int Version, string? Decision, string? Category, decimal? BusinessAmount);
     public sealed record ReviewRequest(ReviewInput[]? Rows, bool Confirmed);
@@ -72,6 +73,18 @@ public static class BankImportEndpoints
                 .OrderByDescending(b => b.PeriodEnd).ToListAsync(ct);
             return Results.Ok(batches.Select(b => BatchDto(b)));
         });
+        api.MapPost("/inspect-workbook", async (WorkbookInput input, HttpContext http, TaxoraDb db, IAntiforgery csrf, CancellationToken ct) =>
+        {
+            http.Response.Headers.CacheControl = "no-store";
+            if (await Owner(http,db,ct) is null) return Results.StatusCode(403);
+            if (!await csrf.IsRequestValidAsync(http)) return Results.BadRequest();
+            var bytes=BankWorkbookImport.Decode(input.WorkbookBase64);
+            if(bytes is null) return Results.BadRequest(new {code="bank_file_size"});
+            var result=BankWorkbookImport.Read(bytes,DateOnly.FromDateTime(DateTime.UtcNow));
+            if(result.Error is not null) return Results.BadRequest(new {code=result.Error});
+            return Results.Ok(new {format=result.Format,periodStart=result.Start,periodEnd=result.End,rowCount=result.Count});
+        }).RequireRateLimiting("profile-update").WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(4_000_000));
+
         api.MapPost("/batches", async (ImportInput input, HttpContext http, TaxoraDb db, IAntiforgery csrf, CancellationToken ct) =>
         {
             http.Response.Headers.CacheControl = "no-store";
@@ -80,7 +93,21 @@ public static class BankImportEndpoints
             if (!await csrf.IsRequestValidAsync(http) || !input.Confirmed) return Results.BadRequest();
             if (!await db.BankImportAccounts.AnyAsync(a => a.Id == input.AccountId && a.OrganizationId == owner.Value.Organization, ct))
                 return Results.NotFound();
-            var parsed = BankCsvImport.Parse(input.Csv, input.PeriodStart, input.PeriodEnd, DateOnly.FromDateTime(DateTime.UtcNow));
+            var today=DateOnly.FromDateTime(DateTime.UtcNow);
+            byte[]? workbook=null;
+            string? workbookFormat=null;
+            string? csv=input.Csv;
+            if(input.WorkbookBase64 is not null)
+            {
+                if(input.Csv is not null) return Results.BadRequest(new {code="invalid_file"});
+                workbook=BankWorkbookImport.Decode(input.WorkbookBase64);
+                if(workbook is null) return Results.BadRequest(new {code="bank_file_size"});
+                var result=BankWorkbookImport.Read(workbook,today);
+                if(result.Error is not null) return Results.BadRequest(new {code=result.Error});
+                if(result.Start!=input.PeriodStart || result.End!=input.PeriodEnd) return Results.BadRequest(new {code="invalid_bank_period"});
+                csv=result.Csv;workbookFormat=result.Format;
+            }
+            var parsed = BankCsvImport.Parse(csv, input.PeriodStart, input.PeriodEnd, today);
             if (parsed.Error is not null) return Results.BadRequest(new { code = parsed.Error });
             try
             {
@@ -93,7 +120,7 @@ public static class BankImportEndpoints
                     b.PeriodStart <= input.PeriodEnd && b.PeriodEnd >= input.PeriodStart, ct))
                     return Results.Conflict(new { code = "overlapping_period_review" });
                 var batch = new BankImportBatch { AccountId = input.AccountId, PeriodStart = input.PeriodStart,
-                    PeriodEnd = input.PeriodEnd, Fingerprint = parsed.Fingerprint!, OriginalCsv = input.Csv!,
+                    PeriodEnd = input.PeriodEnd, Fingerprint = parsed.Fingerprint!, OriginalCsv = csv!, OriginalWorkbook=workbook, WorkbookFormat=workbookFormat,
                     RowCount = parsed.Rows.Count, CreatedByUserId = owner.Value.User };
                 db.BankImportBatches.Add(batch);
                 db.BankImportTransactions.AddRange(parsed.Rows.Select((r, i) => new BankImportTransaction {
@@ -108,6 +135,22 @@ public static class BankImportEndpoints
             catch (DbUpdateException e) when (e.InnerException is PostgresException pg && Retryable(pg))
             { return Results.Conflict(new { code = "import_conflict_retry" }); }
         }).RequireRateLimiting("profile-update").WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(8_000_000));
+
+        api.MapGet("/batches/{batchId:guid}/original", async (Guid batchId,HttpContext http,TaxoraDb db,CancellationToken ct) =>
+        {
+            http.Response.Headers.CacheControl="no-store";
+            var owner=await Owner(http,db,ct);
+            if(owner is null)return Results.StatusCode(403);
+            var batch=await (from b in db.BankImportBatches.AsNoTracking() join a in db.BankImportAccounts on b.AccountId equals a.Id
+                where b.Id==batchId && a.OrganizationId==owner.Value.Organization select b).SingleOrDefaultAsync(ct);
+            if(batch is null)return Results.NotFound();
+            if(batch.OriginalWorkbook is byte[] bytes)
+            {
+                var xlsx=BankWorkbookImport.IsXlsx(bytes);
+                return Results.File(bytes,xlsx?"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":"application/vnd.ms-excel",xlsx?"kontoutdrag.xlsx":"kontoutdrag.xls");
+            }
+            return Results.File(System.Text.Encoding.UTF8.GetBytes(batch.OriginalCsv),"text/csv","kontoutdrag.csv");
+        });
 
         api.MapGet("/batches/{batchId:guid}/transactions", async (Guid batchId, HttpContext http, TaxoraDb db, CancellationToken ct) =>
         {

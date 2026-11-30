@@ -268,3 +268,25 @@ Check(!BankReviewRules.Valid(199m,"business","car_wash",199m),"credit cannot bec
 Check(BankReviewRules.Valid(199m,"settlement",null,null),"settlement separate");
 Check(BankReviewRules.Valid(-199m,"unreviewed",null,null),"undo decision");
 Check(!BankReviewRules.Valid(-199m,"mixed","diesel",100.001m),"reject fractions of ore");
+
+ // Synthetic bank evidence only. No customer statement is committed.
+ object?[][] ExampleBank() => new object?[][] {
+     new object?[]{"Kontonummer","TESTKONTO"},new object?[]{"Period","2025-01-01 - 2025-01-31"},
+     new object?[]{null,null,null,null},new object?[]{"Bokf. datum","Beskrivning","Belopp","Saldo"},
+     new object?[]{"2025-01-05","Glimra",-100m,900m},
+     new object?[]{"2025-01-04","Uber",500m,1000m},
+     new object?[]{"2025-01-03","Circle K",-200m,500m}
+ };
+ var validWorkbook=BankWorkbookImport.ParseRows("Kontoutdrag",ExampleBank(),today);
+ Check(validWorkbook is {Error:null,Count:3,Format:"skandia-v1"},"Skandia template maps signed amounts and running balance");
+ Check(BankCsvImport.Parse(validWorkbook.Csv,bankStart,bankEnd,today).Rows.Count==3,"workbook uses canonical CSV validation");
+ var brokenWorkbook=ExampleBank();brokenWorkbook[4][3]=901m;
+ Check(BankWorkbookImport.ParseRows("Kontoutdrag",brokenWorkbook,today).Error=="bank_balance_mismatch","balance mismatch rejects entire file");
+ var badHeader=ExampleBank();badHeader[3][2]="Okänt";
+ Check(BankWorkbookImport.ParseRows("Kontoutdrag",badHeader,today).Error=="unsupported_bank_format","unknown layout never guessed");
+ Check(!BankWorkbookImport.ParseRows("Shifts",ExampleBank(),today).Candidate,"Åkarnet not bank");
+ var wrongPeriod=ExampleBank();wrongPeriod[1][1]="2025-02-01 - 2025-02-28";
+ Check(BankWorkbookImport.ParseRows("Kontoutdrag",wrongPeriod,today).Error=="invalid_date","no outside period data");
+ var wrongPrecision=ExampleBank();wrongPrecision[4][2]=-100.001m;
+ Check(BankWorkbookImport.ParseRows("Kontoutdrag",wrongPrecision,today).Error=="invalid_bank_row","no silent rounding");
+ Console.WriteLine("Bank workbook template checks passed.");

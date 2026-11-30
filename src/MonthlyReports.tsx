@@ -162,7 +162,10 @@ export function MonthlyReports({ reports, onReportsChanged }: {
     let duplicates = 0;
     const reportMonthKeys = new Set<string>();
     let importedMonths = 0;
+    let pendingBank:File|null=null;
+    const queueBank=(file:File)=>{if(!pendingBank)pendingBank=file;else failed.push(file.name+': importera detta kontoutdrag separat efter det första.');};
     for (const file of files) {
+      if(/\.csv$/i.test(file.name)){queueBank(file);continue;}
       try {
         const result = await uploadDocument(file);
         if (result.reportImported) {
@@ -172,7 +175,8 @@ export function MonthlyReports({ reports, onReportsChanged }: {
         } else { setDocuments(old => [result.document, ...old]); saved++; if (isIncomeDocument(result.document) && result.document.month) reportMonthKeys.add(result.document.month); }
       }
       catch (e) {
-        if (e instanceof DocumentRequestError && e.code === 'duplicate_document') duplicates++;
+        if (e instanceof DocumentRequestError && e.code === 'bank_statement') queueBank(file);
+        else if (e instanceof DocumentRequestError && e.code === 'duplicate_document') duplicates++;
         else failed.push(file.name + ': ' + (e instanceof Error ? e.message : 'Det gick inte att spara filen.'));
       }
     }
@@ -195,6 +199,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
       catch { failed.push('Listan kunde inte uppdateras. Försök igen.'); }
     }
     if (failed.length) setError(failed.join(' · '));
+    if(pendingBank)bankWorkspace.current?.openImport(pendingBank);
   }); };
   const updateDocument = (id: string, changes: Partial<Pick<DraftDocument, 'month' | 'kind'>>) => { void perform(async () => {
     const doc = documents.find(d => d.id === id);

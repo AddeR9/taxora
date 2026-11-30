@@ -1,6 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { bankApi } from './bankApi';
-import type { BankAccount,BankBatch,BankRow,ReviewInput,ManualDraft } from './bankApi';
+import { bankApi, workbookFile } from './bankApi';
+import type { BankAccount,BankBatch,BankRow,ReviewInput,ManualDraft,BankInspection } from './bankApi';
 import type { DraftDocument } from './AccountingDocuments';
 import './bankWorkspace.css';
 
@@ -29,7 +29,7 @@ function Transaction({row,busy,onSave}:{row:BankRow;busy:boolean;onSave:(r:Revie
     {row.review.decision!=='unreviewed'&&<button type="button" className="taxora-bank-secondary" disabled={busy} onClick={()=>onSave({transactionId:row.id,version:row.review.version,decision:'unreviewed',category:null,businessAmount:null})}>Återställ</button>}</div>
   </form>;
 }
-export type BankWorkspaceHandle={openImport:()=>void};
+export type BankWorkspaceHandle={openImport:(file?:File)=>void};
 export const BankWorkspace=forwardRef<BankWorkspaceHandle,{documents:DraftDocument[]}>(function BankWorkspace({documents},ref){
   const [mode,setMode]=useState<'import'|'review'|'manual'|null>(null);
   const [accounts,setAccounts]=useState<BankAccount[]>([]);
@@ -46,6 +46,7 @@ export const BankWorkspace=forwardRef<BankWorkspaceHandle,{documents:DraftDocume
   const [start,setStart]=useState('');
   const [end,setEnd]=useState('');
   const [file,setFile]=useState<File|null>(null);
+  const [inspection,setInspection]=useState<BankInspection|null>(null);
   const [confirmed,setConfirmed]=useState(false);
   const [showPrivate,setShowPrivate]=useState(false);
   const [showDone,setShowDone]=useState(false);
@@ -63,8 +64,15 @@ export const BankWorkspace=forwardRef<BankWorkspaceHandle,{documents:DraftDocume
   const run=async(fn:()=>Promise<void>)=>{setBusy(true);setError('');setNotice('');try{await fn();}catch(e){setError(message(e));}finally{setBusy(false);}};
   const loadRows=async(id:string)=>{setBatch(id);setRows([]);setBulkConfirm(false);if(id)setRows(await bankApi.transactions(id));};
   const loadBatches=async(id:string)=>{setAccount(id);setBatches([]);setBatch('');setRows([]);if(id){const list=await bankApi.batches(id);setBatches(list);if(list[0])await loadRows(list[0].id);}};
-  const open=(next:'import'|'review'|'manual')=>{setMode(next);void run(async()=>{if(next==='manual'){setDrafts(await bankApi.drafts());return;}const list=await bankApi.accounts();setAccounts(list);await loadBatches(list.some(a=>a.id===account)?account:list[0]?.id||'');});};
-  useImperativeHandle(ref,()=>({openImport:()=>open('import')}));
+  const prepareFile=async(next:File|null)=>{
+    setFile(next);setInspection(null);setConfirmed(false);setStart('');setEnd('');
+    if(next&&workbookFile(next)){
+      const result=await bankApi.inspectWorkbook(next);
+      setInspection(result);setStart(result.periodStart);setEnd(result.periodEnd);
+    }
+  };
+  const open=(next:'import'|'review'|'manual',initial?:File)=>{setMode(next);void run(async()=>{if(next==='manual'){setDrafts(await bankApi.drafts());return;}const list=await bankApi.accounts();setAccounts(list);await loadBatches(list.some(a=>a.id===account)?account:list[0]?.id||'');if(initial)await prepareFile(initial);});};
+  useImperativeHandle(ref,()=>({openImport:(initial?:File)=>open('import',initial)}));
   const close=()=>{if(!busy){dialog.current?.close();setMode(null);}};
   const saveReview=(input:ReviewInput[])=>void run(async()=>{await bankApi.review(batch,input);setBulkConfirm(false);setRows(await bankApi.transactions(batch));setNotice('Kontrollen har sparats.');});
   const pending=rows.filter(r=>r.review.decision==='unreviewed');
@@ -87,19 +95,20 @@ export const BankWorkspace=forwardRef<BankWorkspaceHandle,{documents:DraftDocume
             <label>Kontotyp<select value={kind} onChange={e=>setKind(e.target.value)}><option value="business">Företagskonto</option><option value="private">Privat konto</option><option value="mixed">Blandat konto</option></select></label>
             <button className="taxora-bank-secondary" disabled={busy}>Spara konto</button>
           </form>
-          <form onSubmit={e=>{e.preventDefault();if(!file)return;void run(async()=>{const result=await bankApi.import(account,start,end,await file.text());await loadBatches(account);await loadRows(result.id);setNotice(result.alreadyImported?'Kontoutdraget finns redan.':'Kontoutdraget har importerats.');setFile(null);setConfirmed(false);setMode('review');});}}>
-            <h3>Välj kontoutdrag</h3><p>Första versionen stöder standardiserad CSV i SEK: date;description;amount. Bankspecifika Excel- och PDF-format stöds inte ännu.</p>
-            <label>Period från<input type="date" required value={start} onChange={e=>{setStart(e.target.value);setConfirmed(false);}}/></label><label>Period till<input type="date" required value={end} onChange={e=>{setEnd(e.target.value);setConfirmed(false);}}/></label>
-            <label>CSV-fil<input type="file" accept=".csv,text/csv" required onChange={e=>{setFile(e.target.files?.[0]||null);setConfirmed(false);}}/></label>
+          <form onSubmit={e=>{e.preventDefault();if(!file)return;void run(async()=>{const result=await bankApi.import(account,start,end,file);await loadBatches(account);await loadRows(result.id);setNotice(result.alreadyImported?'Kontoutdraget finns redan.':'Kontoutdraget har importerats.');setFile(null);setInspection(null);setConfirmed(false);setMode('review');});}}>
+            <h3>Välj kontoutdrag</h3><p>Excel (Skandia) eller standardiserad CSV i SEK. Okända bankformat behöver godkännas innan import.</p>
+            <label>Kontoutdrag<input type="file" accept=".xls,.xlsx,.csv" disabled={busy} onChange={e=>{const next=e.target.files?.[0]||null;void run(()=>prepareFile(next));}}/></label>
+            {file&&<p><strong>{file.name}</strong></p>}{inspection&&<p role="status">Skandia · {inspection.rowCount} transaktioner · Saldorader kontrollerade</p>}
+            <label>Period från<input type="date" required readOnly={!!inspection} value={start} onChange={e=>{setStart(e.target.value);setConfirmed(false);}}/></label><label>Period till<input type="date" required readOnly={!!inspection} value={end} onChange={e=>{setEnd(e.target.value);setConfirmed(false);}}/></label>
             <label className="taxora-bank-check"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> Jag har valt rätt konto och hela perioden.</label>
-            <button className="taxora-doc-primary" disabled={busy||!account||!file||file.size>1000000||!confirmed}>Importera</button>
+            <button className="taxora-doc-primary" disabled={busy||!account||!file||file.size>(workbookFile(file)?2000000:1000000)||(workbookFile(file)&&!inspection)||!confirmed}>Importera</button>
           </form>
         </>}
         {mode==='review'&&<>
           {!accounts.length&&!busy&&<p>Du har inga importerade kontoutdrag ännu.</p>}
           <button type="button" className="taxora-bank-secondary" onClick={()=>open('import')} disabled={busy}>Importera kontoutdrag</button>
           <label>Period<select value={batch} disabled={busy} onChange={e=>void run(()=>loadRows(e.target.value))}><option value="">Välj period</option>{batches.map(b=><option key={b.id} value={b.id}>{b.periodStart} – {b.periodEnd} ({b.rowCount})</option>)}</select></label>
-          {batch&&<><p><strong>{done.length} av {rows.length}</strong> kontrollerade</p><progress max={Math.max(rows.length,1)} value={done.length} aria-label="Kontrollerade transaktioner"/>
+          {batch&&<><a href={'/api/bank-import/batches/'+encodeURIComponent(batch)+'/original'} download>Ladda ned original</a><p><strong>{done.length} av {rows.length}</strong> kontrollerade</p><progress max={Math.max(rows.length,1)} value={done.length} aria-label="Kontrollerade transaktioner"/>
             <button type="button" className="taxora-bank-secondary" disabled={busy} onClick={()=>void run(()=>loadRows(batch))}>Uppdatera listan</button>
             {rest.map(r=><Transaction key={r.id+':'+r.review.version} row={r} busy={busy} onSave={v=>saveReview([v])}/>)}
             {privateRows.length>0&&<div className="taxora-bank-row"><h3>Sannolikt privata köp ({privateRows.length})</h3>
