@@ -220,6 +220,10 @@ public static class BankImportEndpoints
                     BatchId = batch.Id, RowNumber = i + 1, BookingDate = r.BookingDate, Description = r.Description, Amount = r.Amount
                 }));
                 await db.SaveChangesAsync(ct);
+                await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    INSERT INTO "BankAiJobs" ("BatchId","State","UpdatedAt") VALUES ({batch.Id},'queued',now())
+                    ON CONFLICT ("BatchId") DO NOTHING
+                    """,ct);
                 await tx.CommitAsync(ct);
                 return Results.Ok(BatchDto(batch));
             }
@@ -255,29 +259,12 @@ public static class BankImportEndpoints
             if(!await (from b in db.BankImportBatches join a in db.BankImportAccounts on b.AccountId equals a.Id
                 where b.Id==batchId&&a.OrganizationId==owner.Value.Organization select b.Id).AnyAsync(ct))return Results.NotFound();
             if(!analyzer.Enabled)return Results.Conflict(new {code="bank_ai_disabled"});
-            var rows=await OwnedTransactions(db,owner.Value.Organization).Where(t=>t.BatchId==batchId&&t.Amount<0
-                &&!db.BankAiSuggestions.Any(s=>s.TransactionId==t.Id)
-                &&!db.BankTransactionReviews.Any(r=>r.TransactionId==t.Id))
-                .OrderBy(t=>t.RowNumber).ToListAsync(ct);
-            var learned=await LearnedSuggestions(db,owner.Value.Organization,ct);
-            var candidates=rows.Where(t=>!learned.ContainsKey(BankReviewLearning.Key(t.Description))&&BankMerchantRules.Suggest(t.Description,t.Amount).Queue=="review"
-                &&!string.IsNullOrWhiteSpace(t.Description)&&t.Description.Length<=500
-                &&!t.Description.Any(char.IsControl))
-                .Take(BankTransactionAnalyzer.MaxBatchSize+1).ToArray();
-            var batch=candidates.Take(BankTransactionAnalyzer.MaxBatchSize).Select(t=>new BankAiCandidate(t.Id,t.Description)).ToArray();
-            if(batch.Length==0)return Results.Ok(new {count=0,hasMore=false});
-            IReadOnlyDictionary<Guid,BankMerchantSuggestion> suggestions;
-            try { suggestions=await analyzer.ClassifyAsync(batch,ct); }
-            catch(Exception e) when (e is HttpRequestException or InvalidDataException or System.Text.Json.JsonException or KeyNotFoundException)
-            { return Results.StatusCode(502); }
-            var model=http.RequestServices.GetRequiredService<IConfiguration>()["AccountingAI:Model"]??"gpt-6-luna";
-            foreach(var (id,suggestion) in suggestions)
-                db.BankAiSuggestions.Add(new BankAiSuggestion {TransactionId=id,Queue=suggestion.Queue,Category=suggestion.Category,
-                    Model=model,StrategyVersion=1,AnalyzedAt=DateTimeOffset.UtcNow});
-            try { await db.SaveChangesAsync(ct); }
-            catch(DbUpdateException e) when(e.InnerException is PostgresException pg&&Retryable(pg))
-            {return Results.Conflict(new {code="bank_ai_conflict"});}
-            return Results.Ok(new {count=batch.Length,hasMore=candidates.Length>batch.Length});
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO "BankAiJobs" ("BatchId","State","UpdatedAt") VALUES ({batchId},'queued',now())
+                ON CONFLICT ("BatchId") DO UPDATE SET "State"='queued',"UpdatedAt"=now()
+                WHERE "BankAiJobs"."State"='failed'
+                """,ct);
+            return Results.Accepted();
         }).RequireRateLimiting("bank-review");
 
         api.MapGet("/batches/{batchId:guid}/transactions", async (Guid batchId, HttpContext http, TaxoraDb db, CancellationToken ct) =>

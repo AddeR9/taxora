@@ -116,6 +116,7 @@ builder.Services.AddHttpClient("accounting-ai", client => client.Timeout = TimeS
 builder.Services.AddSingleton<AccountingAnalyzer>();
 builder.Services.AddSingleton<BankTransactionAnalyzer>();
 builder.Services.AddHostedService<AccountingAnalysisWorker>();
+builder.Services.AddHostedService<BankAiWorker>();
 builder.Services.AddHostedService<AgencyNoticeWorker>();
 builder.Services.AddDbContext<TaxoraDb>(options => options.UseNpgsql(dbConnection));
 builder.Services.AddSingleton(new OtpHasher(otpSecret!));
