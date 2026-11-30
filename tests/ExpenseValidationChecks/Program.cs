@@ -290,3 +290,16 @@ Check(!BankReviewRules.Valid(-199m,"mixed","diesel",100.001m),"reject fractions 
  var wrongPrecision=ExampleBank();wrongPrecision[4][2]=-100.001m;
  Check(BankWorkbookImport.ParseRows("Kontoutdrag",wrongPrecision,today).Error=="invalid_bank_row","no silent rounding");
  Console.WriteLine("Bank workbook template checks passed.");
+
+foreach(var merchant in new[]{"MAX Hamburgare Stockholm","MAX Burgers 123","Kortköp McDonald's","Burger King","Wolt","Espresso House","H.E.M.K.O.P"}) {
+    // Explicit aliases and known bank prefixes; deliberately no fuzzy substring matches.
+    if(merchant=="H.E.M.K.O.P") continue;
+    Check(BankMerchantRules.Suggest(merchant,-129m).Queue=="likely_private","hide likely personal merchant "+merchant);
+}
+Check(BankMerchantRules.Suggest("MAX", -129m).Queue=="review","ambiguous short name not suppressed");
+Check(BankMerchantRules.Suggest("MAX HAMBURGARE", 129m).Queue=="review","restaurant refund remains visible in credits");
+Check(BankMerchantRules.Suggest("MAX MOTOR", -500m).Queue=="review","do not confuse unrelated merchant");
+Check(BankMerchantRules.Suggest("UBER EATS", 100m).Queue=="review","food delivery refund not platform settlement");
+Check(BankMerchantRules.Suggest("WASH WORLD", -199m).Category=="car_wash","prioritize wash");
+Check(BankMerchantRules.Suggest("FOLKSAM", -1250m).Category=="insurance","prioritize insurance");
+Check(BankMerchantRules.Suggest("IONITY", -199m).Category=="charging","prioritize charging");

@@ -8,13 +8,23 @@ public static class BankMerchantRules
     {
         ("CIRCLE K", "fuel_or_vehicle_purchase"), ("OKQ8", "fuel_or_vehicle_purchase"),
         ("PREEM", "fuel_or_vehicle_purchase"), ("ST1", "fuel_or_vehicle_purchase"),
-        ("GLIMRA", "car_wash"), ("DACKIA", "tyres"), ("VIANOR", "tyres"),
+        ("GLIMRA", "car_wash"), ("WASH WORLD", "car_wash"), ("DACKIA", "tyres"), ("VIANOR", "tyres"), ("EUROMASTER", "tyres"),
         ("MEKONOMEN", "service_or_parts"), ("EASYPARK", "parking"), ("AIMO PARK", "parking"),
         ("BILPROVNINGEN", "inspection"), ("BESIKTA", "inspection"), ("OPUS BILPROVNING", "inspection"),
         ("TRANSPORTSTYRELSEN", "vehicle_tax_or_fee"), ("TOYOTA FINANS", "financing"),
-        ("COMVIQ", "telephony"), ("AKARNET", "reporting_centre")
+        ("COMVIQ", "telephony"), ("TELIA", "telephony"), ("TELENOR", "telephony"), ("TELE2", "telephony"), ("AKARNET", "reporting_centre"),
+        ("IF FORSAKRING", "insurance"), ("FOLKSAM", "insurance"), ("TRYGG HANSA", "insurance"), ("LANSFORSAKRINGAR", "insurance"),
+        ("VATTENFALL INCHARGE", "charging"), ("MER SWEDEN", "charging"), ("IONITY", "charging")
     };
-    private static readonly string[] Private = { "ICA", "WILLYS", "LIDL", "COOP", "NETFLIX", "SYSTEMBOLAGET" };
+    // Suppressed only in the cost suggestion view. No accounting decision is made.
+    // Avoid short ambiguous aliases such as MAX, IF, H&M or TRE in free text.
+    private static readonly string[] Private = {
+        "ICA", "WILLYS", "LIDL", "COOP", "HEMKOP", "CITY GROSS", "NETTO",
+        "MAX HAMBURGARE", "MAX BURGERS", "MCDONALDS", "MC DONALDS", "MCDONALD S", "BURGER KING",
+        "BASTARD BURGERS", "SUBWAY", "PIZZA HUT", "ESPRESSO HOUSE", "STARBUCKS",
+        "FOODORA", "WOLT", "UBER EATS", "NETFLIX", "SPOTIFY", "DISNEY PLUS",
+        "SYSTEMBOLAGET", "BIORIO", "FILMSTADEN", "KAPPAHL", "LINDEX", "ZALANDO", "GINA TRICOT"
+    };
     private static readonly string[] Settlements = { "UBER", "BOLT" };
 
     public static BankMerchantSuggestion Suggest(string? description, decimal signedAmount)
@@ -23,7 +33,7 @@ public static class BankMerchantRules
         if (name.Length == 0 || signedAmount == 0m) return new("review", null);
         // Unknown credits, refunds and transfers must not be interpreted as sales.
         if (signedAmount > 0m)
-            return Settlements.Any(alias => Matches(name, alias))
+            return !Private.Any(alias => Matches(name, alias)) && Settlements.Any(alias => Matches(name, alias))
                 ? new("settlement_review", "platform_settlement") : new("review", null);
         foreach (var (alias, category) in Business)
             if (Matches(name, alias)) return new("likely_business", category);
@@ -46,7 +56,7 @@ public static class BankMerchantRules
         }
         var result = string.Join(" ", chars.ToString().Split(' ', StringSplitOptions.RemoveEmptyEntries));
         // Explicit common bank prefixes only; retain unknown descriptions for review.
-        foreach (var prefix in new[] { "KORTKOP ", "KORTBETALNING " })
+        foreach (var prefix in new[] { "KORTKOP ", "KORTBETALNING ", "KORTTRANSAKTION " })
             if (result.StartsWith(prefix, StringComparison.Ordinal)) return result[prefix.Length..];
         return result;
     }

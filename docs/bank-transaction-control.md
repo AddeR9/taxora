@@ -44,3 +44,13 @@ bank formats fail safely rather than being accepted as Åkarnet. CSV remains sup
 No customer file or transaction values are included in Git. Synthetic tests only.
 Next increment: privacy-filtered schema-only AI proposal, versioned database template
 registry and explicit admin approval; no unknown layout is automatically trusted.
+
+## Cost-first review (no accounting by filtering)
+Known taxi merchants become expandable category suggestions. Known restaurant, grocery,
+entertainment and clothing merchant aliases are hidden in a separate searchable group.
+Unknown debits and credits are also separate, not individually demanded by the default
+cost view. All original rows remain accessible; a hidden row can be confirmed as a
+business/mixed expense directly, using the existing immutable review history. No
+automatic private decision, VAT, ledger entry, AI call or assertion of bank reconciliation.
+For company and mixed accounts all flows still need separate reconciliation. No manual
+draft matching or automated merchant industry discovery in this increment.

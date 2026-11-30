@@ -23,3 +23,14 @@
 .taxora-bank-dialog .taxora-bank-error{color:#9e2525}
 .taxora-bank-dialog progress{width:100%;accent-color:#0c2344}
 .taxora-bank-dialog button:disabled{opacity:.55;cursor:not-allowed}
+
+.taxora-bank-review{display:grid;gap:12px}
+.taxora-bank-overview{display:grid;gap:6px;border:1px solid #d7dde6;border-radius:8px;background:#f5f8fc;padding:14px}
+.taxora-bank-total{font-size:clamp(20px,5vw,28px);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.taxora-bank-group{border:1px solid #d7dde6;border-radius:8px;min-width:0}
+.taxora-bank-group-toggle{display:flex;width:100%;align-items:center;justify-content:space-between;gap:12px;border:0;border-radius:8px;background:#fff;color:#0c2344;padding:12px;font:inherit;text-align:left;min-height:60px;cursor:pointer}
+.taxora-bank-group-toggle>span:first-child{display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}
+.taxora-bank-group-toggle>span:last-child{font-size:22px;flex-shrink:0}
+.taxora-bank-group-toggle[aria-expanded=true]{background:#e8eef5}
+.taxora-bank-group-content:not([hidden]){display:grid;gap:12px;padding:12px}
+.taxora-bank-group-toggle:focus-visible{outline:2px solid #0c2344;outline-offset:2px}
