@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BankWorkspace } from './BankWorkspace';
+import type { BankWorkspaceHandle } from './BankWorkspace';
 import { IncomeStatementCard, readIncome } from './IncomeStatementCard';
 import { IncomeSourceIcon } from './IncomeSourceIcon';
 import { ReportActionsMenu } from './ReportActionsMenu';
@@ -90,6 +91,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
   const documentMonths = availableYears.flatMap(y => Array.from({ length: y === currentYear ? currentMonth : 12 }, (_, i) => `${y}-${String((y === currentYear ? currentMonth : 12) - i).padStart(2, '0')}`));
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
+  const bankWorkspace = useRef<BankWorkspaceHandle>(null);
   const locked = useRef(true);
   const revision = useRef(0);
   useEffect(() => {
@@ -265,8 +267,8 @@ export function MonthlyReports({ reports, onReportsChanged }: {
   const position = availableYears.indexOf(year);
 
   return <div className="taxora-accounting-workspace">
-    <DocumentUpload documents={documents} onAdd={addDocuments} onUpdate={updateDocument} onRemove={removeDocument} onRetry={retryDocument} months={documentMonths} busy={busy} error={error} uploadNotice={uploadNotice} onReload={reloadDocuments}/>
-    <BankWorkspace documents={documents}/>
+    <DocumentUpload documents={documents} onAdd={addDocuments} onUpdate={updateDocument} onRemove={removeDocument} onRetry={retryDocument} months={documentMonths} busy={busy} error={error} uploadNotice={uploadNotice} onReload={reloadDocuments} onBankImport={()=>bankWorkspace.current?.openImport()}/>
+    <BankWorkspace ref={bankWorkspace} documents={documents}/>
     <section className="taxora-reports-card" aria-labelledby="taxora-monthly-title">
     <div className="taxora-reports-heading">
       <h2 id="taxora-monthly-title">Månadsöversikt</h2>

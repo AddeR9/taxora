@@ -31,4 +31,4 @@ D: Underlagsmatchning, bankavstämning, kontering och adminregler; särskilda ko
 ## Fas C – preliminär kontroll och manuella kostnadsutkast
 - Faktiska portalåtgärder och persistenta API:er. Kontroller sparas som versionshistorik, även ändring/återställning; massbekräftelse begränsad till 500 granskade rader. Ingen automatisk klassificering blir bokföring. Inbetalningar och överföringar hålls separat.
 - Manuell kostnad lagras som utkast, med valfritt befintligt dokument. Utkasten visas separat och inkluderas inte i bokförda månadssummor innan säker underlagsmatchning byggts. Inga momsavdrag eller ledger writes. Direkt filuppladdning sker i steg 1.
-- Import via separat kontoutdragsdialog i första versionen, standardiserad CSV. Native bankadapter, samlad filrouter, manuell utkaständring och matchning återstår. UI och EF verifieras i CI före staging.
+- Import via separat kontoutdragsdialog som öppnas från steg 1, standardiserad CSV. Native bankadapter, samlad filrouter, manuell utkaständring och matchning återstår. UI och EF verifieras i CI före staging.

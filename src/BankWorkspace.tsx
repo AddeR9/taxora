@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { bankApi } from './bankApi';
 import type { BankAccount,BankBatch,BankRow,ReviewInput,ManualDraft } from './bankApi';
 import type { DraftDocument } from './AccountingDocuments';
@@ -29,7 +29,8 @@ function Transaction({row,busy,onSave}:{row:BankRow;busy:boolean;onSave:(r:Revie
     {row.review.decision!=='unreviewed'&&<button type="button" className="taxora-bank-secondary" disabled={busy} onClick={()=>onSave({transactionId:row.id,version:row.review.version,decision:'unreviewed',category:null,businessAmount:null})}>Återställ</button>}</div>
   </form>;
 }
-export function BankWorkspace({documents}:{documents:DraftDocument[]}){
+export type BankWorkspaceHandle={openImport:()=>void};
+export const BankWorkspace=forwardRef<BankWorkspaceHandle,{documents:DraftDocument[]}>(function BankWorkspace({documents},ref){
   const [mode,setMode]=useState<'import'|'review'|'manual'|null>(null);
   const [accounts,setAccounts]=useState<BankAccount[]>([]);
   const [account,setAccount]=useState('');
@@ -63,8 +64,9 @@ export function BankWorkspace({documents}:{documents:DraftDocument[]}){
   const loadRows=async(id:string)=>{setBatch(id);setRows([]);setBulkConfirm(false);if(id)setRows(await bankApi.transactions(id));};
   const loadBatches=async(id:string)=>{setAccount(id);setBatches([]);setBatch('');setRows([]);if(id){const list=await bankApi.batches(id);setBatches(list);if(list[0])await loadRows(list[0].id);}};
   const open=(next:'import'|'review'|'manual')=>{setMode(next);void run(async()=>{if(next==='manual'){setDrafts(await bankApi.drafts());return;}const list=await bankApi.accounts();setAccounts(list);await loadBatches(list.some(a=>a.id===account)?account:list[0]?.id||'');});};
+  useImperativeHandle(ref,()=>({openImport:()=>open('import')}));
   const close=()=>{if(!busy){dialog.current?.close();setMode(null);}};
-  const saveReview=(input:ReviewInput[])=>void run(async()=>{await bankApi.review(batch,input);await loadRows(batch);setNotice('Kontrollen har sparats.');});
+  const saveReview=(input:ReviewInput[])=>void run(async()=>{await bankApi.review(batch,input);setBulkConfirm(false);setRows(await bankApi.transactions(batch));setNotice('Kontrollen har sparats.');});
   const pending=rows.filter(r=>r.review.decision==='unreviewed');
   const privateRows=pending.filter(r=>r.suggestion.queue==='likely_private'&&r.amount<0);
   const rest=pending.filter(r=>!privateRows.includes(r)).sort((a,b)=>Number(b.suggestion.queue==='likely_business')-Number(a.suggestion.queue==='likely_business'));
@@ -74,7 +76,6 @@ export function BankWorkspace({documents}:{documents:DraftDocument[]}){
     <p>Bekräfta företagets utgifter och lägg till kostnader vid behov.</p>
     <button type="button" className="taxora-doc-primary taxora-bank-action" onClick={()=>open('review')}>Kontrollera transaktioner <span aria-hidden="true">›</span></button>
     <button type="button" className="taxora-bank-secondary taxora-bank-action" onClick={()=>open('manual')}>＋ Lägg till kostnad <span aria-hidden="true">›</span></button>
-    <button type="button" className="taxora-bank-secondary taxora-bank-action" onClick={()=>open('import')}>Importera kontoutdrag <span aria-hidden="true">›</span></button>
     <dialog ref={dialog} className="taxora-bank-dialog" aria-labelledby="taxora-bank-dialog-title" onCancel={e=>{e.preventDefault();close();}} onClose={()=>setMode(null)}>
       <div className="taxora-bank-dialog-inner">
         <div className="taxora-bank-rowhead"><h2 id="taxora-bank-dialog-title">{mode==='import'?'Importera kontoutdrag':mode==='manual'?'Lägg till kostnad':'Kontrollera transaktioner'}</h2><button className="taxora-bank-secondary" type="button" onClick={close} disabled={busy}>Stäng</button></div>
@@ -127,4 +128,4 @@ export function BankWorkspace({documents}:{documents:DraftDocument[]}){
       </div>
     </dialog>
   </section>;
-}
+});
