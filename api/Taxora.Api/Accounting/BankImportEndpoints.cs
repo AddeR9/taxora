@@ -59,6 +59,10 @@ public static class BankImportEndpoints
             var matches=matchAvailable?BankDocumentMatching.Find(payments,documents.Select(d=>new BankMatchDocument(d.Id,d.DocumentDate!.Value,d.Supplier!,d.GrossAmount!.Value))):new Dictionary<Guid,BankMatchHint>();
             return (matches,documents.ToDictionary(d=>d.Id,d=>d.Revision),matchAvailable);
     }
+    private static BankMerchantSuggestion EffectiveSuggestion(BankImportTransaction row, IReadOnlyDictionary<Guid,BankAiSuggestion> cached)
+        => cached.TryGetValue(row.Id,out var ai) && row.Amount<0
+            ? new(ai.Queue,ai.Category) : BankMerchantRules.Suggest(row.Description,row.Amount);
+
     public static void MapBankImportEndpoints(this WebApplication app)
     {
         var api = app.MapGroup("/api/bank-import").RequireAuthorization();
@@ -229,6 +233,40 @@ public static class BankImportEndpoints
             return Results.File(System.Text.Encoding.UTF8.GetBytes(batch.OriginalCsv),"text/csv","kontoutdrag.csv");
         });
 
+        // Explicit bounded analysis; no paid calls from GET or import transactions.
+        api.MapPost("/batches/{batchId:guid}/analyze", async (Guid batchId,HttpContext http,TaxoraDb db,IAntiforgery csrf,BankTransactionAnalyzer analyzer,CancellationToken ct) =>
+        {
+            http.Response.Headers.CacheControl="no-store";
+            var owner=await Owner(http,db,ct);
+            if(owner is null)return Results.StatusCode(403);
+            if(!await csrf.IsRequestValidAsync(http))return Results.BadRequest();
+            if(!await (from b in db.BankImportBatches join a in db.BankImportAccounts on b.AccountId equals a.Id
+                where b.Id==batchId&&a.OrganizationId==owner.Value.Organization select b.Id).AnyAsync(ct))return Results.NotFound();
+            if(!analyzer.Enabled)return Results.Conflict(new {code="bank_ai_disabled"});
+            var rows=await OwnedTransactions(db,owner.Value.Organization).Where(t=>t.BatchId==batchId&&t.Amount<0
+                &&!db.BankAiSuggestions.Any(s=>s.TransactionId==t.Id)
+                &&!db.BankTransactionReviews.Any(r=>r.TransactionId==t.Id))
+                .OrderBy(t=>t.RowNumber).ToListAsync(ct);
+            var candidates=rows.Where(t=>BankMerchantRules.Suggest(t.Description,t.Amount).Queue=="review"
+                &&!string.IsNullOrWhiteSpace(t.Description)&&t.Description.Length<=500
+                &&!t.Description.Any(char.IsControl))
+                .Take(BankTransactionAnalyzer.MaxBatchSize+1).ToArray();
+            var batch=candidates.Take(BankTransactionAnalyzer.MaxBatchSize).Select(t=>new BankAiCandidate(t.Id,t.Description)).ToArray();
+            if(batch.Length==0)return Results.Ok(new {count=0,hasMore=false});
+            IReadOnlyDictionary<Guid,BankMerchantSuggestion> suggestions;
+            try { suggestions=await analyzer.ClassifyAsync(batch,ct); }
+            catch(Exception e) when (e is HttpRequestException or InvalidDataException or System.Text.Json.JsonException or KeyNotFoundException)
+            { return Results.StatusCode(502); }
+            var model=http.RequestServices.GetRequiredService<IConfiguration>()["AccountingAI:Model"]??"gpt-6-luna";
+            foreach(var (id,suggestion) in suggestions)
+                db.BankAiSuggestions.Add(new BankAiSuggestion {TransactionId=id,Queue=suggestion.Queue,Category=suggestion.Category,
+                    Model=model,StrategyVersion=1,AnalyzedAt=DateTimeOffset.UtcNow});
+            try { await db.SaveChangesAsync(ct); }
+            catch(DbUpdateException e) when(e.InnerException is PostgresException pg&&Retryable(pg))
+            {return Results.Conflict(new {code="bank_ai_conflict"});}
+            return Results.Ok(new {count=batch.Length,hasMore=candidates.Length>batch.Length});
+        }).RequireRateLimiting("bank-review");
+
         api.MapGet("/batches/{batchId:guid}/transactions", async (Guid batchId, HttpContext http, TaxoraDb db, CancellationToken ct) =>
         {
             http.Response.Headers.CacheControl = "no-store";
@@ -241,8 +279,9 @@ public static class BankImportEndpoints
                 .OrderBy(r => r.RowNumber).ToListAsync(ct);
             var latest = await db.BankTransactionReviews.AsNoTracking().Where(r => db.BankImportTransactions.Any(t => t.Id == r.TransactionId && t.BatchId == batchId))
                 .Where(r => !db.BankTransactionReviews.Any(other => other.TransactionId == r.TransactionId && other.Version > r.Version)).ToDictionaryAsync(r => r.TransactionId, ct);
+            var cached=await db.BankAiSuggestions.AsNoTracking().Where(s=>db.BankImportTransactions.Any(t=>t.Id==s.TransactionId&&t.BatchId==batchId)).ToDictionaryAsync(s=>s.TransactionId,ct);
             return Results.Ok(rows.Select(r => new { r.Id, r.RowNumber, r.BookingDate, r.Description, r.Amount,
-                currency = "SEK", suggestion = BankMerchantRules.Suggest(r.Description, r.Amount), review = ReviewDto(latest.GetValueOrDefault(r.Id)) }));
+                currency = "SEK", suggestion = EffectiveSuggestion(r,cached), review = ReviewDto(latest.GetValueOrDefault(r.Id)) }));
         });
 
         api.MapPut("/batches/{batchId:guid}/reviews", async (Guid batchId, ReviewRequest input, HttpContext http, TaxoraDb db, IAntiforgery csrf, CancellationToken ct) =>
@@ -314,6 +353,7 @@ public static class BankImportEndpoints
             var ids=rows.Select(t=>t.Id).ToArray();
             var latest=await db.BankTransactionReviews.AsNoTracking().Where(r=>ids.Contains(r.TransactionId))
                 .Where(r=>!db.BankTransactionReviews.Any(o=>o.TransactionId==r.TransactionId&&o.Version>r.Version)).ToDictionaryAsync(r=>r.TransactionId,ct);
+            var cached=await db.BankAiSuggestions.AsNoTracking().Where(s=>ids.Contains(s.TransactionId)).ToDictionaryAsync(s=>s.TransactionId,ct);
             var (matches,revisions,matchAvailable)=await MatchCandidates(db,owner.Value.Organization,start,end,ct);
             var active=await db.BankDocumentLinks.AsNoTracking().Where(l=>ids.Contains(l.TransactionId)&&l.ReleasedAt==null).ToDictionaryAsync(l=>l.TransactionId,ct);
             var linkedIds=active.Values.Select(l=>l.DocumentId).Concat(matches.Values.Where(m=>m.DocumentId.HasValue).Select(m=>m.DocumentId!.Value)).Distinct().ToArray();
@@ -335,7 +375,7 @@ public static class BankImportEndpoints
                 return new {state=hint.State,documentId=id,documentRevision=id.HasValue&&revisions.TryGetValue(id.Value,out var revision)?(Guid?)revision:null,linkId=(Guid?)null};
             }
             return Results.Ok(rows.Select(r=>new {r.Id,r.RowNumber,r.BookingDate,r.Description,r.Amount,currency="SEK",
-                suggestion=BankMerchantRules.Suggest(r.Description,r.Amount),review=ReviewDto(latest.GetValueOrDefault(r.Id)),
+                suggestion=EffectiveSuggestion(r,cached),review=ReviewDto(latest.GetValueOrDefault(r.Id)),
                 documentMatch=MatchDto(r)}));
         });
         api.MapPut("/costs/{month}/reviews",async (string month,ReviewRequest input,HttpContext http,TaxoraDb db,IAntiforgery csrf,CancellationToken ct)=>
