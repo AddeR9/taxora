@@ -27,6 +27,7 @@ async function request<T>(path:string,method='GET',body?:unknown):Promise<T>{
 export const bankApi={
   confirmLinks:(month:string,links:LinkInput[])=>request<{count:number}>('/costs/'+encodeURIComponent(month)+'/links','PUT',{links,confirmed:true}),
   releaseLink:(linkId:string)=>request<{count:number}>('/links/release','PUT',{linkId,confirmed:true}),
+  analysisStatus:(month:string)=>request<{state:string}>('/analysis/'+encodeURIComponent(month)),
   costMonths:()=>request<BankCostMonth[]>('/cost-months'),
   monthCosts:(month:string)=>request<BankRow[]>('/costs/'+encodeURIComponent(month)),
   reviewMonth:(month:string,rows:ReviewInput[])=>request<{count:number}>('/costs/'+encodeURIComponent(month)+'/reviews','PUT',{rows,confirmed:true}),

@@ -59,6 +59,7 @@ export function BankWorkspace({documents,months,refreshVersion,onChanged}:{docum
   const [rows,setRows]=useState<BankRow[]>([]);
   const [loadedMonth,setLoadedMonth]=useState('');
   const [loading,setLoading]=useState(false);
+  const [analysis,setAnalysis]=useState('');
   const [overrides,setOverrides]=useState<Record<string,string>>({});
   const [undo,setUndo]=useState<{row:BankRow;month:string}|null>(null);
   const [query,setQuery]=useState('');
@@ -83,6 +84,24 @@ export function BankWorkspace({documents,months,refreshVersion,onChanged}:{docum
     bankApi.monthCosts(current).then(result=>{if(active){setRows(result);setLoadedMonth(current);}}).catch(e=>{if(active)setError(message(e));}).finally(()=>{if(active)setLoading(false);});
     return ()=>{active=false;};
   },[current,refreshVersion,documents]);
+  useEffect(()=>{
+    let active=true;let previous='';setAnalysis('');
+    if(!current)return;
+    const poll=async()=>{
+      try{
+        const {state}=await bankApi.analysisStatus(current);
+        if(!active)return;
+        setAnalysis(state);
+        if(previous==='processing'&&state!=='processing'&&!lock.current){
+          const updated=await bankApi.monthCosts(current);
+          if(active&&!lock.current)setRows(updated);
+        }
+        previous=state;
+      }catch{if(active)setAnalysis('unavailable');}
+    };
+    void poll();const timer=window.setInterval(()=>void poll(),8000);
+    return()=>{active=false;window.clearInterval(timer);};
+  },[current,refreshVersion]);
   const run=async(fn:()=>Promise<void>)=>{if(lock.current)return;lock.current=true;setBusy(true);setError('');setNotice('');try{await fn();}catch(e){setError(message(e));}finally{lock.current=false;setBusy(false);}};
   const saveReview=(input:ReviewInput[],success:string,removed?:BankRow)=>void run(async()=>{
     await bankApi.reviewMonth(current,input);
@@ -108,6 +127,10 @@ export function BankWorkspace({documents,months,refreshVersion,onChanged}:{docum
     {error&&<p role="alert" className="taxora-bank-error">{error}</p>}{notice&&<p role="status">{notice}</p>}
     {undo&&undo.month===current&&<button type="button" className="taxora-bank-secondary" disabled={disabled} onClick={()=>saveReview([{transactionId:undo.row.id,version:undo.row.review.version+1,decision:undo.row.review.decision,category:undo.row.review.category,businessAmount:undo.row.review.businessAmount}],'Kostnaden har återställts.')}>Ångra borttagning</button>}
     {months.length>0?<><label>Månad<select value={current} disabled={busy} onChange={e=>{setMonth(e.target.value);setQuery('');setUndo(null);setError('');setNotice('');}}>{months.map(m=><option key={m.month} value={m.month}>{monthLabel(m.month)}</option>)}</select></label>
+      {analysis==='processing'&&<p role="status">Taxora analyserar kontoutdraget. Fler kostnadsförslag kan tillkomma.</p>}
+      {analysis==='failed'&&<p role="status">Analysen kunde inte slutföras. Du kan fortfarande kontrollera betalningarna.</p>}
+      {analysis==='not_started'&&<p role="status">Kontoutdraget har ännu inte analyserats automatiskt.</p>}
+      {analysis==='done'&&<small>Automatisk analys avslutad. Kontrollera kostnadsförslagen.</small>}
       {loading?<p role="status">Läser kostnader …</p>:loadedMonth===current&&<>
         <div className="taxora-bank-overview"><small>Föreslagna företagskostnader</small><strong className="taxora-bank-total">{money(proposedAmount)}</strong><small>{proposals.length} köp att bekräfta</small>{confirmed.length>0&&<small>Bekräftat från banken: {money(confirmedAmount)}</small>}</div>
         {groups.length===0&&<p>Inga föreslagna eller bekräftade kostnader för månaden.</p>}

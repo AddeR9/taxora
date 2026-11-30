@@ -59,7 +59,7 @@ public static class BankImportEndpoints
             var matches=matchAvailable?BankDocumentMatching.Find(payments,documents.Select(d=>new BankMatchDocument(d.Id,d.DocumentDate!.Value,d.Supplier!,d.GrossAmount!.Value))):new Dictionary<Guid,BankMatchHint>();
             return (matches,documents.ToDictionary(d=>d.Id,d=>d.Revision),matchAvailable);
     }
-    private static async Task<IReadOnlyDictionary<string,BankMerchantSuggestion>> LearnedSuggestions(
+    internal static async Task<IReadOnlyDictionary<string,BankMerchantSuggestion>> LearnedSuggestions(
         TaxoraDb db,Guid org,CancellationToken ct)
     {
         var evidence=await (from t in OwnedTransactions(db,org)
@@ -313,6 +313,26 @@ public static class BankImportEndpoints
         }).RequireRateLimiting("bank-review");
 
         // Bank payments are deliberately separate from document outlays until reconciliation.
+        api.MapGet("/analysis/{month}",async (string month,HttpContext http,TaxoraDb db,IConfiguration config,BankTransactionAnalyzer analyzer,CancellationToken ct)=>
+        {
+            http.Response.Headers.CacheControl="no-store";
+            var owner=await Owner(http,db,ct);
+            if(owner is null)return Results.StatusCode(403);
+            if(!TryMonth(month,out var start))return Results.BadRequest();
+            var end=start.AddMonths(1);
+            var org=owner.Value.Organization;
+            var states=await db.Database.SqlQueryRaw<string>("""
+                SELECT COALESCE(j."State",'not_started') AS "Value"
+                FROM "BankImportBatches" b JOIN "BankImportAccounts" a ON a."Id"=b."AccountId"
+                LEFT JOIN "BankAiJobs" j ON j."BatchId"=b."Id"
+                WHERE a."OrganizationId"={0} AND b."PeriodStart"<{1} AND b."PeriodEnd">={2}
+                """,org,end,start).ToListAsync(ct);
+            var enabled=analyzer.Enabled&&config.GetValue<bool>("AccountingAI:BankBackgroundEnabled");
+            var state=!enabled?"disabled":states.Any(s=>s=="processing"||s=="queued")?"processing":
+                states.Contains("failed")?"failed":states.Contains("not_started")?"not_started":states.Count>0?"done":"none";
+            return Results.Ok(new {state});
+        });
+
         api.MapGet("/cost-months",async (HttpContext http,TaxoraDb db,CancellationToken ct)=>
         {
             http.Response.Headers.CacheControl="no-store";
