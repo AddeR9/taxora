@@ -24,6 +24,9 @@ public static class BankImportEndpoints
         b.Id, b.AccountId, b.PeriodStart, b.PeriodEnd, b.RowCount, b.CreatedAt, currency = "SEK", workbookFormat=b.WorkbookFormat, alreadyImported
     };
     public sealed record ReviewInput(Guid TransactionId, int Version, string? Decision, string? Category, decimal? BusinessAmount);
+    public sealed record LinkInput(Guid TransactionId,int ReviewVersion,Guid DocumentId,Guid DocumentRevision);
+    public sealed record LinkRequest(LinkInput[]? Links,bool Confirmed);
+    public sealed record ReleaseInput(Guid LinkId,bool Confirmed);
     public sealed record ReviewRequest(ReviewInput[]? Rows, bool Confirmed);
     public sealed record ManualInput(Guid Id, DateOnly ExpenseDate, string? Merchant, decimal Amount, string? Category, string? Payment, Guid? DocumentId, string? Note, bool Confirmed);
     private static object ReviewDto(BankTransactionReview? r) => new { version = r?.Version ?? 0, decision = r?.Decision ?? "unreviewed", category = r?.Category, businessAmount = r?.BusinessAmount };
@@ -38,6 +41,24 @@ public static class BankImportEndpoints
     private static bool TryMonth(string month,out DateOnly start) =>
         DateOnly.TryParseExact(month+"-01","yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture,
             System.Globalization.DateTimeStyles.None,out start) && start.Year>=2000 && start.Year<=DateTime.UtcNow.Year;
+    private static async Task<(IReadOnlyDictionary<Guid,BankMatchHint> Matches,Dictionary<Guid,Guid> Revisions,bool Available)> MatchCandidates(TaxoraDb db,Guid org,DateOnly start,DateOnly end,CancellationToken ct)
+    {
+        // Include boundary transactions from every owned account, even private/unreviewed,
+            // so a receipt is not suggested for two payments across a month boundary.
+            var window=BankDocumentMatching.WindowDays;
+            var docStart=start.AddDays(-window);var docEnd=end.AddDays(window);
+            var paymentStart=start.AddDays(-2*window);var paymentEnd=end.AddDays(2*window);
+            var documents=await db.AccountingDocuments.AsNoTracking().Where(d=>d.OrganizationId==org&&d.ExcludedAt==null&&
+                (d.Kind=="receipt"||d.Kind=="invoice")&&d.IncomeStatementJson==null&&d.AnalysisState=="sorted"&&d.Currency=="SEK"&&
+                d.DocumentDate!=null&&d.DocumentDate>=docStart&&d.DocumentDate<docEnd&&d.Supplier!=null&&d.GrossAmount>0)
+                .Select(d=>new {d.Id,d.DocumentDate,d.Supplier,d.GrossAmount,d.Revision}).Take(5001).ToListAsync(ct);
+            var payments=await OwnedTransactions(db,org).Where(t=>t.Amount<0&&t.BookingDate>=paymentStart&&t.BookingDate<paymentEnd)
+                .Select(t=>new BankMatchPayment(t.Id,t.BookingDate,t.Description,t.Amount)).Take(10001).ToListAsync(ct);
+            // Never use a truncated candidate set to claim a unique match.
+            var matchAvailable=documents.Count<=5000&&payments.Count<=10000;
+            var matches=matchAvailable?BankDocumentMatching.Find(payments,documents.Select(d=>new BankMatchDocument(d.Id,d.DocumentDate!.Value,d.Supplier!,d.GrossAmount!.Value))):new Dictionary<Guid,BankMatchHint>();
+            return (matches,documents.ToDictionary(d=>d.Id,d=>d.Revision),matchAvailable);
+    }
     public static void MapBankImportEndpoints(this WebApplication app)
     {
         var api = app.MapGroup("/api/bank-import").RequireAuthorization();
@@ -265,10 +286,19 @@ public static class BankImportEndpoints
                 where (r.Decision=="business"||r.Decision=="mixed") && r.BusinessAmount!=null
                 group r by new {t.BookingDate.Year,t.BookingDate.Month} into g
                 select new {g.Key.Year,g.Key.Month,Count=g.Count(),Amount=g.Sum(r=>r.BusinessAmount??0m)}).ToListAsync(ct);
+            var linked=await (from t in owned join r in latest on t.Id equals r.TransactionId
+                join l in db.BankDocumentLinks.AsNoTracking() on t.Id equals l.TransactionId
+                join d in db.AccountingDocuments.AsNoTracking() on l.DocumentId equals d.Id
+                where l.ReleasedAt==null&&l.ReviewVersion==r.Version&&d.OrganizationId==owner.Value.Organization&&d.ExcludedAt==null&&d.IncomeStatementJson==null&&d.AnalysisState=="sorted"&&d.Revision==l.DocumentRevision
+                    &&(r.Decision=="business"||r.Decision=="mixed")&&r.BusinessAmount!=null
+                group r by new {t.BookingDate.Year,t.BookingDate.Month} into g
+                select new {g.Key.Year,g.Key.Month,Count=g.Count(),Amount=g.Sum(r=>r.BusinessAmount??0m)}).ToListAsync(ct);
+            var linkedByMonth=linked.ToDictionary(x=>(x.Year,x.Month));
             var byMonth=totals.ToDictionary(x=>(x.Year,x.Month));
             return Results.Ok(months.OrderByDescending(x=>x.Year).ThenByDescending(x=>x.Month).Select(m=>{
                 var total=byMonth.GetValueOrDefault((m.Year,m.Month));
-                return new {month=$"{m.Year:D4}-{m.Month:D2}",transactionCount=m.Count,confirmedCount=total?.Count??0,confirmedAmount=total?.Amount??0m};
+                var matched=linkedByMonth.GetValueOrDefault((m.Year,m.Month));
+                return new {month=$"{m.Year:D4}-{m.Month:D2}",transactionCount=m.Count,confirmedCount=total?.Count??0,confirmedAmount=total?.Amount??0m,linkedCount=matched?.Count??0,linkedAmount=matched?.Amount??0m};
             }));
         });
         api.MapGet("/costs/{month}",async (string month,HttpContext http,TaxoraDb db,CancellationToken ct)=>
@@ -284,23 +314,29 @@ public static class BankImportEndpoints
             var ids=rows.Select(t=>t.Id).ToArray();
             var latest=await db.BankTransactionReviews.AsNoTracking().Where(r=>ids.Contains(r.TransactionId))
                 .Where(r=>!db.BankTransactionReviews.Any(o=>o.TransactionId==r.TransactionId&&o.Version>r.Version)).ToDictionaryAsync(r=>r.TransactionId,ct);
-            // Include boundary transactions from every owned account, even private/unreviewed,
-            // so a receipt is not suggested for two payments across a month boundary.
-            var window=BankDocumentMatching.WindowDays;
-            var docStart=start.AddDays(-window);var docEnd=end.AddDays(window);
-            var paymentStart=start.AddDays(-2*window);var paymentEnd=end.AddDays(2*window);
-            var documents=await db.AccountingDocuments.AsNoTracking().Where(d=>d.OrganizationId==owner.Value.Organization&&d.ExcludedAt==null&&
-                (d.Kind=="receipt"||d.Kind=="invoice")&&d.IncomeStatementJson==null&&d.AnalysisState=="sorted"&&d.Currency=="SEK"&&
-                d.DocumentDate!=null&&d.DocumentDate>=docStart&&d.DocumentDate<docEnd&&d.Supplier!=null&&d.GrossAmount>0)
-                .Select(d=>new BankMatchDocument(d.Id,d.DocumentDate!.Value,d.Supplier!,d.GrossAmount!.Value)).Take(5001).ToListAsync(ct);
-            var payments=await OwnedTransactions(db,owner.Value.Organization).Where(t=>t.Amount<0&&t.BookingDate>=paymentStart&&t.BookingDate<paymentEnd)
-                .Select(t=>new BankMatchPayment(t.Id,t.BookingDate,t.Description,t.Amount)).Take(10001).ToListAsync(ct);
-            // Never use a truncated candidate set to claim a unique match.
-            var matchAvailable=documents.Count<=5000&&payments.Count<=10000;
-            var matches=matchAvailable?BankDocumentMatching.Find(payments,documents):new Dictionary<Guid,BankMatchHint>();
+            var (matches,revisions,matchAvailable)=await MatchCandidates(db,owner.Value.Organization,start,end,ct);
+            var active=await db.BankDocumentLinks.AsNoTracking().Where(l=>ids.Contains(l.TransactionId)&&l.ReleasedAt==null).ToDictionaryAsync(l=>l.TransactionId,ct);
+            var linkedIds=active.Values.Select(l=>l.DocumentId).Concat(matches.Values.Where(m=>m.DocumentId.HasValue).Select(m=>m.DocumentId!.Value)).Distinct().ToArray();
+            var reserved=await db.BankDocumentLinks.AsNoTracking().Where(l=>l.ReleasedAt==null&&linkedIds.Contains(l.DocumentId)).Select(l=>l.DocumentId).ToListAsync(ct);
+            var reservedSet=reserved.ToHashSet();
+            var docState=await db.AccountingDocuments.AsNoTracking().Where(d=>d.OrganizationId==owner.Value.Organization&&linkedIds.Contains(d.Id)&&d.ExcludedAt==null&&d.IncomeStatementJson==null&&d.AnalysisState=="sorted")
+                .Select(d=>new {d.Id,d.Revision}).ToDictionaryAsync(d=>d.Id,d=>d.Revision,ct);
+            object MatchDto(BankImportTransaction row)
+            {
+                if(active.TryGetValue(row.Id,out var link))
+                {
+                    var r=latest.GetValueOrDefault(row.Id);
+                    var valid=r!=null&&(r.Decision=="business"||r.Decision=="mixed")&&r.Version==link.ReviewVersion&&docState.TryGetValue(link.DocumentId,out var rev)&&rev==link.DocumentRevision;
+                    return new {state=valid?"linked":"stale",documentId=link.DocumentId,documentRevision=link.DocumentRevision,linkId=(Guid?)link.Id};
+                }
+                var hint=matches.GetValueOrDefault(row.Id)??new BankMatchHint(matchAvailable?"none":"unavailable");
+                var id=hint.DocumentId;
+                if(id.HasValue&&reservedSet.Contains(id.Value))return new {state="reserved",documentId=(Guid?)null,documentRevision=(Guid?)null,linkId=(Guid?)null};
+                return new {state=hint.State,documentId=id,documentRevision=id.HasValue&&revisions.TryGetValue(id.Value,out var revision)?(Guid?)revision:null,linkId=(Guid?)null};
+            }
             return Results.Ok(rows.Select(r=>new {r.Id,r.RowNumber,r.BookingDate,r.Description,r.Amount,currency="SEK",
                 suggestion=BankMerchantRules.Suggest(r.Description,r.Amount),review=ReviewDto(latest.GetValueOrDefault(r.Id)),
-                documentMatch=matches.GetValueOrDefault(r.Id)??new BankMatchHint(matchAvailable?"none":"unavailable")}));
+                documentMatch=MatchDto(r)}));
         });
         api.MapPut("/costs/{month}/reviews",async (string month,ReviewRequest input,HttpContext http,TaxoraDb db,IAntiforgery csrf,CancellationToken ct)=>
         {
@@ -326,6 +362,57 @@ public static class BankImportEndpoints
             try{await db.SaveChangesAsync(ct);}
             catch(DbUpdateException e) when(e.InnerException is PostgresException pg&&Retryable(pg)){return Results.Conflict(new {code="review_changed"});}
             return Results.Ok(new {count=input.Rows.Length});
+        }).RequireRateLimiting("bank-review");
+
+        // Explicit confirmation, not a heuristic posting. All links in one month are saved atomically.
+        api.MapPut("/costs/{month}/links",async (string month,LinkRequest input,HttpContext http,TaxoraDb db,IAntiforgery csrf,CancellationToken ct)=>
+        {
+            http.Response.Headers.CacheControl="no-store";
+            var owner=await Owner(http,db,ct);
+            if(owner is null)return Results.StatusCode(403);
+            if(!TryMonth(month,out var start)||!await csrf.IsRequestValidAsync(http)||!input.Confirmed||
+                input.Links is not {Length:>0 and <=5000}||input.Links.Any(l=>l is null)||
+                input.Links.Select(l=>l.TransactionId).Distinct().Count()!=input.Links.Length||
+                input.Links.Select(l=>l.DocumentId).Distinct().Count()!=input.Links.Length)return Results.BadRequest();
+            var end=start.AddMonths(1);var ids=input.Links.Select(l=>l.TransactionId).ToArray();
+            var docIds=input.Links.Select(l=>l.DocumentId).ToArray();
+            await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
+            try
+            {
+                var owned=await OwnedTransactions(db,owner.Value.Organization).Where(t=>t.Amount<0&&t.BookingDate>=start&&t.BookingDate<end&&ids.Contains(t.Id)).Select(t=>t.Id).ToListAsync(ct);
+                if(owned.Count!=ids.Length)return Results.NotFound();
+                var latest=await db.BankTransactionReviews.AsNoTracking().Where(r=>ids.Contains(r.TransactionId))
+                    .Where(r=>!db.BankTransactionReviews.Any(o=>o.TransactionId==r.TransactionId&&o.Version>r.Version)).ToDictionaryAsync(r=>r.TransactionId,ct);
+                if(await db.BankDocumentLinks.AnyAsync(l=>l.ReleasedAt==null&&(ids.Contains(l.TransactionId)||docIds.Contains(l.DocumentId)),ct))
+                    return Results.Conflict(new {code="link_changed"});
+                var (matches,revisions,available)=await MatchCandidates(db,owner.Value.Organization,start,end,ct);
+                if(!available)return Results.Conflict(new {code="link_changed"});
+                foreach(var link in input.Links)
+                {
+                    var review=latest.GetValueOrDefault(link.TransactionId);
+                    if(review==null||review.Version!=link.ReviewVersion||review.Decision is not ("business" or "mixed")||
+                        !matches.TryGetValue(link.TransactionId,out var hint)||hint.State!="suggested"||hint.DocumentId!=link.DocumentId||
+                        !revisions.TryGetValue(link.DocumentId,out var revision)||revision!=link.DocumentRevision)
+                        return Results.Conflict(new {code="link_changed"});
+                    db.BankDocumentLinks.Add(new BankDocumentLink {TransactionId=link.TransactionId,DocumentId=link.DocumentId,
+                        ReviewVersion=review.Version,DocumentRevision=revision,ConfirmedByUserId=owner.Value.User});
+                }
+                await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);
+                return Results.Ok(new {count=input.Links.Length});
+            }
+            catch(DbUpdateException e) when(e.InnerException is PostgresException pg&&Retryable(pg)){return Results.Conflict(new {code="link_changed"});}
+            catch(PostgresException e) when(Retryable(e)){return Results.Conflict(new {code="link_changed"});}
+        }).RequireRateLimiting("bank-review");
+        api.MapPut("/links/release",async (ReleaseInput input,HttpContext http,TaxoraDb db,IAntiforgery csrf,CancellationToken ct)=>
+        {
+            http.Response.Headers.CacheControl="no-store";
+            var owner=await Owner(http,db,ct);
+            if(owner is null)return Results.StatusCode(403);
+            if(!await csrf.IsRequestValidAsync(http)||!input.Confirmed)return Results.BadRequest();
+            var owned=OwnedTransactions(db,owner.Value.Organization);
+            var changed=await db.BankDocumentLinks.Where(l=>l.Id==input.LinkId&&l.ReleasedAt==null&&owned.Any(t=>t.Id==l.TransactionId))
+                .ExecuteUpdateAsync(set=>set.SetProperty(l=>l.ReleasedAt,(DateTimeOffset?)DateTimeOffset.UtcNow).SetProperty(l=>l.ReleasedByUserId,(Guid?)owner.Value.User),ct);
+            return changed==1?Results.Ok(new {count=1}):Results.NotFound();
         }).RequireRateLimiting("bank-review");
 
         api.MapGet("/manual-expenses", async (HttpContext http, TaxoraDb db, CancellationToken ct) =>

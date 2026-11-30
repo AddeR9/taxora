@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { bankApi } from './bankApi';
-import type {BankCostMonth,BankRow,ReviewInput,ManualDraft} from './bankApi';
+import type {BankCostMonth,BankRow,ReviewInput,ManualDraft,LinkInput} from './bankApi';
 import type { DraftDocument } from './AccountingDocuments';
 import {displayedCost,isConfirmedCost,isProposedCost,proposedReviews,reviewKey,searchBankRows,suggestedCostCategory,visibleCostGroups} from './bankCostView';
 import './bankWorkspace.css';
@@ -13,7 +13,7 @@ const localDate=()=>new Date().toLocaleDateString('sv-SE');
 function Category({value,onChange}:{value:string;onChange:(s:string)=>void}){
   return <select required value={value} onChange={e=>onChange(e.target.value)}><option value="">Välj kategori</option>{Object.entries(categories).map(([v,t])=><option key={v} value={v}>{t}</option>)}</select>;
 }
-function ExpenseRow({row,category,busy,onSave,onCategory,onRemove,exception=false}:{row:BankRow;category:string;busy:boolean;onSave:(r:ReviewInput)=>void;onCategory:(category:string)=>void;onRemove:()=>void;exception?:boolean}){
+function ExpenseRow({row,category,busy,onSave,onCategory,onRemove,onLink,onRelease,exception=false}:{row:BankRow;category:string;busy:boolean;onSave:(r:ReviewInput)=>void;onCategory:(category:string)=>void;onRemove:()=>void;onLink:(row:BankRow)=>void;onRelease:(id:string)=>void;exception?:boolean}){
   const [menu,setMenu]=useState(false);
   const [edit,setEdit]=useState<'category'|'split'|'add'|null>(null);
   const [cat,setCat]=useState(category||'other');
@@ -30,7 +30,10 @@ function ExpenseRow({row,category,busy,onSave,onCategory,onRemove,exception=fals
       {exception?<button type="button" className="taxora-bank-secondary" disabled={busy} onClick={()=>start('add')}>Lägg till</button>:
         <button type="button" className="taxora-expense-more" aria-label={'Åtgärder för '+row.description} aria-expanded={menu} disabled={busy} onClick={()=>setMenu(!menu)}>⋮</button>}
     </div>
-    {!exception&&row.documentMatch?.state==='suggested'&&row.documentMatch.documentId&&<div className="taxora-bank-match"><small>✓ Möjligt matchande underlag</small><a href={'/api/accounting-documents/'+encodeURIComponent(row.documentMatch.documentId)+'/original'} download>Visa original</a></div>}
+    {!exception&&row.documentMatch?.state==='suggested'&&row.documentMatch.documentId&&<div className="taxora-bank-match"><small>Möjligt matchande underlag</small>{isConfirmedCost(row)&&<button type="button" className="taxora-bank-secondary" disabled={busy} onClick={()=>onLink(row)}>Koppla underlag</button>}<a href={'/api/accounting-documents/'+encodeURIComponent(row.documentMatch.documentId)+'/original'} download>Visa original</a></div>}
+    {row.documentMatch?.state==='linked'&&<div className="taxora-bank-match"><small>✓ Underlag kopplat</small><a href={'/api/accounting-documents/'+encodeURIComponent(row.documentMatch.documentId!)+'/original'} download>Visa original</a><button type="button" className="taxora-bank-secondary" disabled={busy} onClick={()=>onRelease(row.documentMatch!.linkId!)}>Ta bort koppling</button></div>}
+    {row.documentMatch?.state==='stale'&&<div className="taxora-bank-match"><small>Underlaget eller kostnaden har ändrats.</small><button type="button" className="taxora-bank-secondary" disabled={busy} onClick={()=>onRelease(row.documentMatch!.linkId!)}>Ta bort gammal koppling</button></div>}
+    {!exception&&row.documentMatch?.state==='reserved'&&<small>Underlaget är kopplat till en annan betalning.</small>}
     {!exception&&row.documentMatch?.state==='ambiguous'&&<small>Flera möjliga matchningar – inte kopplat.</small>}
     {menu&&<div className="taxora-expense-menu">
       <button type="button" disabled={busy} onClick={()=>start('category')}>Ändra kategori</button>
@@ -44,11 +47,11 @@ function ExpenseRow({row,category,busy,onSave,onCategory,onRemove,exception=fals
     </form>}
   </div>;
 }
-function CostGroup({title,rows,total,category,busy,onSave,onCategory,onRemove}:{title:string;rows:BankRow[];total:number;category:string;busy:boolean;onSave:(r:ReviewInput)=>void;onCategory:(row:BankRow,category:string)=>void;onRemove:(row:BankRow)=>void}){
+function CostGroup({title,rows,total,category,busy,onSave,onCategory,onRemove,onLink,onRelease}:{title:string;rows:BankRow[];total:number;category:string;busy:boolean;onSave:(r:ReviewInput)=>void;onCategory:(row:BankRow,category:string)=>void;onRemove:(row:BankRow)=>void;onLink:(row:BankRow)=>void;onRelease:(id:string)=>void}){
   const [open,setOpen]=useState(false);const [limit,setLimit]=useState(25);
   return <section className="taxora-bank-group"><button type="button" className="taxora-bank-group-toggle" aria-expanded={open} onClick={()=>setOpen(!open)}>
     <span><strong>{title}</strong><small>{rows.length} köp</small></span><strong>{money(total)}</strong><span aria-hidden="true">{open?'−':'+'}</span>
-    </button>{open&&<div className="taxora-expense-list">{rows.slice(0,limit).map(r=><ExpenseRow key={reviewKey(r)} row={r} category={category} busy={busy} onSave={onSave} onCategory={c=>onCategory(r,c)} onRemove={()=>onRemove(r)}/>)}
+    </button>{open&&<div className="taxora-expense-list">{rows.slice(0,limit).map(r=><ExpenseRow key={reviewKey(r)} row={r} category={category} busy={busy} onSave={onSave} onCategory={c=>onCategory(r,c)} onRemove={()=>onRemove(r)} onLink={onLink} onRelease={onRelease}/>)}
     {rows.length>limit&&<button type="button" className="taxora-bank-secondary" onClick={()=>setLimit(n=>n+25)}>Visa fler ({rows.length-limit} kvar)</button>}</div>}</section>;
 }
 export function BankWorkspace({documents,months,refreshVersion,onChanged}:{documents:DraftDocument[];months:BankCostMonth[];refreshVersion:number;onChanged:()=>void}){
@@ -87,7 +90,11 @@ export function BankWorkspace({documents,months,refreshVersion,onChanged}:{docum
     setUndo(removed?{row:removed,month:current}:null);setNotice(success);onChanged();
   });
   const remove=(r:BankRow)=>saveReview([{transactionId:r.id,version:r.review.version,decision:'private',category:null,businessAmount:0}],'Kostnaden har tagits bort.',r);
+  const linkInput=(r:BankRow):LinkInput|null=>isConfirmedCost(r)&&r.documentMatch?.state==='suggested'&&r.documentMatch.documentId&&r.documentMatch.documentRevision?{transactionId:r.id,reviewVersion:r.review.version,documentId:r.documentMatch.documentId,documentRevision:r.documentMatch.documentRevision}:null;
+  const confirmLinks=(rows:BankRow[])=>void run(async()=>{const links=rows.map(linkInput).filter((l):l is LinkInput=>l!==null);if(!links.length)return;await bankApi.confirmLinks(current,links);setNotice('Underlagen har kopplats.');onChanged();});
+  const releaseLink=(id:string)=>void run(async()=>{await bankApi.releaseLink(id);setNotice('Kopplingen har tagits bort.');onChanged();});
   const activeRows=loadedMonth===current?rows:[];
+  const linkable=activeRows.filter(r=>linkInput(r)!==null);
   const groups=visibleCostGroups(activeRows,overrides);
   const proposals=proposedReviews(activeRows,overrides);
   const proposedAmount=proposals.reduce((n,r)=>n+Math.round(r.businessAmount*100),0)/100;
@@ -104,16 +111,17 @@ export function BankWorkspace({documents,months,refreshVersion,onChanged}:{docum
       {loading?<p role="status">Läser kostnader …</p>:loadedMonth===current&&<>
         <div className="taxora-bank-overview"><small>Föreslagna företagskostnader</small><strong className="taxora-bank-total">{money(proposedAmount)}</strong><small>{proposals.length} köp att bekräfta</small>{confirmed.length>0&&<small>Bekräftat från banken: {money(confirmedAmount)}</small>}</div>
         {groups.length===0&&<p>Inga föreslagna eller bekräftade kostnader för månaden.</p>}
-        {groups.map(g=><CostGroup key={current+':'+g.key} title={categories[g.key]||g.key} rows={g.rows} total={g.total} category={g.key} busy={disabled} onSave={r=>saveReview([r],'Kostnaden har sparats.')} onCategory={(r,c)=>setOverrides(old=>({...old,[reviewKey(r)]:c}))} onRemove={remove}/>)}
+        {groups.map(g=><CostGroup key={current+':'+g.key} title={categories[g.key]||g.key} rows={g.rows} total={g.total} category={g.key} busy={disabled} onSave={r=>saveReview([r],'Kostnaden har sparats.')} onCategory={(r,c)=>setOverrides(old=>({...old,[reviewKey(r)]:c}))} onRemove={remove} onLink={r=>confirmLinks([r])} onRelease={releaseLink}/>)}
         {proposals.length>0&&<button type="button" className="taxora-doc-primary" disabled={disabled} onClick={()=>saveReview(proposals,'Kostnaderna har bekräftats.')}>Bekräfta samtliga kostnader ({proposals.length})</button>}
-        <small>Bekräftade bankbetalningar visas direkt i månadsöversikten. Taxora söker efter matchande kvitton och fakturor. Matchningsförslag är inte en bekräftad koppling; beloppen visas separat tills de har stämts av. Drivmedel behöver rätt bränsletyp och underlag för moms.</small>
+        {linkable.length>0&&<button type="button" className="taxora-bank-secondary" disabled={disabled} onClick={()=>confirmLinks(linkable)}>Bekräfta {linkable.length} matchande underlag</button>}
+        <small>Bekräftade bankbetalningar visas direkt i månadsöversikten. Taxora söker efter matchande kvitton och fakturor. Bekräfta matchande underlag för att skilja kopplade betalningar från betalningar som ännu inte är avstämda. Drivmedel behöver rätt bränsletyp och underlag för moms.</small>
       </>}
     </>:<p>Bifoga ett kontoutdrag ovan så hittar Taxora möjliga företagskostnader.</p>}
     <button type="button" className="taxora-bank-secondary taxora-bank-action" disabled={busy} aria-expanded={manualOpen} onClick={()=>{setManualOpen(!manualOpen);if(!manualOpen)void run(async()=>setDrafts(await bankApi.drafts()));}}>＋ Lägg till kostnad <span aria-hidden="true">{manualOpen?'−':'+'}</span></button>
     {manualOpen&&<div className="taxora-expense-manual">
       {current&&loadedMonth===current&&<><h3>Hitta en betalning i kontoutdraget</h3><p>Sök efter ett köp som saknas bland förslagen. Då behöver du inte skapa en ny kostnad.</p><label>Sök betalning<input type="search" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Handlare eller datum"/></label>
         {query.trim().length>=2&&exceptions.length===0&&<p>Inga andra betalningar matchar.</p>}
-        {exceptions.map(r=><ExpenseRow key={reviewKey(r)} row={r} category={r.review.category||suggestedCostCategory(r)||'other'} busy={disabled} exception onSave={v=>saveReview([v],'Kostnaden har lagts till.')} onCategory={()=>{}} onRemove={()=>{}}/>)}
+        {exceptions.map(r=><ExpenseRow key={reviewKey(r)} row={r} category={r.review.category||suggestedCostCategory(r)||'other'} busy={disabled} exception onSave={v=>saveReview([v],'Kostnaden har lagts till.')} onCategory={()=>{}} onRemove={()=>{}} onLink={r=>confirmLinks([r])} onRelease={releaseLink}/>)}
         <small>Visar högst 25 sökträffar i den valda månaden. För billån: kontrollera amortering och ränta mot fakturan, inte hela bankbetalningen.</small></>}
       <h3>Registrera kostnad manuellt</h3>
           <form onSubmit={e=>{e.preventDefault();void run(async()=>{await bankApi.manual({id:draftId,expenseDate:date,merchant,amount:Number(amount.replace(',','.')),category,payment,documentId:documentId||null,note:note||null});setNotice('Kostnadsutkast sparat.');setDraftId(crypto.randomUUID());setMerchant('');setAmount('');setCategory('');setNote('');setDocumentId('');setDrafts(await bankApi.drafts());});}}>

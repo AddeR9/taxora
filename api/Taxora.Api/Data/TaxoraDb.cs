@@ -18,6 +18,7 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
     public DbSet<OrganizationSubscription> OrganizationSubscriptions => Set<OrganizationSubscription>();
     public DbSet<SubscriptionChange> SubscriptionChanges => Set<SubscriptionChange>();
     public DbSet<SyncRun> SyncRuns => Set<SyncRun>();
+    public DbSet<BankDocumentLink> BankDocumentLinks => Set<BankDocumentLink>();
     public DbSet<BankTransactionReview> BankTransactionReviews => Set<BankTransactionReview>();
     public DbSet<ManualExpenseDraft> ManualExpenseDrafts => Set<ManualExpenseDraft>();
     public DbSet<BankImportAccount> BankImportAccounts => Set<BankImportAccount>();
@@ -36,6 +37,18 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        modelBuilder.Entity<BankDocumentLink>(entity =>
+        {
+            entity.HasKey(x=>x.Id);
+            entity.HasIndex(x=>x.TransactionId).IsUnique().HasFilter("\"ReleasedAt\" IS NULL");
+            entity.HasIndex(x=>x.DocumentId).IsUnique().HasFilter("\"ReleasedAt\" IS NULL");
+            entity.HasIndex(x=>x.ConfirmedByUserId);
+            entity.HasIndex(x=>x.ReleasedByUserId);
+            entity.HasOne<BankImportTransaction>().WithMany().HasForeignKey(x=>x.TransactionId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<AccountingDocument>().WithMany().HasForeignKey(x=>x.DocumentId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<TaxoraUser>().WithMany().HasForeignKey(x=>x.ConfirmedByUserId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<TaxoraUser>().WithMany().HasForeignKey(x=>x.ReleasedByUserId).OnDelete(DeleteBehavior.Restrict);
+        });
         modelBuilder.Entity<BankTransactionReview>(entity =>
         {
             entity.HasKey(x=>x.Id);

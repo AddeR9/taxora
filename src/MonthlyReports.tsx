@@ -102,7 +102,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
     let active=true;
     bankApi.costMonths().then(result=>{if(active){setBankMonths(result);setBankError('');}}).catch(()=>{if(active){setBankMonths([]);setBankError('Bankkostnaderna kunde inte hämtas. Ladda om sidan.');}});
     return ()=>{active=false;};
-  },[bankRevision]);
+  },[bankRevision,documents]);
   const locked = useRef(true);
   const revision = useRef(0);
   useEffect(() => {
@@ -343,7 +343,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
                 <span className="taxora-month-overview-value">
                   <small>{bankMonth?'Underlagsutgifter':'Utgifter'}{costIncomplete ? <span className="taxora-overview-qualifier"> · ofullständigt</span> : null}</small>
                   <strong className={costText === '–' ? 'taxora-overview-muted' : undefined} title={costText}>{costText}</strong>
-                  {bankMonth&&<><small>Bankbekräftat</small><strong title="Bekräftade betalningar, ej avstämda mot underlagen">{bankMonth.confirmedCount?formatDocumentAmount(bankMonth.confirmedAmount,'SEK'):'–'}</strong></>}
+                  {bankMonth&&<><small>Bankbetalningar utan verifierad koppling</small><strong title="Bekräftade betalningar utan giltig underlagskoppling, inte extra bokförda kostnader">{bankMonth.confirmedCount>bankMonth.linkedCount?formatDocumentAmount(bankMonth.confirmedAmount-bankMonth.linkedAmount,'SEK'):'–'}</strong></>}
                 </span>
               </span>
             </button>
@@ -375,7 +375,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
                 {incomeDocuments.map(doc => <IncomeStatementCard key={doc.id} json={doc.incomeStatementJson} fileName={doc.fileName} originalUrl={'/api/accounting-documents/' + encodeURIComponent(doc.id) + '/original'} busy={busy} onRetry={doc.status === "needs_review" ? () => retryDocument(doc.id) : undefined} onRemove={doc.status === "needs_review" ? () => removeDocument(doc.id) : undefined}/>)}
                 {possibleOverlap && <small className="taxora-overlap-note">Intäkter visas separat tills eventuella överlappningar har kontrollerats.</small>}
               </section>}
-              {bankMonth&&<section className="taxora-income-section"><h4>Bankkostnader <span className="taxora-section-count">{bankMonth.confirmedCount} bekräftade</span></h4><strong>{formatDocumentAmount(bankMonth.confirmedAmount,'SEK')}</strong><p>Bekräftade betalningar visas separat från kvitton och fakturor. Beloppen ska inte läggas ihop innan de har stämts av.</p></section>}
+              {bankMonth&&<section className="taxora-income-section"><h4>Bankkostnader <span className="taxora-section-count">{bankMonth.confirmedCount} bekräftade</span></h4><strong>{formatDocumentAmount(bankMonth.confirmedAmount,'SEK')}</strong><p>{bankMonth.linkedCount} kopplade betalningar · {formatDocumentAmount(bankMonth.linkedAmount,'SEK')}. Kopplade bankbetalningar adderas inte till underlagsutgifterna. Övriga bankbetalningar är inte avstämda och visas separat.</p></section>}
               {!hasDocuments && <p className="taxora-doc-empty">Inga underlag ännu.</p>}
               {hasDocuments && <MonthlyDocuments documents={otherDocuments} months={documentMonths} onUpdate={updateDocument} onRemove={removeDocument} busy={busy} onAllocate={allocateDocument} onConfirmLoan={confirmLoanDocument} onConfirmLease={confirmLeaseDocument}/>}
             </>}
@@ -386,7 +386,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
     {year === currentYear && rows.length > 6 && <button type="button" className="taxora-show-months" onClick={() => setShowAll(value => !value)}>
       {showAll ? 'Visa färre månader' : `Visa alla månader (${rows.length})`} <span aria-hidden="true">›</span>
     </button>}
-    <p className="taxora-report-hint">Preliminära belopp inkl. moms från mottagna underlag, inte bokförda. Intäkter avser rapporterat inkört; utgifter avser företagets andel av mottagna underlag inklusive eventuell moms, inte fastställda bokföringskostnader. Bankbekräftat är betalningar från kontoutdraget, inte en extra kostnad att addera till underlagsutgifterna. Streck betyder att belopp saknas.</p>
+    <p className="taxora-report-hint">Preliminära belopp inkl. moms från mottagna underlag, inte bokförda. Intäkter avser rapporterat inkört; utgifter avser företagets andel av mottagna underlag inklusive eventuell moms, inte fastställda bokföringskostnader. Bankbetalningar utan verifierad koppling är inte extra kostnader att addera till underlagsutgifterna. Streck betyder att belopp saknas.</p>
     </section>
   </div>;
 }

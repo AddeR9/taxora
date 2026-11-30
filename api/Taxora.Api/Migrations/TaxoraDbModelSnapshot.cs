@@ -18,6 +18,24 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
 
         NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+        modelBuilder.Entity<BankDocumentLink>(b =>
+        {
+            b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+            b.Property<Guid>("TransactionId").HasColumnType("uuid");
+            b.Property<Guid>("DocumentId").HasColumnType("uuid");
+            b.Property<int>("ReviewVersion").HasColumnType("integer");
+            b.Property<Guid>("DocumentRevision").HasColumnType("uuid");
+            b.Property<Guid>("ConfirmedByUserId").HasColumnType("uuid");
+            b.Property<DateTimeOffset>("ConfirmedAt").HasColumnType("timestamp with time zone");
+            b.Property<Guid?>("ReleasedByUserId").HasColumnType("uuid");
+            b.Property<DateTimeOffset?>("ReleasedAt").HasColumnType("timestamp with time zone");
+            b.HasKey("Id");
+            b.HasIndex("TransactionId").IsUnique().HasFilter("\"ReleasedAt\" IS NULL");
+            b.HasIndex("DocumentId").IsUnique().HasFilter("\"ReleasedAt\" IS NULL");
+            b.HasIndex("ConfirmedByUserId");
+            b.HasIndex("ReleasedByUserId");
+            b.ToTable("BankDocumentLinks");
+        });
         modelBuilder.Entity<BankTransactionReview>(b =>
         {
             b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
@@ -998,6 +1016,13 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
                 .IsRequired();
         });
 
+        modelBuilder.Entity<BankDocumentLink>(b =>
+        {
+            b.HasOne<BankImportTransaction>().WithMany().HasForeignKey("TransactionId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+            b.HasOne<AccountingDocument>().WithMany().HasForeignKey("DocumentId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+            b.HasOne<TaxoraUser>().WithMany().HasForeignKey("ConfirmedByUserId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+            b.HasOne<TaxoraUser>().WithMany().HasForeignKey("ReleasedByUserId").OnDelete(DeleteBehavior.Restrict);
+        });
         modelBuilder.Entity<BankTransactionReview>(b =>
         {
             b.HasOne<BankImportTransaction>().WithMany().HasForeignKey("TransactionId").OnDelete(DeleteBehavior.Restrict).IsRequired();

@@ -1,16 +1,17 @@
 export type BankAccount={id:string;label:string;kind:string;identified?:boolean};
 export type BankBatch={id:string;accountId:string;periodStart:string;periodEnd:string;rowCount:number;alreadyImported?:boolean;workbookFormat?:string|null};
 export type Review={version:number;decision:string;category:string|null;businessAmount:number|null};
-export type BankDocumentMatch={state:'suggested'|'ambiguous'|'none'|'unavailable';documentId?:string|null};
+export type BankDocumentMatch={state:'suggested'|'ambiguous'|'none'|'unavailable'|'linked'|'stale'|'reserved';documentId?:string|null;documentRevision?:string|null;linkId?:string|null};
 export type BankRow={id:string;rowNumber:number;bookingDate:string;description:string;amount:number;suggestion:{queue:string;category:string|null};review:Review;documentMatch?:BankDocumentMatch};
 export type ReviewInput=Review&{transactionId:string};
 export type ManualDraft={id:string;expenseDate:string;merchant:string;amount:number;category:string;payment:string;documentId:string|null;note:string|null};
-export type BankCostMonth={month:string;transactionCount:number;confirmedCount:number;confirmedAmount:number};
+export type BankCostMonth={month:string;transactionCount:number;confirmedCount:number;confirmedAmount:number;linkedCount:number;linkedAmount:number};
+export type LinkInput={transactionId:string;reviewVersion:number;documentId:string;documentRevision:string};
 export type BankInspection={format:string;periodStart:string;periodEnd:string;rowCount:number;accountId:string|null;accountLabel:string|null;accountSuffix:string|null};
 export const workbookFile=(file:File)=>/\.(xls|xlsx)$/i.test(file.name);
 export const workbookBase64=(file:File)=>new Promise<string>((resolve,reject)=>{if(file.size>2000000){reject(new Error('Excel-filen överstiger 2 MB.'));return;}const r=new FileReader();r.onerror=()=>reject(new Error('Filen kunde inte läsas.'));r.onload=()=>resolve(String(r.result).split(',')[1]||'');r.readAsDataURL(file);});
 const base='/api/bank-import';
-const messages:Record<string,string>={bank_month_limit:'Månaden innehåller fler än 5 000 betalningar. Kontakta support; inga kostnader har bekräftats.',bank_account_mismatch:'Kontoutdraget hör till ett annat konto. Inget importerades.',bank_account_required:'Bekräfta vilket konto utdraget gäller.',bank_existing_account:'Samma utdrag finns på ett tidigare konto. Välj det kontot för att undvika dubbletter.',unsupported_bank_format:'Bankformatet är ännu inte godkänt. Ingen transaktion importerades. Kontakta support för formatgranskning.',bank_balance_mismatch:'Saldot stämmer inte mellan transaktionerna. Ingen rad importerades.',invalid_bank_period:'Perioden i kontoutdraget kunde inte verifieras.',invalid_bank_row:'En transaktionsrad kunde inte verifieras. Ingen rad importerades.',invalid_bank_order:'Transaktionernas ordning stämmer inte med bankformatet.',invalid_workbook:'Excel-filen kunde inte läsas säkert.',bank_file_size:'Excel-filen är tom, för stor eller för komplex. Max 2 MB.',overlapping_period_review:'Perioden överlappar ett annat kontoutdrag. Välj en period som inte redan importerats.',unsupported_header:'Filens rubriker stöds inte. Använd date;description;amount.',account_label_exists:'Kontot finns redan. Välj det i listan.',review_changed:'Transaktionen har ändrats. Ladda om listan innan du försöker igen.',invalid_review:'Kontrollera kategori och företagsbelopp.',draft_changed:'Utkastet har redan sparats eller ändrats. Ladda om listan.'};
+const messages:Record<string,string>={link_changed:'Underlaget eller betalningen har ändrats eller är redan kopplat. Ladda om sidan och kontrollera igen.',bank_month_limit:'Månaden innehåller fler än 5 000 betalningar. Kontakta support; inga kostnader har bekräftats.',bank_account_mismatch:'Kontoutdraget hör till ett annat konto. Inget importerades.',bank_account_required:'Bekräfta vilket konto utdraget gäller.',bank_existing_account:'Samma utdrag finns på ett tidigare konto. Välj det kontot för att undvika dubbletter.',unsupported_bank_format:'Bankformatet är ännu inte godkänt. Ingen transaktion importerades. Kontakta support för formatgranskning.',bank_balance_mismatch:'Saldot stämmer inte mellan transaktionerna. Ingen rad importerades.',invalid_bank_period:'Perioden i kontoutdraget kunde inte verifieras.',invalid_bank_row:'En transaktionsrad kunde inte verifieras. Ingen rad importerades.',invalid_bank_order:'Transaktionernas ordning stämmer inte med bankformatet.',invalid_workbook:'Excel-filen kunde inte läsas säkert.',bank_file_size:'Excel-filen är tom, för stor eller för komplex. Max 2 MB.',overlapping_period_review:'Perioden överlappar ett annat kontoutdrag. Välj en period som inte redan importerats.',unsupported_header:'Filens rubriker stöds inte. Använd date;description;amount.',account_label_exists:'Kontot finns redan. Välj det i listan.',review_changed:'Transaktionen har ändrats. Ladda om listan innan du försöker igen.',invalid_review:'Kontrollera kategori och företagsbelopp.',draft_changed:'Utkastet har redan sparats eller ändrats. Ladda om listan.'};
 async function request<T>(path:string,method='GET',body?:unknown):Promise<T>{
   const headers:Record<string,string>={};
   if(method!=='GET'){
@@ -24,6 +25,8 @@ async function request<T>(path:string,method='GET',body?:unknown):Promise<T>{
   return response.json() as Promise<T>;
 }
 export const bankApi={
+  confirmLinks:(month:string,links:LinkInput[])=>request<{count:number}>('/costs/'+encodeURIComponent(month)+'/links','PUT',{links,confirmed:true}),
+  releaseLink:(linkId:string)=>request<{count:number}>('/links/release','PUT',{linkId,confirmed:true}),
   costMonths:()=>request<BankCostMonth[]>('/cost-months'),
   monthCosts:(month:string)=>request<BankRow[]>('/costs/'+encodeURIComponent(month)),
   reviewMonth:(month:string,rows:ReviewInput[])=>request<{count:number}>('/costs/'+encodeURIComponent(month)+'/reviews','PUT',{rows,confirmed:true}),
