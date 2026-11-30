@@ -231,6 +231,12 @@ Console.WriteLine("Lease validation checks passed.");
 
 // Bank merchant classification is a suggestion, not an accounting decision.
 Check(BankMerchantRules.Suggest("Kortköp Glimra Stockholm", -199m) == new BankMerchantSuggestion("likely_business", "car_wash"), "car wash");
+Check(BankMerchantRules.Suggest("DAECKIA", -1250m).Category=="tyres","curated alias");
+Check(BankMerchantRules.Suggest("PROTECTOR FORSAKRING", -1250m).Category=="insurance","curated insurance");
+Check(BankReviewLearning.Build(new (string,string,string?)[]{("Merchant","business","parking")}).Count==0,"single review does not teach");
+Check(BankReviewLearning.Build(new (string,string,string?)[]{("Merchant","business","parking"),(" merchant ","business","parking")})["MERCHANT"].Category=="parking","consistent feedback teaches");
+Check(BankReviewLearning.Build(new (string,string,string?)[]{("Merchant","business","parking"),("Merchant","private",null)}).Count==0,"contradictory feedback does not teach");
+Check(BankReviewLearning.Build(new (string,string,string?)[]{("Merchant","business","diesel"),("Merchant","business","petrol")})["MERCHANT"].Category=="fuel_or_vehicle_purchase","never infer fuel type");
 Check(BankMerchantRules.Suggest("Däckia", -1250m) == new BankMerchantSuggestion("likely_business", "tyres"), "tyres");
 Check(BankMerchantRules.Suggest("CIRCLE K 123", -849m).Category == "fuel_or_vehicle_purchase", "fuel merchant ambiguous");
 Check(BankMerchantRules.Suggest("ICA MAXI", -500m).Queue == "likely_private", "private review group");
