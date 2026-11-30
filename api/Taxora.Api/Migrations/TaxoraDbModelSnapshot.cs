@@ -18,6 +18,18 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
 
         NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+        modelBuilder.Entity<BankAiSuggestion>(b =>
+        {
+            b.Property<Guid>("TransactionId").ValueGeneratedNever().HasColumnType("uuid");
+            b.Property<string>("Queue").IsRequired().HasMaxLength(32).HasColumnType("character varying(32)");
+            b.Property<string>("Category").HasMaxLength(40).HasColumnType("character varying(40)");
+            b.Property<string>("Model").IsRequired().HasMaxLength(128).HasColumnType("character varying(128)");
+            b.Property<int>("StrategyVersion").HasColumnType("integer");
+            b.Property<DateTimeOffset>("AnalyzedAt").HasColumnType("timestamp with time zone");
+            b.HasKey("TransactionId");
+            b.ToTable("BankAiSuggestions");
+            b.HasOne<BankImportTransaction>().WithMany().HasForeignKey("TransactionId").OnDelete(DeleteBehavior.Restrict);
+        });
         modelBuilder.Entity<BankDocumentLink>(b =>
         {
             b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");

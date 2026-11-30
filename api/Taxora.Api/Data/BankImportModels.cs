@@ -79,3 +79,14 @@ public sealed class BankDocumentLink
     public Guid? ReleasedByUserId { get; set; }
     public DateTimeOffset? ReleasedAt { get; set; }
 }
+
+// Cached suggestions, independent of confirmed reviews.
+public sealed class BankAiSuggestion
+{
+    public Guid TransactionId { get; set; }
+    public string Queue { get; set; } = "";
+    public string? Category { get; set; }
+    public string Model { get; set; } = "";
+    public int StrategyVersion { get; set; }
+    public DateTimeOffset AnalyzedAt { get; set; }
+}

@@ -18,6 +18,7 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
     public DbSet<OrganizationSubscription> OrganizationSubscriptions => Set<OrganizationSubscription>();
     public DbSet<SubscriptionChange> SubscriptionChanges => Set<SubscriptionChange>();
     public DbSet<SyncRun> SyncRuns => Set<SyncRun>();
+    public DbSet<BankAiSuggestion> BankAiSuggestions => Set<BankAiSuggestion>();
     public DbSet<BankDocumentLink> BankDocumentLinks => Set<BankDocumentLink>();
     public DbSet<BankTransactionReview> BankTransactionReviews => Set<BankTransactionReview>();
     public DbSet<ManualExpenseDraft> ManualExpenseDrafts => Set<ManualExpenseDraft>();
@@ -37,6 +38,16 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        modelBuilder.Entity<BankAiSuggestion>(entity =>
+        {
+            entity.ToTable("BankAiSuggestions");
+            entity.HasKey(x => x.TransactionId);
+            entity.Property(x => x.TransactionId).ValueGeneratedNever();
+            entity.Property(x => x.Queue).HasMaxLength(32).IsRequired();
+            entity.Property(x => x.Category).HasMaxLength(40);
+            entity.Property(x => x.Model).HasMaxLength(128).IsRequired();
+            entity.HasOne<BankImportTransaction>().WithMany().HasForeignKey(x => x.TransactionId).OnDelete(DeleteBehavior.Restrict);
+        });
         modelBuilder.Entity<BankDocumentLink>(entity =>
         {
             entity.HasKey(x=>x.Id);
