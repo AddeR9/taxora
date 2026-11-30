@@ -11,7 +11,7 @@ namespace Taxora.Api.Accounting;
 public sealed record BankWorkbookTemplate(string Id, string Sheet, string[] Header, int HeaderRow,
     int DateColumn, int DescriptionColumn, int AmountColumn, int BalanceColumn, bool Descending);
 public sealed record BankWorkbookResult(bool Candidate, string? Format, DateOnly? Start, DateOnly? End,
-    string? Csv, int Count, string? Error);
+    string? Csv, int Count, string? Error, string? AccountReference = null);
 
 public static class BankWorkbookImport
 {
@@ -82,6 +82,23 @@ public static class BankWorkbookImport
         else return false;
         return Math.Abs(amount)<100_000_000_000_000m && decimal.Round(amount,2)==amount;
     }
+    // Only the explicit account field in an approved template may establish identity.
+    // Preserve leading zeros in text, never use a filename or the last four digits.
+    public static string? NormalizeAccount(object? value)
+    {
+        string? text=value switch {
+            string s=>s.Trim(),
+            double n when double.IsFinite(n) && n>=0 && n<=999999999999999d && Math.Truncate(n)==n => n.ToString("0",Inv),
+            int n when n>=0=>n.ToString(Inv),
+            _=>null
+        };
+        if(text is null || !Regex.IsMatch(text,@"^[0-9][0-9 \-]{4,29}[0-9]$")) return null;
+        var digits=text.Replace(" ","").Replace("-","");
+        return digits.Length is >=6 and <=18 ? digits : null;
+    }
+    public static string AccountIdentity(Guid organization,string reference)=>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(
+            "bank-account-v1|"+organization.ToString("N")+"|skandia|"+reference)));
     public static BankWorkbookResult ParseRows(string sheet,IReadOnlyList<object?[]> rows,DateOnly today)
     {
         var template=Templates.SingleOrDefault(t=>t.Sheet==sheet && rows.Count>t.HeaderRow &&
@@ -120,6 +137,6 @@ public static class BankWorkbookImport
         }
         var parsed=BankCsvImport.Parse(csv.ToString(),start,end,today);
         if(parsed.Error is not null || parsed.Rows.Count!=count) return Invalid(true,parsed.Error??"invalid_bank_row");
-        return new(true,template.Id,start,end,csv.ToString(),count,null);
+        return new(true,template.Id,start,end,csv.ToString(),count,null,NormalizeAccount(Cell(rows[0],1)));
     }
 }

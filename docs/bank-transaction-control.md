@@ -54,3 +54,6 @@ business/mixed expense directly, using the existing immutable review history. No
 automatic private decision, VAT, ledger entry, AI call or assertion of bank reconciliation.
 For company and mixed accounts all flows still need separate reconciliation. No manual
 draft matching or automated merchant industry discovery in this increment.
+
+## Unified upload
+Validated Skandia workbooks identify an account from the explicit account field, not file name or masked suffix. Organization-scoped identity and unique index prevent a second account for known identities. Only the masked suffix is returned to the browser; legacy accounts require explicit selection/binding, verified against previously retained native originals. Known accounts import directly. New accounts ask for type inline, CSV without metadata asks for account and full period. Unconfirmed files remain in memory until confirmed; no modal or duplicate file picker. Unknown formats still fail closed. No accounting decisions are inferred from the upload.

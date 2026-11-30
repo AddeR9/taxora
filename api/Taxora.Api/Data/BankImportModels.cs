@@ -8,6 +8,7 @@ public sealed class BankImportAccount
     public string Label { get; set; } = "";
     public string NormalizedLabel { get; set; } = "";
     public string Kind { get; set; } = "";
+    public string? BankIdentity { get; set; }
     public Guid CreatedByUserId { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }

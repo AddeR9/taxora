@@ -10,7 +10,7 @@ namespace Taxora.Api.Accounting;
 public static class BankImportEndpoints
 {
     public sealed record AccountInput(string? Label, string? Kind, bool Confirmed);
-    public sealed record ImportInput(Guid AccountId, DateOnly PeriodStart, DateOnly PeriodEnd, string? Csv, bool Confirmed, string? WorkbookBase64 = null);
+    public sealed record ImportInput(Guid AccountId, DateOnly PeriodStart, DateOnly PeriodEnd, string? Csv, bool Confirmed, string? WorkbookBase64 = null, string? NewAccountKind = null);
     public sealed record WorkbookInput(string? WorkbookBase64);
     private static async Task<(Guid User, Guid Organization)?> Owner(HttpContext http, TaxoraDb db, CancellationToken ct)
     {
@@ -19,7 +19,7 @@ public static class BankImportEndpoints
         if (memberships.Count != 1 || memberships[0].Role is not ("owner" or "admin")) return null;
         return (user, memberships[0].OrganizationId);
     }
-    private static object AccountDto(BankImportAccount a) => new { a.Id, a.Label, a.Kind, currency = "SEK" };
+    private static object AccountDto(BankImportAccount a) => new { a.Id, a.Label, a.Kind, identified=a.BankIdentity!=null, currency = "SEK" };
     private static object BatchDto(BankImportBatch b, bool alreadyImported = false) => new {
         b.Id, b.AccountId, b.PeriodStart, b.PeriodEnd, b.RowCount, b.CreatedAt, currency = "SEK", workbookFormat=b.WorkbookFormat, alreadyImported
     };
@@ -76,13 +76,17 @@ public static class BankImportEndpoints
         api.MapPost("/inspect-workbook", async (WorkbookInput input, HttpContext http, TaxoraDb db, IAntiforgery csrf, CancellationToken ct) =>
         {
             http.Response.Headers.CacheControl = "no-store";
-            if (await Owner(http,db,ct) is null) return Results.StatusCode(403);
+            var owner=await Owner(http,db,ct);
+            if (owner is null) return Results.StatusCode(403);
             if (!await csrf.IsRequestValidAsync(http)) return Results.BadRequest();
             var bytes=BankWorkbookImport.Decode(input.WorkbookBase64);
             if(bytes is null) return Results.BadRequest(new {code="bank_file_size"});
             var result=BankWorkbookImport.Read(bytes,DateOnly.FromDateTime(DateTime.UtcNow));
             if(result.Error is not null) return Results.BadRequest(new {code=result.Error});
-            return Results.Ok(new {format=result.Format,periodStart=result.Start,periodEnd=result.End,rowCount=result.Count});
+            var identity=result.AccountReference is string reference ? BankWorkbookImport.AccountIdentity(owner.Value.Organization,reference):null;
+            var account=identity is null?null:await db.BankImportAccounts.AsNoTracking().SingleOrDefaultAsync(a=>a.OrganizationId==owner.Value.Organization&&a.BankIdentity==identity,ct);
+            return Results.Ok(new {format=result.Format,periodStart=result.Start,periodEnd=result.End,rowCount=result.Count,
+                accountId=account?.Id,accountLabel=account?.Label,accountSuffix=result.AccountReference is string number?number[^4..]:null});
         }).RequireRateLimiting("profile-update").WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(4_000_000));
 
         api.MapPost("/batches", async (ImportInput input, HttpContext http, TaxoraDb db, IAntiforgery csrf, CancellationToken ct) =>
@@ -91,11 +95,11 @@ public static class BankImportEndpoints
             var owner = await Owner(http, db, ct);
             if (owner is null) return Results.StatusCode(403);
             if (!await csrf.IsRequestValidAsync(http) || !input.Confirmed) return Results.BadRequest();
-            if (!await db.BankImportAccounts.AnyAsync(a => a.Id == input.AccountId && a.OrganizationId == owner.Value.Organization, ct))
-                return Results.NotFound();
+            if(input.NewAccountKind is not (null or "business" or "private" or "mixed")) return Results.BadRequest();
             var today=DateOnly.FromDateTime(DateTime.UtcNow);
             byte[]? workbook=null;
             string? workbookFormat=null;
+            string? reference=null;
             string? csv=input.Csv;
             if(input.WorkbookBase64 is not null)
             {
@@ -105,7 +109,7 @@ public static class BankImportEndpoints
                 var result=BankWorkbookImport.Read(workbook,today);
                 if(result.Error is not null) return Results.BadRequest(new {code=result.Error});
                 if(result.Start!=input.PeriodStart || result.End!=input.PeriodEnd) return Results.BadRequest(new {code="invalid_bank_period"});
-                csv=result.Csv;workbookFormat=result.Format;
+                csv=result.Csv;workbookFormat=result.Format;reference=result.AccountReference;
             }
             var parsed = BankCsvImport.Parse(csv, input.PeriodStart, input.PeriodEnd, today);
             if (parsed.Error is not null) return Results.BadRequest(new { code = parsed.Error });
@@ -113,13 +117,57 @@ public static class BankImportEndpoints
             {
                 // Serializable read/write prevents two simultaneous overlapping imports from both committing.
                 await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+                var org=owner.Value.Organization;
+                var identity=reference is null?null:BankWorkbookImport.AccountIdentity(org,reference);
+                var matched=identity is null?null:await db.BankImportAccounts.SingleOrDefaultAsync(a=>a.OrganizationId==org&&a.BankIdentity==identity,ct);
+                BankImportAccount? account=null;
+                if(input.AccountId!=Guid.Empty)
+                {
+                    account=await db.BankImportAccounts.SingleOrDefaultAsync(a=>a.Id==input.AccountId&&a.OrganizationId==org,ct);
+                    if(account is null)return Results.NotFound();
+                    if(identity is not null && ((matched is not null && matched.Id!=account.Id) ||
+                       (account.BankIdentity is not null && account.BankIdentity!=identity)))
+                        return Results.Conflict(new {code="bank_account_mismatch"});
+                    // A legacy account may only be bound after checking all existing native originals.
+                    if(identity is not null && account.BankIdentity is null)
+                    {
+                        var originals=await db.BankImportBatches.AsNoTracking().Where(b=>b.AccountId==account.Id&&b.OriginalWorkbook!=null).Select(b=>b.OriginalWorkbook!).ToListAsync(ct);
+                        foreach(var original in originals)
+                        {
+                            var prior=BankWorkbookImport.Read(original,today);
+                            if(prior.Error is not null || prior.AccountReference!=reference)
+                                return Results.Conflict(new {code="bank_account_mismatch"});
+                        }
+                        account.BankIdentity=identity;
+                    }
+                }
+                else if(matched is not null) account=matched;
+                else
+                {
+                    if(input.NewAccountKind is null)return Results.BadRequest(new {code="bank_account_required"});
+                    // Avoid duplicating an existing legacy CSV/native import under a new account.
+                    if(await (from b in db.BankImportBatches join a in db.BankImportAccounts on b.AccountId equals a.Id
+                        where a.OrganizationId==org && a.BankIdentity==null && b.Fingerprint==parsed.Fingerprint select b.Id).AnyAsync(ct))
+                        return Results.Conflict(new {code="bank_existing_account"});
+                    var prefix=reference is not null?"Skandia •••• "+reference[^4..]:input.NewAccountKind=="business"?"Företagskonto":input.NewAccountKind=="mixed"?"Blandat konto":"Privat konto";
+                    var id=Guid.NewGuid();
+                    var label=prefix+" · "+id.ToString("N")[..6];
+                    account=new BankImportAccount {Id=id,OrganizationId=org,CreatedByUserId=owner.Value.User,Kind=input.NewAccountKind,
+                        Label=label,NormalizedLabel=label.ToUpperInvariant(),BankIdentity=identity};
+                    db.BankImportAccounts.Add(account);
+                }
                 var existing = await db.BankImportBatches.AsNoTracking().FirstOrDefaultAsync(b =>
-                    b.AccountId == input.AccountId && b.Fingerprint == parsed.Fingerprint, ct);
-                if (existing is not null) return Results.Ok(BatchDto(existing, true));
-                if (await db.BankImportBatches.AnyAsync(b => b.AccountId == input.AccountId &&
+                    b.AccountId == account.Id && b.Fingerprint == parsed.Fingerprint, ct);
+                if (existing is not null)
+                {
+                    // Persist an explicit legacy identity binding even for duplicate content.
+                    await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);
+                    return Results.Ok(BatchDto(existing,true));
+                }
+                if (await db.BankImportBatches.AnyAsync(b => b.AccountId == account.Id &&
                     b.PeriodStart <= input.PeriodEnd && b.PeriodEnd >= input.PeriodStart, ct))
                     return Results.Conflict(new { code = "overlapping_period_review" });
-                var batch = new BankImportBatch { AccountId = input.AccountId, PeriodStart = input.PeriodStart,
+                var batch = new BankImportBatch { AccountId = account.Id, PeriodStart = input.PeriodStart,
                     PeriodEnd = input.PeriodEnd, Fingerprint = parsed.Fingerprint!, OriginalCsv = csv!, OriginalWorkbook=workbook, WorkbookFormat=workbookFormat,
                     RowCount = parsed.Rows.Count, CreatedByUserId = owner.Value.User };
                 db.BankImportBatches.Add(batch);

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BankWorkspace } from './BankWorkspace';
-import type { BankWorkspaceHandle } from './BankWorkspace';
+import {BankUpload,inspectBankUpload} from './BankUpload';
+import type {PendingBankUpload} from './BankUpload';
 import { IncomeStatementCard, readIncome } from './IncomeStatementCard';
 import { IncomeSourceIcon } from './IncomeSourceIcon';
 import { ReportActionsMenu } from './ReportActionsMenu';
@@ -91,7 +92,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
   const documentMonths = availableYears.flatMap(y => Array.from({ length: y === currentYear ? currentMonth : 12 }, (_, i) => `${y}-${String((y === currentYear ? currentMonth : 12) - i).padStart(2, '0')}`));
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
-  const bankWorkspace = useRef<BankWorkspaceHandle>(null);
+  const [pendingBanks,setPendingBanks]=useState<PendingBankUpload[]>([]);
   const locked = useRef(true);
   const revision = useRef(0);
   useEffect(() => {
@@ -162,10 +163,10 @@ export function MonthlyReports({ reports, onReportsChanged }: {
     let duplicates = 0;
     const reportMonthKeys = new Set<string>();
     let importedMonths = 0;
-    let pendingBank:File|null=null;
-    const queueBank=(file:File)=>{if(!pendingBank)pendingBank=file;else failed.push(file.name+': importera detta kontoutdrag separat efter det första.');};
+    let importedBanks=0;
+    const queueBank=async(file:File)=>{try{const result=await inspectBankUpload(file);if('file' in result)setPendingBanks(old=>[...old,result]);else if(result.alreadyImported)duplicates++;else importedBanks++;}catch(e){failed.push(file.name+': '+(e instanceof Error?e.message:'Kontoutdraget kunde inte läsas.'));}};
     for (const file of files) {
-      if(/\.csv$/i.test(file.name)){queueBank(file);continue;}
+      if(/\.csv$/i.test(file.name)){await queueBank(file);continue;}
       try {
         const result = await uploadDocument(file);
         if (result.reportImported) {
@@ -175,12 +176,13 @@ export function MonthlyReports({ reports, onReportsChanged }: {
         } else { setDocuments(old => [result.document, ...old]); saved++; if (isIncomeDocument(result.document) && result.document.month) reportMonthKeys.add(result.document.month); }
       }
       catch (e) {
-        if (e instanceof DocumentRequestError && e.code === 'bank_statement') queueBank(file);
+        if (e instanceof DocumentRequestError && e.code === 'bank_statement') await queueBank(file);
         else if (e instanceof DocumentRequestError && e.code === 'duplicate_document') duplicates++;
         else failed.push(file.name + ': ' + (e instanceof Error ? e.message : 'Det gick inte att spara filen.'));
       }
     }
-    if (saved || duplicates || importedMonths) setUploadNotice([
+    if (saved || duplicates || importedMonths || importedBanks) setUploadNotice([
+      importedBanks ? `${importedBanks} kontoutdrag importerade.` : '',
       importedMonths ? (importedMonths === 1 ? 'Åkarnet: 1 månad importerad.' : `Åkarnet: ${importedMonths} månader importerade.`) : '',
       saved ? (saved === 1 ? '1 underlag sparat.' : saved + ' underlag sparade.') : '',
       duplicates ? (duplicates === 1 ? 'Ett underlag finns redan.' : duplicates + ' underlag finns redan.') + ' Ingen dubblett skapades.' : ''
@@ -199,7 +201,6 @@ export function MonthlyReports({ reports, onReportsChanged }: {
       catch { failed.push('Listan kunde inte uppdateras. Försök igen.'); }
     }
     if (failed.length) setError(failed.join(' · '));
-    if(pendingBank)bankWorkspace.current?.openImport(pendingBank);
   }); };
   const updateDocument = (id: string, changes: Partial<Pick<DraftDocument, 'month' | 'kind'>>) => { void perform(async () => {
     const doc = documents.find(d => d.id === id);
@@ -272,8 +273,9 @@ export function MonthlyReports({ reports, onReportsChanged }: {
   const position = availableYears.indexOf(year);
 
   return <div className="taxora-accounting-workspace">
-    <DocumentUpload documents={documents} onAdd={addDocuments} onUpdate={updateDocument} onRemove={removeDocument} onRetry={retryDocument} months={documentMonths} busy={busy} error={error} uploadNotice={uploadNotice} onReload={reloadDocuments} onBankImport={()=>bankWorkspace.current?.openImport()}/>
-    <BankWorkspace ref={bankWorkspace} documents={documents}/>
+    <DocumentUpload documents={documents} onAdd={addDocuments} onUpdate={updateDocument} onRemove={removeDocument} onRetry={retryDocument} months={documentMonths} busy={busy} error={error} uploadNotice={uploadNotice} onReload={reloadDocuments}/>
+    {pendingBanks.length>0&&<BankUpload key={pendingBanks[0].id} item={pendingBanks[0]} disabled={busy} onCancel={()=>setPendingBanks(old=>old.slice(1))} onComplete={result=>{setPendingBanks(old=>old.slice(1));setUploadNotice(result.alreadyImported?"Kontoutdraget finns redan. Ingen dubblett skapades.":`Kontoutdrag sparat · ${result.rowCount} transaktioner.`);}}/>}
+    <BankWorkspace documents={documents}/>
     <section className="taxora-reports-card" aria-labelledby="taxora-monthly-title">
     <div className="taxora-reports-heading">
       <h2 id="taxora-monthly-title">Månadsöversikt</h2>

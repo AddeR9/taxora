@@ -22,7 +22,7 @@ const supported = /\.(pdf|jpe?g|png|webp|xls|xlsx|csv)$/i;
 export const isIncomeDocument = (doc: DraftDocument) => doc.analysisState === 'income_review' || !!doc.incomeStatementJson;
 const manualReport = (doc: DraftDocument) => doc.analysisState === "manual_akarnet";
 
-export function DocumentUpload({ documents, onAdd, onUpdate, onRemove, onRetry, months, busy, error, uploadNotice, onReload, onBankImport }: {
+export function DocumentUpload({ documents, onAdd, onUpdate, onRemove, onRetry, months, busy, error, uploadNotice, onReload }: {
   documents: DraftDocument[];
   onAdd: (files: File[]) => void;
   busy: boolean; error: string; uploadNotice: string; onReload: () => void;
@@ -30,7 +30,6 @@ export function DocumentUpload({ documents, onAdd, onUpdate, onRemove, onRetry, 
   onRemove: (id: string) => void;
   onRetry: (id: string) => void;
   months: string[];
-  onBankImport: () => void;
 }) {
   const fileInput = useRef<HTMLInputElement>(null);
   const cameraInput = useRef<HTMLInputElement>(null);
@@ -54,7 +53,7 @@ export function DocumentUpload({ documents, onAdd, onUpdate, onRemove, onRetry, 
   return <section className="taxora-doc-upload" aria-labelledby="taxora-doc-title">
     <span className="portal-step">STEG 1</span>
     <h2 id="taxora-doc-title">Bifoga underlag</h2>
-    <p>Samla företagets kvitton, fakturor och månadsrapporter på ett ställe. Kontoutdrag identifieras och kontot bekräftas innan import.</p>
+    <p>Samla företagets kvitton, fakturor och månadsrapporter på ett ställe. Kontoutdrag sorteras automatiskt. Vi frågar bara om uppgifter som saknas.</p>
     <div className={'taxora-drop-area' + (dragging ? ' is-dragging' : '')}
       onDragOver={event => { event.preventDefault(); setDragging(true); }}
       onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false); }}
@@ -67,7 +66,6 @@ export function DocumentUpload({ documents, onAdd, onUpdate, onRemove, onRetry, 
       <button type="button" className="taxora-doc-primary" disabled={busy} onClick={() => fileInput.current?.click()}>＋ Välj filer</button>
       <button type="button" className="taxora-doc-link" disabled={busy} onClick={() => cameraInput.current?.click()}>Fotografera kvitto</button>
       <small>PDF, bilder, Excel och CSV · Max 25 MB (kontoutdrag Excel 2 MB)</small>
-      <button type="button" className="taxora-bank-secondary" onClick={onBankImport}>Importera kontoutdrag</button>
     </div>
     <p className="taxora-doc-preview-note">Dina underlag sparas. Om du har en ansluten redovisningsbyrå delas de även med byrån.</p>
     {busy && <p role="status">Bearbetar underlag …</p>}

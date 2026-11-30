@@ -69,6 +69,8 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
             entity.Property(x=>x.NormalizedLabel).HasMaxLength(80);
             entity.Property(x=>x.Kind).HasMaxLength(16);
             entity.HasIndex(x=>new {x.OrganizationId,x.NormalizedLabel}).IsUnique();
+            entity.Property(x=>x.BankIdentity).HasMaxLength(64);
+            entity.HasIndex(x=>new {x.OrganizationId,x.BankIdentity}).IsUnique();
             entity.HasIndex(x=>x.CreatedByUserId);
             entity.HasOne<Organization>().WithMany().HasForeignKey(x=>x.OrganizationId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<TaxoraUser>().WithMany().HasForeignKey(x=>x.CreatedByUserId).OnDelete(DeleteBehavior.Restrict);

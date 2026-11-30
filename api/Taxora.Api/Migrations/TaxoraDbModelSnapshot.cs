@@ -63,6 +63,8 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
             b.Property<DateTimeOffset>("CreatedAt").HasColumnType("timestamp with time zone");
             b.HasKey("Id");
             b.HasIndex("OrganizationId","NormalizedLabel").IsUnique();
+            b.Property<string>("BankIdentity").HasMaxLength(64).HasColumnType("character varying(64)");
+            b.HasIndex("OrganizationId","BankIdentity").IsUnique();
             b.HasIndex("CreatedByUserId");
             b.ToTable("BankImportAccounts");
         });

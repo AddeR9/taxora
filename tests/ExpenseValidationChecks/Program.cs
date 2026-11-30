@@ -303,3 +303,10 @@ Check(BankMerchantRules.Suggest("UBER EATS", 100m).Queue=="review","food deliver
 Check(BankMerchantRules.Suggest("WASH WORLD", -199m).Category=="car_wash","prioritize wash");
 Check(BankMerchantRules.Suggest("FOLKSAM", -1250m).Category=="insurance","prioritize insurance");
 Check(BankMerchantRules.Suggest("IONITY", -199m).Category=="charging","prioritize charging");
+
+Check(BankWorkbookImport.NormalizeAccount("0012-345 678")=="0012345678","account text preserves leading zeros");
+Check(BankWorkbookImport.NormalizeAccount("TESTKONTO") is null,"no identity guessed from invalid account field");
+Check(BankWorkbookImport.NormalizeAccount(123456.5d) is null,"reject fractional account identity");
+var accountOrg=Guid.NewGuid();
+Check(BankWorkbookImport.AccountIdentity(accountOrg,"1234567890")!=BankWorkbookImport.AccountIdentity(accountOrg,"2234567890"),"same suffix not same account");
+Check(BankWorkbookImport.AccountIdentity(accountOrg,"1234567890")!=BankWorkbookImport.AccountIdentity(Guid.NewGuid(),"1234567890"),"organization scoped identity");

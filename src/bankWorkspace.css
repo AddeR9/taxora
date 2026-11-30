@@ -34,3 +34,12 @@
 .taxora-bank-group-toggle[aria-expanded=true]{background:#e8eef5}
 .taxora-bank-group-content:not([hidden]){display:grid;gap:12px;padding:12px}
 .taxora-bank-group-toggle:focus-visible{outline:2px solid #0c2344;outline-offset:2px}
+
+.taxora-bank-inline{display:grid;gap:12px;border:1px solid #d7dde6;border-radius:8px;padding:16px;background:#fff;color:#0c2344}
+.taxora-bank-inline h3,.taxora-bank-inline p{margin:0}
+.taxora-bank-inline label{display:grid;gap:5px;font-size:14px}
+.taxora-bank-inline .taxora-bank-check{display:flex;align-items:center;gap:10px;min-height:44px}
+.taxora-bank-inline fieldset{border:0;padding:0;margin:0}
+.taxora-bank-inline legend{font-weight:650;margin-bottom:6px}
+.taxora-bank-inline select,.taxora-bank-inline input[type=date]{font:inherit;min-height:44px;width:100%;box-sizing:border-box;border:1px solid #9aa9bc;border-radius:6px;padding:8px;color:#0c2344;background:#fff}
+.taxora-bank-dates{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
