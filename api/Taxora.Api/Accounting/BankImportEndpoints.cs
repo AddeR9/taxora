@@ -59,8 +59,20 @@ public static class BankImportEndpoints
             var matches=matchAvailable?BankDocumentMatching.Find(payments,documents.Select(d=>new BankMatchDocument(d.Id,d.DocumentDate!.Value,d.Supplier!,d.GrossAmount!.Value))):new Dictionary<Guid,BankMatchHint>();
             return (matches,documents.ToDictionary(d=>d.Id,d=>d.Revision),matchAvailable);
     }
-    private static BankMerchantSuggestion EffectiveSuggestion(BankImportTransaction row, IReadOnlyDictionary<Guid,BankAiSuggestion> cached)
-        => cached.TryGetValue(row.Id,out var ai) && row.Amount<0
+    private static async Task<IReadOnlyDictionary<string,BankMerchantSuggestion>> LearnedSuggestions(
+        TaxoraDb db,Guid org,CancellationToken ct)
+    {
+        var evidence=await (from t in OwnedTransactions(db,org)
+            join r in db.BankTransactionReviews.AsNoTracking() on t.Id equals r.TransactionId
+            where t.Amount<0&&!db.BankTransactionReviews.Any(o=>o.TransactionId==r.TransactionId&&o.Version>r.Version)
+            select new {t.Description,r.Decision,r.Category}).Take(20001).ToListAsync(ct);
+        // Never learn from a truncated set that could hide contradictory reviews.
+        return evidence.Count>20000 ? new Dictionary<string,BankMerchantSuggestion>()
+            : BankReviewLearning.Build(evidence.Select(x=>(x.Description,x.Decision,x.Category)));
+    }
+
+    private static BankMerchantSuggestion EffectiveSuggestion(BankImportTransaction row, IReadOnlyDictionary<Guid,BankAiSuggestion> cached, IReadOnlyDictionary<string,BankMerchantSuggestion> learned)
+        => row.Amount<0 && learned.TryGetValue(BankReviewLearning.Key(row.Description),out var hint) ? hint : cached.TryGetValue(row.Id,out var ai) && row.Amount<0
             ? new(ai.Queue,ai.Category) : BankMerchantRules.Suggest(row.Description,row.Amount);
 
     public static void MapBankImportEndpoints(this WebApplication app)
@@ -247,7 +259,8 @@ public static class BankImportEndpoints
                 &&!db.BankAiSuggestions.Any(s=>s.TransactionId==t.Id)
                 &&!db.BankTransactionReviews.Any(r=>r.TransactionId==t.Id))
                 .OrderBy(t=>t.RowNumber).ToListAsync(ct);
-            var candidates=rows.Where(t=>BankMerchantRules.Suggest(t.Description,t.Amount).Queue=="review"
+            var learned=await LearnedSuggestions(db,owner.Value.Organization,ct);
+            var candidates=rows.Where(t=>!learned.ContainsKey(BankReviewLearning.Key(t.Description))&&BankMerchantRules.Suggest(t.Description,t.Amount).Queue=="review"
                 &&!string.IsNullOrWhiteSpace(t.Description)&&t.Description.Length<=500
                 &&!t.Description.Any(char.IsControl))
                 .Take(BankTransactionAnalyzer.MaxBatchSize+1).ToArray();
@@ -279,9 +292,10 @@ public static class BankImportEndpoints
                 .OrderBy(r => r.RowNumber).ToListAsync(ct);
             var latest = await db.BankTransactionReviews.AsNoTracking().Where(r => db.BankImportTransactions.Any(t => t.Id == r.TransactionId && t.BatchId == batchId))
                 .Where(r => !db.BankTransactionReviews.Any(other => other.TransactionId == r.TransactionId && other.Version > r.Version)).ToDictionaryAsync(r => r.TransactionId, ct);
+            var learned=await LearnedSuggestions(db,owner.Value.Organization,ct);
             var cached=await db.BankAiSuggestions.AsNoTracking().Where(s=>db.BankImportTransactions.Any(t=>t.Id==s.TransactionId&&t.BatchId==batchId)).ToDictionaryAsync(s=>s.TransactionId,ct);
             return Results.Ok(rows.Select(r => new { r.Id, r.RowNumber, r.BookingDate, r.Description, r.Amount,
-                currency = "SEK", suggestion = EffectiveSuggestion(r,cached), review = ReviewDto(latest.GetValueOrDefault(r.Id)) }));
+                currency = "SEK", suggestion = EffectiveSuggestion(r,cached,learned), review = ReviewDto(latest.GetValueOrDefault(r.Id)) }));
         });
 
         api.MapPut("/batches/{batchId:guid}/reviews", async (Guid batchId, ReviewRequest input, HttpContext http, TaxoraDb db, IAntiforgery csrf, CancellationToken ct) =>
@@ -353,6 +367,7 @@ public static class BankImportEndpoints
             var ids=rows.Select(t=>t.Id).ToArray();
             var latest=await db.BankTransactionReviews.AsNoTracking().Where(r=>ids.Contains(r.TransactionId))
                 .Where(r=>!db.BankTransactionReviews.Any(o=>o.TransactionId==r.TransactionId&&o.Version>r.Version)).ToDictionaryAsync(r=>r.TransactionId,ct);
+            var learned=await LearnedSuggestions(db,owner.Value.Organization,ct);
             var cached=await db.BankAiSuggestions.AsNoTracking().Where(s=>ids.Contains(s.TransactionId)).ToDictionaryAsync(s=>s.TransactionId,ct);
             var (matches,revisions,matchAvailable)=await MatchCandidates(db,owner.Value.Organization,start,end,ct);
             var active=await db.BankDocumentLinks.AsNoTracking().Where(l=>ids.Contains(l.TransactionId)&&l.ReleasedAt==null).ToDictionaryAsync(l=>l.TransactionId,ct);
@@ -375,7 +390,7 @@ public static class BankImportEndpoints
                 return new {state=hint.State,documentId=id,documentRevision=id.HasValue&&revisions.TryGetValue(id.Value,out var revision)?(Guid?)revision:null,linkId=(Guid?)null};
             }
             return Results.Ok(rows.Select(r=>new {r.Id,r.RowNumber,r.BookingDate,r.Description,r.Amount,currency="SEK",
-                suggestion=EffectiveSuggestion(r,cached),review=ReviewDto(latest.GetValueOrDefault(r.Id)),
+                suggestion=EffectiveSuggestion(r,cached,learned),review=ReviewDto(latest.GetValueOrDefault(r.Id)),
                 documentMatch=MatchDto(r)}));
         });
         api.MapPut("/costs/{month}/reviews",async (string month,ReviewRequest input,HttpContext http,TaxoraDb db,IAntiforgery csrf,CancellationToken ct)=>
