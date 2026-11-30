@@ -314,3 +314,19 @@ Check(BankWorkbookImport.AccountIdentity(accountOrg,"1234567890")!=BankWorkbookI
 foreach(var station in new[]{"Circle K Kista","CIRCKEL K","CIRCLEK","ST1 Stockholm","Preem","OKQ8","OK Q8","INGO","Tanka","Gulf","Din-X","Shell"})
     Check(BankMerchantRules.Suggest(station,-125m)==new BankMerchantSuggestion("likely_business","fuel_or_vehicle_purchase"),"station candidate "+station);
 Check(BankMerchantRules.Suggest("ST1X", -125m).Queue=="review","do not match partial station name");
+
+{
+    var date=new DateOnly(2025,1,31);
+    var pay=new BankMatchPayment(Guid.NewGuid(),date.AddDays(1),"Kortköp Circle K Kista",-825m);
+    var receipt=new BankMatchDocument(Guid.NewGuid(),date,"Circle K Sverige AB",825m);
+    var match=BankDocumentMatching.Find(new[]{pay},new[]{receipt});
+    Check(match[pay.Id]==new BankMatchHint("suggested",receipt.Id),"unique merchant amount date match across month");
+    Check(BankDocumentMatching.Find(new[]{pay},new[]{receipt with {GrossAmount=825.01m}}).Count==0,"never approximate amount");
+    Check(BankDocumentMatching.Find(new[]{pay},new[]{receipt with {DocumentDate=date.AddDays(-3)}}).Count==0,"outside date window");
+    Check(BankDocumentMatching.Find(new[]{pay},new[]{receipt with {Supplier="ST1"}}).Count==0,"same amount not enough");
+    Check(BankDocumentMatching.Find(new[]{pay},new[]{receipt,receipt with {Id=Guid.NewGuid()}})[pay.Id].State=="ambiguous","duplicate document ambiguous");
+    var second=pay with {Id=Guid.NewGuid(),BookingDate=date.AddDays(-3)};
+    Check(BankDocumentMatching.Find(new[]{pay,second},new[]{receipt})[pay.Id].State=="ambiguous","competing debit across month boundary");
+    Check(BankDocumentMatching.Find(new[]{pay with {Amount=825m}},new[]{receipt}).Count==0,"refund not a match");
+    Check(BankDocumentMatching.Find(new[]{pay with {Description="Swish"}},new[]{receipt with {Supplier="Swish"}}).Count==0,"generic transfer is not merchant identity");
+}

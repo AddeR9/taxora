@@ -62,3 +62,5 @@
 .taxora-expense-manual h3,.taxora-expense-manual p{margin:0}
 .taxora-bank-workspace button:disabled{opacity:.55;cursor:not-allowed}
 @media(max-width:420px){.taxora-expense-row .taxora-bank-rowhead{gap:6px;font-size:14px}.taxora-expense-row .taxora-bank-rowhead>strong{font-size:13px}.taxora-expense-more{width:44px}.taxora-bank-group-toggle{gap:7px;padding:10px}}
+
+.taxora-bank-match{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px}.taxora-bank-match small{color:#1c6b45;font-weight:650}.taxora-bank-match a{color:#0c2344;font-size:13px;text-decoration:underline;padding:6px 0}

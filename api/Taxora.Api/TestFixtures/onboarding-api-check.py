@@ -177,6 +177,7 @@ for portal, email in [("taxi", "onboarding-taxi@example.test"), ("agency", "onbo
         month_path=bank_path + "/costs/2025-01"
         month_rows=request(month_path)
         assert len(month_rows)==3
+        assert all(r["documentMatch"]["state"]=="none" and r["documentMatch"]["documentId"] is None for r in month_rows)
         assert request(bank_path+"/cost-months")==[{"month":"2025-01","transactionCount":3,"confirmedCount":0,"confirmedAmount":0}]
         bulk=[{**choice,"version":2},{**choice,"transactionId":transactions[1]["id"]}]
         request(month_path+"/reviews","PUT",{"rows":bulk,"confirmed":True})

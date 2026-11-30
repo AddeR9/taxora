@@ -1,7 +1,8 @@
 export type BankAccount={id:string;label:string;kind:string;identified?:boolean};
 export type BankBatch={id:string;accountId:string;periodStart:string;periodEnd:string;rowCount:number;alreadyImported?:boolean;workbookFormat?:string|null};
 export type Review={version:number;decision:string;category:string|null;businessAmount:number|null};
-export type BankRow={id:string;rowNumber:number;bookingDate:string;description:string;amount:number;suggestion:{queue:string;category:string|null};review:Review};
+export type BankDocumentMatch={state:'suggested'|'ambiguous'|'none'|'unavailable';documentId?:string|null};
+export type BankRow={id:string;rowNumber:number;bookingDate:string;description:string;amount:number;suggestion:{queue:string;category:string|null};review:Review;documentMatch?:BankDocumentMatch};
 export type ReviewInput=Review&{transactionId:string};
 export type ManualDraft={id:string;expenseDate:string;merchant:string;amount:number;category:string;payment:string;documentId:string|null;note:string|null};
 export type BankCostMonth={month:string;transactionCount:number;confirmedCount:number;confirmedAmount:number};

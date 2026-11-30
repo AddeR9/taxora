@@ -284,8 +284,23 @@ public static class BankImportEndpoints
             var ids=rows.Select(t=>t.Id).ToArray();
             var latest=await db.BankTransactionReviews.AsNoTracking().Where(r=>ids.Contains(r.TransactionId))
                 .Where(r=>!db.BankTransactionReviews.Any(o=>o.TransactionId==r.TransactionId&&o.Version>r.Version)).ToDictionaryAsync(r=>r.TransactionId,ct);
+            // Include boundary transactions from every owned account, even private/unreviewed,
+            // so a receipt is not suggested for two payments across a month boundary.
+            var window=BankDocumentMatching.WindowDays;
+            var docStart=start.AddDays(-window);var docEnd=end.AddDays(window);
+            var paymentStart=start.AddDays(-2*window);var paymentEnd=end.AddDays(2*window);
+            var documents=await db.AccountingDocuments.AsNoTracking().Where(d=>d.OrganizationId==owner.Value.Organization&&d.ExcludedAt==null&&
+                (d.Kind=="receipt"||d.Kind=="invoice")&&d.IncomeStatementJson==null&&d.AnalysisState=="sorted"&&d.Currency=="SEK"&&
+                d.DocumentDate!=null&&d.DocumentDate>=docStart&&d.DocumentDate<docEnd&&d.Supplier!=null&&d.GrossAmount>0)
+                .Select(d=>new BankMatchDocument(d.Id,d.DocumentDate!.Value,d.Supplier!,d.GrossAmount!.Value)).Take(5001).ToListAsync(ct);
+            var payments=await OwnedTransactions(db,owner.Value.Organization).Where(t=>t.Amount<0&&t.BookingDate>=paymentStart&&t.BookingDate<paymentEnd)
+                .Select(t=>new BankMatchPayment(t.Id,t.BookingDate,t.Description,t.Amount)).Take(10001).ToListAsync(ct);
+            // Never use a truncated candidate set to claim a unique match.
+            var matchAvailable=documents.Count<=5000&&payments.Count<=10000;
+            var matches=matchAvailable?BankDocumentMatching.Find(payments,documents):new Dictionary<Guid,BankMatchHint>();
             return Results.Ok(rows.Select(r=>new {r.Id,r.RowNumber,r.BookingDate,r.Description,r.Amount,currency="SEK",
-                suggestion=BankMerchantRules.Suggest(r.Description,r.Amount),review=ReviewDto(latest.GetValueOrDefault(r.Id))}));
+                suggestion=BankMerchantRules.Suggest(r.Description,r.Amount),review=ReviewDto(latest.GetValueOrDefault(r.Id)),
+                documentMatch=matches.GetValueOrDefault(r.Id)??new BankMatchHint(matchAvailable?"none":"unavailable")}));
         });
         api.MapPut("/costs/{month}/reviews",async (string month,ReviewRequest input,HttpContext http,TaxoraDb db,IAntiforgery csrf,CancellationToken ct)=>
         {
