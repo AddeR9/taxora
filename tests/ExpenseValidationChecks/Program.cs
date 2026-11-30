@@ -228,3 +228,16 @@ foreach(var special in new[]{"lease_initial","lease_deposit","lease_buyout","lea
 Check(LoanPostingPreview.Breakdown(leaseLines,5050m) is null,"lease never loan");
 Check(LeaseRules.Breakdown(null,5050m) is null,"legacy lease not guessed");
 Console.WriteLine("Lease validation checks passed.");
+
+// Bank merchant classification is a suggestion, not an accounting decision.
+Check(BankMerchantRules.Suggest("Kortköp Glimra Stockholm", -199m) == new BankMerchantSuggestion("likely_business", "car_wash"), "car wash");
+Check(BankMerchantRules.Suggest("Däckia", -1250m) == new BankMerchantSuggestion("likely_business", "tyres"), "tyres");
+Check(BankMerchantRules.Suggest("CIRCLE K 123", -849m).Category == "fuel_or_vehicle_purchase", "fuel merchant ambiguous");
+Check(BankMerchantRules.Suggest("ICA MAXI", -500m).Queue == "likely_private", "private review group");
+Check(BankMerchantRules.Suggest("ICADEMY", -500m).Queue == "review", "no partial word match");
+Check(BankMerchantRules.Suggest("Glimra", 199m).Queue == "review", "refund not expense");
+Check(BankMerchantRules.Suggest("UBER", 1000m).Queue == "settlement_review", "platform settlement not automatically income");
+Check(BankMerchantRules.Suggest("Swish", -100m).Queue == "review", "ambiguous payment");
+Check(BankMerchantRules.Suggest(null, -100m).Queue == "review", "missing merchant");
+Check(BankMerchantRules.Suggest("OKQ8", 0m).Queue == "review", "zero amount");
+Console.WriteLine("Bank merchant suggestion checks passed.");

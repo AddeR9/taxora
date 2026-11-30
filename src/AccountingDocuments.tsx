@@ -51,7 +51,8 @@ export function DocumentUpload({ documents, onAdd, onUpdate, onRemove, onRetry, 
     event.preventDefault(); setDragging(false); add(event.dataTransfer.files);
   };
   return <section className="taxora-doc-upload" aria-labelledby="taxora-doc-title">
-    <h2 id="taxora-doc-title">Bokföringsunderlag</h2>
+    <span className="portal-step">STEG 1</span>
+    <h2 id="taxora-doc-title">Bifoga underlag</h2>
     <p>Samla företagets kvitton, fakturor och månadsrapporter på ett ställe.</p>
     <div className={'taxora-drop-area' + (dragging ? ' is-dragging' : '')}
       onDragOver={event => { event.preventDefault(); setDragging(true); }}
