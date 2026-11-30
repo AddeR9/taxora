@@ -43,3 +43,22 @@
 .taxora-bank-inline legend{font-weight:650;margin-bottom:6px}
 .taxora-bank-inline select,.taxora-bank-inline input[type=date]{font:inherit;min-height:44px;width:100%;box-sizing:border-box;border:1px solid #9aa9bc;border-radius:6px;padding:8px;color:#0c2344;background:#fff}
 .taxora-bank-dates{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
+
+.taxora-bank-workspace label,.taxora-expense-manual form,.taxora-expense-edit{display:grid;gap:8px;min-width:0}
+.taxora-bank-workspace select,.taxora-bank-workspace input{font:inherit;min-height:44px;width:100%;box-sizing:border-box;border:1px solid #9aa9bc;border-radius:6px;padding:8px;background:#fff;color:#0c2344}
+.taxora-bank-workspace small{color:#617286;font-size:13px}
+.taxora-bank-workspace .taxora-bank-error{color:#9e2525}
+.taxora-expense-list,.taxora-expense-manual{display:grid;gap:8px;padding:12px;min-width:0}
+.taxora-expense-row{display:grid;gap:8px;padding:12px 0;border-bottom:1px solid #e1e6ee;min-width:0}
+.taxora-expense-row:last-child{border-bottom:0}
+.taxora-expense-row .taxora-bank-rowhead{align-items:center}
+.taxora-expense-row .taxora-bank-rowhead>div{flex:1;min-width:0}
+.taxora-expense-more{border:1px solid #d7dde6;border-radius:6px;background:#fff;color:#0c2344;font-size:26px;line-height:1;width:44px;min-height:44px;flex-shrink:0;cursor:pointer}
+.taxora-expense-menu{display:grid;border:1px solid #d7dde6;border-radius:6px;background:#fff;overflow:hidden}
+.taxora-expense-menu button{text-align:left;min-height:44px;border:0;border-bottom:1px solid #e1e6ee;background:#fff;color:#0c2344;padding:10px;font:inherit;cursor:pointer}
+.taxora-expense-menu button:last-child{border-bottom:0}
+.taxora-expense-menu .taxora-expense-remove{color:#9e2525}
+.taxora-expense-edit,.taxora-expense-manual{border:1px solid #d7dde6;border-radius:8px;padding:12px}
+.taxora-expense-manual h3,.taxora-expense-manual p{margin:0}
+.taxora-bank-workspace button:disabled{opacity:.55;cursor:not-allowed}
+@media(max-width:420px){.taxora-expense-row .taxora-bank-rowhead{gap:6px;font-size:14px}.taxora-expense-row .taxora-bank-rowhead>strong{font-size:13px}.taxora-expense-more{width:44px}.taxora-bank-group-toggle{gap:7px;padding:10px}}

@@ -8,6 +8,8 @@ public static class BankMerchantRules
     {
         ("CIRCLE K", "fuel_or_vehicle_purchase"), ("OKQ8", "fuel_or_vehicle_purchase"),
         ("PREEM", "fuel_or_vehicle_purchase"), ("ST1", "fuel_or_vehicle_purchase"),
+        ("CIRCKEL K", "fuel_or_vehicle_purchase"), ("CIRCLEK", "fuel_or_vehicle_purchase"), ("OK Q8", "fuel_or_vehicle_purchase"),
+        ("INGO", "fuel_or_vehicle_purchase"), ("TANKA", "fuel_or_vehicle_purchase"), ("GULF", "fuel_or_vehicle_purchase"), ("DIN X", "fuel_or_vehicle_purchase"), ("DINX", "fuel_or_vehicle_purchase"), ("SHELL", "fuel_or_vehicle_purchase"),
         ("GLIMRA", "car_wash"), ("WASH WORLD", "car_wash"), ("DACKIA", "tyres"), ("VIANOR", "tyres"), ("EUROMASTER", "tyres"),
         ("MEKONOMEN", "service_or_parts"), ("EASYPARK", "parking"), ("AIMO PARK", "parking"),
         ("BILPROVNINGEN", "inspection"), ("BESIKTA", "inspection"), ("OPUS BILPROVNING", "inspection"),

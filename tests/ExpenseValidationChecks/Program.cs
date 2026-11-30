@@ -310,3 +310,7 @@ Check(BankWorkbookImport.NormalizeAccount(123456.5d) is null,"reject fractional 
 var accountOrg=Guid.NewGuid();
 Check(BankWorkbookImport.AccountIdentity(accountOrg,"1234567890")!=BankWorkbookImport.AccountIdentity(accountOrg,"2234567890"),"same suffix not same account");
 Check(BankWorkbookImport.AccountIdentity(accountOrg,"1234567890")!=BankWorkbookImport.AccountIdentity(Guid.NewGuid(),"1234567890"),"organization scoped identity");
+
+foreach(var station in new[]{"Circle K Kista","CIRCKEL K","CIRCLEK","ST1 Stockholm","Preem","OKQ8","OK Q8","INGO","Tanka","Gulf","Din-X","Shell"})
+    Check(BankMerchantRules.Suggest(station,-125m)==new BankMerchantSuggestion("likely_business","fuel_or_vehicle_purchase"),"station candidate "+station);
+Check(BankMerchantRules.Suggest("ST1X", -125m).Queue=="review","do not match partial station name");

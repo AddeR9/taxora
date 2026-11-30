@@ -111,3 +111,14 @@ test('cost view groups likely taxi costs, hides private candidates, preserves ev
   assert.ok(rows.every(r=>r.id==='confirmed'||r.review.decision==='unreviewed'));
   assert.equal(searchBankRows(view.filtered,'max').length,1);
 });
+
+import {visibleCostGroups,proposedReviews,reviewKey} from '../src/bankCostView.ts';
+test('monthly view hides private and unknown, groups stations, preserves confirmed partial amount and excludes financing from bulk',()=>{
+  const proposed={...bankRow('station',-125,'likely_business','fuel_or_vehicle_purchase'),review:{version:0,decision:'unreviewed',category:null,businessAmount:null}};
+  const confirmed={...bankRow('wash',-100,'likely_business','car_wash','mixed'),review:{version:1,decision:'mixed',category:'car_wash',businessAmount:60}};
+  const privateRow={...bankRow('removed',-80,'likely_business','fuel_or_vehicle_purchase','private'),review:{version:1,decision:'private',category:null,businessAmount:0}};
+  const rows=[proposed,confirmed,privateRow,bankRow('ICA',-100,'likely_private'),bankRow('loan',-5000,'likely_business','financing')];
+  assert.deepEqual(visibleCostGroups(rows).map(g=>[g.key,g.total]),[['car_wash',60],['fuel',125]]);
+  assert.deepEqual(proposedReviews(rows).map(r=>[r.transactionId,r.category,r.businessAmount]),[['station','fuel',125]]);
+  assert.equal(visibleCostGroups(rows,{[reviewKey(proposed)]:'car_wash'})[0].total,185);
+});

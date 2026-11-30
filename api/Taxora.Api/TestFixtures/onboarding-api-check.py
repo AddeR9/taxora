@@ -174,6 +174,20 @@ for portal, email in [("taxi", "onboarding-taxi@example.test"), ("agency", "onbo
         assert updated_rows[0]["review"]["decision"]=="business" and updated_rows[0]["review"]["version"]==1
         request(review_path,"PUT",{"rows":[{**choice,"version":1,"decision":"unreviewed","category":None,"businessAmount":None}],"confirmed":True})
         assert request(bank_path + "/batches/" + bank_batch["id"] + "/transactions")[0]["review"]["decision"]=="unreviewed"
+        month_path=bank_path + "/costs/2025-01"
+        month_rows=request(month_path)
+        assert len(month_rows)==3
+        assert request(bank_path+"/cost-months")==[{"month":"2025-01","transactionCount":3,"confirmedCount":0,"confirmedAmount":0}]
+        bulk=[{**choice,"version":2},{**choice,"transactionId":transactions[1]["id"]}]
+        request(month_path+"/reviews","PUT",{"rows":bulk,"confirmed":True})
+        summary=request(bank_path+"/cost-months")[0]
+        assert summary["confirmedCount"]==2 and summary["confirmedAmount"]==398
+        request(month_path+"/reviews","PUT",{"rows":bulk,"confirmed":True},status=409)
+        request(month_path+"/reviews","PUT",{"rows":[{**choice,"version":3,"decision":"private","category":None,"businessAmount":0}],"confirmed":True})
+        assert request(bank_path+"/cost-months")[0]["confirmedAmount"]==199
+        request(bank_path+"/costs/2025-02/reviews","PUT",{"rows":[{**choice,"version":4}],"confirmed":True},status=404)
+        request(month_path+"/reviews","PUT",{"rows":[{**choice,"version":4,"decision":"unreviewed","category":None,"businessAmount":None}],"confirmed":True})
+        assert request(bank_path+"/cost-months")[0]["confirmedCount"]==1
         manual_path=bank_path + "/manual-expenses"
         manual_payload={"id":"83111111-1111-4111-8111-111111111111","expenseDate":"2025-01-03","merchant":"Testverkstad","amount":800,"category":"tyres","payment":"cash","confirmed":True}
         request(manual_path,"POST",manual_payload)
