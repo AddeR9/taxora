@@ -1,0 +1,130 @@
+import { useEffect, useRef, useState } from 'react';
+import { bankApi } from './bankApi';
+import type { BankAccount,BankBatch,BankRow,ReviewInput,ManualDraft } from './bankApi';
+import type { DraftDocument } from './AccountingDocuments';
+import './bankWorkspace.css';
+
+const categories:Record<string,string>={fuel:'Drivmedel',petrol:'Bensin',diesel:'Diesel',charging:'Elbilsladdning',car_wash:'Biltvätt',tyres:'Däck och däckbyte',service:'Service och reparation',parking:'Parkering',inspection:'Besiktning',vehicle_tax_or_fee:'Fordonsskatt / avgift',insurance:'Försäkring',financing:'Finansiering',telephony:'Telefoni',reporting_centre:'Redovisningscentral',other:'Övrigt'};
+const money=(n:number)=>n.toLocaleString('sv-SE',{style:'currency',currency:'SEK'});
+const suggest=(r:BankRow)=>({fuel_or_vehicle_purchase:'fuel',service_or_parts:'service'} as Record<string,string>)[r.suggestion.category||'']||(r.suggestion.category&&categories[r.suggestion.category]?r.suggestion.category:'');
+const message=(e:unknown)=>e instanceof Error?e.message:'Något gick fel. Försök igen.';
+const localDate=()=>new Date().toLocaleDateString('sv-SE');
+function Category({value,onChange}:{value:string;onChange:(s:string)=>void}){
+  return <select required value={value} onChange={e=>onChange(e.target.value)}><option value="">Välj kategori</option>{Object.entries(categories).map(([v,t])=><option key={v} value={v}>{t}</option>)}</select>;
+}
+function Transaction({row,busy,onSave}:{row:BankRow;busy:boolean;onSave:(r:ReviewInput)=>void}){
+  const [decision,setDecision]=useState(row.review.decision==='unreviewed'?'':row.review.decision);
+  const [category,setCategory]=useState(row.review.category||suggest(row));
+  const [partial,setPartial]=useState(row.review.decision==='mixed'?String(row.review.businessAmount||''):'');
+  const cost=decision==='business'||decision==='mixed';
+  const amount=decision==='business'?-row.amount:decision==='mixed'?Number(partial.replace(',','.')):decision==='private'?0:null;
+  return <form className="taxora-bank-row" onSubmit={e=>{e.preventDefault();onSave({transactionId:row.id,version:row.review.version,decision,category:cost?category:null,businessAmount:amount});}}>
+    <div className="taxora-bank-rowhead"><div><strong>{row.description}</strong><small>{row.bookingDate}</small></div><strong>{money(row.amount)}</strong></div>
+    {row.review.decision!=='unreviewed'&&<small className="taxora-bank-saved">Kontrollerad · {({business:'Företag',private:'Privat',mixed:'Både och',transfer:'Överföring',settlement:'Avräkning',other:'Övrigt'} as Record<string,string>)[row.review.decision]}</small>}
+    {row.amount<0?<div className="taxora-bank-choices">{[['business','Företag'],['private','Privat'],['mixed','Både och']].map(([v,t])=><button type="button" className="taxora-bank-secondary" key={v} aria-pressed={decision===v} onClick={()=>setDecision(v)} disabled={busy}>{t}</button>)}</div>:null}
+    <label>Typ av transaktion<select required value={decision} onChange={e=>setDecision(e.target.value)} disabled={busy}><option value="">Välj</option>{row.amount<0?<><option value="business">Företag</option><option value="private">Privat</option><option value="mixed">Både och</option></>:<option value="settlement">Avräkning / inbetalning att granska</option>}<option value="transfer">Överföring</option><option value="other">Övrigt – utred senare</option></select></label>
+    {cost&&<label>Kategori<Category value={category} onChange={setCategory}/></label>}
+    {decision==='mixed'&&<label>Företagets del (kr)<input required inputMode="decimal" value={partial} onChange={e=>setPartial(e.target.value)} /></label>}
+    <div className="taxora-bank-choices"><button className="taxora-doc-primary" disabled={busy||!decision||(cost&&!category)||(decision==='mixed'&&(!amount||amount>=-row.amount))}>Spara kontroll</button>
+    {row.review.decision!=='unreviewed'&&<button type="button" className="taxora-bank-secondary" disabled={busy} onClick={()=>onSave({transactionId:row.id,version:row.review.version,decision:'unreviewed',category:null,businessAmount:null})}>Återställ</button>}</div>
+  </form>;
+}
+export function BankWorkspace({documents}:{documents:DraftDocument[]}){
+  const [mode,setMode]=useState<'import'|'review'|'manual'|null>(null);
+  const [accounts,setAccounts]=useState<BankAccount[]>([]);
+  const [account,setAccount]=useState('');
+  const [batches,setBatches]=useState<BankBatch[]>([]);
+  const [batch,setBatch]=useState('');
+  const [rows,setRows]=useState<BankRow[]>([]);
+  const [drafts,setDrafts]=useState<ManualDraft[]>([]);
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState('');
+  const [notice,setNotice]=useState('');
+  const [label,setLabel]=useState('');
+  const [kind,setKind]=useState('business');
+  const [start,setStart]=useState('');
+  const [end,setEnd]=useState('');
+  const [file,setFile]=useState<File|null>(null);
+  const [confirmed,setConfirmed]=useState(false);
+  const [showPrivate,setShowPrivate]=useState(false);
+  const [showDone,setShowDone]=useState(false);
+  const [bulkConfirm,setBulkConfirm]=useState(false);
+  const [draftId,setDraftId]=useState(()=>crypto.randomUUID());
+  const [date,setDate]=useState(localDate);
+  const [merchant,setMerchant]=useState('');
+  const [amount,setAmount]=useState('');
+  const [category,setCategory]=useState('');
+  const [payment,setPayment]=useState('private');
+  const [documentId,setDocumentId]=useState('');
+  const [note,setNote]=useState('');
+  const dialog=useRef<HTMLDialogElement>(null);
+  useEffect(()=>{if(mode&&!dialog.current?.open)dialog.current?.showModal();},[mode]);
+  const run=async(fn:()=>Promise<void>)=>{setBusy(true);setError('');setNotice('');try{await fn();}catch(e){setError(message(e));}finally{setBusy(false);}};
+  const loadRows=async(id:string)=>{setBatch(id);setRows([]);setBulkConfirm(false);if(id)setRows(await bankApi.transactions(id));};
+  const loadBatches=async(id:string)=>{setAccount(id);setBatches([]);setBatch('');setRows([]);if(id){const list=await bankApi.batches(id);setBatches(list);if(list[0])await loadRows(list[0].id);}};
+  const open=(next:'import'|'review'|'manual')=>{setMode(next);void run(async()=>{if(next==='manual'){setDrafts(await bankApi.drafts());return;}const list=await bankApi.accounts();setAccounts(list);await loadBatches(list.some(a=>a.id===account)?account:list[0]?.id||'');});};
+  const close=()=>{if(!busy){dialog.current?.close();setMode(null);}};
+  const saveReview=(input:ReviewInput[])=>void run(async()=>{await bankApi.review(batch,input);await loadRows(batch);setNotice('Kontrollen har sparats.');});
+  const pending=rows.filter(r=>r.review.decision==='unreviewed');
+  const privateRows=pending.filter(r=>r.suggestion.queue==='likely_private'&&r.amount<0);
+  const rest=pending.filter(r=>!privateRows.includes(r)).sort((a,b)=>Number(b.suggestion.queue==='likely_business')-Number(a.suggestion.queue==='likely_business'));
+  const done=rows.filter(r=>r.review.decision!=='unreviewed');
+  return <section className="taxora-doc-upload taxora-bank-workspace" aria-labelledby="taxora-bank-title">
+    <span className="portal-step">STEG 2</span><h2 id="taxora-bank-title">Kontrollera transaktioner</h2>
+    <p>Bekräfta företagets utgifter och lägg till kostnader vid behov.</p>
+    <button type="button" className="taxora-doc-primary taxora-bank-action" onClick={()=>open('review')}>Kontrollera transaktioner <span aria-hidden="true">›</span></button>
+    <button type="button" className="taxora-bank-secondary taxora-bank-action" onClick={()=>open('manual')}>＋ Lägg till kostnad <span aria-hidden="true">›</span></button>
+    <button type="button" className="taxora-bank-secondary taxora-bank-action" onClick={()=>open('import')}>Importera kontoutdrag <span aria-hidden="true">›</span></button>
+    <dialog ref={dialog} className="taxora-bank-dialog" aria-labelledby="taxora-bank-dialog-title" onCancel={e=>{e.preventDefault();close();}} onClose={()=>setMode(null)}>
+      <div className="taxora-bank-dialog-inner">
+        <div className="taxora-bank-rowhead"><h2 id="taxora-bank-dialog-title">{mode==='import'?'Importera kontoutdrag':mode==='manual'?'Lägg till kostnad':'Kontrollera transaktioner'}</h2><button className="taxora-bank-secondary" type="button" onClick={close} disabled={busy}>Stäng</button></div>
+        {error&&<p role="alert" className="taxora-bank-error">{error}</p>}{notice&&<p role="status">{notice}</p>}{busy&&<p role="status">Hanterar uppgifter …</p>}
+        {(mode==='import'||mode==='review')&&<label>Konto<select disabled={busy} value={account} onChange={e=>void run(()=>loadBatches(e.target.value))}><option value="">Välj konto</option>{accounts.map(a=><option key={a.id} value={a.id}>{a.label}</option>)}</select></label>}
+        {mode==='import'&&<>
+          <form onSubmit={e=>{e.preventDefault();void run(async()=>{const a=await bankApi.createAccount(label,kind);setAccounts(await bankApi.accounts());await loadBatches(a.id);setLabel('');});}}>
+            <h3>Lägg till konto</h3><label>Kontots namn<input required maxLength={80} placeholder="T.ex. Företagskonto" value={label} onChange={e=>setLabel(e.target.value)}/></label>
+            <label>Kontotyp<select value={kind} onChange={e=>setKind(e.target.value)}><option value="business">Företagskonto</option><option value="private">Privat konto</option><option value="mixed">Blandat konto</option></select></label>
+            <button className="taxora-bank-secondary" disabled={busy}>Spara konto</button>
+          </form>
+          <form onSubmit={e=>{e.preventDefault();if(!file)return;void run(async()=>{const result=await bankApi.import(account,start,end,await file.text());await loadBatches(account);await loadRows(result.id);setNotice(result.alreadyImported?'Kontoutdraget finns redan.':'Kontoutdraget har importerats.');setFile(null);setConfirmed(false);setMode('review');});}}>
+            <h3>Välj kontoutdrag</h3><p>Första versionen stöder standardiserad CSV i SEK: date;description;amount. Bankspecifika Excel- och PDF-format stöds inte ännu.</p>
+            <label>Period från<input type="date" required value={start} onChange={e=>{setStart(e.target.value);setConfirmed(false);}}/></label><label>Period till<input type="date" required value={end} onChange={e=>{setEnd(e.target.value);setConfirmed(false);}}/></label>
+            <label>CSV-fil<input type="file" accept=".csv,text/csv" required onChange={e=>{setFile(e.target.files?.[0]||null);setConfirmed(false);}}/></label>
+            <label className="taxora-bank-check"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> Jag har valt rätt konto och hela perioden.</label>
+            <button className="taxora-doc-primary" disabled={busy||!account||!file||file.size>1000000||!confirmed}>Importera</button>
+          </form>
+        </>}
+        {mode==='review'&&<>
+          {!accounts.length&&!busy&&<p>Du har inga importerade kontoutdrag ännu.</p>}
+          <button type="button" className="taxora-bank-secondary" onClick={()=>open('import')} disabled={busy}>Importera kontoutdrag</button>
+          <label>Period<select value={batch} disabled={busy} onChange={e=>void run(()=>loadRows(e.target.value))}><option value="">Välj period</option>{batches.map(b=><option key={b.id} value={b.id}>{b.periodStart} – {b.periodEnd} ({b.rowCount})</option>)}</select></label>
+          {batch&&<><p><strong>{done.length} av {rows.length}</strong> kontrollerade</p><progress max={Math.max(rows.length,1)} value={done.length} aria-label="Kontrollerade transaktioner"/>
+            <button type="button" className="taxora-bank-secondary" disabled={busy} onClick={()=>void run(()=>loadRows(batch))}>Uppdatera listan</button>
+            {rest.map(r=><Transaction key={r.id+':'+r.review.version} row={r} busy={busy} onSave={v=>saveReview([v])}/>)}
+            {privateRows.length>0&&<div className="taxora-bank-row"><h3>Sannolikt privata köp ({privateRows.length})</h3>
+              <button type="button" className="taxora-bank-secondary" aria-expanded={showPrivate} onClick={()=>setShowPrivate(!showPrivate)}>{showPrivate?'Dölj':'Visa'} transaktioner</button>
+              {showPrivate&&privateRows.map(r=><Transaction key={r.id+':'+r.review.version} row={r} busy={busy} onSave={v=>saveReview([v])}/>)}
+              <label className="taxora-bank-check"><input type="checkbox" checked={bulkConfirm} onChange={e=>setBulkConfirm(e.target.checked)}/> Jag har kontrollerat att de {Math.min(privateRows.length,500)} första köpen är privata.</label>
+              <button className="taxora-doc-primary" type="button" disabled={busy||!bulkConfirm||!showPrivate} onClick={()=>saveReview(privateRows.slice(0,500).map(r=>({transactionId:r.id,version:r.review.version,decision:'private',category:null,businessAmount:0})))}>Bekräfta {Math.min(privateRows.length,500)} som privata</button>
+            </div>}
+            {done.length>0&&<><button type="button" className="taxora-bank-secondary" aria-expanded={showDone} onClick={()=>setShowDone(!showDone)}>{showDone?'Dölj':'Visa'} kontrollerade ({done.length})</button>{showDone&&done.map(r=><Transaction key={r.id+':'+r.review.version} row={r} busy={busy} onSave={v=>saveReview([v])}/>)}</>}
+            <small>Kontrollerad betyder inte bokförd. Underlagsmatchning och moms hanteras separat.</small></>}
+        </>}
+        {mode==='manual'&&<>
+          <form onSubmit={e=>{e.preventDefault();void run(async()=>{await bankApi.manual({id:draftId,expenseDate:date,merchant,amount:Number(amount.replace(',','.')),category,payment,documentId:documentId||null,note:note||null});setNotice('Kostnadsutkast sparat.');setDraftId(crypto.randomUUID());setMerchant('');setAmount('');setCategory('');setNote('');setDocumentId('');setDrafts(await bankApi.drafts());});}}>
+            <label>Datum<input type="date" required max={localDate()} value={date} onChange={e=>setDate(e.target.value)}/></label>
+            <label>Handlare<input required maxLength={160} value={merchant} onChange={e=>setMerchant(e.target.value)}/></label>
+            <label>Belopp (inkl. moms)<input inputMode="decimal" required value={amount} onChange={e=>setAmount(e.target.value)}/></label>
+            <label>Kategori<Category value={category} onChange={setCategory}/></label>
+            <label>Betalat med<select value={payment} onChange={e=>setPayment(e.target.value)}><option value="business">Företagskonto</option><option value="private">Privat konto</option><option value="cash">Kontant</option></select></label>
+            <label>Befintligt underlag (valfritt)<select value={documentId} onChange={e=>setDocumentId(e.target.value)}><option value="">Inget valt</option>{documents.filter(d=>(d.kind==='receipt'||d.kind==='invoice')&&!d.incomeStatementJson&&d.analysisState!=='income_review'&&d.analysisState!=='manual_akarnet').map(d=><option key={d.id} value={d.id}>{d.supplier||d.fileName} · {d.documentDate||d.month}</option>)}</select></label>
+            <small>Nya kvitton kan bifogas via uppladdningsytan överst.</small>
+            <label>Anteckning (valfritt)<input maxLength={500} value={note} onChange={e=>setNote(e.target.value)}/></label>
+            <button className="taxora-doc-primary" disabled={busy||!category||!(Number(amount.replace(',','.'))>0)}>Spara kostnadsutkast</button>
+          </form>
+          <h3>Sparade kostnadsutkast</h3>{drafts.length===0&&<p>Inga utkast ännu.</p>}{drafts.map(d=><div key={d.id} className="taxora-bank-rowhead"><div><strong>{d.merchant}</strong><small>{d.expenseDate} · Ej bokfört</small></div><strong>{money(d.amount)}</strong></div>)}
+        </>}
+      </div>
+    </dialog>
+  </section>;
+}

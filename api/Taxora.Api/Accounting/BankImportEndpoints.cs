@@ -22,6 +22,11 @@ public static class BankImportEndpoints
     private static object BatchDto(BankImportBatch b, bool alreadyImported = false) => new {
         b.Id, b.AccountId, b.PeriodStart, b.PeriodEnd, b.RowCount, b.CreatedAt, currency = "SEK", alreadyImported
     };
+    public sealed record ReviewInput(Guid TransactionId, int Version, string? Decision, string? Category, decimal? BusinessAmount);
+    public sealed record ReviewRequest(ReviewInput[]? Rows, bool Confirmed);
+    public sealed record ManualInput(Guid Id, DateOnly ExpenseDate, string? Merchant, decimal Amount, string? Category, string? Payment, Guid? DocumentId, string? Note, bool Confirmed);
+    private static object ReviewDto(BankTransactionReview? r) => new { version = r?.Version ?? 0, decision = r?.Decision ?? "unreviewed", category = r?.Category, businessAmount = r?.BusinessAmount };
+    private static object ManualDto(ManualExpenseDraft d) => new {d.Id,d.ExpenseDate,d.Merchant,d.Amount,d.Category,d.Payment,d.DocumentId,d.Note,d.CreatedAt};
     private static bool Retryable(PostgresException e) => e.SqlState is "23505" or "40001" or "40P01";
 
     public static void MapBankImportEndpoints(this WebApplication app)
@@ -114,8 +119,73 @@ public static class BankImportEndpoints
             if (!authorized) return Results.NotFound();
             var rows = await db.BankImportTransactions.AsNoTracking().Where(r => r.BatchId == batchId)
                 .OrderBy(r => r.RowNumber).ToListAsync(ct);
+            var latest = await db.BankTransactionReviews.AsNoTracking().Where(r => db.BankImportTransactions.Any(t => t.Id == r.TransactionId && t.BatchId == batchId))
+                .Where(r => !db.BankTransactionReviews.Any(other => other.TransactionId == r.TransactionId && other.Version > r.Version)).ToDictionaryAsync(r => r.TransactionId, ct);
             return Results.Ok(rows.Select(r => new { r.Id, r.RowNumber, r.BookingDate, r.Description, r.Amount,
-                currency = "SEK", suggestion = BankMerchantRules.Suggest(r.Description, r.Amount) }));
+                currency = "SEK", suggestion = BankMerchantRules.Suggest(r.Description, r.Amount), review = ReviewDto(latest.GetValueOrDefault(r.Id)) }));
         });
+
+        api.MapPut("/batches/{batchId:guid}/reviews", async (Guid batchId, ReviewRequest input, HttpContext http, TaxoraDb db, IAntiforgery csrf, CancellationToken ct) =>
+        {
+            http.Response.Headers.CacheControl = "no-store";
+            var owner = await Owner(http, db, ct);
+            if (owner is null) return Results.StatusCode(403);
+            if (!await csrf.IsRequestValidAsync(http) || !input.Confirmed || input.Rows is not {Length: > 0 and <= 500} ||
+                input.Rows.Any(r => r is null) || input.Rows.Select(r=>r.TransactionId).Distinct().Count()!=input.Rows.Length) return Results.BadRequest();
+            if (!await (from b in db.BankImportBatches join a in db.BankImportAccounts on b.AccountId equals a.Id
+                where b.Id == batchId && a.OrganizationId == owner.Value.Organization select b.Id).AnyAsync(ct)) return Results.NotFound();
+            var ids = input.Rows.Select(r=>r.TransactionId).ToArray();
+            var rows = await db.BankImportTransactions.AsNoTracking().Where(r=>r.BatchId==batchId && ids.Contains(r.Id)).ToDictionaryAsync(r=>r.Id,ct);
+            if (rows.Count != ids.Length) return Results.NotFound();
+            var versions = await db.BankTransactionReviews.AsNoTracking().Where(r=>ids.Contains(r.TransactionId))
+                .GroupBy(r=>r.TransactionId).Select(g=>new {Id=g.Key,Version=g.Max(r=>r.Version)}).ToDictionaryAsync(r=>r.Id,r=>r.Version,ct);
+            foreach (var r in input.Rows)
+            {
+                if (r.Version != versions.GetValueOrDefault(r.TransactionId) || r.Version == int.MaxValue) return Results.Conflict(new {code="review_changed"});
+                if (!BankReviewRules.Valid(rows[r.TransactionId].Amount,r.Decision,r.Category,r.BusinessAmount)) return Results.BadRequest(new {code="invalid_review"});
+                db.BankTransactionReviews.Add(new BankTransactionReview {TransactionId=r.TransactionId,Version=r.Version+1,Decision=r.Decision!,Category=r.Category,
+                    BusinessAmount=r.BusinessAmount,ReviewedByUserId=owner.Value.User});
+            }
+            // Unique transaction/version index rejects concurrent edits; SaveChanges is atomic.
+            try { await db.SaveChangesAsync(ct); }
+            catch (DbUpdateException e) when (e.InnerException is PostgresException pg && Retryable(pg)) {return Results.Conflict(new {code="review_changed"});}
+            return Results.Ok(new {count=input.Rows.Length});
+        }).RequireRateLimiting("bank-review");
+
+        api.MapGet("/manual-expenses", async (HttpContext http, TaxoraDb db, CancellationToken ct) =>
+        {
+            http.Response.Headers.CacheControl="no-store";
+            var owner=await Owner(http,db,ct);
+            if(owner is null)return Results.StatusCode(403);
+            var drafts=await db.ManualExpenseDrafts.AsNoTracking().Where(d=>d.OrganizationId==owner.Value.Organization)
+                .OrderByDescending(d=>d.ExpenseDate).ThenByDescending(d=>d.CreatedAt).Take(200).ToListAsync(ct);
+            return Results.Ok(drafts.Select(ManualDto));
+        });
+        api.MapPost("/manual-expenses", async (ManualInput input,HttpContext http,TaxoraDb db,IAntiforgery csrf,CancellationToken ct) =>
+        {
+            http.Response.Headers.CacheControl="no-store";
+            var owner=await Owner(http,db,ct);
+            if(owner is null)return Results.StatusCode(403);
+            if(!await csrf.IsRequestValidAsync(http)||!input.Confirmed)return Results.BadRequest();
+            var merchant=input.Merchant?.Trim();var note=string.IsNullOrWhiteSpace(input.Note)?null:input.Note.Trim();
+            if(input.Id==Guid.Empty||input.ExpenseDate.Year<2000||input.ExpenseDate>DateOnly.FromDateTime(DateTime.UtcNow)||
+                merchant is not {Length:>0 and <=160}||merchant.Any(char.IsControl)||note is {Length:>500}||note?.Any(char.IsControl)==true||
+                !BankReviewRules.Money(input.Amount)||input.Amount<=0||!BankReviewRules.IsCategory(input.Category)||
+                input.Payment is not ("business" or "private" or "cash"))return Results.BadRequest();
+            if(input.DocumentId is Guid documentId && !await db.AccountingDocuments.AnyAsync(d=>d.Id==documentId &&
+                d.OrganizationId==owner.Value.Organization && d.ExcludedAt==null && (d.Kind=="receipt"||d.Kind=="invoice") &&
+                d.IncomeStatementJson==null && d.AnalysisState!="income_review" && d.AnalysisState!="manual_akarnet",ct))return Results.NotFound();
+            var existing=await db.ManualExpenseDrafts.AsNoTracking().FirstOrDefaultAsync(d=>d.Id==input.Id && d.OrganizationId==owner.Value.Organization,ct);
+            if(existing is not null)
+                return existing.ExpenseDate==input.ExpenseDate && existing.Merchant==merchant && existing.Amount==input.Amount &&
+                    existing.Category==input.Category && existing.Payment==input.Payment && existing.DocumentId==input.DocumentId && existing.Note==note
+                    ? Results.Ok(ManualDto(existing)):Results.Conflict(new {code="draft_changed"});
+            var draft=new ManualExpenseDraft {Id=input.Id,OrganizationId=owner.Value.Organization,ExpenseDate=input.ExpenseDate,Merchant=merchant,
+                Amount=input.Amount,Category=input.Category!,Payment=input.Payment,DocumentId=input.DocumentId,Note=note,CreatedByUserId=owner.Value.User};
+            db.ManualExpenseDrafts.Add(draft);
+            try{await db.SaveChangesAsync(ct);}
+            catch(DbUpdateException e) when(e.InnerException is PostgresException pg && Retryable(pg)){return Results.Conflict(new {code="draft_changed"});}
+            return Results.Ok(ManualDto(draft));
+        }).RequireRateLimiting("bank-review");
     }
 }

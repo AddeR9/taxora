@@ -18,6 +18,40 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
 
         NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+        modelBuilder.Entity<BankTransactionReview>(b =>
+        {
+            b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+            b.Property<Guid>("TransactionId").HasColumnType("uuid");
+            b.Property<int>("Version").HasColumnType("integer");
+            b.Property<string>("Decision").IsRequired().HasMaxLength(16).HasColumnType("character varying(16)");
+            b.Property<string>("Category").HasMaxLength(40).HasColumnType("character varying(40)");
+            b.Property<decimal?>("BusinessAmount").HasPrecision(18,2).HasColumnType("numeric(18,2)");
+            b.Property<Guid>("ReviewedByUserId").HasColumnType("uuid");
+            b.Property<DateTimeOffset>("ReviewedAt").HasColumnType("timestamp with time zone");
+            b.HasKey("Id");
+            b.HasIndex("TransactionId","Version").IsUnique();
+            b.HasIndex("ReviewedByUserId");
+            b.ToTable("BankTransactionReviews");
+        });
+        modelBuilder.Entity<ManualExpenseDraft>(b =>
+        {
+            b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+            b.Property<Guid>("OrganizationId").HasColumnType("uuid");
+            b.Property<DateOnly>("ExpenseDate").HasColumnType("date");
+            b.Property<string>("Merchant").IsRequired().HasMaxLength(160).HasColumnType("character varying(160)");
+            b.Property<decimal>("Amount").HasPrecision(18,2).HasColumnType("numeric(18,2)");
+            b.Property<string>("Category").IsRequired().HasMaxLength(40).HasColumnType("character varying(40)");
+            b.Property<string>("Payment").IsRequired().HasMaxLength(16).HasColumnType("character varying(16)");
+            b.Property<Guid?>("DocumentId").HasColumnType("uuid");
+            b.Property<string>("Note").HasMaxLength(500).HasColumnType("character varying(500)");
+            b.Property<Guid>("CreatedByUserId").HasColumnType("uuid");
+            b.Property<DateTimeOffset>("CreatedAt").HasColumnType("timestamp with time zone");
+            b.HasKey("Id");
+            b.HasIndex("OrganizationId","ExpenseDate");
+            b.HasIndex("DocumentId");
+            b.HasIndex("CreatedByUserId");
+            b.ToTable("ManualExpenseDrafts");
+        });
         modelBuilder.Entity<BankImportAccount>(b =>
         {
             b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
@@ -960,6 +994,17 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
                 .IsRequired();
         });
 
+        modelBuilder.Entity<BankTransactionReview>(b =>
+        {
+            b.HasOne<BankImportTransaction>().WithMany().HasForeignKey("TransactionId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+            b.HasOne<TaxoraUser>().WithMany().HasForeignKey("ReviewedByUserId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+        });
+        modelBuilder.Entity<ManualExpenseDraft>(b =>
+        {
+            b.HasOne<Organization>().WithMany().HasForeignKey("OrganizationId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+            b.HasOne<AccountingDocument>().WithMany().HasForeignKey("DocumentId").OnDelete(DeleteBehavior.Restrict);
+            b.HasOne<TaxoraUser>().WithMany().HasForeignKey("CreatedByUserId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+        });
         modelBuilder.Entity<BankImportAccount>(b =>
         {
             b.HasOne<Organization>().WithMany().HasForeignKey("OrganizationId").OnDelete(DeleteBehavior.Restrict).IsRequired();

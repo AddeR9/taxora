@@ -1,0 +1,25 @@
+.taxora-bank-workspace{display:grid;gap:10px}
+.taxora-bank-workspace>p{margin:0 0 4px}
+.taxora-bank-action{display:flex;justify-content:space-between;align-items:center;text-align:left;width:100%;gap:8px}
+.taxora-bank-secondary{font:inherit;font-weight:650;color:#0c2344;background:#fff;border:1px solid #9aa9bc;border-radius:6px;min-height:44px;padding:10px 12px;cursor:pointer}
+.taxora-bank-secondary[aria-pressed=true]{background:#e8eef5;border:2px solid #0c2344}
+.taxora-bank-dialog{width:min(640px,calc(100% - 24px));max-height:calc(100dvh - 24px);padding:0;border:1px solid #d7dde6;border-radius:10px;color:#0c2344;background:white;overflow:auto}
+.taxora-bank-dialog::backdrop{background:#0c234480}
+.taxora-bank-dialog-inner{padding:18px;display:grid;gap:14px}
+.taxora-bank-dialog form,.taxora-bank-row{display:grid;gap:10px}
+.taxora-bank-dialog h2,.taxora-bank-dialog h3,.taxora-bank-dialog p{margin:0}
+.taxora-bank-dialog label{display:grid;gap:5px;font-size:14px}
+.taxora-bank-dialog input:not([type=checkbox]),.taxora-bank-dialog select{font:inherit;border:1px solid #9aa9bc;background:#fff;border-radius:6px;min-height:44px;padding:8px;max-width:100%;width:100%;box-sizing:border-box;color:#0c2344}
+.taxora-bank-dialog .taxora-bank-check{display:flex;align-items:center;gap:10px}
+.taxora-bank-check input{width:20px;height:20px;flex-shrink:0}
+.taxora-bank-row{border:1px solid #d7dde6;border-radius:8px;padding:12px;min-width:0}
+.taxora-bank-rowhead{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.taxora-bank-rowhead>div{min-width:0;overflow-wrap:anywhere;display:grid;gap:4px}
+.taxora-bank-rowhead>strong{flex-shrink:0}
+.taxora-bank-choices{display:flex;flex-wrap:wrap;gap:6px}
+.taxora-bank-choices>button{flex:1}
+.taxora-bank-dialog small{color:#617286;font-size:13px}
+.taxora-bank-dialog .taxora-bank-saved{color:#1c6b45;font-weight:650}
+.taxora-bank-dialog .taxora-bank-error{color:#9e2525}
+.taxora-bank-dialog progress{width:100%;accent-color:#0c2344}
+.taxora-bank-dialog button:disabled{opacity:.55;cursor:not-allowed}

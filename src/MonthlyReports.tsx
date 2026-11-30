@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { BankWorkspace } from './BankWorkspace';
 import { IncomeStatementCard, readIncome } from './IncomeStatementCard';
 import { IncomeSourceIcon } from './IncomeSourceIcon';
 import { ReportActionsMenu } from './ReportActionsMenu';
@@ -265,6 +266,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
 
   return <div className="taxora-accounting-workspace">
     <DocumentUpload documents={documents} onAdd={addDocuments} onUpdate={updateDocument} onRemove={removeDocument} onRetry={retryDocument} months={documentMonths} busy={busy} error={error} uploadNotice={uploadNotice} onReload={reloadDocuments}/>
+    <BankWorkspace documents={documents}/>
     <section className="taxora-reports-card" aria-labelledby="taxora-monthly-title">
     <div className="taxora-reports-heading">
       <h2 id="taxora-monthly-title">Månadsöversikt</h2>

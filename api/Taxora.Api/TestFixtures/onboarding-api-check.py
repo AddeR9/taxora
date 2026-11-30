@@ -95,6 +95,9 @@ for portal, email in [("taxi", "onboarding-taxi@example.test"), ("agency", "onbo
         customer("/api/bank-import/accounts/" + bank_account["id"] + "/batches", status=404)
         customer("/api/bank-import/batches/" + bank_batch["id"] + "/transactions", status=404)
         customer("/api/bank-import/batches", "POST", bank_payload, status=404)
+        customer(review_path,"PUT",{"rows":[choice],"confirmed":True},status=404)
+        assert customer(manual_path)==[]
+        customer(manual_path,"POST",manual_payload,status=409)
         customer("/api/business-loans/" + registered_loan["id"] + "/archive", "PUT", {"revision": registered_loan["revision"], "confirmed": True}, status=404)
         assert customer(overview) == []
         request("/api/agencies/" + firms[0]["id"] + "/invite-customer", "POST", {"email": customer_email})
@@ -163,6 +166,19 @@ for portal, email in [("taxi", "onboarding-taxi@example.test"), ("agency", "onbo
         transactions = request(bank_path + "/batches/" + bank_batch["id"] + "/transactions")
         assert len(transactions) == 3 and transactions[0]["id"] != transactions[1]["id"]
         assert transactions[0]["suggestion"]["category"] == "car_wash" and transactions[2]["suggestion"]["queue"] == "likely_private"
+        review_path = bank_path + "/batches/" + bank_batch["id"] + "/reviews"
+        choice = {"transactionId":transactions[0]["id"],"version":0,"decision":"business","category":"car_wash","businessAmount":199}
+        request(review_path,"PUT",{"rows":[choice],"confirmed":True})
+        request(review_path,"PUT",{"rows":[choice],"confirmed":True},status=409)
+        updated_rows = request(bank_path + "/batches/" + bank_batch["id"] + "/transactions")
+        assert updated_rows[0]["review"]["decision"]=="business" and updated_rows[0]["review"]["version"]==1
+        request(review_path,"PUT",{"rows":[{**choice,"version":1,"decision":"unreviewed","category":None,"businessAmount":None}],"confirmed":True})
+        assert request(bank_path + "/batches/" + bank_batch["id"] + "/transactions")[0]["review"]["decision"]=="unreviewed"
+        manual_path=bank_path + "/manual-expenses"
+        manual_payload={"id":"83111111-1111-4111-8111-111111111111","expenseDate":"2025-01-03","merchant":"Testverkstad","amount":800,"category":"tyres","payment":"cash","confirmed":True}
+        request(manual_path,"POST",manual_payload)
+        assert request(manual_path,"POST",manual_payload)["id"]==manual_payload["id"]
+        assert len(request(manual_path))==1
         vehicle_path = "/api/business-vehicles"
         assert request(vehicle_path) == []
         request(vehicle_path, "POST", {"registration":"ABC12D","model":"Testbil","confirmed":False}, status=400)

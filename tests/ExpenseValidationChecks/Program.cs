@@ -258,3 +258,13 @@ Check(BankParse("Bokföringsdag;Text;Belopp").Error == "unsupported_header", "na
 Check(BankParse("date;description;amount").Rows.Count == 0 && BankParse("date;description;amount").Error is null, "explicit empty period");
 Check(BankParse("date;description;amount\n2025-01-03;\"unfinished;-199").Error is not null, "malformed quote rejected");
 Console.WriteLine("Bank CSV checks passed.");
+
+Check(BankReviewRules.Valid(-199m,"business","car_wash",199m),"full business confirmation");
+Check(BankReviewRules.Valid(-199m,"mixed","diesel",100m),"mixed confirmation");
+Check(!BankReviewRules.Valid(-199m,"mixed","diesel",199m),"mixed must be partial");
+Check(!BankReviewRules.Valid(-199m,"business","unknown",199m),"unknown category");
+Check(BankReviewRules.Valid(-199m,"private",null,0m),"private confirmation");
+Check(!BankReviewRules.Valid(199m,"business","car_wash",199m),"credit cannot become cost");
+Check(BankReviewRules.Valid(199m,"settlement",null,null),"settlement separate");
+Check(BankReviewRules.Valid(-199m,"unreviewed",null,null),"undo decision");
+Check(!BankReviewRules.Valid(-199m,"mixed","diesel",100.001m),"reject fractions of ore");

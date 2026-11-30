@@ -53,7 +53,7 @@ export function DocumentUpload({ documents, onAdd, onUpdate, onRemove, onRetry, 
   return <section className="taxora-doc-upload" aria-labelledby="taxora-doc-title">
     <span className="portal-step">STEG 1</span>
     <h2 id="taxora-doc-title">Bifoga underlag</h2>
-    <p>Samla företagets kvitton, fakturor och månadsrapporter på ett ställe.</p>
+    <p>Samla företagets kvitton, fakturor och månadsrapporter på ett ställe. Kontoutdrag importerar du separat nedan.</p>
     <div className={'taxora-drop-area' + (dragging ? ' is-dragging' : '')}
       onDragOver={event => { event.preventDefault(); setDragging(true); }}
       onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false); }}
