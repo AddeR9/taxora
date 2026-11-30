@@ -241,3 +241,20 @@ Check(BankMerchantRules.Suggest("Swish", -100m).Queue == "review", "ambiguous pa
 Check(BankMerchantRules.Suggest(null, -100m).Queue == "review", "missing merchant");
 Check(BankMerchantRules.Suggest("OKQ8", 0m).Queue == "review", "zero amount");
 Console.WriteLine("Bank merchant suggestion checks passed.");
+
+// Bank import parser: no silent partial success and no collapse of legitimate repeated purchases.
+var bankStart = new DateOnly(2025, 1, 1);
+var bankEnd = new DateOnly(2025, 1, 31);
+BankCsvResult BankParse(string csv) => BankCsvImport.Parse(csv, bankStart, bankEnd, today);
+var bankCsv = BankParse("date;description;amount\n2025-01-03;Glimra;-199,00\n2025-01-03;Glimra;-199.00\n2025-01-04;\"Uber; avräkning\";1200");
+Check(bankCsv.Error is null && bankCsv.Rows.Count == 3 && bankCsv.Rows[0].Amount == -199m, "bank CSV signed and repeated rows");
+Check(bankCsv.Fingerprint == BankParse("date;description;amount\n2025-01-04;\"Uber; avräkning\";1200.00\n2025-01-03;Glimra;-199\n2025-01-03;Glimra;-199").Fingerprint, "reordered import same fingerprint");
+Check(bankCsv.Fingerprint != BankParse("date;description;amount\n2025-01-03;Glimra;-199\n2025-01-04;\"Uber; avräkning\";1200").Fingerprint, "multiplicity matters");
+Check(BankParse("date;description;amount\n2025-02-01;Glimra;-199").Error == "invalid_date", "outside confirmed interval");
+Check(BankParse("date;description;amount\n2025-01-03;Glimra;-199.001").Error == "invalid_amount", "reject overprecision");
+Check(BankParse("date;description;amount\n2025-01-03;Glimra;0").Error == "invalid_amount", "reject zero");
+Check(BankParse("date;description;amount\n2025-01-03;Glimra;-199\ninvalid").Rows.Count == 0, "atomic parser rejection");
+Check(BankParse("Bokföringsdag;Text;Belopp").Error == "unsupported_header", "native format not guessed");
+Check(BankParse("date;description;amount").Rows.Count == 0 && BankParse("date;description;amount").Error is null, "explicit empty period");
+Check(BankParse("date;description;amount\n2025-01-03;\"unfinished;-199").Error is not null, "malformed quote rejected");
+Console.WriteLine("Bank CSV checks passed.");

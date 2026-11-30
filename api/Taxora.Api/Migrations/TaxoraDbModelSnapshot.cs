@@ -18,6 +18,49 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
 
         NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+        modelBuilder.Entity<BankImportAccount>(b =>
+        {
+            b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+            b.Property<Guid>("OrganizationId").HasColumnType("uuid");
+            b.Property<string>("Label").IsRequired().HasMaxLength(80).HasColumnType("character varying(80)");
+            b.Property<string>("NormalizedLabel").IsRequired().HasMaxLength(80).HasColumnType("character varying(80)");
+            b.Property<string>("Kind").IsRequired().HasMaxLength(16).HasColumnType("character varying(16)");
+            b.Property<Guid>("CreatedByUserId").HasColumnType("uuid");
+            b.Property<DateTimeOffset>("CreatedAt").HasColumnType("timestamp with time zone");
+            b.HasKey("Id");
+            b.HasIndex("OrganizationId","NormalizedLabel").IsUnique();
+            b.HasIndex("CreatedByUserId");
+            b.ToTable("BankImportAccounts");
+        });
+        modelBuilder.Entity<BankImportBatch>(b =>
+        {
+            b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+            b.Property<Guid>("AccountId").HasColumnType("uuid");
+            b.Property<DateOnly>("PeriodStart").HasColumnType("date");
+            b.Property<DateOnly>("PeriodEnd").HasColumnType("date");
+            b.Property<string>("Fingerprint").IsRequired().HasMaxLength(64).HasColumnType("character varying(64)");
+            b.Property<string>("OriginalCsv").IsRequired().HasColumnType("text");
+            b.Property<int>("RowCount").HasColumnType("integer");
+            b.Property<Guid>("CreatedByUserId").HasColumnType("uuid");
+            b.Property<DateTimeOffset>("CreatedAt").HasColumnType("timestamp with time zone");
+            b.HasKey("Id");
+            b.HasIndex("AccountId","Fingerprint").IsUnique();
+            b.HasIndex("AccountId","PeriodStart","PeriodEnd");
+            b.HasIndex("CreatedByUserId");
+            b.ToTable("BankImportBatches");
+        });
+        modelBuilder.Entity<BankImportTransaction>(b =>
+        {
+            b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+            b.Property<Guid>("BatchId").HasColumnType("uuid");
+            b.Property<int>("RowNumber").HasColumnType("integer");
+            b.Property<DateOnly>("BookingDate").HasColumnType("date");
+            b.Property<string>("Description").IsRequired().HasMaxLength(500).HasColumnType("character varying(500)");
+            b.Property<decimal>("Amount").HasPrecision(18,2).HasColumnType("numeric(18,2)");
+            b.HasKey("Id");
+            b.HasIndex("BatchId","RowNumber").IsUnique();
+            b.ToTable("BankImportTransactions");
+        });
         modelBuilder.Entity<BusinessVehicle>(b =>
         {
             b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
@@ -917,6 +960,20 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
                 .IsRequired();
         });
 
+        modelBuilder.Entity<BankImportAccount>(b =>
+        {
+            b.HasOne<Organization>().WithMany().HasForeignKey("OrganizationId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+            b.HasOne<TaxoraUser>().WithMany().HasForeignKey("CreatedByUserId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+        });
+        modelBuilder.Entity<BankImportBatch>(b =>
+        {
+            b.HasOne<BankImportAccount>().WithMany().HasForeignKey("AccountId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+            b.HasOne<TaxoraUser>().WithMany().HasForeignKey("CreatedByUserId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+        });
+        modelBuilder.Entity<BankImportTransaction>(b =>
+        {
+            b.HasOne<BankImportBatch>().WithMany().HasForeignKey("BatchId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+        });
         modelBuilder.Entity<BusinessVehicle>(b =>
         {
             b.HasOne<Organization>().WithMany().HasForeignKey("OrganizationId").OnDelete(DeleteBehavior.Restrict).IsRequired();

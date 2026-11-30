@@ -552,6 +552,7 @@ app.MapProfileAndCenterEndpoints();
 app.MapAccountingDocumentEndpoints();
 app.MapBusinessLoanEndpoints();
 app.MapBusinessVehicleEndpoints();
+app.MapBankImportEndpoints();
 app.MapAdminSession();
 app.MapAdminEndpoints();
 

@@ -21,3 +21,9 @@ A: Ta bort redundant rapportkort; döp uppladdning till steg 1; konservativ rege
 B: Serverbaserad bankimport, datamodell, dubblettskydd, organisationskontroll, tester med anonymiserade exempel.
 C: Kontrollsida och manuella kostnader, riktiga persistenta API:er, placera steg 2 mellan uppladdning och månadsöversikt.
 D: Underlagsmatchning, bankavstämning, kontering och adminregler; särskilda kontroller för moms och finansiering.
+
+## Fas B – första adapter och lagring
+- Normaliserad CSV v1: exakt rubrik `date;description;amount`, ISO-datum, signerade SEK-belopp med punkt eller komma, citattecken för semikolon i text. Inga bankunika format antas ännu. Max 5 000 rader, 1 000 000 tecken, period högst 366 dagar. API tar CSV som text i JSON och kräver uttrycklig bekräftelse av konto och period.
+- Konto registreras en gång med användarvald etikett (inte fullständigt kontonummer) och typ business/private/mixed. Konto-ID måste återanvändas för samma konto; ingen verifiering av bankidentitet. Originaltext bevaras i organisationsägd import, inte skickad till AI eller byrå. Åtkomst via ägar-/adminmedlemskap och CSRF för skrivning.
+- Exakt normaliserad radmultimängd och bekräftad period ger idempotens även när filrader sorteras om. Identiska köp i samma fil bevaras. En överlappande period med annat innehåll avvisas helt tills en särskild konfliktlösning byggs; ingen automatisk sammanslagning. Serialiserbar transaktion skyddar samtidiga importer. Ingen bokföring, momsberäkning eller verifierad saldoavstämning ännu.
+- Import-API och testspecifikation finns, men exponeras inte i portalen innan bankformat och UI integrerats. EF-snapshot anpassad efter befintligt mönster; CI måste verifiera den och migration på ren/äldre databas innan staging.

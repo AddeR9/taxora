@@ -60,6 +60,7 @@ for portal, email in [("taxi", "onboarding-taxi@example.test"), ("agency", "onbo
         request("/api/business-loans", status=403)
         request("/api/business-loans/" + registered_loan["id"] + "/history", status=403)
         request("/api/business-vehicles", status=403)
+        request("/api/bank-import/accounts", status=403)
         # Agency onboarding must not provision an unrelated taxi organization.
         assert not request("/api/account/profile?portal=taxi")["complete"]
         overview = "/api/agencies/clients/monthly-overview?month=2026-10"
@@ -90,6 +91,10 @@ for portal, email in [("taxi", "onboarding-taxi@example.test"), ("agency", "onbo
         assert customer("/api/business-loans") == []
         customer("/api/business-loans/" + registered_loan["id"] + "/history", status=404)
         assert customer("/api/business-vehicles") == []
+        assert customer("/api/bank-import/accounts") == []
+        customer("/api/bank-import/accounts/" + bank_account["id"] + "/batches", status=404)
+        customer("/api/bank-import/batches/" + bank_batch["id"] + "/transactions", status=404)
+        customer("/api/bank-import/batches", "POST", bank_payload, status=404)
         customer("/api/business-loans/" + registered_loan["id"] + "/archive", "PUT", {"revision": registered_loan["revision"], "confirmed": True}, status=404)
         assert customer(overview) == []
         request("/api/agencies/" + firms[0]["id"] + "/invite-customer", "POST", {"email": customer_email})
@@ -141,6 +146,23 @@ for portal, email in [("taxi", "onboarding-taxi@example.test"), ("agency", "onbo
         assert request(notices + "?unread=false")["rows"] == []
         customer("/api/auth/logout", "POST")
     else:
+        bank_path = "/api/bank-import"
+        assert request(bank_path + "/accounts") == []
+        bank_account = request(bank_path + "/accounts", "POST", {"label":"Testkonto","kind":"mixed","confirmed":True})
+        bank_payload = {"accountId":bank_account["id"],"periodStart":"2025-01-01","periodEnd":"2025-01-31","confirmed":True,
+                        "csv":"date;description;amount\n2025-01-03;Glimra;-199\n2025-01-03;Glimra;-199\n2025-01-04;ICA;-100"}
+        request(bank_path + "/batches", "POST", {**bank_payload, "confirmed":False}, status=400)
+        request(bank_path + "/batches", "POST", {**bank_payload, "csv":"bad header"}, status=400)
+        bank_batch = request(bank_path + "/batches", "POST", bank_payload)
+        assert bank_batch["rowCount"] == 3 and not bank_batch["alreadyImported"]
+        duplicate = request(bank_path + "/batches", "POST", bank_payload)
+        assert duplicate["id"] == bank_batch["id"] and duplicate["alreadyImported"]
+        request(bank_path + "/batches", "POST", {**bank_payload,"csv":"date;description;amount\n2025-01-05;Glimra;-200"}, status=409)
+        batches = request(bank_path + "/accounts/" + bank_account["id"] + "/batches")
+        assert len(batches) == 1
+        transactions = request(bank_path + "/batches/" + bank_batch["id"] + "/transactions")
+        assert len(transactions) == 3 and transactions[0]["id"] != transactions[1]["id"]
+        assert transactions[0]["suggestion"]["category"] == "car_wash" and transactions[2]["suggestion"]["queue"] == "likely_private"
         vehicle_path = "/api/business-vehicles"
         assert request(vehicle_path) == []
         request(vehicle_path, "POST", {"registration":"ABC12D","model":"Testbil","confirmed":False}, status=400)
