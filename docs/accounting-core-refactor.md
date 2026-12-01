@@ -52,6 +52,12 @@ En modulär monolit i befintlig .NET-backend. Importer och AI lämnar källfakta
 - Gemensamma svenska presentationstexter används i företagets dokumentlista, adminens detalj och byråns dokumentlista/granskningsvy. En identifierad kostnadstyp är inte en godkänd granskning eller kontering. Inaktuell bedömning visas inte som aktuell.
 - Ingen förändring av konteringsbehörighet, journal, historik, migration eller ekonomisk periodisering. Äldre hint-/postingfält och specialiserade formulär bevaras för kompatibilitet. Adminens åtgärdshistorik, gemensamma månadssiffror i byrå/admin och PR #52-integration återstår.
 
+## Etapp 8A: avveckling av dokumentkostnadslogik i React
+- Tar bort klientens äldre kostnadsklassificering, kontroll av fördelning/lån/leasing, dubblettfingeravtryck och månadssummering. costSummary.ts innehåller nu enbart typer, revisionskontroll, serverbaserade presentationsfunktioner och formatering. Ingen lokal ekonomisk fallback vid utebliven serverbedömning.
+- Tar bort det gamla isExpenseCandidate-fältet från företagets klienttyper och optimistiska uppdatering. Backendens kompatibilitetsfält finns kvar för andra konsumenter tills separat kontraktsgranskning.
+- Ekonomiska regressionsfall flyttas till .NET-testsviten, där de verkliga reglerna körs. UI-tester verifierar att serverns beslut visas utan lokal omtolkning, även när bedömning saknas eller är inaktuell. Bankens UI-förslag och inmatningsformulär bevaras.
+- Ingen migration, förändring av konteringsbeslut eller deployment. Referensgranskning omfattar ändrade klientfiler; fullständig kompilering och alla sex CI-kontroller krävs före staging. Återstående delområden (adminhistorik, bank-/dokumentavstämning, PR #52 och byråns månadssiffror) ingår inte i denna kodstädning.
+
 ## Nästa etapper
 1. Inventera samtliga beslutsvägar för dokument, bank och admin. Regressionstesta verkliga felmönster med syntetiska fixtures (inte kundunderlag). Särskilj identifierad kostnad från bokföringsklar kostnad.
 2. En gemensam dokumentbedömning med explicita granskningsorsaker, separat momsstatus, skydd för verifierade fält och versionshanterade beslut. Flytta ekonomiska beräkningar från React stegvis, efter jämförelsetester.
