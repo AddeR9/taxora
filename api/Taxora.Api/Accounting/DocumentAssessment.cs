@@ -24,6 +24,9 @@ internal static class DocumentAssessment
         }
     }
 
+    internal static DocumentDateView DescribeDates(AccountingDocument d) =>
+        DocumentDatePolicy.Describe(d.Kind, d.DocumentDate, d.Period, ReadHint(d)?.InvoiceDates);
+
     internal static DocumentAssessmentResult Evaluate(AccountingDocument d)
     {
         var h = ReadHint(d, out var invalid);
