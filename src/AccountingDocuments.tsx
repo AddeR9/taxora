@@ -9,10 +9,12 @@ import { ExpensePreviewCard } from './ExpensePreviewCard';
 import type { ExpenseValidation, ExpenseGuidance, InvoiceAllocationView, LineAllocation, SavedAllocation, FinancingView, LeaseView } from './accountingDocumentsApi';
 import { ReportActionsMenu } from './ReportActionsMenu';
 import type { DocumentCostAssessment, MonthlyCostSummary } from './costSummary';
+import type { PortalDocumentAssessment } from './documentAssessmentView';
+import {currentPortalAssessment,portalAssessmentLabels} from './documentAssessmentView';
 import { isCostDocument, isPrivateDocument, confirmedAllocation, isFinancingDocument, isLeaseDocument, formatDocumentAmount, formatDocumentDate } from './costSummary';
 
 export type DocumentKind = 'receipt' | 'invoice' | 'other';
-export type DraftDocument = { id: string; fileName: string; month: string; kind: DocumentKind; analysisState: string; status: string; supplier?: string | null; documentDate?: string | null; grossAmount?: number | null; vatAmount?: number | null; currency?: string | null; incomeStatementJson?: string | null; isExpenseCandidate?: boolean; expenseValidation?: ExpenseValidation | null; expenseAccountHint?: string | null; expenseGuidance?: ExpenseGuidance | null; revision?: string; costAssessment?: DocumentCostAssessment | null; hasPosting?: boolean; invoiceAllocation?: InvoiceAllocationView | null; financing?: FinancingView | null; lease?: LeaseView | null };
+export type DraftDocument = { id: string; fileName: string; month: string; kind: DocumentKind; analysisState: string; status: string; supplier?: string | null; documentDate?: string | null; grossAmount?: number | null; vatAmount?: number | null; currency?: string | null; incomeStatementJson?: string | null; isExpenseCandidate?: boolean; expenseValidation?: ExpenseValidation | null; expenseAccountHint?: string | null; expenseGuidance?: ExpenseGuidance | null; revision?: string; costAssessment?: DocumentCostAssessment | null; portalAssessment?: PortalDocumentAssessment | null; hasPosting?: boolean; invoiceAllocation?: InvoiceAllocationView | null; financing?: FinancingView | null; lease?: LeaseView | null };
 export const kindLabels: Record<DocumentKind, string> = { receipt: 'Kvitto', invoice: 'Faktura', other: 'Övrigt' };
 export const monthLabel = (key: string) => {
   const [year, month] = key.split('-').map(Number);
@@ -129,6 +131,8 @@ export function MonthlyDocuments({ documents, summary, months, onUpdate, onRemov
   const renderDocument = (doc: DraftDocument) => {
     const canEdit = doc.status === 'needs_review' && !['queued','processing'].includes(doc.analysisState);
     const name = doc.supplier || doc.fileName;
+    const portal = currentPortalAssessment(doc.portalAssessment,doc.revision);
+    const labels = portal ? portalAssessmentLabels(portal) : null;
     const allocation = confirmedAllocation(doc);
     const displayAmount = allocation && allocation.businessAmount > 0 ? allocation.businessAmount : doc.grossAmount;
     return <div className="taxora-compact-report taxora-month-report" key={doc.id}>
@@ -143,6 +147,7 @@ export function MonthlyDocuments({ documents, summary, months, onUpdate, onRemov
           onRemove={doc.status === 'needs_review' ? () => onRemove(doc.id) : undefined}
           removalNote={doc.status === 'reviewed' ? 'Granskat underlag – kontakta byrån vid ändring.' : undefined}/>
       </div>
+      {labels&&portal&&<small className="taxora-cost-caption">{labels.category} · {labels.classification} · {labels.review}{portal.dates.dueDate?' · Föreslaget förfallodatum '+portal.dates.dueDate:''}</small>}
       {doc.invoiceAllocation && !doc.hasPosting && <InvoiceAllocationCard key={doc.id + ':' + doc.revision} doc={doc} busy={busy} onSave={onAllocate}/>}
       {doc.financing && !doc.hasPosting && <LoanFinancingCard key={doc.id+':'+doc.revision} doc={doc} busy={busy} onConfirm={onConfirmLoan}/>}
       {doc.lease && !doc.hasPosting && <LeaseCard key={doc.id+':'+doc.revision} doc={doc} busy={busy} onConfirm={onConfirmLease}/>}
