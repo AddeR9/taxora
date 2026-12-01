@@ -17,7 +17,7 @@ public static class BankMerchantRules
 
     public static BankMerchantSuggestion Suggest(string? description, decimal signedAmount)
     {
-        var name = Normalize(description);
+        var name = MerchantIdentityPolicy.Normalize(description);
         if (name.Length == 0 || signedAmount == 0m) return new("review", null);
         // Unknown credits, refunds and transfers must not be interpreted as sales.
         if (signedAmount > 0m)
@@ -29,23 +29,5 @@ public static class BankMerchantRules
         return new("review", null);
     }
 
-    private static bool Matches(string name, string alias) =>
-        name == alias || name.StartsWith(alias + " ", StringComparison.Ordinal);
-
-    private static string Normalize(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value)) return "";
-        var text = value.Normalize(System.Text.NormalizationForm.FormD);
-        var chars = new System.Text.StringBuilder();
-        foreach (var c in text)
-        {
-            if (System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.NonSpacingMark) continue;
-            chars.Append(char.IsLetterOrDigit(c) ? char.ToUpperInvariant(c) : ' ');
-        }
-        var result = string.Join(" ", chars.ToString().Split(' ', StringSplitOptions.RemoveEmptyEntries));
-        // Explicit common bank prefixes only; retain unknown descriptions for review.
-        foreach (var prefix in new[] { "KORTKOP ", "KORTBETALNING ", "KORTTRANSAKTION " })
-            if (result.StartsWith(prefix, StringComparison.Ordinal)) return result[prefix.Length..];
-        return result;
-    }
+    private static bool Matches(string name, string alias) => MerchantIdentityPolicy.Matches(name, alias);
 }
