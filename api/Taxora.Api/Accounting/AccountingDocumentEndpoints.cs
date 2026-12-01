@@ -117,7 +117,7 @@ public static class AccountingDocumentEndpoints
             expenseValidation = assessment.Validation, expenseAccountHint = assessment.AccountHint,
             expenseGuidance = assessment.Guidance, d.Revision, hasPosting = assessment.HasPosting,
             invoiceAllocation = AllocationView(d), financing = FinancingView(d), lease = LeaseView(d),
-            assessment
+            assessment, dates = DocumentAssessment.DescribeDates(d)
         };
     }
 
