@@ -545,3 +545,37 @@ Console.WriteLine("Cross-month invoice matching checks passed.");
         "pending and income excluded");
 }
 Console.WriteLine("Shared document cost policy checks passed.");
+
+// Server month totals: deduplicate original gross fingerprints, not allocated shares.
+{
+    var monthlyPolicyRevision=Guid.NewGuid();
+    var monthlyPolicyInput=new DocumentCostInput(monthlyPolicyRevision,"invoice","needs_review","sorted",
+        "SEK",1251m,false,true,true,new(410m,841m),null,false,false,null,false);
+    var monthlyPolicyDoc=new MonthlyCostDocument(Guid.NewGuid(),monthlyPolicyRevision,"sorted","needs_review",
+        " Example Supplier ",new DateOnly(2024,5,2),1251m,"SEK",false,DocumentCostPolicy.Evaluate(monthlyPolicyInput));
+    Check(MonthlyCostPolicy.Calculate(new[]{monthlyPolicyDoc})==new MonthlyCostSummary(410m,1,0,0,false),
+        "server sums confirmed share");
+    Check(MonthlyCostPolicy.Calculate(new[]{monthlyPolicyDoc,monthlyPolicyDoc}).Total==410m,"same id counted once");
+    var monthlyPolicyDuplicate=monthlyPolicyDoc with {Id=Guid.NewGuid(),Supplier="example supplier",
+        Cost=DocumentCostPolicy.Evaluate(monthlyPolicyInput with {Allocation=new(195m,1056m)})};
+    Check(MonthlyCostPolicy.Calculate(new[]{monthlyPolicyDoc,monthlyPolicyDuplicate})==new MonthlyCostSummary(null,0,2,0,true),
+        "duplicate original gross omitted even with different shares");
+    var monthlyPolicyPrivate=monthlyPolicyDuplicate with {Cost=DocumentCostPolicy.Evaluate(monthlyPolicyInput with {Allocation=new(0m,1251m)})};
+    Check(MonthlyCostPolicy.Calculate(new[]{monthlyPolicyPrivate})==new MonthlyCostSummary(0m,0,0,0,false),
+        "private-only month is resolved zero");
+    Check(MonthlyCostPolicy.Calculate(new[]{monthlyPolicyDoc,monthlyPolicyPrivate}).Omitted==1,
+        "private original participates in duplicate guard");
+    Check(MonthlyCostPolicy.Calculate(new[]{monthlyPolicyDoc with {Revision=Guid.NewGuid()}})==new MonthlyCostSummary(null,0,0,1,true),
+        "stale cost result excluded");
+    var monthlyPolicyUnknown=monthlyPolicyDoc with {Id=Guid.NewGuid(),Cost=monthlyPolicyDoc.Cost with {Amount=null}};
+    Check(MonthlyCostPolicy.Calculate(new[]{monthlyPolicyUnknown})==new MonthlyCostSummary(null,0,1,0,true),
+        "missing amount is not zero");
+    var monthlyPolicyCentA=monthlyPolicyDoc with {Gross=0.1m,Cost=monthlyPolicyDoc.Cost with {Amount=0.1m}};
+    var monthlyPolicyCentB=monthlyPolicyCentA with {Id=Guid.NewGuid(),Gross=0.2m,Cost=monthlyPolicyDoc.Cost with {Amount=0.2m}};
+    Check(MonthlyCostPolicy.Calculate(new[]{monthlyPolicyCentA,monthlyPolicyCentB}).Total==0.3m,"exact decimal cent sum");
+    Check(MonthlyCostPolicy.Calculate(Array.Empty<MonthlyCostDocument>())==new MonthlyCostSummary(null,0,0,0,false),
+        "empty month has no cost amount");
+    Check(MonthlyCostPolicy.Calculate(new[]{monthlyPolicyDoc with {HasIncomeStatement=true,Cost=monthlyPolicyDoc.Cost with {IsCost=false}}}).Unclassified==0,
+        "income excluded from unresolved expenses");
+}
+Console.WriteLine("Shared monthly cost policy checks passed.");
