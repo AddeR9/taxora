@@ -449,3 +449,28 @@ Console.WriteLine("Shared document assessment checks passed.");
         "invalid future and ambiguous issue dates rejected");
 }
 Console.WriteLine("Document date policy checks passed.");
+
+// Shared merchant identity, separate from cost category and approval.
+{
+    Check(MerchantIdentityPolicy.KnownIdentity("Protector Forsikring ASA") == "PROTECTOR FORSAKRING" &&
+        MerchantIdentityPolicy.KnownIdentity("Kortköp Protector Försäkring") == "PROTECTOR FORSAKRING",
+        "Norwegian and Swedish spelling normalize to the curated insurer");
+    Check(BankMerchantRules.Suggest("Protector Forsikring ASA", -1711m) == new BankMerchantSuggestion("likely_business", "insurance"),
+        "insurance remains a bank suggestion, not a document account");
+    Check(MerchantIdentityPolicy.KnownIdentity("CircleK Kista") == "CIRCLE K" &&
+        MerchantIdentityPolicy.KnownIdentity("CIRCKEL K") == "CIRCLE K" &&
+        MerchantIdentityPolicy.KnownIdentity("OK Q8") == "OKQ8" &&
+        MerchantIdentityPolicy.KnownIdentity("DIN-X") == "DIN X", "existing canonical aliases retained");
+    Check(MerchantIdentityPolicy.KnownIdentity("PROTECTOR FORSAKRINGEN") is null &&
+        MerchantIdentityPolicy.KnownIdentity("EXAMPLE PRIVATE NAME") is null &&
+        MerchantIdentityPolicy.KnownIdentity("AUTOGIRO") is null, "unknown or generic descriptions are not shared identities");
+    var merchantPolicyDocument = new BankMatchDocument(Guid.NewGuid(), new DateOnly(2024, 9, 27), "Protector Forsikring ASA", 1711m);
+    var merchantPolicyDebit = new BankMatchPayment(Guid.NewGuid(), new DateOnly(2024, 9, 28), "Protector Försäkring", -1711m);
+    Check(BankDocumentMatching.Find(new[]{merchantPolicyDebit},new[]{merchantPolicyDocument})[merchantPolicyDebit.Id] ==
+        new BankMatchHint("suggested", merchantPolicyDocument.Id), "curated insurer alias supports existing match rule");
+    Check(BankDocumentMatching.Find(new[]{merchantPolicyDebit with { BookingDate = new DateOnly(2024, 12, 30) }},new[]{merchantPolicyDocument}).Count == 0,
+        "supplier identity alone does not match late invoice payments");
+    Check(BankDocumentMatching.Find(new[]{merchantPolicyDebit},new[]{merchantPolicyDocument,merchantPolicyDocument with { Id = Guid.NewGuid() }})[merchantPolicyDebit.Id].State == "ambiguous",
+        "duplicate insurer documents do not become automatic matches");
+}
+Console.WriteLine("Shared merchant identity checks passed.");
