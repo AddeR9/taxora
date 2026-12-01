@@ -390,10 +390,10 @@ Console.WriteLine("Shared expense category policy checks passed.");
         mismatch.ReviewIssues.Contains("kind_mismatch"), "kind mismatch cannot become classified cost");
     var test = DocumentAssessmentPolicy.Evaluate(input with { Hint = hint with { IsTest = true } }, today);
     Check(test.ClassificationState == "test_document" && !test.LegacyExpenseCandidate, "test document excluded");
-    var loan = DocumentAssessmentPolicy.Evaluate(input with { Hint = hint with { Lines =
+    var loanAssessment = DocumentAssessmentPolicy.Evaluate(input with { Hint = hint with { Lines =
         InvoiceLineValidation.Assess(new[]{new InvoiceLineReading("Principal",1711m,"loan_principal")},1711m) } }, today);
-    Check(loan.ClassificationState == "special_review" && !loan.LegacyExpenseCandidate &&
-        loan.ReviewIssues.Contains("loan_review"), "principal is not ordinary cost");
+    Check(loanAssessment.ClassificationState == "special_review" && !loanAssessment.LegacyExpenseCandidate &&
+        loanAssessment.ReviewIssues.Contains("loan_review"), "principal is not ordinary cost");
     var lease = DocumentAssessmentPolicy.Evaluate(input with { Hint = hint with { Category = "vehicle_lease", Account = "5615" } }, today);
     Check(lease.ClassificationState == "special_review" && !lease.LegacyExpenseCandidate &&
         lease.ReviewIssues.Contains("lease_review"), "unconfirmed lease is not ordinary cost");
