@@ -9,4 +9,5 @@
   <ItemGroup><Compile Include="../../api/Taxora.Api/Accounting/DocumentDatePolicy.cs" Link="DocumentDatePolicy.cs"/></ItemGroup>
   <ItemGroup><Compile Include="../../api/Taxora.Api/Accounting/MerchantIdentityPolicy.cs" Link="MerchantIdentityPolicy.cs"/></ItemGroup>
   <ItemGroup><Compile Include="../../api/Taxora.Api/Accounting/DocumentCostPolicy.cs" Link="DocumentCostPolicy.cs"/></ItemGroup>
+  <ItemGroup><Compile Include="../../api/Taxora.Api/Accounting/MonthlyCostPolicy.cs" Link="MonthlyCostPolicy.cs"/></ItemGroup>
 </Project>
