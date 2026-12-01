@@ -41,12 +41,13 @@ public sealed class BankAiWorker(IServiceScopeFactory scopes,BankTransactionAnal
             var org=await (from b in db.BankImportBatches join a in db.BankImportAccounts on b.AccountId equals a.Id
                 where b.Id==id select a.OrganizationId).SingleAsync(ct);
             var learned=await BankImportEndpoints.LearnedSuggestions(db,org,ct);
+            var shared=await SharedMerchantKnowledge.Active(db,ct);
             var rows=await db.BankImportTransactions.AsNoTracking().Where(t=>t.BatchId==id&&t.Amount<0
                 &&!db.BankAiSuggestions.Any(s=>s.TransactionId==t.Id)
                 &&!db.BankTransactionReviews.Any(r=>r.TransactionId==t.Id))
                 .OrderBy(t=>t.RowNumber).ToListAsync(ct);
             // Do not transmit numeric identifiers or raw account references. Conservative redaction.
-            var candidates=rows.Where(t=>!learned.ContainsKey(BankReviewLearning.Key(t.Description))&&BankMerchantRules.Suggest(t.Description,t.Amount).Queue=="review"
+            var candidates=rows.Where(t=>!learned.ContainsKey(BankReviewLearning.Key(t.Description))&&BankMerchantRules.Suggest(t.Description,t.Amount).Queue=="review" && BankMerchantRules.SharedSuggestion(t.Description,t.Amount,shared) is null
                 &&!string.IsNullOrWhiteSpace(t.Description)&&t.Description.Length<=500&&!t.Description.Any(char.IsControl))
                 .Select(t=>new BankAiCandidate(t.Id, BankAiPrivacy.Minimize(t.Description)))
                 .Where(t=>t.Description.Length>0)

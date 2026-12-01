@@ -29,6 +29,27 @@ public static class BankMerchantRules
         return new("review", null);
     }
 
+    // Admin-curated public aliases are exact matches and can only extend unknown merchants.
+    public static string? PublicAlias(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value) || value.Length > 80 || value.Any(c => !char.IsLetter(c) && c != ' ' && c != '-' && c != '.')) return null;
+        var alias = Normalize(value);
+        return alias.Length >= 4 && alias.Count(char.IsLetter) >= 4 &&
+            alias is not ("SWISH" or "KORTKOP" or "KORTBETALNING" or "KORTTRANSAKTION" or "OVERFORING" or "BANKGIRO" or "PLUSGIRO" or "AUTOGIRO" or "BETALNING" or "FAKTURA")
+            && Suggest(alias, -1m).Queue == "review" && Suggest(alias, 1m).Queue == "review" ? alias : null;
+    }
+
+    public static bool PublicCategory(string? category) => category is
+        "fuel_or_vehicle_purchase" or "charging" or "car_wash" or "tyres" or "service_or_parts" or
+        "parking" or "inspection" or "vehicle_tax_or_fee" or "insurance" or "financing" or "telephony" or "reporting_centre";
+
+    public static BankMerchantSuggestion? SharedSuggestion(string? description, decimal amount, IReadOnlyDictionary<string,string> approved)
+    {
+        if (amount >= 0 || Suggest(description, amount).Queue != "review") return null;
+        return approved.TryGetValue(Normalize(description), out var category) && PublicCategory(category)
+            ? new("likely_business", category) : null;
+    }
+
     private static bool Matches(string name, string alias) =>
         name == alias || name.StartsWith(alias + " ", StringComparison.Ordinal);
 

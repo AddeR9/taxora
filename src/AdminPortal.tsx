@@ -2,10 +2,11 @@ import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { logout } from './authApi';
 import './admin-portal.css';
+import { AdminMerchantKnowledge } from './AdminMerchantKnowledge';
 import { AdminDocumentDetail, diagnosticLabel } from './AdminDocumentDetail';
 import { AdminExceptionDetail, CorrectionHistory, type CorrectionRow } from './AdminExceptionDetail';
 
-type Section = 'overview' | 'organizations' | 'agencies' | 'exceptions' | 'corrections' | 'documents';
+type Section = 'overview' | 'organizations' | 'agencies' | 'exceptions' | 'corrections' | 'documents' | 'merchant-knowledge';
 type Overview = { organizations: number; agencies: number; documents: number; failedDocuments: number; interpreted:number; analysisFailed:number; interpretationRate:number|null; adminAction:number; ownerAction:number; specialReview:number; processing:number; attention:Entry[] };
 type Entry = { id: string; name?: string; status?: string; createdAt: string; members?: number; documents?: number; clients?: number; organization?: string; organizationId?: string; kind?: string; fileName?: string; period?: string | null; analysisState?: string; postingHintState?: string | null; supplier?: string | null; issues?: string[]; work?: string; primaryIssue?: string };
 type ProblemGroup = {key:string;supplier:string;kind:string;issue:string;count:number};
@@ -13,7 +14,7 @@ type Page = { items: Entry[]; total: number; page: number; groups?:ProblemGroup[
 type HistoryPage = { items: CorrectionRow[]; total: number; page: number };
 const sections: { key: Section; label: string }[] = [
   { key: 'overview', label: 'Översikt' }, { key: 'organizations', label: 'Företagare' },
-  { key: 'agencies', label: 'Redovisningsbyråer' }, { key: 'exceptions', label: 'Avvikelsehantering' }, { key: 'documents', label: 'Avvikelsehantering' }, {key:'corrections',label:'Åtgärdshistorik'},
+  { key: 'agencies', label: 'Redovisningsbyråer' }, { key: 'exceptions', label: 'Avvikelsehantering' }, { key: 'documents', label: 'Avvikelsehantering' }, {key:'corrections',label:'Åtgärdshistorik'}, {key:'merchant-knowledge',label:'Leverantörskunskap'},
 ];
 const statuses: Record<string, string> = { active: 'Aktiv', pending_review: 'Väntar på granskning', needs_details: 'Uppgifter saknas', complete: 'Komplett', approved: 'Godkänd', failed: 'Misslyckad' };
 const workLabels:Record<string,string>={admin_action:'Adminåtgärd',owner_action:'Inväntar företagare',special_review:'Särskild bedömning',processing:'Bearbetas',none:'Ingen identifierad åtgärd'};
@@ -46,6 +47,7 @@ export function AdminPortal({ brand, onLogout, role }: { brand: ReactNode; onLog
   const [denied, setDenied] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   useEffect(() => {
+    if(section==='merchant-knowledge'){setLoading(false);setError('');return;}
     const controller = new AbortController();
     setLoading(true); setError(''); setData(null); setHistory(null);
     const params = new URLSearchParams({ q: query, page: String(page), failure: failure === 'all' ? '' : failure, state: failure, problem: section==='documents'?problem:'' });
@@ -83,6 +85,7 @@ export function AdminPortal({ brand, onLogout, role }: { brand: ReactNode; onLog
         {feedback && <p className="support-feedback" role="status">{feedback}</p>}
         {error && <p role="alert" className="taxora-admin-error">{error}</p>}
         {loading && <p role="status">Hämtar uppgifter…</p>}
+        {!denied && section==='merchant-knowledge' && <AdminMerchantKnowledge key={refresh}/>}
         {!denied && !loading && !error && section === 'overview' && overview && <div className="taxora-admin-dashboard">
           <p className="taxora-admin-muted">Aktiva underlag · alla perioder</p>
           <div className="taxora-admin-kpis">
@@ -104,7 +107,7 @@ export function AdminPortal({ brand, onLogout, role }: { brand: ReactNode; onLog
           <div className="taxora-admin-work-filters" aria-label="Arbetslistor">{workViews.map(v=><button type="button" key={v.key} aria-pressed={failure===v.key} onClick={()=>{setFailure(v.key);setProblem('');setPage(1);}}>{v.label}</button>)}</div>
           <p className="taxora-admin-muted">{workViews.find(v=>v.key===failure)?.description}</p>
         </section>}
-        {!denied && section !== 'overview' && section !== 'corrections' && !selectedException && <form className="taxora-admin-search" onSubmit={event => { event.preventDefault(); setPage(1);setProblem(''); setQuery(search.trim()); }}><label>{section==='documents'?'Sök företag, leverantör eller fil':'Sök på namn'}<input value={search} maxLength={100} onChange={event => setSearch(event.target.value)} /></label>{section === 'exceptions' && <label>Feltyp<select value={failure} onChange={e=>{setPage(1);setFailure(e.target.value);}}><option value="all">Alla fel</option><option value="analysis">Dokumenttolkning</option><option value="posting">Konteringsförslag</option></select></label>}<button type="submit">Sök</button></form>}
+        {!denied && section !== 'overview' && section !== 'corrections' && section !== 'merchant-knowledge' && !selectedException && <form className="taxora-admin-search" onSubmit={event => { event.preventDefault(); setPage(1);setProblem(''); setQuery(search.trim()); }}><label>{section==='documents'?'Sök företag, leverantör eller fil':'Sök på namn'}<input value={search} maxLength={100} onChange={event => setSearch(event.target.value)} /></label>{section === 'exceptions' && <label>Feltyp<select value={failure} onChange={e=>{setPage(1);setFailure(e.target.value);}}><option value="all">Alla fel</option><option value="analysis">Dokumenttolkning</option><option value="posting">Konteringsförslag</option></select></label>}<button type="submit">Sök</button></form>}
         {!denied && !loading && !error && section==='documents' && selectedException && (legacyDetail
           ? <AdminExceptionDetail key={selectedException} id={selectedException} canCorrect={role==='superadmin'} onBack={()=>setLegacyDetail(false)} onCorrected={message=>{setFeedback(message);setSelectedException(null);setLegacyDetail(false);setPage(1);setRefresh(x=>x+1);}}/>
           : <AdminDocumentDetail key={selectedException} id={selectedException} onBack={()=>{setSelectedException(null);setRefresh(x=>x+1);}} onCorrect={()=>setLegacyDetail(true)}/>)}

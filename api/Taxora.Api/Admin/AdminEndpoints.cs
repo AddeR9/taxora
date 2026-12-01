@@ -40,6 +40,7 @@ public static class AdminEndpoints
         });
 
         AdminCorrections.Map(group);
+        AdminMerchantKnowledge.Map(group);
         AdminDocumentDiagnostics.Map(group);
 
         group.MapGet("/overview", async (TaxoraDb db, CancellationToken ct) =>
