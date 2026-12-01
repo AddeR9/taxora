@@ -29,14 +29,6 @@ public static class AdminCorrections
     }
     private static bool ValidAmount(decimal? x) => x is >= -9999999999.99m and <= 9999999999.99m &&
         decimal.Round(x.Value, 2) == x.Value;
-    private static string? Account(string category) => category switch
-    {
-        "fuel" => "5611", "vehicle_insurance" => "5612", "vehicle_repair" => "5613",
-        "vehicle_lease" => "5615", "congestion_tax" => "5616", "mobile_phone" => "6212",
-        "accounting_service" => "6530", _ => null
-    };
-    private static bool ValidCategory(string? category) => category is "fuel" or "vehicle_insurance" or "vehicle_repair"
-        or "vehicle_lease" or "congestion_tax" or "mobile_phone" or "accounting_service" or "vehicle_wash" or "unknown";
     private static bool PreviousTestFlag(string? json)
     {
         if (json is null) return false;
@@ -86,7 +78,7 @@ public static class AdminCorrections
                     System.Globalization.DateTimeStyles.None, out var period) || period.Year < today.Year - 2 ||
                 period > new DateOnly(today.Year, today.Month, 1) ||
                 !ValidAmount(input.GrossAmount) || !ValidAmount(input.VatAmount) ||
-                !ValidCategory(input.Category) || reason?.Length > 500 || reason?.Any(char.IsControl) == true)
+                !ExpenseCategoryPolicy.IsManualCorrectionCategory(input.Category) || reason?.Length > 500 || reason?.Any(char.IsControl) == true)
                 return Results.BadRequest(new { message = "Kontrollera datum, period, dokumenttyp, leverantör, valuta, belopp, moms och kostnadstyp." });
             var gross = input.GrossAmount!.Value;
             var vat = input.VatAmount!.Value;
@@ -124,7 +116,7 @@ public static class AdminCorrections
             var now = DateTimeOffset.UtcNow;
             var category = input.Category!;
             var test = input.IsTestDocument || PreviousTestFlag(doc.PostingHintsJson);
-            var account = !test && currency == "SEK" && gross > 0 && input.Kind is ("receipt" or "invoice") ? Account(category) : null;
+            var account = !test && currency == "SEK" && gross > 0 && input.Kind is ("receipt" or "invoice") ? ExpenseCategoryPolicy.SuggestedAccount(category) : null;
             var hint = JsonSerializer.Serialize(new PostingHint(category, account, "Manuellt kontrollerad kostnadstyp",
                 "unknown", "support-manual-v1", input.Kind, test), JsonOptions);
             var before = JsonSerializer.Serialize(new { doc.Revision, doc.Kind, doc.Period, doc.DocumentDate,
