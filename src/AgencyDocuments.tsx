@@ -5,22 +5,28 @@ import type { DocumentKind } from './AccountingDocuments';
 import type { ReportDetails } from './connectionApi';
 import { reportStatus } from './MonthlyReports';
 import { AgencyOriginalPreview } from './AgencyOriginalPreview';
+import type {PortalDocumentAssessment} from './documentAssessmentView';
+import {categoryNames,currentPortalAssessment,portalAssessmentLabels} from './documentAssessmentView';
 
-type Doc = { id: string; fileName: string; kind: DocumentKind; period: string | null; documentDate: string | null; supplier: string | null; grossAmount: number | null; vatAmount: number | null; currency: string | null; status: string; analysisState: string; revision: string; reviewedAt: string | null; postingJson: string | null; postingHintsJson: string | null; postingHintState: string | null; postingHintStartedAt: string | null };
+type Doc = { id: string; fileName: string; kind: DocumentKind; period: string | null; documentDate: string | null; supplier: string | null; grossAmount: number | null; vatAmount: number | null; currency: string | null; status: string; analysisState: string; revision: string; portalAssessment?: PortalDocumentAssessment | null; reviewedAt: string | null; postingJson: string | null; postingHintsJson: string | null; postingHintState: string | null; postingHintStartedAt: string | null };
 type Review = { kind: DocumentKind; supplier: string; documentDate: string; month: string; currency: string; grossAmount: string; vatAmount: string };
 type Hint = {category:string; expenseAccount:string|null; evidence:string|null; paymentEvidence:string; ruleVersion:string;documentKind?:DocumentKind|null;isTestDocument?:boolean};
 const hint = (d:Doc):Hint|null => {
   try{return d.postingHintsJson?JSON.parse(d.postingHintsJson) as Hint:null;}catch{return null;}
 };
-const categoryNames:Record<string,string>={fuel:'Drivmedel',vehicle_insurance:'Bilförsäkring',vehicle_repair:'Bilservice och reparation',vehicle_wash:'Biltvätt',vehicle_lease:'Leasing',congestion_tax:'Trängselskatt',mobile_phone:'Mobiltelefon',accounting_service:'Redovisningstjänster',complex:'Komplex transaktion',unknown:'Okänd kostnadstyp'};
 const paymentNames:Record<string,string>={card:'Kortbetalning – konto ej verifierat',cash:'Kontantbetalning',unpaid_invoice:'Obetald faktura – kontrollera bokföringsmetod',bank_transfer:'Banköverföring – konto ej verifierat',unknown:'Betalningssätt saknas'};
 const manualReport=(d:Doc)=>d.analysisState==='manual_akarnet';
 const mayAnalyzeHint=(d:Doc)=>!manualReport(d)&&!d.postingJson&&((!d.postingHintsJson&&!d.postingHintState)||
   (d.postingHintState==='done'&&!d.postingHintStartedAt&&hint(d)?.ruleVersion==='bas-example-v1'&&!hint(d)?.expenseAccount));
 const hintPending=(d:Doc)=>d.postingHintState==='queued'||d.postingHintState==='processing';
 const pending = (d: Doc) => ['queued','processing'].includes(d.analysisState);
-const complete = (d: Doc) => !!d.period && !!d.documentDate && !!d.supplier && !!d.currency && d.grossAmount != null && d.vatAmount != null;
-const label = (d: Doc) => manualReport(d) ? 'Manuell rapport – ej verifierad' : d.postingJson ? 'Kontering godkänd' : d.status === 'reviewed' ? 'Granskat' : pending(d) ? 'Analyseras' : complete(d) ? 'Ej granskat' : 'Behöver kompletteras';
+const portalLabels=(d:Doc)=>{
+  const portal=currentPortalAssessment(d.portalAssessment,d.revision);
+  return portal?portalAssessmentLabels(portal):null;
+};
+const label = (d: Doc) => portalLabels(d)?.review ?? 'Bedömning saknas';
+// Form completeness is a UI affordance, not a document assessment or approval.
+const hasReviewFields = (d:Doc) => !!d.period && !!d.documentDate && !!d.supplier && !!d.currency && d.grossAmount != null && d.vatAmount != null;
 const money = (value: number | null, currency: string | null) => value == null ? '–' : value.toLocaleString('sv-SE', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + ' ' + (currency ?? '');
 const canReview = (d: Doc) => !manualReport(d) && d.status === 'needs_review' && !pending(d);
 const initial = (d: Doc): Review => ({ kind:d.kind==='other'&&hint(d)?.documentKind?hint(d)!.documentKind!:d.kind, supplier:d.supplier??'', documentDate:d.documentDate??'', month:d.period?.slice(0,7)??'', currency:d.currency??'', grossAmount:d.grossAmount==null?'':String(d.grossAmount), vatAmount:d.vatAmount==null?'':String(d.vatAmount) });
@@ -138,11 +144,11 @@ export function PeriodDocuments({ organizationId, month, refreshVersion, onRevie
     {notice && <p role="status" className="portal-feedback">{notice}</p>}
     {loading ? <p role="status">Hämtar underlag …</p> : queueMode ? (!selected&&<p>Underlaget kan inte längre granskas i denna vy.</p>) : !docs.length ? <p>Inga underlag i detta urval.</p> : <div className="agency-table-wrap"><table className="agency-table">
       <thead><tr><th>Underlag</th><th>Datum</th><th>Belopp inkl. moms</th><th>Moms</th><th>Status</th><th>Åtgärd</th></tr></thead>
-      <tbody>{docs.map(d=><tr key={d.id}><td><strong>{d.supplier || d.fileName}</strong><span className="agency-client-contact">{manualReport(d)?"Manuellt uppladdad Åkarnet-rapport":kindLabels[d.kind]} · {d.fileName}</span>{manualReport(d)&&<span className="agency-client-contact">Ej verifierad mot Åkarnet-kontot. Får inte konteras här.</span>}{!manualReport(d)&&!d.postingJson&&<span className="agency-client-contact">{hintPending(d)?'AI analyserar kostnadstyp':hint(d)?.expenseAccount?hint(d)!.expenseAccount+' · '+categoryNames[hint(d)!.category]+' (förslag)':d.postingHintState==='done'?'Manuell kontering':d.postingHintState==='failed'?'AI-tolkning misslyckades – manuellt':'Kostnadstyp ej analyserad'}</span>}</td>
+      <tbody>{docs.map(d=><tr key={d.id}><td><strong>{d.supplier || d.fileName}</strong><span className="agency-client-contact">{manualReport(d)?"Manuellt uppladdad Åkarnet-rapport":kindLabels[d.kind]} · {d.fileName}</span>{manualReport(d)&&<span className="agency-client-contact">Ej verifierad mot Åkarnet-kontot. Får inte konteras här.</span>}{!manualReport(d)&&!d.postingJson&&<span className="agency-client-contact">{portalLabels(d)?portalLabels(d)!.category+' · '+portalLabels(d)!.classification:'Bedömning saknas'}</span>}</td>
         <td>{manualReport(d)?(d.period?monthLabel(d.period.slice(0,7))+' (preliminär)':'Period okänd'):(d.documentDate ?? 'Datum saknas')}</td>
         <td>{money(d.grossAmount,d.currency)}</td><td>{money(d.vatAmount,d.currency)}</td><td><span className={'agency-period-status ' + (d.status === 'reviewed' ? 'is-complete' : pending(d) ? '' : 'is-pending')}>{label(d)}</span></td>
         <td className="agency-doc-action-cell"><div className="agency-doc-actions">
-          {canReview(d) && <button type="button" disabled={busy} className="agency-doc-main-action" onClick={()=>open(d)}>{complete(d)?'Granska & kontera':'Komplettera'}</button>}
+          {canReview(d) && <button type="button" disabled={busy} className="agency-doc-main-action" onClick={()=>open(d)}>{hasReviewFields(d)?'Granska & kontera':'Komplettera'}</button>}
           {d.status==='reviewed'&&<button type="button" className="agency-doc-main-action" disabled={busy||hintPending(d)} onClick={()=>openPosting(d)}>{d.postingJson?'Visa kontering':'Kontera'}</button>}
           <div className="agency-doc-secondary-actions">
             <a href={base+'/'+encodeURIComponent(d.id)+'/original'} download><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>Ladda ned original</a>
@@ -154,6 +160,7 @@ export function PeriodDocuments({ organizationId, month, refreshVersion, onRevie
       <p>Jämför med originalet. Rätta endast det som inte stämmer. Originalfilen förändras inte.</p>
       <div className="agency-review-split"><AgencyOriginalPreview key={selected.id} url={base+'/'+encodeURIComponent(selected.id)+'/original'} fileName={selected.fileName}/><div className="agency-review-editor">
       {hint(selected)?.isTestDocument&&<p><strong>Fiktiv testdata – inte ett giltigt bokföringsunderlag.</strong></p>}
+      {portalLabels(selected)&&<p>{portalLabels(selected)!.category} · {portalLabels(selected)!.classification} · {portalLabels(selected)!.review}</p>}
       {hint(selected)?.expenseAccount?<div className="agency-period-report"><div><strong>{hint(selected)?.ruleVersion==='support-manual-v1'?'Manuellt kostnadsförslag':'Automatiskt konteringsförslag'} · {hint(selected)!.expenseAccount} – {categoryNames[hint(selected)!.category]}</strong><p>{hint(selected)?.evidence} · {paymentNames[hint(selected)!.paymentEvidence]}</p><small>Godkänn dokumentuppgifterna före konteringen. Betalningskonto måste verifieras.</small></div></div>:<p>Inget automatiskt kostnadskonto tillgängligt. {mayAnalyzeHint(selected)?'Analysera kostnadstyp från dokumentlistan eller kontera manuellt.':'Manuell kontering behövs.'}</p>}
       <fieldset disabled={busy} className="agency-review-fields">
         <label>Leverantör<input required maxLength={250} value={form.supplier} onChange={e=>change('supplier',e.target.value)}/></label>

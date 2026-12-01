@@ -8,10 +8,13 @@ import { LoanFinancingCard } from './LoanFinancingCard';
 import { ExpensePreviewCard } from './ExpensePreviewCard';
 import type { ExpenseValidation, ExpenseGuidance, InvoiceAllocationView, LineAllocation, SavedAllocation, FinancingView, LeaseView } from './accountingDocumentsApi';
 import { ReportActionsMenu } from './ReportActionsMenu';
-import { costSummary, isCostDocument, isPrivateDocument, confirmedAllocation, isFinancingDocument, isLeaseDocument, formatDocumentAmount, formatDocumentDate } from './costSummary';
+import type { DocumentCostAssessment, MonthlyCostSummary } from './costSummary';
+import type { PortalDocumentAssessment } from './documentAssessmentView';
+import {currentPortalAssessment,portalAssessmentLabels} from './documentAssessmentView';
+import { isCostDocument, isPrivateDocument, confirmedAllocation, isFinancingDocument, isLeaseDocument, formatDocumentAmount, formatDocumentDate } from './costSummary';
 
 export type DocumentKind = 'receipt' | 'invoice' | 'other';
-export type DraftDocument = { id: string; fileName: string; month: string; kind: DocumentKind; analysisState: string; status: string; supplier?: string | null; documentDate?: string | null; grossAmount?: number | null; vatAmount?: number | null; currency?: string | null; incomeStatementJson?: string | null; isExpenseCandidate?: boolean; expenseValidation?: ExpenseValidation | null; expenseAccountHint?: string | null; expenseGuidance?: ExpenseGuidance | null; revision?: string; hasPosting?: boolean; invoiceAllocation?: InvoiceAllocationView | null; financing?: FinancingView | null; lease?: LeaseView | null };
+export type DraftDocument = { id: string; fileName: string; month: string; kind: DocumentKind; analysisState: string; status: string; supplier?: string | null; documentDate?: string | null; grossAmount?: number | null; vatAmount?: number | null; currency?: string | null; incomeStatementJson?: string | null; expenseValidation?: ExpenseValidation | null; expenseAccountHint?: string | null; expenseGuidance?: ExpenseGuidance | null; revision?: string; costAssessment?: DocumentCostAssessment | null; portalAssessment?: PortalDocumentAssessment | null; hasPosting?: boolean; invoiceAllocation?: InvoiceAllocationView | null; financing?: FinancingView | null; lease?: LeaseView | null };
 export const kindLabels: Record<DocumentKind, string> = { receipt: 'Kvitto', invoice: 'Faktura', other: 'Övrigt' };
 export const monthLabel = (key: string) => {
   const [year, month] = key.split('-').map(Number);
@@ -106,8 +109,8 @@ function ManualReportRow({ doc, busy, onRemove }: { doc: DraftDocument; busy: bo
   </div>;
 }
 
-export function MonthlyDocuments({ documents, months, onUpdate, onRemove, busy, onAllocate, onConfirmLoan, onConfirmLease }: {
-  documents: DraftDocument[]; months: string[]; busy: boolean;
+export function MonthlyDocuments({ documents, summary, months, onUpdate, onRemove, busy, onAllocate, onConfirmLoan, onConfirmLease }: {
+  documents: DraftDocument[]; summary: MonthlyCostSummary | null; months: string[]; busy: boolean;
   onUpdate: (id: string, changes: Partial<Pick<DraftDocument, 'month' | 'kind'>>) => void;
   onRemove: (id: string) => void;
   onAllocate: (id: string, revision: string, choices: LineAllocation[]) => Promise<{revision: string; allocation: SavedAllocation}>;
@@ -123,12 +126,13 @@ export function MonthlyDocuments({ documents, months, onUpdate, onRemove, busy, 
   const costs = ordinary.filter(doc=>isCostDocument(doc)&&!isFinancingDocument(doc)&&!isLeaseDocument(doc));
   const privateDocs = ordinary.filter(isPrivateDocument);
   const other = ordinary.filter(doc => !isCostDocument(doc) && !isPrivateDocument(doc) && !isFinancingDocument(doc) && !isLeaseDocument(doc));
-  const summary = costSummary(ordinary);
   const showFilters = costs.length >= 5 && new Set(costs.map(doc => doc.kind)).size > 1;
   const visible = costs.filter(doc => !showFilters || filter === 'all' || doc.kind === filter);
   const renderDocument = (doc: DraftDocument) => {
     const canEdit = doc.status === 'needs_review' && !['queued','processing'].includes(doc.analysisState);
     const name = doc.supplier || doc.fileName;
+    const portal = currentPortalAssessment(doc.portalAssessment,doc.revision);
+    const labels = portal ? portalAssessmentLabels(portal) : null;
     const allocation = confirmedAllocation(doc);
     const displayAmount = allocation && allocation.businessAmount > 0 ? allocation.businessAmount : doc.grossAmount;
     return <div className="taxora-compact-report taxora-month-report" key={doc.id}>
@@ -143,6 +147,7 @@ export function MonthlyDocuments({ documents, months, onUpdate, onRemove, busy, 
           onRemove={doc.status === 'needs_review' ? () => onRemove(doc.id) : undefined}
           removalNote={doc.status === 'reviewed' ? 'Granskat underlag – kontakta byrån vid ändring.' : undefined}/>
       </div>
+      {labels&&portal&&<small className="taxora-cost-caption">{labels.category} · {labels.classification} · {labels.review}{portal.dates.dueDate?' · Föreslaget förfallodatum '+portal.dates.dueDate:''}</small>}
       {doc.invoiceAllocation && !doc.hasPosting && <InvoiceAllocationCard key={doc.id + ':' + doc.revision} doc={doc} busy={busy} onSave={onAllocate}/>}
       {doc.financing && !doc.hasPosting && <LoanFinancingCard key={doc.id+':'+doc.revision} doc={doc} busy={busy} onConfirm={onConfirmLoan}/>}
       {doc.lease && !doc.hasPosting && <LeaseCard key={doc.id+':'+doc.revision} doc={doc} busy={busy} onConfirm={onConfirmLease}/>}
@@ -156,9 +161,10 @@ export function MonthlyDocuments({ documents, months, onUpdate, onRemove, busy, 
   };
   return <div className="taxora-month-documents">
     {uploadedReports.length > 0 && <><h3>Uppladdade Åkarnet-rapporter</h3>{uploadedReports.map(doc => <ManualReportRow key={doc.id} doc={doc} busy={busy} onRemove={onRemove}/>)}</>}
-    <h3>Kostnadsunderlag <span className="taxora-section-total">{summary.total === null ? (summary.incomplete ? '–' : '0 kr') : formatDocumentAmount(summary.total,'SEK')}</span></h3>
+    <h3>Kostnadsunderlag <span className="taxora-section-total">{summary?.total == null ? '–' : formatDocumentAmount(summary.total,'SEK')}</span></h3>
     {(costs.length > 0 || financing.some(d=>d.financing?.confirmed) || leases.some(d=>d.lease?.confirmed)) && <small className="taxora-cost-caption">Företagets andel inkl. eventuell moms och bekräftade finansieringsutgifter · ej avstämd</small>}
-    {summary.incomplete && <small className="taxora-cost-caption">Ofullständig summa – underlag kan sakna belopp, ha annan valuta eller behöva kontrolleras.</small>}
+    {!summary && <small className="taxora-cost-caption">Kostnadssumman är inte aktuell. Uppdatera underlagen för en ny bedömning.</small>}
+    {summary?.incomplete && <small className="taxora-cost-caption">Ofullständig summa – underlag kan sakna belopp, ha annan valuta eller behöva kontrolleras.</small>}
     {showFilters && <div className="taxora-doc-filters" aria-label="Filtrera kostnadsunderlag">
       {([['all','Alla'],['receipt','Kvitton'],['invoice','Fakturor']] as const).map(([key,label]) => <button type="button" key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>{label}</button>)}
     </div>}

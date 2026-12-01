@@ -50,7 +50,7 @@ public sealed class AccountingAnalysisWorker(IServiceScopeFactory scopes, Accoun
             var hints = PostingSuggestion.Build(reading);
             var swedishNow = TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow, "Europe/Stockholm");
             var date = AccountingAnalyzer.ResolveDate(reading, DateOnly.FromDateTime(swedishNow.DateTime));
-            DateOnly? period = date is {} day ? new DateOnly(day.Year, day.Month, 1) : null;
+            DateOnly? period = DocumentDatePolicy.DocumentMonth(date);
             var kind = reading.Kind is "receipt" or "invoice" or "other" ? reading.Kind! : "other";
             var supplier = reading.Supplier?.Trim();
             if (supplier?.Length > 250 || supplier?.Any(char.IsControl) == true) supplier = null;

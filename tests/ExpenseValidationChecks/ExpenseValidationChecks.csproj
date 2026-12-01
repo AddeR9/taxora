@@ -4,4 +4,10 @@
   <ItemGroup><Compile Include="../../api/Taxora.Api/Accounting/BankDocumentMatching.cs" Link="BankDocumentMatching.cs"/></ItemGroup>
   <ItemGroup><Compile Include="../../api/Taxora.Api/Accounting/BankWorkbookImport.cs" Link="BankWorkbookImport.cs"/><PackageReference Include="ExcelDataReader" Version="3.7.0"/><PackageReference Include="System.Text.Encoding.CodePages" Version="10.0.0"/></ItemGroup>
   <ItemGroup><Compile Include="../../api/Taxora.Api/Accounting/BankMerchantKnowledge.cs" Link="BankMerchantKnowledge.cs"/><Compile Include="../../api/Taxora.Api/Accounting/BankReviewLearning.cs" Link="BankReviewLearning.cs"/></ItemGroup>
+  <ItemGroup><Compile Include="../../api/Taxora.Api/Accounting/ExpenseCategoryPolicy.cs" Link="ExpenseCategoryPolicy.cs"/></ItemGroup>
+  <ItemGroup><Compile Include="../../api/Taxora.Api/Accounting/DocumentAssessmentPolicy.cs" Link="DocumentAssessmentPolicy.cs"/></ItemGroup>
+  <ItemGroup><Compile Include="../../api/Taxora.Api/Accounting/DocumentDatePolicy.cs" Link="DocumentDatePolicy.cs"/></ItemGroup>
+  <ItemGroup><Compile Include="../../api/Taxora.Api/Accounting/MerchantIdentityPolicy.cs" Link="MerchantIdentityPolicy.cs"/></ItemGroup>
+  <ItemGroup><Compile Include="../../api/Taxora.Api/Accounting/DocumentCostPolicy.cs" Link="DocumentCostPolicy.cs"/></ItemGroup>
+  <ItemGroup><Compile Include="../../api/Taxora.Api/Accounting/MonthlyCostPolicy.cs" Link="MonthlyCostPolicy.cs"/></ItemGroup>
 </Project>

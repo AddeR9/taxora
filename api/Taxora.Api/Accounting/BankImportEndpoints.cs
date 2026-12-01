@@ -43,21 +43,23 @@ public static class BankImportEndpoints
             System.Globalization.DateTimeStyles.None,out start) && start.Year>=2000 && start.Year<=DateTime.UtcNow.Year;
     private static async Task<(IReadOnlyDictionary<Guid,BankMatchHint> Matches,Dictionary<Guid,Guid> Revisions,bool Available)> MatchCandidates(TaxoraDb db,Guid org,DateOnly start,DateOnly end,CancellationToken ct)
     {
-        // Include boundary transactions from every owned account, even private/unreviewed,
-            // so a receipt is not suggested for two payments across a month boundary.
-            var window=BankDocumentMatching.WindowDays;
-            var docStart=start.AddDays(-window);var docEnd=end.AddDays(window);
-            var paymentStart=start.AddDays(-2*window);var paymentEnd=end.AddDays(2*window);
-            var documents=await db.AccountingDocuments.AsNoTracking().Where(d=>d.OrganizationId==org&&d.ExcludedAt==null&&
-                (d.Kind=="receipt"||d.Kind=="invoice")&&d.IncomeStatementJson==null&&d.AnalysisState=="sorted"&&d.Currency=="SEK"&&
-                d.DocumentDate!=null&&d.DocumentDate>=docStart&&d.DocumentDate<docEnd&&d.Supplier!=null&&d.GrossAmount>0)
-                .Select(d=>new {d.Id,d.DocumentDate,d.Supplier,d.GrossAmount,d.Revision}).Take(5001).ToListAsync(ct);
-            var payments=await OwnedTransactions(db,org).Where(t=>t.Amount<0&&t.BookingDate>=paymentStart&&t.BookingDate<paymentEnd)
-                .Select(t=>new BankMatchPayment(t.Id,t.BookingDate,t.Description,t.Amount)).Take(10001).ToListAsync(ct);
-            // Never use a truncated candidate set to claim a unique match.
-            var matchAvailable=documents.Count<=5000&&payments.Count<=10000;
-            var matches=matchAvailable?BankDocumentMatching.Find(payments,documents.Select(d=>new BankMatchDocument(d.Id,d.DocumentDate!.Value,d.Supplier!,d.GrossAmount!.Value))):new Dictionary<Guid,BankMatchHint>();
-            return (matches,documents.ToDictionary(d=>d.Id,d=>d.Revision),matchAvailable);
+        var window=BankDocumentMatching.SearchWindow(start,end);
+        var documents=await db.AccountingDocuments.AsNoTracking().Where(d=>d.OrganizationId==org&&d.ExcludedAt==null&&
+            (d.Kind=="receipt"||d.Kind=="invoice")&&d.IncomeStatementJson==null&&d.AnalysisState=="sorted"&&d.Currency=="SEK"&&
+            d.DocumentDate!=null&&d.DocumentDate>=window.DocumentStart&&d.DocumentDate<window.DocumentEnd&&d.Supplier!=null&&d.GrossAmount>0)
+            .Take(5001).ToListAsync(ct);
+        var payments=await OwnedTransactions(db,org).Where(t=>t.Amount<0&&t.BookingDate>=window.PaymentStart&&t.BookingDate<window.PaymentEnd)
+            .Select(t=>new BankMatchPayment(t.Id,t.BookingDate,t.Description,t.Amount)).Take(10001).ToListAsync(ct);
+        // Never use a truncated candidate set to claim a unique match.
+        var matchAvailable=documents.Count<=5000&&payments.Count<=10000;
+        var matches=matchAvailable?BankDocumentMatching.Find(payments,documents.Select(d=>
+        {
+            // Only a current invoice-date proposal may extend the date window.
+            // Failed or pending hint analysis must not supply a due-date anchor.
+            var due=d.PostingHintState=="done"?DocumentAssessment.DescribeDates(d).DueDate:null;
+            return new BankMatchDocument(d.Id,d.DocumentDate!.Value,d.Supplier!,d.GrossAmount!.Value,due);
+        })):new Dictionary<Guid,BankMatchHint>();
+        return (matches,documents.ToDictionary(d=>d.Id,d=>d.Revision),matchAvailable);
     }
     internal static async Task<IReadOnlyDictionary<string,BankMerchantSuggestion>> LearnedSuggestions(
         TaxoraDb db,Guid org,CancellationToken ct)
@@ -394,7 +396,7 @@ public static class BankImportEndpoints
                 var hint=matches.GetValueOrDefault(row.Id)??new BankMatchHint(matchAvailable?"none":"unavailable");
                 var id=hint.DocumentId;
                 if(id.HasValue&&reservedSet.Contains(id.Value))return new {state="reserved",documentId=(Guid?)null,documentRevision=(Guid?)null,linkId=(Guid?)null};
-                return new {state=hint.State,documentId=id,documentRevision=id.HasValue&&revisions.TryGetValue(id.Value,out var revision)?(Guid?)revision:null,linkId=(Guid?)null};
+                return new {state=hint.State,documentId=id,documentRevision=id.HasValue&&revisions.TryGetValue(id.Value,out var revision)?(Guid?)revision:null,linkId=(Guid?)null,matchBasis=hint.MatchBasis};
             }
             return Results.Ok(rows.Select(r=>new {r.Id,r.RowNumber,r.BookingDate,r.Description,r.Amount,currency="SEK",
                 suggestion=EffectiveSuggestion(r,cached,learned),review=ReviewDto(latest.GetValueOrDefault(r.Id)),
@@ -456,6 +458,8 @@ public static class BankImportEndpoints
                         !matches.TryGetValue(link.TransactionId,out var hint)||hint.State!="suggested"||hint.DocumentId!=link.DocumentId||
                         !revisions.TryGetValue(link.DocumentId,out var revision)||revision!=link.DocumentRevision)
                         return Results.Conflict(new {code="link_changed"});
+                    if(hint.MatchBasis=="due_date"&&input.Links.Length!=1)
+                        return Results.BadRequest(new {code="invoice_match_individual_review"});
                     db.BankDocumentLinks.Add(new BankDocumentLink {TransactionId=link.TransactionId,DocumentId=link.DocumentId,
                         ReviewVersion=review.Version,DocumentRevision=revision,ConfirmedByUserId=owner.Value.User});
                 }

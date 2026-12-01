@@ -7,10 +7,11 @@ import type {PendingBankUpload} from './BankUpload';
 import { IncomeStatementCard, readIncome } from './IncomeStatementCard';
 import { IncomeSourceIcon } from './IncomeSourceIcon';
 import { ReportActionsMenu } from './ReportActionsMenu';
-import { costSummary, formatDocumentAmount } from './costSummary';
+import { currentMonthlyCost, formatDocumentAmount } from './costSummary';
+import type { MonthlyCostSnapshot } from './costSummary';
 import { DocumentUpload, MonthlyDocuments, isIncomeDocument } from './AccountingDocuments';
 import type { DraftDocument } from './AccountingDocuments';
-import { listDocuments, uploadDocument, saveDocument, excludeDocument, retryIncomeDocument, DocumentRequestError, saveInvoiceAllocation, confirmLoan, confirmLease } from './accountingDocumentsApi';
+import { listDocuments, listMonthlyCostSummaries, uploadDocument, saveDocument, excludeDocument, retryIncomeDocument, DocumentRequestError, saveInvoiceAllocation, confirmLoan, confirmLease } from './accountingDocumentsApi';
 import type { LineAllocation } from './accountingDocumentsApi';
 import './accountingDocuments.css';
 import { getReportDetails, reportDownloadUrl } from './connectionApi';
@@ -94,6 +95,19 @@ export function MonthlyReports({ reports, onReportsChanged }: {
   const documentMonths = availableYears.flatMap(y => Array.from({ length: y === currentYear ? currentMonth : 12 }, (_, i) => `${y}-${String((y === currentYear ? currentMonth : 12) - i).padStart(2, '0')}`));
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
+  const [costSnapshots,setCostSnapshots]=useState<{year:number;source:DraftDocument[];rows:MonthlyCostSnapshot[]}|null>(null);
+  const [costSnapshotError,setCostSnapshotError]=useState('');
+  useEffect(()=>{
+    if(busy)return;
+    let active=true;
+    setCostSnapshotError('');
+    listMonthlyCostSummaries(year).then(rows=>{
+      if(active)setCostSnapshots({year,source:documents,rows});
+    }).catch(()=>{
+      if(active){setCostSnapshots(null);setCostSnapshotError('Kostnadssummorna kunde inte hämtas. Uppdatera underlagen för att försöka igen.');}
+    });
+    return ()=>{active=false;};
+  },[year,documents,busy]);
   const [pendingBanks,setPendingBanks]=useState<PendingBankUpload[]>([]);
   const [bankRevision,setBankRevision]=useState(0);
   const [bankMonths,setBankMonths]=useState<BankCostMonth[]>([]);
@@ -142,7 +156,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
     try {
       const result = await saveInvoiceAllocation(id, documentRevision, choices);
       setDocuments(old => old.map(d => d.id === id && d.invoiceAllocation
-        ? { ...d, revision: result.revision, invoiceAllocation: { ...d.invoiceAllocation, allocation: result.allocation } }
+        ? { ...d, revision: result.revision, costAssessment: result.costAssessment ?? null, portalAssessment: result.portalAssessment ?? null, invoiceAllocation: { ...d.invoiceAllocation, allocation: result.allocation } }
         : d));
       return result;
     } finally { locked.current = false; setBusy(false); }
@@ -152,7 +166,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
     locked.current=true;revision.current++;setBusy(true);setError('');
     try{
       const result=await confirmLoan(id,documentRevision,registerLoan,registerVehicle,existingLoanId,existingLoanRevision);
-      setDocuments(old=>old.map(d=>d.id===id?{...d,revision:result.revision,financing:result.financing}:d));
+      setDocuments(old=>old.map(d=>d.id===id?{...d,revision:result.revision,costAssessment:result.costAssessment??null,portalAssessment:result.portalAssessment??null,financing:result.financing}:d));
       return result;
     }finally{locked.current=false;setBusy(false);}
   };
@@ -161,7 +175,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
     locked.current=true;revision.current++;setBusy(true);setError('');
     try{
       const result=await confirmLease(id,documentRevision);
-      setDocuments(old=>old.map(d=>d.id===id?{...d,revision:result.revision,lease:result.lease}:d));
+      setDocuments(old=>old.map(d=>d.id===id?{...d,revision:result.revision,costAssessment:result.costAssessment??null,portalAssessment:result.portalAssessment??null,lease:result.lease}:d));
       return result;
     }finally{locked.current=false;setBusy(false);}
   };
@@ -216,7 +230,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
   const updateDocument = (id: string, changes: Partial<Pick<DraftDocument, 'month' | 'kind'>>) => { void perform(async () => {
     const doc = documents.find(d => d.id === id);
     if (!doc) return;
-    const next = { ...doc, ...changes, analysisState: 'manual', isExpenseCandidate: changes.kind && changes.kind !== doc.kind ? false : doc.isExpenseCandidate };
+    const next = { ...doc, ...changes, analysisState: 'manual', costAssessment:null, portalAssessment:null };
     await saveDocument(next); setDocuments(old => old.map(d => d.id === id ? next : d));
     setDocuments(await listDocuments());
   }); };
@@ -301,6 +315,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
           disabled={position <= 0} className="taxora-year-arrow">›</button>
       </div>
     </div>
+    {costSnapshotError&&<p role="alert" className="taxora-cost-caption">{costSnapshotError}</p>}
     <div className="taxora-month-accordion">
       {visibleRows.length === 0 && <p className="taxora-doc-empty">Inga månader för det valda året ännu.</p>}
       {visibleRows.map(row => {
@@ -323,9 +338,10 @@ export function MonthlyReports({ reports, onReportsChanged }: {
         const incomeAmount = singleIncome !== null && Number.isFinite(singleIncome) ? formatDocumentAmount(singleIncome, 'SEK') : '–';
         const unresolvedIncome = possibleOverlap || otherDocuments.some(doc => doc.analysisState === 'manual_akarnet');
         const incomeText = unresolvedIncome ? 'Ej avstämt' : incomeAmount;
-        const costs = costSummary(otherDocuments);
-        const costText = costs.total === null ? '–' : formatDocumentAmount(costs.total, 'SEK');
-        const costIncomplete = costs.incomplete;
+        const costs = !busy && costSnapshots?.year===year && costSnapshots.source===documents
+          ? currentMonthlyCost(costSnapshots.rows.find(m=>m.month===row.key),monthDocuments) : null;
+        const costText = costs?.total == null ? '–' : formatDocumentAmount(costs.total, 'SEK');
+        const costIncomplete = costs?.incomplete ?? false;
         return <article key={row.key} className="taxora-month-item">
           <h3 className="taxora-month-heading">
             <button type="button" className="taxora-month-toggle taxora-month-overview-toggle" aria-expanded={open} aria-controls={'taxora-month-' + row.key}
@@ -341,7 +357,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
                   <strong className={incomeText === '–' || unresolvedIncome ? 'taxora-overview-muted' : undefined} title={incomeText}>{incomeText}</strong>
                 </span>
                 <span className="taxora-month-overview-value">
-                  <small>{bankMonth?'Underlagsutgifter':'Utgifter'}{costIncomplete ? <span className="taxora-overview-qualifier"> · ofullständigt</span> : null}</small>
+                  <small>{bankMonth?'Underlagsutgifter':'Utgifter'}{!costs && hasDocuments ? <span className="taxora-overview-qualifier"> · ej aktuell</span> : costIncomplete ? <span className="taxora-overview-qualifier"> · ofullständigt</span> : null}</small>
                   <strong className={costText === '–' ? 'taxora-overview-muted' : undefined} title={costText}>{costText}</strong>
                   {bankMonth&&<><small>Bankbetalningar utan verifierad koppling</small><strong title="Bekräftade betalningar utan giltig underlagskoppling, inte extra bokförda kostnader">{bankMonth.confirmedCount>bankMonth.linkedCount?formatDocumentAmount(bankMonth.confirmedAmount-bankMonth.linkedAmount,'SEK'):'–'}</strong></>}
                 </span>
@@ -377,7 +393,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
               </section>}
               {bankMonth&&<section className="taxora-income-section"><h4>Bankkostnader <span className="taxora-section-count">{bankMonth.confirmedCount} bekräftade</span></h4><strong>{formatDocumentAmount(bankMonth.confirmedAmount,'SEK')}</strong><p>{bankMonth.linkedCount} kopplade betalningar · {formatDocumentAmount(bankMonth.linkedAmount,'SEK')}. Kopplade bankbetalningar adderas inte till underlagsutgifterna. Övriga bankbetalningar är inte avstämda och visas separat.</p></section>}
               {!hasDocuments && <p className="taxora-doc-empty">Inga underlag ännu.</p>}
-              {hasDocuments && <MonthlyDocuments documents={otherDocuments} months={documentMonths} onUpdate={updateDocument} onRemove={removeDocument} busy={busy} onAllocate={allocateDocument} onConfirmLoan={confirmLoanDocument} onConfirmLease={confirmLeaseDocument}/>}
+              {hasDocuments && <MonthlyDocuments documents={otherDocuments} summary={costs} months={documentMonths} onUpdate={updateDocument} onRemove={removeDocument} busy={busy} onAllocate={allocateDocument} onConfirmLoan={confirmLoanDocument} onConfirmLease={confirmLeaseDocument}/>}
             </>}
           </div>
         </article>;

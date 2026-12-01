@@ -336,3 +336,293 @@ Check(BankMerchantRules.Suggest("ST1X", -125m).Queue=="review","do not match par
     Check(BankDocumentMatching.Find(new[]{pay with {Amount=825m}},new[]{receipt}).Count==0,"refund not a match");
     Check(BankDocumentMatching.Find(new[]{pay with {Description="Swish"}},new[]{receipt with {Supplier="Swish"}}).Count==0,"generic transfer is not merchant identity");
 }
+
+// Shared account hints: lock existing behavior before centralizing more decisions.
+// No account hint constitutes approval, VAT treatment or a ledger entry.
+{
+    var expected = new (string Category, string Account)[] {
+        ("fuel", "5611"), ("vehicle_insurance", "5612"), ("vehicle_repair", "5613"),
+        ("vehicle_lease", "5615"), ("congestion_tax", "5616"), ("mobile_phone", "6212"),
+        ("accounting_service", "6530")
+    };
+    foreach (var (category, account) in expected)
+    {
+        Check(ExpenseCategoryPolicy.SuggestedAccount(category) == account, "shared account hint " + category);
+        Check(ExpenseCategoryPolicy.IsManualCorrectionCategory(category), "manual category " + category);
+    }
+    foreach (var category in new[] { "vehicle_wash", "unknown" })
+        Check(ExpenseCategoryPolicy.SuggestedAccount(category) is null &&
+            ExpenseCategoryPolicy.IsManualCorrectionCategory(category), "manual category without hint " + category);
+    foreach (var category in new string?[] { null, "", "complex", "insurance", "VEHICLE_INSURANCE", "not_a_category" })
+        Check(ExpenseCategoryPolicy.SuggestedAccount(category) is null &&
+            !ExpenseCategoryPolicy.IsManualCorrectionCategory(category), "unsupported document category " + category);
+}
+Console.WriteLine("Shared expense category policy checks passed.");
+
+// A known cost type is not proof of VAT, payment, posting, or business use.
+{
+    var date = new DateOnly(2024, 9, 27);
+    var hint = new DocumentHintFacts("vehicle_insurance", "5612", "invoice", false,
+        InvoiceLineValidation.Assess(new[] { new InvoiceLineReading("Synthetic motor insurance", 1711m, "expense") }, 1711m), false);
+    var input = new DocumentAssessmentInput("invoice", "needs_review", "sorted", "done",
+        false, false, true, date, "Example Insurance AB", "SEK", 1711m, null, hint);
+    var assessment = DocumentAssessmentPolicy.Evaluate(input, today);
+    Check(assessment.CostCategory == "vehicle_insurance" && assessment.ClassificationState == "identified",
+        "classification independent of missing VAT");
+    Check(assessment.VatState == "missing" && assessment.Validation?.IsStructurallyValid == false &&
+        assessment.ReviewIssues.Contains("invalid_or_missing_vat") && !assessment.HasPosting,
+        "missing VAT is not assumed to be zero or a posted expense");
+    Check(assessment.LegacyExpenseCandidate && assessment.AccountHint == "5612", "legacy candidate and hint preserved");
+
+    var noAccount = DocumentAssessmentPolicy.Evaluate(input with { Hint = hint with { Account = null } }, today);
+    Check(noAccount.CostCategory == "vehicle_insurance" && !noAccount.LegacyExpenseCandidate &&
+        noAccount.ReviewIssues.Contains("special_classification"), "known category without account remains identifiable");
+    var zeroVat = DocumentAssessmentPolicy.Evaluate(input with { Vat = 0m }, today);
+    Check(zeroVat.VatState == "stated_zero" && zeroVat.Validation?.IsStructurallyValid == true &&
+        !zeroVat.HasPosting, "explicit zero does not establish posting");
+    var pending = DocumentAssessmentPolicy.Evaluate(input with { PostingHintState = "queued" }, today);
+    Check(pending.ClassificationState == "pending" && pending.ReviewIssues.SequenceEqual(new[]{"processing"}) &&
+        pending.LegacyExpenseCandidate, "retry shows pending without changing legacy eligibility");
+    var failed = DocumentAssessmentPolicy.Evaluate(input with { PostingHintState = "failed" }, today);
+    Check(failed.ClassificationState == "failed" && failed.ReviewIssues.Contains("posting_failed"), "retry failure visible");
+    var mismatch = DocumentAssessmentPolicy.Evaluate(input with { Hint = hint with { Kind = "receipt" } }, today);
+    Check(mismatch.CostCategory is null && !mismatch.LegacyExpenseCandidate &&
+        mismatch.ReviewIssues.Contains("kind_mismatch"), "kind mismatch cannot become classified cost");
+    var test = DocumentAssessmentPolicy.Evaluate(input with { Hint = hint with { IsTest = true } }, today);
+    Check(test.ClassificationState == "test_document" && !test.LegacyExpenseCandidate, "test document excluded");
+    var documentPolicyPrincipalCase = DocumentAssessmentPolicy.Evaluate(input with { Hint = hint with { Lines =
+        InvoiceLineValidation.Assess(new[]{new InvoiceLineReading("Principal",1711m,"loan_principal")},1711m) } }, today);
+    Check(documentPolicyPrincipalCase.ClassificationState == "special_review" && !documentPolicyPrincipalCase.LegacyExpenseCandidate &&
+        documentPolicyPrincipalCase.ReviewIssues.Contains("loan_review"), "principal is not ordinary cost");
+    var lease = DocumentAssessmentPolicy.Evaluate(input with { Hint = hint with { Category = "vehicle_lease", Account = "5615" } }, today);
+    Check(lease.ClassificationState == "special_review" && !lease.LegacyExpenseCandidate &&
+        lease.ReviewIssues.Contains("lease_review"), "unconfirmed lease is not ordinary cost");
+    var income = DocumentAssessmentPolicy.Evaluate(input with { HasIncomeStatement = true }, today);
+    Check(income.ClassificationState == "not_applicable" && !income.LegacyExpenseCandidate, "income remains separate");
+    var corrupt = DocumentAssessmentPolicy.Evaluate(input with { Hint = null, InvalidHint = true,
+        HasPosting = true, Status = "reviewed" }, today);
+    Check(!corrupt.LegacyExpenseCandidate && corrupt.HasPosting, "malformed hint preserves conservative legacy exclusion");
+}
+Console.WriteLine("Shared document assessment checks passed.");
+
+// Date semantics: keep source issue date, current service period, due date,
+// and document placement separate; a bank payment is not inferred.
+{
+    var datePolicyToday = new DateOnly(2026, 12, 1);
+    var datePolicyIssue = new DateOnly(2024, 9, 27);
+    var datePolicyDue = new DateOnly(2024, 11, 1);
+    var datePolicyEnd = new DateOnly(2024, 11, 30);
+    var datePolicyFacts = DocumentDatePolicy.ExtractInvoiceDates("invoice", false,
+        "2024-09-27", "2024-11-01", "2024-11-01", "2024-11-30");
+    Check(datePolicyFacts is not null && datePolicyFacts.DueDate == datePolicyDue &&
+        datePolicyFacts.ServicePeriodEnd == datePolicyEnd, "distinct invoice dates extracted");
+    Check(DocumentDatePolicy.ResolveDocumentDate("invoice", false, "2024-09-27", datePolicyToday) == datePolicyIssue,
+        "invoice issue date retained");
+    var datePolicyMonth = DocumentDatePolicy.DocumentMonth(datePolicyIssue);
+    var datePolicyView = DocumentDatePolicy.Describe("invoice", datePolicyIssue, datePolicyMonth, datePolicyFacts);
+    Check(datePolicyView.DocumentMonth == new DateOnly(2024, 9, 1) &&
+        datePolicyView.DueDate == datePolicyDue && datePolicyView.ServicePeriodStart == datePolicyDue &&
+        datePolicyView.ServicePeriodEnd == datePolicyEnd && datePolicyView.InvoiceDateFactsState == "ai_proposed",
+        "invoice dates never move document month");
+    var datePolicyMoved = DocumentDatePolicy.Describe("invoice", datePolicyIssue, new DateOnly(2024, 12, 1), datePolicyFacts);
+    Check(datePolicyMoved.DocumentMonth == new DateOnly(2024, 12, 1) &&
+        datePolicyMoved.DocumentDate == datePolicyIssue && datePolicyMoved.DueDate == datePolicyDue,
+        "manual placement remains separate from source facts");
+    var datePolicyConflict = DocumentDatePolicy.Describe("invoice", datePolicyDue, datePolicyMonth, datePolicyFacts);
+    Check(datePolicyConflict.InvoiceDateFactsState == "date_conflict" && datePolicyConflict.DueDate is null &&
+        datePolicyConflict.ServicePeriodStart is null, "stale date facts cannot override corrected issue date");
+    Check(DocumentDatePolicy.Describe("receipt", datePolicyIssue, datePolicyMonth, datePolicyFacts).DueDate is null,
+        "invoice facts never applied to a receipt");
+    Check(DocumentDatePolicy.Describe("invoice", datePolicyIssue, datePolicyMonth, null).InvoiceDateFactsState == "unknown",
+        "legacy invoice facts remain unknown");
+    Check(DocumentDatePolicy.ExtractInvoiceDates("invoice", true, "2024-09-27", "2024-11-01", null, null) is null,
+        "ambiguous reading does not supply dates");
+    Check(DocumentDatePolicy.ExtractInvoiceDates("invoice", false, null, "2024-11-01", null, null) is null,
+        "due date not a substitute for issue date");
+    Check(DocumentDatePolicy.ExtractInvoiceDates("invoice", false, "2024-09-27", "2024-11-01", "2024-11-30", "2024-11-01")?.ServicePeriodStart is null,
+        "reversed coverage interval rejected");
+    Check(DocumentDatePolicy.ExtractInvoiceDates("invoice", false, "2026-12-01", "2027-01-01", "2027-01-01", "2027-01-31")?.DueDate == new DateOnly(2027, 1, 1),
+        "future due and service dates are allowed");
+    Check(DocumentDatePolicy.ResolveDocumentDate("invoice", false, "2027-01-01", datePolicyToday) is null &&
+        DocumentDatePolicy.ResolveDocumentDate("invoice", false, "2026-02-30", datePolicyToday) is null &&
+        DocumentDatePolicy.ResolveDocumentDate("invoice", true, "2024-09-27", datePolicyToday) is null,
+        "invalid future and ambiguous issue dates rejected");
+}
+Console.WriteLine("Document date policy checks passed.");
+
+// Shared merchant identity, separate from cost category and approval.
+{
+    Check(MerchantIdentityPolicy.KnownIdentity("Protector Forsikring ASA") == "PROTECTOR FORSAKRING" &&
+        MerchantIdentityPolicy.KnownIdentity("Kortköp Protector Försäkring") == "PROTECTOR FORSAKRING",
+        "Norwegian and Swedish spelling normalize to the curated insurer");
+    Check(BankMerchantRules.Suggest("Protector Forsikring ASA", -1711m) == new BankMerchantSuggestion("likely_business", "insurance"),
+        "insurance remains a bank suggestion, not a document account");
+    Check(MerchantIdentityPolicy.KnownIdentity("CircleK Kista") == "CIRCLE K" &&
+        MerchantIdentityPolicy.KnownIdentity("CIRCKEL K") == "CIRCLE K" &&
+        MerchantIdentityPolicy.KnownIdentity("OK Q8") == "OKQ8" &&
+        MerchantIdentityPolicy.KnownIdentity("DIN-X") == "DIN X", "existing canonical aliases retained");
+    Check(MerchantIdentityPolicy.KnownIdentity("PROTECTOR FORSAKRINGEN") is null &&
+        MerchantIdentityPolicy.KnownIdentity("EXAMPLE PRIVATE NAME") is null &&
+        MerchantIdentityPolicy.KnownIdentity("AUTOGIRO") is null, "unknown or generic descriptions are not shared identities");
+    var merchantPolicyDocument = new BankMatchDocument(Guid.NewGuid(), new DateOnly(2024, 9, 27), "Protector Forsikring ASA", 1711m);
+    var merchantPolicyDebit = new BankMatchPayment(Guid.NewGuid(), new DateOnly(2024, 9, 28), "Protector Försäkring", -1711m);
+    Check(BankDocumentMatching.Find(new[]{merchantPolicyDebit},new[]{merchantPolicyDocument})[merchantPolicyDebit.Id] ==
+        new BankMatchHint("suggested", merchantPolicyDocument.Id), "curated insurer alias supports existing match rule");
+    Check(BankDocumentMatching.Find(new[]{merchantPolicyDebit with { BookingDate = new DateOnly(2024, 12, 30) }},new[]{merchantPolicyDocument}).Count == 0,
+        "supplier identity alone does not match late invoice payments");
+    Check(BankDocumentMatching.Find(new[]{merchantPolicyDebit},new[]{merchantPolicyDocument,merchantPolicyDocument with { Id = Guid.NewGuid() }})[merchantPolicyDebit.Id].State == "ambiguous",
+        "duplicate insurer documents do not become automatic matches");
+}
+Console.WriteLine("Shared merchant identity checks passed.");
+
+// Invoice due-date proposals extend matching without guessing payment dates.
+// All examples are synthetic; no customer data is committed.
+{
+    var dueMatchInvoice = new BankMatchDocument(Guid.NewGuid(), new DateOnly(2024,9,27),
+        "Example Insurance AB", 1700m, new DateOnly(2024,11,1));
+    var dueMatchPayment = new BankMatchPayment(Guid.NewGuid(),new DateOnly(2024,11,1),"Example Insurance AB",-1700m);
+    Check(BankDocumentMatching.Find(new[]{dueMatchPayment},new[]{dueMatchInvoice})[dueMatchPayment.Id] ==
+        new BankMatchHint("suggested",dueMatchInvoice.Id,"due_date"),"invoice due-date proposal across months");
+    Check(BankDocumentMatching.Find(new[]{dueMatchPayment},new[]{dueMatchInvoice with {ProposedDueDate=null}}).Count==0,
+        "unknown due date does not widen matching");
+    Check(BankDocumentMatching.Find(new[]{dueMatchPayment with {BookingDate=new DateOnly(2024,12,30)}},new[]{dueMatchInvoice}).Count==0,
+        "late December payment is not inferred from November due date");
+    Check(BankDocumentMatching.Find(new[]{dueMatchPayment with {Amount=-1699.99m}},new[]{dueMatchInvoice}).Count==0,
+        "due date never relaxes amount matching");
+    Check(BankDocumentMatching.Find(new[]{dueMatchPayment with {Description="Unrelated supplier"}},new[]{dueMatchInvoice}).Count==0,
+        "due date never relaxes merchant matching");
+    var dueMatchCompetingPayment = dueMatchPayment with {Id=Guid.NewGuid(),BookingDate=dueMatchInvoice.DocumentDate};
+    var dueMatchAmbiguous = BankDocumentMatching.Find(new[]{dueMatchPayment,dueMatchCompetingPayment},new[]{dueMatchInvoice});
+    Check(dueMatchAmbiguous[dueMatchPayment.Id].State=="ambiguous"&&dueMatchAmbiguous[dueMatchCompetingPayment.Id].State=="ambiguous",
+        "issue-date and due-date payments compete across months");
+    Check(BankDocumentMatching.Find(new[]{dueMatchPayment},new[]{dueMatchInvoice,dueMatchInvoice with {Id=Guid.NewGuid()}})[dueMatchPayment.Id].State=="ambiguous",
+        "two invoices with same due date remain ambiguous");
+    var dueMatchNearbyInvoice = dueMatchInvoice with {DocumentDate=dueMatchPayment.BookingDate.AddDays(-1)};
+    Check(BankDocumentMatching.Find(new[]{dueMatchPayment},new[]{dueMatchNearbyInvoice})[dueMatchPayment.Id]==
+        new BankMatchHint("suggested",dueMatchInvoice.Id),"two matching anchors on same document count once");
+    var dueMatchTooFar = dueMatchInvoice with {DocumentDate=dueMatchPayment.BookingDate.AddDays(-121)};
+    Check(BankDocumentMatching.Find(new[]{dueMatchPayment},new[]{dueMatchTooFar}).Count==0,
+        "unbounded payment terms are not guessed");
+    var dueMatchRange = BankDocumentMatching.SearchWindow(new DateOnly(2024,11,1),new DateOnly(2024,12,1));
+    Check(dueMatchRange.DocumentStart<=dueMatchInvoice.DocumentDate&&dueMatchRange.PaymentStart<=dueMatchCompetingPayment.BookingDate&&
+        dueMatchRange.PaymentEnd>new DateOnly(2025,3,1),"bounded query includes competing payments outside selected month");
+}
+Console.WriteLine("Cross-month invoice matching checks passed.");
+
+// Server owns preliminary document-cost amounts. Preserve the existing
+// conservative treatment of unconfirmed allocation, financing and lease views.
+{
+    var documentCostInput = new DocumentCostInput(Guid.NewGuid(),"invoice","needs_review","sorted",
+        "SEK",1251m,false,true,false,null,null,false,false,null,false);
+    var documentCostOrdinary = DocumentCostPolicy.Evaluate(documentCostInput);
+    Check(documentCostOrdinary.IsCost && documentCostOrdinary.Amount == 1251m &&
+        documentCostOrdinary.Revision == documentCostInput.Revision, "ordinary document cost proposal");
+    var documentCostAllocation = documentCostInput with { HasAllocation=true, Allocation=new(410m,841m) };
+    Check(DocumentCostPolicy.Evaluate(documentCostAllocation) is {IsCost:true, Amount:410m},
+        "confirmed business share only");
+    Check(DocumentCostPolicy.Evaluate(documentCostAllocation with {Allocation=new(0m,1251m)}) is {IsCost:false,IsPrivate:true,Amount:null},
+        "private share does not count");
+    Check(DocumentCostPolicy.Evaluate(documentCostAllocation with {Allocation=null}) is {IsCost:false,Amount:null} &&
+        DocumentCostPolicy.Evaluate(documentCostAllocation with {Allocation=new(410m,840m)}) is {IsCost:false,Amount:null},
+        "unconfirmed or inconsistent split never falls back to gross");
+    var documentCostFinance = documentCostInput with {Gross=5437m,Financing=new(4923.47m,394.12m,119m,0.41m,5437m),FinancingConfirmed=true};
+    Check(DocumentCostPolicy.Evaluate(documentCostFinance) is {IsFinancing:true,IsCost:true,Amount:513.53m},
+        "confirmed financing excludes principal");
+    Check(DocumentCostPolicy.Evaluate(documentCostFinance with {FinancingConfirmed=false}) is {IsFinancing:true,IsCost:false,Amount:null},
+        "unconfirmed financing cannot fall back to gross");
+    var documentCostLease = documentCostInput with {Gross=5050m,HasLease=true,Lease=new(5000m,50m,0m,5050m),LeaseConfirmed=true};
+    Check(DocumentCostPolicy.Evaluate(documentCostLease) is {IsLease:true,IsCost:true,Amount:5050m},
+        "confirmed periodic lease");
+    Check(DocumentCostPolicy.Evaluate(documentCostLease with {LeaseConfirmed=false}) is {IsLease:true,IsCost:false,Amount:null},
+        "unconfirmed lease never counted");
+    Check(DocumentCostPolicy.Evaluate(documentCostInput with {Currency="EUR"}) is {IsCost:true,Amount:null} &&
+        DocumentCostPolicy.Evaluate(documentCostInput with {Gross=null}) is {IsCost:true,Amount:null},
+        "foreign or missing amount cannot contribute to SEK summary");
+    Check(DocumentCostPolicy.Evaluate(documentCostInput with {Gross=0m}) is {IsCost:true,Amount:0m},
+        "explicit zero distinct from unknown");
+    Check(DocumentCostPolicy.Evaluate(documentCostInput with {AnalysisState="processing"}) is {IsCost:false,Amount:null} &&
+        DocumentCostPolicy.Evaluate(documentCostInput with {HasIncomeStatement=true}) is {IsCost:false,Amount:null},
+        "pending and income excluded");
+}
+Console.WriteLine("Shared document cost policy checks passed.");
+
+// Server month totals: deduplicate original gross fingerprints, not allocated shares.
+{
+    var monthlyPolicyRevision=Guid.NewGuid();
+    var monthlyPolicyInput=new DocumentCostInput(monthlyPolicyRevision,"invoice","needs_review","sorted",
+        "SEK",1251m,false,true,true,new(410m,841m),null,false,false,null,false);
+    var monthlyPolicyDoc=new MonthlyCostDocument(Guid.NewGuid(),monthlyPolicyRevision,"sorted","needs_review",
+        " Example Supplier ",new DateOnly(2024,5,2),1251m,"SEK",false,DocumentCostPolicy.Evaluate(monthlyPolicyInput));
+    Check(MonthlyCostPolicy.Calculate(new[]{monthlyPolicyDoc})==new MonthlyCostSummary(410m,1,0,0,false),
+        "server sums confirmed share");
+    Check(MonthlyCostPolicy.Calculate(new[]{monthlyPolicyDoc,monthlyPolicyDoc}).Total==410m,"same id counted once");
+    var monthlyPolicyDuplicate=monthlyPolicyDoc with {Id=Guid.NewGuid(),Supplier="example supplier",
+        Cost=DocumentCostPolicy.Evaluate(monthlyPolicyInput with {Allocation=new(195m,1056m)})};
+    Check(MonthlyCostPolicy.Calculate(new[]{monthlyPolicyDoc,monthlyPolicyDuplicate})==new MonthlyCostSummary(null,0,2,0,true),
+        "duplicate original gross omitted even with different shares");
+    var monthlyPolicyPrivate=monthlyPolicyDuplicate with {Cost=DocumentCostPolicy.Evaluate(monthlyPolicyInput with {Allocation=new(0m,1251m)})};
+    Check(MonthlyCostPolicy.Calculate(new[]{monthlyPolicyPrivate})==new MonthlyCostSummary(0m,0,0,0,false),
+        "private-only month is resolved zero");
+    Check(MonthlyCostPolicy.Calculate(new[]{monthlyPolicyDoc,monthlyPolicyPrivate}).Omitted==1,
+        "private original participates in duplicate guard");
+    Check(MonthlyCostPolicy.Calculate(new[]{monthlyPolicyDoc with {Revision=Guid.NewGuid()}})==new MonthlyCostSummary(null,0,0,1,true),
+        "stale cost result excluded");
+    var monthlyPolicyUnknown=monthlyPolicyDoc with {Id=Guid.NewGuid(),Cost=monthlyPolicyDoc.Cost with {Amount=null}};
+    Check(MonthlyCostPolicy.Calculate(new[]{monthlyPolicyUnknown})==new MonthlyCostSummary(null,0,1,0,true),
+        "missing amount is not zero");
+    var monthlyPolicyCentA=monthlyPolicyDoc with {Gross=0.1m,Cost=monthlyPolicyDoc.Cost with {Amount=0.1m}};
+    var monthlyPolicyCentB=monthlyPolicyCentA with {Id=Guid.NewGuid(),Gross=0.2m,Cost=monthlyPolicyDoc.Cost with {Amount=0.2m}};
+    Check(MonthlyCostPolicy.Calculate(new[]{monthlyPolicyCentA,monthlyPolicyCentB}).Total==0.3m,"exact decimal cent sum");
+    Check(MonthlyCostPolicy.Calculate(Array.Empty<MonthlyCostDocument>())==new MonthlyCostSummary(null,0,0,0,false),
+        "empty month has no cost amount");
+    Check(MonthlyCostPolicy.Calculate(new[]{monthlyPolicyDoc with {HasIncomeStatement=true,Cost=monthlyPolicyDoc.Cost with {IsCost=false}}}).Unclassified==0,
+        "income excluded from unresolved expenses");
+}
+Console.WriteLine("Shared monthly cost policy checks passed.");
+
+// Shared review labels describe progress, never grant posting permissions.
+Check(DocumentAssessmentPolicy.ReviewState("needs_review","sorted","done",false)=="needs_review","identified is not reviewed");
+Check(DocumentAssessmentPolicy.ReviewState("needs_review","sorted","queued",false)=="processing","hint retry processing");
+Check(DocumentAssessmentPolicy.ReviewState("needs_review","sorted","failed",false)=="analysis_failed","hint failed");
+Check(DocumentAssessmentPolicy.ReviewState("reviewed","sorted","done",false)=="reviewed","reviewed is not posted");
+Check(DocumentAssessmentPolicy.ReviewState("reviewed","sorted","done",true)=="posted","approved posting separate");
+Check(DocumentAssessmentPolicy.ReviewState("needs_review","manual_akarnet",null,false)=="unverified_report","unverified report separate");
+Check(DocumentAssessmentPolicy.ReviewState("excluded","sorted","done",true)=="excluded","excluded takes precedence");
+
+// Additional legacy client regression scenarios now belong to the backend.
+{
+    var cleanupRevision=Guid.NewGuid();
+    var cleanupInput=new DocumentCostInput(cleanupRevision,"invoice","needs_review","sorted",
+        "SEK",100m,false,true,false,null,null,false,false,null,false);
+    MonthlyCostDocument Row(DocumentCostInput input, string supplier="Synthetic supplier") =>
+        new(Guid.NewGuid(),input.Revision,input.AnalysisState,input.Status,supplier,new DateOnly(2024,5,2),
+            input.Gross,input.Currency,input.HasIncomeStatement,DocumentCostPolicy.Evaluate(input));
+    foreach(var input in new[]{
+        cleanupInput with {Kind="other"},cleanupInput with {Status="excluded"},
+        cleanupInput with {AnalysisState="queued"},cleanupInput with {AnalysisState="failed"},
+        cleanupInput with {AnalysisState="manual_akarnet"},cleanupInput with {AnalysisState="income_review"},
+        cleanupInput with {ExpenseCandidate=false},cleanupInput with {HasIncomeStatement=true}})
+        Check(!DocumentCostPolicy.Evaluate(input).IsCost,"non-eligible document remains excluded");
+    var cleanupSplit=cleanupInput with {Gross=1251m,HasAllocation=true,Allocation=new(410m,841m)};
+    Check(!DocumentCostPolicy.Evaluate(cleanupSplit with {Currency="EUR"}).IsCost &&
+        !DocumentCostPolicy.Evaluate(cleanupSplit with {AnalysisState="processing"}).IsCost,
+        "allocation cannot override currency or processing guards");
+    var cleanupLoan=cleanupInput with {Gross=5437m,Financing=new(4923.47m,394.12m,119m,0.41m,5437m),FinancingConfirmed=true};
+    Check(!DocumentCostPolicy.Evaluate(cleanupLoan with {Financing=new(4923.47m,394.12m,119m,0.41m,6000m)}).IsCost,
+        "inconsistent financing not counted");
+    Check(MonthlyCostPolicy.Calculate(new[]{Row(cleanupLoan),Row(cleanupInput)}).Total==613.53m,
+        "financing and ordinary cost sum");
+    Check(MonthlyCostPolicy.Calculate(new[]{Row(cleanupLoan),Row(cleanupLoan)}).Omitted==2,
+        "duplicate financing originals excluded");
+    var cleanupLease=cleanupInput with {Gross=5050m,HasLease=true,Lease=new(5000m,50m,0m,6000m),LeaseConfirmed=true};
+    Check(!DocumentCostPolicy.Evaluate(cleanupLease).IsCost,"inconsistent lease not counted");
+    Check(MonthlyCostPolicy.Calculate(new[]{Row(cleanupInput with {Gross=0m})})==new MonthlyCostSummary(0m,1,0,0,false),
+        "explicit zero stays zero");
+    var cleanupMixed=MonthlyCostPolicy.Calculate(new[]{
+        Row(cleanupInput),Row(cleanupInput with {Gross=20m,Currency="EUR"}),
+        Row(cleanupInput with {Gross=null}),Row(cleanupInput with {Gross=10m,ExpenseCandidate=false}),
+        Row(cleanupInput with {Gross=50m,AnalysisState="processing"})});
+    Check(cleanupMixed==new MonthlyCostSummary(100m,1,2,2,true),
+        "missing, foreign and unresolved documents do not become zero");
+}
+Console.WriteLine("Legacy client cost regression scenarios verified by backend policy.");
