@@ -588,3 +588,41 @@ Check(DocumentAssessmentPolicy.ReviewState("reviewed","sorted","done",false)=="r
 Check(DocumentAssessmentPolicy.ReviewState("reviewed","sorted","done",true)=="posted","approved posting separate");
 Check(DocumentAssessmentPolicy.ReviewState("needs_review","manual_akarnet",null,false)=="unverified_report","unverified report separate");
 Check(DocumentAssessmentPolicy.ReviewState("excluded","sorted","done",true)=="excluded","excluded takes precedence");
+
+// Additional legacy client regression scenarios now belong to the backend.
+{
+    var cleanupRevision=Guid.NewGuid();
+    var cleanupInput=new DocumentCostInput(cleanupRevision,"invoice","needs_review","sorted",
+        "SEK",100m,false,true,false,null,null,false,false,null,false);
+    MonthlyCostDocument Row(DocumentCostInput input, string supplier="Synthetic supplier") =>
+        new(Guid.NewGuid(),input.Revision,input.AnalysisState,input.Status,supplier,new DateOnly(2024,5,2),
+            input.Gross,input.Currency,input.HasIncomeStatement,DocumentCostPolicy.Evaluate(input));
+    foreach(var input in new[]{
+        cleanupInput with {Kind="other"},cleanupInput with {Status="excluded"},
+        cleanupInput with {AnalysisState="queued"},cleanupInput with {AnalysisState="failed"},
+        cleanupInput with {AnalysisState="manual_akarnet"},cleanupInput with {AnalysisState="income_review"},
+        cleanupInput with {ExpenseCandidate=false},cleanupInput with {HasIncomeStatement=true}})
+        Check(!DocumentCostPolicy.Evaluate(input).IsCost,"non-eligible document remains excluded");
+    var cleanupSplit=cleanupInput with {Gross=1251m,HasAllocation=true,Allocation=new(410m,841m)};
+    Check(!DocumentCostPolicy.Evaluate(cleanupSplit with {Currency="EUR"}).IsCost &&
+        !DocumentCostPolicy.Evaluate(cleanupSplit with {AnalysisState="processing"}).IsCost,
+        "allocation cannot override currency or processing guards");
+    var cleanupLoan=cleanupInput with {Gross=5437m,Financing=new(4923.47m,394.12m,119m,0.41m,5437m),FinancingConfirmed=true};
+    Check(!DocumentCostPolicy.Evaluate(cleanupLoan with {Financing=new(4923.47m,394.12m,119m,0.41m,6000m)}).IsCost,
+        "inconsistent financing not counted");
+    Check(MonthlyCostPolicy.Calculate(new[]{Row(cleanupLoan),Row(cleanupInput)}).Total==613.53m,
+        "financing and ordinary cost sum");
+    Check(MonthlyCostPolicy.Calculate(new[]{Row(cleanupLoan),Row(cleanupLoan)}).Omitted==2,
+        "duplicate financing originals excluded");
+    var cleanupLease=cleanupInput with {Gross=5050m,HasLease=true,Lease=new(5000m,50m,0m,6000m),LeaseConfirmed=true};
+    Check(!DocumentCostPolicy.Evaluate(cleanupLease).IsCost,"inconsistent lease not counted");
+    Check(MonthlyCostPolicy.Calculate(new[]{Row(cleanupInput with {Gross=0m})})==new MonthlyCostSummary(0m,1,0,0,false),
+        "explicit zero stays zero");
+    var cleanupMixed=MonthlyCostPolicy.Calculate(new[]{
+        Row(cleanupInput),Row(cleanupInput with {Gross=20m,Currency="EUR"}),
+        Row(cleanupInput with {Gross=null}),Row(cleanupInput with {Gross=10m,ExpenseCandidate=false}),
+        Row(cleanupInput with {Gross=50m,AnalysisState="processing"})});
+    Check(cleanupMixed==new MonthlyCostSummary(100m,1,2,2,true),
+        "missing, foreign and unresolved documents do not become zero");
+}
+Console.WriteLine("Legacy client cost regression scenarios verified by backend policy.");
