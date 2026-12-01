@@ -95,3 +95,30 @@ test('lease only included after explicit confirmation and valid total',()=>{
  const invalid=leaseDoc(true);invalid.lease.breakdown.total=6000;
  assert.equal(costSummary([invalid]).total,null);
 });
+
+import {bankCostView,outgoingTotal,searchBankRows} from '../src/bankCostView.ts';
+const bankRow=(id,amount,queue,category=null,decision='unreviewed')=>({id,amount,description:id,bookingDate:'2025-01-03',suggestion:{queue,category},review:{decision}});
+test('cost view groups likely taxi costs, hides private candidates, preserves every row',()=>{
+  const rows=[bankRow('wash',-199,'likely_business','car_wash'),bankRow('wash2',-100,'likely_business','car_wash'),bankRow('MAX Hamburgare',-129,'likely_private'),bankRow('unknown',-500,'review'),bankRow('refund',129,'likely_private'),bankRow('confirmed',-5,'likely_private',null,'business')];
+  const view=bankCostView(rows);
+  assert.deepEqual(view.groups.map(g=>[g.key,g.rows.length]),[['car_wash',2]]);
+  assert.equal(outgoingTotal(view.groups[0].rows),299);
+  assert.deepEqual(view.filtered.map(r=>r.id),['MAX Hamburgare']);
+  assert.deepEqual(view.other.map(r=>r.id),['unknown']);
+  assert.deepEqual(view.credits.map(r=>r.id),['refund']);
+  assert.deepEqual(view.reviewed.map(r=>r.id),['confirmed']);
+  assert.equal(view.groups.flatMap(g=>g.rows).length+view.filtered.length+view.other.length+view.credits.length+view.reviewed.length,rows.length);
+  assert.ok(rows.every(r=>r.id==='confirmed'||r.review.decision==='unreviewed'));
+  assert.equal(searchBankRows(view.filtered,'max').length,1);
+});
+
+import {visibleCostGroups,proposedReviews,reviewKey} from '../src/bankCostView.ts';
+test('monthly view hides private and unknown, groups stations, preserves confirmed partial amount and excludes financing from bulk',()=>{
+  const proposed={...bankRow('station',-125,'likely_business','fuel_or_vehicle_purchase'),review:{version:0,decision:'unreviewed',category:null,businessAmount:null}};
+  const confirmed={...bankRow('wash',-100,'likely_business','car_wash','mixed'),review:{version:1,decision:'mixed',category:'car_wash',businessAmount:60}};
+  const privateRow={...bankRow('removed',-80,'likely_business','fuel_or_vehicle_purchase','private'),review:{version:1,decision:'private',category:null,businessAmount:0}};
+  const rows=[proposed,confirmed,privateRow,bankRow('ICA',-100,'likely_private'),bankRow('loan',-5000,'likely_business','financing')];
+  assert.deepEqual(visibleCostGroups(rows).map(g=>[g.key,g.total]),[['car_wash',60],['fuel',125]]);
+  assert.deepEqual(proposedReviews(rows).map(r=>[r.transactionId,r.category,r.businessAmount]),[['station','fuel',125]]);
+  assert.equal(visibleCostGroups(rows,{[reviewKey(proposed)]:'car_wash'})[0].total,185);
+});

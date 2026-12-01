@@ -18,6 +18,13 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
     public DbSet<OrganizationSubscription> OrganizationSubscriptions => Set<OrganizationSubscription>();
     public DbSet<SubscriptionChange> SubscriptionChanges => Set<SubscriptionChange>();
     public DbSet<SyncRun> SyncRuns => Set<SyncRun>();
+    public DbSet<BankAiSuggestion> BankAiSuggestions => Set<BankAiSuggestion>();
+    public DbSet<BankDocumentLink> BankDocumentLinks => Set<BankDocumentLink>();
+    public DbSet<BankTransactionReview> BankTransactionReviews => Set<BankTransactionReview>();
+    public DbSet<ManualExpenseDraft> ManualExpenseDrafts => Set<ManualExpenseDraft>();
+    public DbSet<BankImportAccount> BankImportAccounts => Set<BankImportAccount>();
+    public DbSet<BankImportBatch> BankImportBatches => Set<BankImportBatch>();
+    public DbSet<BankImportTransaction> BankImportTransactions => Set<BankImportTransaction>();
     public DbSet<BusinessVehicle> BusinessVehicles => Set<BusinessVehicle>();
     public DbSet<BusinessLoan> BusinessLoans => Set<BusinessLoan>();
     public DbSet<AccountingDocument> AccountingDocuments => Set<AccountingDocument>();
@@ -31,6 +38,85 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        modelBuilder.Entity<BankAiSuggestion>(entity =>
+        {
+            entity.ToTable("BankAiSuggestions");
+            entity.HasKey(x => x.TransactionId);
+            entity.Property(x => x.TransactionId).ValueGeneratedNever();
+            entity.Property(x => x.Queue).HasMaxLength(32).IsRequired();
+            entity.Property(x => x.Category).HasMaxLength(40);
+            entity.Property(x => x.Model).HasMaxLength(128).IsRequired();
+            entity.HasOne<BankImportTransaction>().WithMany().HasForeignKey(x => x.TransactionId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<BankDocumentLink>(entity =>
+        {
+            entity.HasKey(x=>x.Id);
+            entity.HasIndex(x=>x.TransactionId).IsUnique().HasFilter("\"ReleasedAt\" IS NULL");
+            entity.HasIndex(x=>x.DocumentId).IsUnique().HasFilter("\"ReleasedAt\" IS NULL");
+            entity.HasIndex(x=>x.ConfirmedByUserId);
+            entity.HasIndex(x=>x.ReleasedByUserId);
+            entity.HasOne<BankImportTransaction>().WithMany().HasForeignKey(x=>x.TransactionId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<AccountingDocument>().WithMany().HasForeignKey(x=>x.DocumentId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<TaxoraUser>().WithMany().HasForeignKey(x=>x.ConfirmedByUserId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<TaxoraUser>().WithMany().HasForeignKey(x=>x.ReleasedByUserId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<BankTransactionReview>(entity =>
+        {
+            entity.HasKey(x=>x.Id);
+            entity.Property(x=>x.Decision).HasMaxLength(16);
+            entity.Property(x=>x.Category).HasMaxLength(40);
+            entity.Property(x=>x.BusinessAmount).HasPrecision(18,2);
+            entity.HasIndex(x=>new {x.TransactionId,x.Version}).IsUnique();
+            entity.HasIndex(x=>x.ReviewedByUserId);
+            entity.HasOne<BankImportTransaction>().WithMany().HasForeignKey(x=>x.TransactionId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<TaxoraUser>().WithMany().HasForeignKey(x=>x.ReviewedByUserId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<ManualExpenseDraft>(entity =>
+        {
+            entity.HasKey(x=>x.Id);
+            entity.Property(x=>x.Merchant).HasMaxLength(160);
+            entity.Property(x=>x.Amount).HasPrecision(18,2);
+            entity.Property(x=>x.Category).HasMaxLength(40);
+            entity.Property(x=>x.Payment).HasMaxLength(16);
+            entity.Property(x=>x.Note).HasMaxLength(500);
+            entity.HasIndex(x=>new {x.OrganizationId,x.ExpenseDate});
+            entity.HasIndex(x=>x.DocumentId);
+            entity.HasIndex(x=>x.CreatedByUserId);
+            entity.HasOne<Organization>().WithMany().HasForeignKey(x=>x.OrganizationId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<AccountingDocument>().WithMany().HasForeignKey(x=>x.DocumentId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<TaxoraUser>().WithMany().HasForeignKey(x=>x.CreatedByUserId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<BankImportAccount>(entity =>
+        {
+            entity.HasKey(x=>x.Id);
+            entity.Property(x=>x.Label).HasMaxLength(80);
+            entity.Property(x=>x.NormalizedLabel).HasMaxLength(80);
+            entity.Property(x=>x.Kind).HasMaxLength(16);
+            entity.HasIndex(x=>new {x.OrganizationId,x.NormalizedLabel}).IsUnique();
+            entity.Property(x=>x.BankIdentity).HasMaxLength(64);
+            entity.HasIndex(x=>new {x.OrganizationId,x.BankIdentity}).IsUnique();
+            entity.HasIndex(x=>x.CreatedByUserId);
+            entity.HasOne<Organization>().WithMany().HasForeignKey(x=>x.OrganizationId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<TaxoraUser>().WithMany().HasForeignKey(x=>x.CreatedByUserId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<BankImportBatch>(entity =>
+        {
+            entity.HasKey(x=>x.Id);
+            entity.Property(x=>x.Fingerprint).HasMaxLength(64);
+            entity.HasIndex(x=>new {x.AccountId,x.Fingerprint}).IsUnique();
+            entity.HasIndex(x=>new {x.AccountId,x.PeriodStart,x.PeriodEnd});
+            entity.HasIndex(x=>x.CreatedByUserId);
+            entity.HasOne<BankImportAccount>().WithMany().HasForeignKey(x=>x.AccountId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<TaxoraUser>().WithMany().HasForeignKey(x=>x.CreatedByUserId).OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<BankImportTransaction>(entity =>
+        {
+            entity.HasKey(x=>x.Id);
+            entity.Property(x=>x.Description).HasMaxLength(500);
+            entity.Property(x=>x.Amount).HasPrecision(18,2);
+            entity.HasIndex(x=>new {x.BatchId,x.RowNumber}).IsUnique();
+            entity.HasOne<BankImportBatch>().WithMany().HasForeignKey(x=>x.BatchId).OnDelete(DeleteBehavior.Restrict);
+        });
         modelBuilder.Entity<BusinessVehicle>(entity =>
         {
             entity.HasKey(x=>x.Id);

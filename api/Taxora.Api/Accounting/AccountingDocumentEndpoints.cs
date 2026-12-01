@@ -218,7 +218,12 @@ public static class AccountingDocumentEndpoints
             var extension = Path.GetExtension(name).ToLowerInvariant();
             var hash = Convert.ToHexString(SHA256.HashData(bytes));
             if (extension is ".xls" or ".xlsx")
+            {
+                var bank=BankWorkbookImport.Read(bytes,DateOnly.FromDateTime(DateTime.UtcNow));
+                if(bank.Candidate)
+                    return Results.BadRequest(new {code="bank_statement",message="Kontoutdrag upptäckt. Importera det under kontoutdrag."});
                 return await ManualAkarnetImport.ImportAsync(db, store, owner.Value.User, owner.Value.Organization, bytes, extension, hash, ct);
+            }
             if (type is null) return Results.BadRequest(new { message = "PDF, JPEG, PNG, WebP och Åkarnet Excel (XLS/XLSX) stöds." });
             if (await db.AccountingDocuments.AnyAsync(d => d.OrganizationId == owner.Value.Organization && d.Sha256 == hash, ct))
                 return Results.Conflict(new { code = "duplicate_document", message = "Underlaget finns redan. Ingen dubblett skapades." });

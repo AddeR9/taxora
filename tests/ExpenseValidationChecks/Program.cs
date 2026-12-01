@@ -228,3 +228,111 @@ foreach(var special in new[]{"lease_initial","lease_deposit","lease_buyout","lea
 Check(LoanPostingPreview.Breakdown(leaseLines,5050m) is null,"lease never loan");
 Check(LeaseRules.Breakdown(null,5050m) is null,"legacy lease not guessed");
 Console.WriteLine("Lease validation checks passed.");
+
+// Bank merchant classification is a suggestion, not an accounting decision.
+Check(BankMerchantRules.Suggest("Kortköp Glimra Stockholm", -199m) == new BankMerchantSuggestion("likely_business", "car_wash"), "car wash");
+Check(BankMerchantRules.Suggest("DAECKIA", -1250m).Category=="tyres","curated alias");
+Check(BankMerchantRules.Suggest("PROTECTOR FORSAKRING", -1250m).Category=="insurance","curated insurance");
+Check(BankReviewLearning.Build(new (string,string,string?)[]{("Merchant","business","parking")}).Count==0,"single review does not teach");
+Check(BankReviewLearning.Build(new (string,string,string?)[]{("Merchant","business","parking"),(" merchant ","business","parking")})["MERCHANT"].Category=="parking","consistent feedback teaches");
+Check(BankReviewLearning.Build(new (string,string,string?)[]{("Merchant","business","parking"),("Merchant","private",null)}).Count==0,"contradictory feedback does not teach");
+Check(BankReviewLearning.Build(new (string,string,string?)[]{("Merchant","business","diesel"),("Merchant","business","petrol")})["MERCHANT"].Category=="fuel_or_vehicle_purchase","never infer fuel type");
+Check(BankMerchantRules.Suggest("Däckia", -1250m) == new BankMerchantSuggestion("likely_business", "tyres"), "tyres");
+Check(BankMerchantRules.Suggest("CIRCLE K 123", -849m).Category == "fuel_or_vehicle_purchase", "fuel merchant ambiguous");
+Check(BankMerchantRules.Suggest("ICA MAXI", -500m).Queue == "likely_private", "private review group");
+Check(BankMerchantRules.Suggest("ICADEMY", -500m).Queue == "review", "no partial word match");
+Check(BankMerchantRules.Suggest("Glimra", 199m).Queue == "review", "refund not expense");
+Check(BankMerchantRules.Suggest("UBER", 1000m).Queue == "settlement_review", "platform settlement not automatically income");
+Check(BankMerchantRules.Suggest("Swish", -100m).Queue == "review", "ambiguous payment");
+Check(BankMerchantRules.Suggest(null, -100m).Queue == "review", "missing merchant");
+Check(BankMerchantRules.Suggest("OKQ8", 0m).Queue == "review", "zero amount");
+Console.WriteLine("Bank merchant suggestion checks passed.");
+
+// Bank import parser: no silent partial success and no collapse of legitimate repeated purchases.
+var bankStart = new DateOnly(2025, 1, 1);
+var bankEnd = new DateOnly(2025, 1, 31);
+BankCsvResult BankParse(string csv) => BankCsvImport.Parse(csv, bankStart, bankEnd, today);
+var bankCsv = BankParse("date;description;amount\n2025-01-03;Glimra;-199,00\n2025-01-03;Glimra;-199.00\n2025-01-04;\"Uber; avräkning\";1200");
+Check(bankCsv.Error is null && bankCsv.Rows.Count == 3 && bankCsv.Rows[0].Amount == -199m, "bank CSV signed and repeated rows");
+Check(bankCsv.Fingerprint == BankParse("date;description;amount\n2025-01-04;\"Uber; avräkning\";1200.00\n2025-01-03;Glimra;-199\n2025-01-03;Glimra;-199").Fingerprint, "reordered import same fingerprint");
+Check(bankCsv.Fingerprint != BankParse("date;description;amount\n2025-01-03;Glimra;-199\n2025-01-04;\"Uber; avräkning\";1200").Fingerprint, "multiplicity matters");
+Check(BankParse("date;description;amount\n2025-02-01;Glimra;-199").Error == "invalid_date", "outside confirmed interval");
+Check(BankParse("date;description;amount\n2025-01-03;Glimra;-199.001").Error == "invalid_amount", "reject overprecision");
+Check(BankParse("date;description;amount\n2025-01-03;Glimra;0").Error == "invalid_amount", "reject zero");
+Check(BankParse("date;description;amount\n2025-01-03;Glimra;-199\ninvalid").Rows.Count == 0, "atomic parser rejection");
+Check(BankParse("Bokföringsdag;Text;Belopp").Error == "unsupported_header", "native format not guessed");
+Check(BankParse("date;description;amount").Rows.Count == 0 && BankParse("date;description;amount").Error is null, "explicit empty period");
+Check(BankParse("date;description;amount\n2025-01-03;\"unfinished;-199").Error is not null, "malformed quote rejected");
+Console.WriteLine("Bank CSV checks passed.");
+
+Check(BankReviewRules.Valid(-199m,"business","car_wash",199m),"full business confirmation");
+Check(BankReviewRules.Valid(-199m,"mixed","diesel",100m),"mixed confirmation");
+Check(!BankReviewRules.Valid(-199m,"mixed","diesel",199m),"mixed must be partial");
+Check(!BankReviewRules.Valid(-199m,"business","unknown",199m),"unknown category");
+Check(BankReviewRules.Valid(-199m,"private",null,0m),"private confirmation");
+Check(!BankReviewRules.Valid(199m,"business","car_wash",199m),"credit cannot become cost");
+Check(BankReviewRules.Valid(199m,"settlement",null,null),"settlement separate");
+Check(BankReviewRules.Valid(-199m,"unreviewed",null,null),"undo decision");
+Check(!BankReviewRules.Valid(-199m,"mixed","diesel",100.001m),"reject fractions of ore");
+
+ // Synthetic bank evidence only. No customer statement is committed.
+ object?[][] ExampleBank() => new object?[][] {
+     new object?[]{"Kontonummer","TESTKONTO"},new object?[]{"Period","2025-01-01 - 2025-01-31"},
+     new object?[]{null,null,null,null},new object?[]{"Bokf. datum","Beskrivning","Belopp","Saldo"},
+     new object?[]{"2025-01-05","Glimra",-100m,900m},
+     new object?[]{"2025-01-04","Uber",500m,1000m},
+     new object?[]{"2025-01-03","Circle K",-200m,500m}
+ };
+ var validWorkbook=BankWorkbookImport.ParseRows("Kontoutdrag",ExampleBank(),today);
+ Check(validWorkbook is {Error:null,Count:3,Format:"skandia-v1"},"Skandia template maps signed amounts and running balance");
+ Check(BankCsvImport.Parse(validWorkbook.Csv,bankStart,bankEnd,today).Rows.Count==3,"workbook uses canonical CSV validation");
+ var brokenWorkbook=ExampleBank();brokenWorkbook[4][3]=901m;
+ Check(BankWorkbookImport.ParseRows("Kontoutdrag",brokenWorkbook,today).Error=="bank_balance_mismatch","balance mismatch rejects entire file");
+ var badHeader=ExampleBank();badHeader[3][2]="Okänt";
+ Check(BankWorkbookImport.ParseRows("Kontoutdrag",badHeader,today).Error=="unsupported_bank_format","unknown layout never guessed");
+ Check(!BankWorkbookImport.ParseRows("Shifts",ExampleBank(),today).Candidate,"Åkarnet not bank");
+ var wrongPeriod=ExampleBank();wrongPeriod[1][1]="2025-02-01 - 2025-02-28";
+ Check(BankWorkbookImport.ParseRows("Kontoutdrag",wrongPeriod,today).Error=="invalid_date","no outside period data");
+ var wrongPrecision=ExampleBank();wrongPrecision[4][2]=-100.001m;
+ Check(BankWorkbookImport.ParseRows("Kontoutdrag",wrongPrecision,today).Error=="invalid_bank_row","no silent rounding");
+ Console.WriteLine("Bank workbook template checks passed.");
+
+foreach(var merchant in new[]{"MAX Hamburgare Stockholm","MAX Burgers 123","Kortköp McDonald's","Burger King","Wolt","Espresso House","H.E.M.K.O.P"}) {
+    // Explicit aliases and known bank prefixes; deliberately no fuzzy substring matches.
+    if(merchant=="H.E.M.K.O.P") continue;
+    Check(BankMerchantRules.Suggest(merchant,-129m).Queue=="likely_private","hide likely personal merchant "+merchant);
+}
+Check(BankMerchantRules.Suggest("MAX", -129m).Queue=="review","ambiguous short name not suppressed");
+Check(BankMerchantRules.Suggest("MAX HAMBURGARE", 129m).Queue=="review","restaurant refund remains visible in credits");
+Check(BankMerchantRules.Suggest("MAX MOTOR", -500m).Queue=="review","do not confuse unrelated merchant");
+Check(BankMerchantRules.Suggest("UBER EATS", 100m).Queue=="review","food delivery refund not platform settlement");
+Check(BankMerchantRules.Suggest("WASH WORLD", -199m).Category=="car_wash","prioritize wash");
+Check(BankMerchantRules.Suggest("FOLKSAM", -1250m).Category=="insurance","prioritize insurance");
+Check(BankMerchantRules.Suggest("IONITY", -199m).Category=="charging","prioritize charging");
+
+Check(BankWorkbookImport.NormalizeAccount("0012-345 678")=="0012345678","account text preserves leading zeros");
+Check(BankWorkbookImport.NormalizeAccount("TESTKONTO") is null,"no identity guessed from invalid account field");
+Check(BankWorkbookImport.NormalizeAccount(123456.5d) is null,"reject fractional account identity");
+var accountOrg=Guid.NewGuid();
+Check(BankWorkbookImport.AccountIdentity(accountOrg,"1234567890")!=BankWorkbookImport.AccountIdentity(accountOrg,"2234567890"),"same suffix not same account");
+Check(BankWorkbookImport.AccountIdentity(accountOrg,"1234567890")!=BankWorkbookImport.AccountIdentity(Guid.NewGuid(),"1234567890"),"organization scoped identity");
+
+foreach(var station in new[]{"Circle K Kista","CIRCKEL K","CIRCLEK","ST1 Stockholm","Preem","OKQ8","OK Q8","INGO","Tanka","Gulf","Din-X","Shell"})
+    Check(BankMerchantRules.Suggest(station,-125m)==new BankMerchantSuggestion("likely_business","fuel_or_vehicle_purchase"),"station candidate "+station);
+Check(BankMerchantRules.Suggest("ST1X", -125m).Queue=="review","do not match partial station name");
+
+{
+    var date=new DateOnly(2025,1,31);
+    var pay=new BankMatchPayment(Guid.NewGuid(),date.AddDays(1),"Kortköp Circle K Kista",-825m);
+    var receipt=new BankMatchDocument(Guid.NewGuid(),date,"Circle K Sverige AB",825m);
+    var match=BankDocumentMatching.Find(new[]{pay},new[]{receipt});
+    Check(match[pay.Id]==new BankMatchHint("suggested",receipt.Id),"unique merchant amount date match across month");
+    Check(BankDocumentMatching.Find(new[]{pay},new[]{receipt with {GrossAmount=825.01m}}).Count==0,"never approximate amount");
+    Check(BankDocumentMatching.Find(new[]{pay},new[]{receipt with {DocumentDate=date.AddDays(-3)}}).Count==0,"outside date window");
+    Check(BankDocumentMatching.Find(new[]{pay},new[]{receipt with {Supplier="ST1"}}).Count==0,"same amount not enough");
+    Check(BankDocumentMatching.Find(new[]{pay},new[]{receipt,receipt with {Id=Guid.NewGuid()}})[pay.Id].State=="ambiguous","duplicate document ambiguous");
+    var second=pay with {Id=Guid.NewGuid(),BookingDate=date.AddDays(-3)};
+    Check(BankDocumentMatching.Find(new[]{pay,second},new[]{receipt})[pay.Id].State=="ambiguous","competing debit across month boundary");
+    Check(BankDocumentMatching.Find(new[]{pay with {Amount=825m}},new[]{receipt}).Count==0,"refund not a match");
+    Check(BankDocumentMatching.Find(new[]{pay with {Description="Swish"}},new[]{receipt with {Supplier="Swish"}}).Count==0,"generic transfer is not merchant identity");
+}

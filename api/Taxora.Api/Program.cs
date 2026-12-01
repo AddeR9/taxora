@@ -114,7 +114,9 @@ if (railwayProxy)
 builder.Services.AddSingleton<IAccountingObjectStore, S3AccountingObjectStore>();
 builder.Services.AddHttpClient("accounting-ai", client => client.Timeout = TimeSpan.FromSeconds(90));
 builder.Services.AddSingleton<AccountingAnalyzer>();
+builder.Services.AddSingleton<BankTransactionAnalyzer>();
 builder.Services.AddHostedService<AccountingAnalysisWorker>();
+builder.Services.AddHostedService<BankAiWorker>();
 builder.Services.AddHostedService<AgencyNoticeWorker>();
 builder.Services.AddDbContext<TaxoraDb>(options => options.UseNpgsql(dbConnection));
 builder.Services.AddSingleton(new OtpHasher(otpSecret!));
@@ -239,6 +241,9 @@ builder.Services.AddRateLimiter(options =>
             PermitLimit = stagingEmailLimits ? 30 : 10, Window = TimeSpan.FromMinutes(15), QueueLimit = 0,
             AutoReplenishment = true
         }));
+    options.AddPolicy("bank-review", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit=120, Window=TimeSpan.FromMinutes(1), QueueLimit=0, AutoReplenishment=true }));
     options.AddPolicy("profile-update", context => RateLimitPartition.GetFixedWindowLimiter(
         context.User.FindFirstValue(ClaimTypes.NameIdentifier) ??
             context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
@@ -552,6 +557,7 @@ app.MapProfileAndCenterEndpoints();
 app.MapAccountingDocumentEndpoints();
 app.MapBusinessLoanEndpoints();
 app.MapBusinessVehicleEndpoints();
+app.MapBankImportEndpoints();
 app.MapAdminSession();
 app.MapAdminEndpoints();
 

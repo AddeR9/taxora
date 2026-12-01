@@ -60,6 +60,7 @@ for portal, email in [("taxi", "onboarding-taxi@example.test"), ("agency", "onbo
         request("/api/business-loans", status=403)
         request("/api/business-loans/" + registered_loan["id"] + "/history", status=403)
         request("/api/business-vehicles", status=403)
+        request("/api/bank-import/accounts", status=403)
         # Agency onboarding must not provision an unrelated taxi organization.
         assert not request("/api/account/profile?portal=taxi")["complete"]
         overview = "/api/agencies/clients/monthly-overview?month=2026-10"
@@ -90,6 +91,13 @@ for portal, email in [("taxi", "onboarding-taxi@example.test"), ("agency", "onbo
         assert customer("/api/business-loans") == []
         customer("/api/business-loans/" + registered_loan["id"] + "/history", status=404)
         assert customer("/api/business-vehicles") == []
+        assert customer("/api/bank-import/accounts") == []
+        customer("/api/bank-import/accounts/" + bank_account["id"] + "/batches", status=404)
+        customer("/api/bank-import/batches/" + bank_batch["id"] + "/transactions", status=404)
+        customer("/api/bank-import/batches", "POST", bank_payload, status=404)
+        customer(review_path,"PUT",{"rows":[choice],"confirmed":True},status=404)
+        assert customer(manual_path)==[]
+        customer(manual_path,"POST",manual_payload,status=409)
         customer("/api/business-loans/" + registered_loan["id"] + "/archive", "PUT", {"revision": registered_loan["revision"], "confirmed": True}, status=404)
         assert customer(overview) == []
         request("/api/agencies/" + firms[0]["id"] + "/invite-customer", "POST", {"email": customer_email})
@@ -141,6 +149,55 @@ for portal, email in [("taxi", "onboarding-taxi@example.test"), ("agency", "onbo
         assert request(notices + "?unread=false")["rows"] == []
         customer("/api/auth/logout", "POST")
     else:
+        bank_path = "/api/bank-import"
+        assert request(bank_path + "/accounts") == []
+        bank_account = request(bank_path + "/accounts", "POST", {"label":"Testkonto","kind":"mixed","confirmed":True})
+        bank_payload = {"accountId":bank_account["id"],"periodStart":"2025-01-01","periodEnd":"2025-01-31","confirmed":True,
+                        "csv":"date;description;amount\n2025-01-03;Glimra;-199\n2025-01-03;Glimra;-199\n2025-01-04;ICA;-100"}
+        request(bank_path + "/batches", "POST", {**bank_payload, "confirmed":False}, status=400)
+        request(bank_path + "/batches", "POST", {**bank_payload, "csv":"bad header"}, status=400)
+        bank_batch = request(bank_path + "/batches", "POST", bank_payload)
+        assert bank_batch["rowCount"] == 3 and not bank_batch["alreadyImported"]
+        duplicate = request(bank_path + "/batches", "POST", bank_payload)
+        assert duplicate["id"] == bank_batch["id"] and duplicate["alreadyImported"]
+        request(bank_path + "/batches", "POST", {**bank_payload,"csv":"date;description;amount\n2025-01-05;Glimra;-200"}, status=409)
+        batches = request(bank_path + "/accounts/" + bank_account["id"] + "/batches")
+        assert len(batches) == 1
+        transactions = request(bank_path + "/batches/" + bank_batch["id"] + "/transactions")
+        assert len(transactions) == 3 and transactions[0]["id"] != transactions[1]["id"]
+        assert transactions[0]["suggestion"]["category"] == "car_wash" and transactions[2]["suggestion"]["queue"] == "likely_private"
+        review_path = bank_path + "/batches/" + bank_batch["id"] + "/reviews"
+        choice = {"transactionId":transactions[0]["id"],"version":0,"decision":"business","category":"car_wash","businessAmount":199}
+        request(review_path,"PUT",{"rows":[choice],"confirmed":True})
+        request(review_path,"PUT",{"rows":[choice],"confirmed":True},status=409)
+        updated_rows = request(bank_path + "/batches/" + bank_batch["id"] + "/transactions")
+        assert updated_rows[0]["review"]["decision"]=="business" and updated_rows[0]["review"]["version"]==1
+        request(review_path,"PUT",{"rows":[{**choice,"version":1,"decision":"unreviewed","category":None,"businessAmount":None}],"confirmed":True})
+        assert request(bank_path + "/batches/" + bank_batch["id"] + "/transactions")[0]["review"]["decision"]=="unreviewed"
+        month_path=bank_path + "/costs/2025-01"
+        month_rows=request(month_path)
+        assert len(month_rows)==3
+        assert all(r["documentMatch"]["state"]=="none" and r["documentMatch"]["documentId"] is None for r in month_rows)
+        assert request(bank_path+"/cost-months")==[{"month":"2025-01","transactionCount":3,"confirmedCount":0,"confirmedAmount":0,"linkedCount":0,"linkedAmount":0}]
+        bulk=[{**choice,"version":2},{**choice,"transactionId":transactions[1]["id"]}]
+        request(month_path+"/reviews","PUT",{"rows":bulk,"confirmed":True})
+        summary=request(bank_path+"/cost-months")[0]
+        assert summary["confirmedCount"]==2 and summary["confirmedAmount"]==398 and summary["linkedCount"]==0
+        fake_link={"transactionId":transactions[0]["id"],"reviewVersion":3,"documentId":"00000000-0000-4000-8000-000000000001","documentRevision":"00000000-0000-4000-8000-000000000002"}
+        request(month_path+"/links","PUT",{"links":[fake_link],"confirmed":False},status=400)
+        request(month_path+"/links","PUT",{"links":[fake_link],"confirmed":True},status=409)
+        request(bank_path+"/links/release","PUT",{"linkId":fake_link["documentId"],"confirmed":True},status=404)
+        request(month_path+"/reviews","PUT",{"rows":bulk,"confirmed":True},status=409)
+        request(month_path+"/reviews","PUT",{"rows":[{**choice,"version":3,"decision":"private","category":None,"businessAmount":0}],"confirmed":True})
+        assert request(bank_path+"/cost-months")[0]["confirmedAmount"]==199
+        request(bank_path+"/costs/2025-02/reviews","PUT",{"rows":[{**choice,"version":4}],"confirmed":True},status=404)
+        request(month_path+"/reviews","PUT",{"rows":[{**choice,"version":4,"decision":"unreviewed","category":None,"businessAmount":None}],"confirmed":True})
+        assert request(bank_path+"/cost-months")[0]["confirmedCount"]==1
+        manual_path=bank_path + "/manual-expenses"
+        manual_payload={"id":"83111111-1111-4111-8111-111111111111","expenseDate":"2025-01-03","merchant":"Testverkstad","amount":800,"category":"tyres","payment":"cash","confirmed":True}
+        request(manual_path,"POST",manual_payload)
+        assert request(manual_path,"POST",manual_payload)["id"]==manual_payload["id"]
+        assert len(request(manual_path))==1
         vehicle_path = "/api/business-vehicles"
         assert request(vehicle_path) == []
         request(vehicle_path, "POST", {"registration":"ABC12D","model":"Testbil","confirmed":False}, status=400)

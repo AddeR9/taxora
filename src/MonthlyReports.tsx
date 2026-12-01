@@ -1,4 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { BankWorkspace } from './BankWorkspace';
+import {bankApi} from './bankApi';
+import type {BankCostMonth} from './bankApi';
+import {BankUpload,inspectBankUpload} from './BankUpload';
+import type {PendingBankUpload} from './BankUpload';
 import { IncomeStatementCard, readIncome } from './IncomeStatementCard';
 import { IncomeSourceIcon } from './IncomeSourceIcon';
 import { ReportActionsMenu } from './ReportActionsMenu';
@@ -89,6 +94,15 @@ export function MonthlyReports({ reports, onReportsChanged }: {
   const documentMonths = availableYears.flatMap(y => Array.from({ length: y === currentYear ? currentMonth : 12 }, (_, i) => `${y}-${String((y === currentYear ? currentMonth : 12) - i).padStart(2, '0')}`));
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
+  const [pendingBanks,setPendingBanks]=useState<PendingBankUpload[]>([]);
+  const [bankRevision,setBankRevision]=useState(0);
+  const [bankMonths,setBankMonths]=useState<BankCostMonth[]>([]);
+  const [bankError,setBankError]=useState('');
+  useEffect(()=>{
+    let active=true;
+    bankApi.costMonths().then(result=>{if(active){setBankMonths(result);setBankError('');}}).catch(()=>{if(active){setBankMonths([]);setBankError('Bankkostnaderna kunde inte hämtas. Ladda om sidan.');}});
+    return ()=>{active=false;};
+  },[bankRevision,documents]);
   const locked = useRef(true);
   const revision = useRef(0);
   useEffect(() => {
@@ -159,7 +173,10 @@ export function MonthlyReports({ reports, onReportsChanged }: {
     let duplicates = 0;
     const reportMonthKeys = new Set<string>();
     let importedMonths = 0;
+    let importedBanks=0;
+    const queueBank=async(file:File)=>{try{const result=await inspectBankUpload(file);if('file' in result)setPendingBanks(old=>[...old,result]);else if(result.alreadyImported)duplicates++;else importedBanks++;}catch(e){failed.push(file.name+': '+(e instanceof Error?e.message:'Kontoutdraget kunde inte läsas.'));}};
     for (const file of files) {
+      if(/\.csv$/i.test(file.name)){await queueBank(file);continue;}
       try {
         const result = await uploadDocument(file);
         if (result.reportImported) {
@@ -169,11 +186,14 @@ export function MonthlyReports({ reports, onReportsChanged }: {
         } else { setDocuments(old => [result.document, ...old]); saved++; if (isIncomeDocument(result.document) && result.document.month) reportMonthKeys.add(result.document.month); }
       }
       catch (e) {
-        if (e instanceof DocumentRequestError && e.code === 'duplicate_document') duplicates++;
+        if (e instanceof DocumentRequestError && e.code === 'bank_statement') await queueBank(file);
+        else if (e instanceof DocumentRequestError && e.code === 'duplicate_document') duplicates++;
         else failed.push(file.name + ': ' + (e instanceof Error ? e.message : 'Det gick inte att spara filen.'));
       }
     }
-    if (saved || duplicates || importedMonths) setUploadNotice([
+    if(importedBanks||duplicates)setBankRevision(n=>n+1);
+    if (saved || duplicates || importedMonths || importedBanks) setUploadNotice([
+      importedBanks ? `${importedBanks} kontoutdrag importerade.` : '',
       importedMonths ? (importedMonths === 1 ? 'Åkarnet: 1 månad importerad.' : `Åkarnet: ${importedMonths} månader importerade.`) : '',
       saved ? (saved === 1 ? '1 underlag sparat.' : saved + ' underlag sparade.') : '',
       duplicates ? (duplicates === 1 ? 'Ett underlag finns redan.' : duplicates + ' underlag finns redan.') + ' Ingen dubblett skapades.' : ''
@@ -265,6 +285,9 @@ export function MonthlyReports({ reports, onReportsChanged }: {
 
   return <div className="taxora-accounting-workspace">
     <DocumentUpload documents={documents} onAdd={addDocuments} onUpdate={updateDocument} onRemove={removeDocument} onRetry={retryDocument} months={documentMonths} busy={busy} error={error} uploadNotice={uploadNotice} onReload={reloadDocuments}/>
+    {pendingBanks.length>0&&<BankUpload key={pendingBanks[0].id} item={pendingBanks[0]} disabled={busy} onCancel={()=>setPendingBanks(old=>old.slice(1))} onComplete={result=>{setPendingBanks(old=>old.slice(1));setBankRevision(n=>n+1);setUploadNotice(result.alreadyImported?"Kontoutdraget finns redan. Ingen dubblett skapades.":`Kontoutdrag sparat · ${result.rowCount} transaktioner.`);}}/>}
+    {bankError&&<p role="alert">{bankError}</p>}
+    <BankWorkspace documents={documents} months={bankMonths} refreshVersion={bankRevision} onChanged={()=>setBankRevision(n=>n+1)}/>
     <section className="taxora-reports-card" aria-labelledby="taxora-monthly-title">
     <div className="taxora-reports-heading">
       <h2 id="taxora-monthly-title">Månadsöversikt</h2>
@@ -289,7 +312,8 @@ export function MonthlyReports({ reports, onReportsChanged }: {
         const detail = row.report ? details[row.report.id] : undefined;
         const summary = detail?.summary;
         const incomeCount = incomeDocuments.length + (row.report ? 1 : 0);
-        const hasDocuments = incomeCount + otherDocuments.length > 0;
+        const bankMonth=bankMonths.find(m=>m.month===row.key);
+        const hasDocuments = incomeCount + otherDocuments.length > 0 || !!bankMonth;
         const needsAction = monthDocuments.some(doc => doc.analysisState === 'failed' || doc.analysisState === 'manual_akarnet' || (isIncomeDocument(doc) && !readIncome(doc.incomeStatementJson))) || (!!row.report && (row.status.tone === 'error' || detail?.status === 'pending_review'));
         const processing = monthDocuments.some(doc => doc.analysisState === 'queued' || doc.analysisState === 'processing') || (!!row.report && !row.status.completed && (!detail || ['fetching','validating','downloaded','processing'].includes(detail.status)));
         const monthStatus: Status = { label: needsAction ? 'Behöver åtgärdas' : processing ? 'Bearbetas' : hasDocuments ? 'Underlag finns' : 'Inga underlag', tone: needsAction ? 'warning' : processing ? 'info' : hasDocuments ? 'success' : 'neutral', completed: false, empty: !hasDocuments };
@@ -317,8 +341,9 @@ export function MonthlyReports({ reports, onReportsChanged }: {
                   <strong className={incomeText === '–' || unresolvedIncome ? 'taxora-overview-muted' : undefined} title={incomeText}>{incomeText}</strong>
                 </span>
                 <span className="taxora-month-overview-value">
-                  <small>Utgifter{costIncomplete ? <span className="taxora-overview-qualifier"> · ofullständigt</span> : null}</small>
+                  <small>{bankMonth?'Underlagsutgifter':'Utgifter'}{costIncomplete ? <span className="taxora-overview-qualifier"> · ofullständigt</span> : null}</small>
                   <strong className={costText === '–' ? 'taxora-overview-muted' : undefined} title={costText}>{costText}</strong>
+                  {bankMonth&&<><small>Bankbetalningar utan verifierad koppling</small><strong title="Bekräftade betalningar utan giltig underlagskoppling, inte extra bokförda kostnader">{bankMonth.confirmedCount>bankMonth.linkedCount?formatDocumentAmount(bankMonth.confirmedAmount-bankMonth.linkedAmount,'SEK'):'–'}</strong></>}
                 </span>
               </span>
             </button>
@@ -350,6 +375,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
                 {incomeDocuments.map(doc => <IncomeStatementCard key={doc.id} json={doc.incomeStatementJson} fileName={doc.fileName} originalUrl={'/api/accounting-documents/' + encodeURIComponent(doc.id) + '/original'} busy={busy} onRetry={doc.status === "needs_review" ? () => retryDocument(doc.id) : undefined} onRemove={doc.status === "needs_review" ? () => removeDocument(doc.id) : undefined}/>)}
                 {possibleOverlap && <small className="taxora-overlap-note">Intäkter visas separat tills eventuella överlappningar har kontrollerats.</small>}
               </section>}
+              {bankMonth&&<section className="taxora-income-section"><h4>Bankkostnader <span className="taxora-section-count">{bankMonth.confirmedCount} bekräftade</span></h4><strong>{formatDocumentAmount(bankMonth.confirmedAmount,'SEK')}</strong><p>{bankMonth.linkedCount} kopplade betalningar · {formatDocumentAmount(bankMonth.linkedAmount,'SEK')}. Kopplade bankbetalningar adderas inte till underlagsutgifterna. Övriga bankbetalningar är inte avstämda och visas separat.</p></section>}
               {!hasDocuments && <p className="taxora-doc-empty">Inga underlag ännu.</p>}
               {hasDocuments && <MonthlyDocuments documents={otherDocuments} months={documentMonths} onUpdate={updateDocument} onRemove={removeDocument} busy={busy} onAllocate={allocateDocument} onConfirmLoan={confirmLoanDocument} onConfirmLease={confirmLeaseDocument}/>}
             </>}
@@ -360,7 +386,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
     {year === currentYear && rows.length > 6 && <button type="button" className="taxora-show-months" onClick={() => setShowAll(value => !value)}>
       {showAll ? 'Visa färre månader' : `Visa alla månader (${rows.length})`} <span aria-hidden="true">›</span>
     </button>}
-    <p className="taxora-report-hint">Preliminära belopp inkl. moms från mottagna underlag, inte bokförda. Intäkter avser rapporterat inkört; utgifter avser företagets andel av mottagna underlag inklusive eventuell moms, inte fastställda bokföringskostnader. Streck betyder att belopp saknas.</p>
+    <p className="taxora-report-hint">Preliminära belopp inkl. moms från mottagna underlag, inte bokförda. Intäkter avser rapporterat inkört; utgifter avser företagets andel av mottagna underlag inklusive eventuell moms, inte fastställda bokföringskostnader. Bankbetalningar utan verifierad koppling är inte extra kostnader att addera till underlagsutgifterna. Streck betyder att belopp saknas.</p>
     </section>
   </div>;
 }

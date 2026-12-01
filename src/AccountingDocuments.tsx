@@ -18,7 +18,7 @@ export const monthLabel = (key: string) => {
   const label = new Intl.DateTimeFormat('sv-SE', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(Date.UTC(year, month - 1, 1)));
   return label.charAt(0).toUpperCase() + label.slice(1);
 };
-const supported = /\.(pdf|jpe?g|png|webp|xls|xlsx)$/i;
+const supported = /\.(pdf|jpe?g|png|webp|xls|xlsx|csv)$/i;
 export const isIncomeDocument = (doc: DraftDocument) => doc.analysisState === 'income_review' || !!doc.incomeStatementJson;
 const manualReport = (doc: DraftDocument) => doc.analysisState === "manual_akarnet";
 
@@ -51,8 +51,9 @@ export function DocumentUpload({ documents, onAdd, onUpdate, onRemove, onRetry, 
     event.preventDefault(); setDragging(false); add(event.dataTransfer.files);
   };
   return <section className="taxora-doc-upload" aria-labelledby="taxora-doc-title">
-    <h2 id="taxora-doc-title">Bokföringsunderlag</h2>
-    <p>Samla företagets kvitton, fakturor och månadsrapporter på ett ställe.</p>
+    <span className="portal-step">STEG 1</span>
+    <h2 id="taxora-doc-title">Bifoga underlag</h2>
+    <p>Samla företagets kvitton, fakturor och månadsrapporter på ett ställe. Kontoutdrag sorteras automatiskt. Vi frågar bara om uppgifter som saknas.</p>
     <div className={'taxora-drop-area' + (dragging ? ' is-dragging' : '')}
       onDragOver={event => { event.preventDefault(); setDragging(true); }}
       onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false); }}
@@ -60,11 +61,11 @@ export function DocumentUpload({ documents, onAdd, onUpdate, onRemove, onRetry, 
       <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M7 17H6a4 4 0 0 1-.8-7.9A6.5 6.5 0 0 1 17.8 8 4.5 4.5 0 0 1 18 17h-1M12 20V10m-4 4 4-4 4 4"/></svg>
       <strong>Ladda upp dina underlag</strong>
       <span>Dra och släpp dina filer. Taxora sorterar dem åt dig.</span>
-      <input ref={fileInput} type="file" hidden multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.xls,.xlsx" onChange={event => { add(event.target.files); event.target.value = ''; }} />
+      <input ref={fileInput} type="file" hidden multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.xls,.xlsx,.csv" onChange={event => { add(event.target.files); event.target.value = ''; }} />
       <input ref={cameraInput} type="file" hidden accept="image/*" capture="environment" onChange={event => { add(event.target.files); event.target.value = ''; }} />
       <button type="button" className="taxora-doc-primary" disabled={busy} onClick={() => fileInput.current?.click()}>＋ Välj filer</button>
       <button type="button" className="taxora-doc-link" disabled={busy} onClick={() => cameraInput.current?.click()}>Fotografera kvitto</button>
-      <small>PDF, bilder och Excel (Åkarnet) · Max 25 MB per fil</small>
+      <small>PDF, bilder, Excel och CSV · Max 25 MB (kontoutdrag Excel 2 MB)</small>
     </div>
     <p className="taxora-doc-preview-note">Dina underlag sparas. Om du har en ansluten redovisningsbyrå delas de även med byrån.</p>
     {busy && <p role="status">Bearbetar underlag …</p>}

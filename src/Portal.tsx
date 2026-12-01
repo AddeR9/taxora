@@ -16,7 +16,7 @@ import { ReportingCenterCard } from './ReportingCenterCard';
 import type { AuthUser } from './authApi';
 import { getReports, getNotices, markNoticesRead } from './connectionApi';
 import type { Report, Notice } from './connectionApi';
-import { MonthlyReports, StatusChip, reportStatus } from './MonthlyReports';
+import { MonthlyReports } from './MonthlyReports';
 import './dashboard.css';
 
 function StatusPill({ tone, children }: { tone: string; children: ReactNode }) {
@@ -109,13 +109,6 @@ export function Portal({ brand, user, onLogout, initialProfile }: { brand: React
     finally { setPending(false); }
   };
 
-  const latestClosed = new Date();
-  latestClosed.setDate(1);
-  latestClosed.setMonth(latestClosed.getMonth() - 1);
-  const lastMonthKey = `${latestClosed.getFullYear()}-${String(latestClosed.getMonth() + 1).padStart(2, '0')}`;
-  const lastReport = reports.find(report => report.source.toLowerCase() === 'akarnet' && report.period.startsWith(lastMonthKey));
-  const latestReportStatus = reportStatus(lastReport?.status);
-
   const agencyConnected = agency?.status === 'active';
   const agencyPending = agency?.status === 'pending_agency' || agency?.status === 'pending_email';
   const agencyName = agency?.agencyName || agency?.invitedEmail;
@@ -144,16 +137,6 @@ export function Portal({ brand, user, onLogout, initialProfile }: { brand: React
         <button className="taxora-header-icon" type="button" onClick={() => setHideNudge(true)} aria-label={sv ? 'Dölj påminnelsen' : 'Dismiss reminder'}><MenuIcon name="close"/></button>
       </section>}
       {loading ? <p className="taxora-loading">Hämtar kontouppgifter …</p> : <>
-        <div className="portal-panels taxora-summary-cards taxora-single-summary">
-          <section className="portal-panel">
-            <span className="portal-step">RAPPORTER</span>
-            <h2>Dina bokföringsunderlag</h2>
-            <StatusChip status={latestReportStatus}/>
-            <p className="portal-muted">Senast avslutade månad: {latestClosed.toLocaleDateString('sv-SE', { month: 'long', year: 'numeric' })}</p>
-          </section>
-        </div>
-
-
         <div className="taxora-dashboard-grid">
           <MonthlyReports reports={reports} onReportsChanged={async () => setReports(await getReports())}/>
 
