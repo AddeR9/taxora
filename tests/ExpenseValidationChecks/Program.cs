@@ -336,3 +336,18 @@ Check(BankMerchantRules.Suggest("ST1X", -125m).Queue=="review","do not match par
     Check(BankDocumentMatching.Find(new[]{pay with {Amount=825m}},new[]{receipt}).Count==0,"refund not a match");
     Check(BankDocumentMatching.Find(new[]{pay with {Description="Swish"}},new[]{receipt with {Supplier="Swish"}}).Count==0,"generic transfer is not merchant identity");
 }
+
+// Shared knowledge extends only unknown negative transactions, never postings or customer identifiers.
+{
+    var shared = new Dictionary<string,string>{{"EXEMPEL BILTVATT","car_wash"},{"GLIMRA","telephony"},{"ICA","car_wash"}};
+    Check(BankMerchantRules.PublicAlias("Exempel Biltvätt")=="EXEMPEL BILTVATT","public alias normalized");
+    Check(BankMerchantRules.PublicAlias("Exempel 123456") is null,"no numeric customer identifiers");
+    Check(BankMerchantRules.PublicAlias("Swish") is null,"no generic transfer aliases");
+    Check(BankMerchantRules.PublicAlias("Glimra") is null,"built-in rule protected");
+    Check(BankMerchantRules.SharedSuggestion("Kortköp Exempel Biltvätt",-100m,shared)==new BankMerchantSuggestion("likely_business","car_wash"),"shared public alias used for debit");
+    Check(BankMerchantRules.SharedSuggestion("Exempel Biltvätt Kista",-100m,shared) is null,"no fuzzy or prefix matching");
+    Check(BankMerchantRules.SharedSuggestion("Exempel Biltvätt",100m,shared) is null,"no credit classification");
+    Check(BankMerchantRules.SharedSuggestion("Glimra",-100m,shared) is null,"no override of built-in rules");
+    Check(BankMerchantRules.SharedSuggestion("ICA",-100m,shared) is null,"no override of private triage");
+    Check(BankMerchantRules.SharedSuggestion("Exempel Biltvätt",-100m,new Dictionary<string,string>()) is null,"revoked rule not applied");
+}
