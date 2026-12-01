@@ -23,6 +23,12 @@ En modulär monolit i befintlig .NET-backend. Importer och AI lämnar källfakta
 - Betalningsdatum måste komma från separat verifierad bankhändelse eller annan betalningsevidens. Bokföringsperiod är ett senare beslut utifrån bokföringsmetod och händelse. Ingen ny bankmatchning, ekonomisk periodisering, ändrad månadssumma eller ny UI i denna etapp.
 - Syntetiska tester täcker datumroller, manuellt flyttad månad, inaktuella förslag, okända datum, omvänd period, framtida förfallodatum och felaktigt fakturadatum.
 
+## Etapp 4A: gemensam leverantörsidentifiering
+- MerchantIdentityPolicy normaliserar banktexter och dokumentleverantörer; BankMerchantKnowledge är gemensamt kuraterat register för bankförslag och kända identiteter. Tidigare matchningsalias bevaras, Protector läggs till som kontrollerad identitetsalias. Ingen identifiering genom delsträng eller kunddata.
+- BankMerchantRules och BankDocumentMatching använder gemensam normalisering och aliasregister; dokument-API för företag och admin exponerar samma additiva supplierIdentity-förslag. Okända namn förblir okända i identitetsfältet. Befintlig exakt lokal matchningsfallback, datumfönster, belopps- och unikhetskrav bevaras.
+- PR #52:s administratörsgodkända bankkunskap finns ännu på separat branch. Integrera den senare med samma normalisering, inte genom ett nytt globalt register. Organisationslokal inlärning behåller striktare nycklar och separat betydelse; inga kundspecifika beslut delas.
+- Ingen automatisk kostnad, moms, kontering eller matchningsbekräftelse. Ingen migration eller UI-ändring.
+
 ## Nästa etapper
 1. Inventera samtliga beslutsvägar för dokument, bank och admin. Regressionstesta verkliga felmönster med syntetiska fixtures (inte kundunderlag). Särskilj identifierad kostnad från bokföringsklar kostnad.
 2. En gemensam dokumentbedömning med explicita granskningsorsaker, separat momsstatus, skydd för verifierade fält och versionshanterade beslut. Flytta ekonomiska beräkningar från React stegvis, efter jämförelsetester.
