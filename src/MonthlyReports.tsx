@@ -156,7 +156,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
     try {
       const result = await saveInvoiceAllocation(id, documentRevision, choices);
       setDocuments(old => old.map(d => d.id === id && d.invoiceAllocation
-        ? { ...d, revision: result.revision, costAssessment: result.costAssessment ?? null, invoiceAllocation: { ...d.invoiceAllocation, allocation: result.allocation } }
+        ? { ...d, revision: result.revision, costAssessment: result.costAssessment ?? null, portalAssessment: result.portalAssessment ?? null, invoiceAllocation: { ...d.invoiceAllocation, allocation: result.allocation } }
         : d));
       return result;
     } finally { locked.current = false; setBusy(false); }
@@ -166,7 +166,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
     locked.current=true;revision.current++;setBusy(true);setError('');
     try{
       const result=await confirmLoan(id,documentRevision,registerLoan,registerVehicle,existingLoanId,existingLoanRevision);
-      setDocuments(old=>old.map(d=>d.id===id?{...d,revision:result.revision,costAssessment:result.costAssessment??null,financing:result.financing}:d));
+      setDocuments(old=>old.map(d=>d.id===id?{...d,revision:result.revision,costAssessment:result.costAssessment??null,portalAssessment:result.portalAssessment??null,financing:result.financing}:d));
       return result;
     }finally{locked.current=false;setBusy(false);}
   };
@@ -175,7 +175,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
     locked.current=true;revision.current++;setBusy(true);setError('');
     try{
       const result=await confirmLease(id,documentRevision);
-      setDocuments(old=>old.map(d=>d.id===id?{...d,revision:result.revision,costAssessment:result.costAssessment??null,lease:result.lease}:d));
+      setDocuments(old=>old.map(d=>d.id===id?{...d,revision:result.revision,costAssessment:result.costAssessment??null,portalAssessment:result.portalAssessment??null,lease:result.lease}:d));
       return result;
     }finally{locked.current=false;setBusy(false);}
   };
@@ -230,7 +230,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
   const updateDocument = (id: string, changes: Partial<Pick<DraftDocument, 'month' | 'kind'>>) => { void perform(async () => {
     const doc = documents.find(d => d.id === id);
     if (!doc) return;
-    const next = { ...doc, ...changes, analysisState: 'manual', costAssessment:null, isExpenseCandidate: changes.kind && changes.kind !== doc.kind ? false : doc.isExpenseCandidate };
+    const next = { ...doc, ...changes, analysisState: 'manual', costAssessment:null, portalAssessment:null, isExpenseCandidate: changes.kind && changes.kind !== doc.kind ? false : doc.isExpenseCandidate };
     await saveDocument(next); setDocuments(old => old.map(d => d.id === id ? next : d));
     setDocuments(await listDocuments());
   }); };
