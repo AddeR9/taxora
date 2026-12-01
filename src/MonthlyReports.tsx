@@ -230,7 +230,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
   const updateDocument = (id: string, changes: Partial<Pick<DraftDocument, 'month' | 'kind'>>) => { void perform(async () => {
     const doc = documents.find(d => d.id === id);
     if (!doc) return;
-    const next = { ...doc, ...changes, analysisState: 'manual', costAssessment:null, portalAssessment:null, isExpenseCandidate: changes.kind && changes.kind !== doc.kind ? false : doc.isExpenseCandidate };
+    const next = { ...doc, ...changes, analysisState: 'manual', costAssessment:null, portalAssessment:null };
     await saveDocument(next); setDocuments(old => old.map(d => d.id === id ? next : d));
     setDocuments(await listDocuments());
   }); };
