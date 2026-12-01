@@ -35,6 +35,11 @@ En modulär monolit i befintlig .NET-backend. Importer och AI lämnar källfakta
 - Befintliga revisionskontroller, organisationsgränser, seriell transaktion och unika aktiva länkar bevaras. Ingen automatisk länk, bokföring, moms, ny sammanslagen månadssumma eller ny tabell. Betalning 30 december matchas inte enbart utifrån förfallodatum 1 november. Delbetalningar, mycket sena betalningar och manuellt kontrollerade referenser är separata kommande fall.
 - Tester täcker månadsgränser, konkurrerande betalningar/underlag, saknad förfallodag, fel belopp/leverantör, dubbla ankare och sökfönster.
 
+## Etapp 6A: preliminär dokumentkostnad i backend
+- DocumentCostPolicy äger klassning som kostnadsunderlag/privat/finansiering/leasing och belopp baserat på samma validerade läsmodeller som dokument-API:t. Beloppen är preliminära och inte bokföring. Bekräftade fördelningar, lån och leasing beräknas server-side.
+- API levererar ett additivt costAssessment-fält bundet till dokumentrevisionen, även efter fördelnings-, låne- och leasingbekräftelse. React använder serverns klassning och belopp för aktuella revisioner; inaktuellt eller null-resultat räknas inte. Befintlig klientlogik för äldre API-svar/testfixtures finns tillfälligt kvar.
+- Månadsaggregering, säker summering och ekonomisk dubblettkontroll över flera dokument kvarstår i React tills nästa etapp; inga ändrade bank- eller intäktssummor, migrationer eller bokföringsbeslut. Syntetiska backend- och UI-tester tillagda.
+
 ## Nästa etapper
 1. Inventera samtliga beslutsvägar för dokument, bank och admin. Regressionstesta verkliga felmönster med syntetiska fixtures (inte kundunderlag). Särskilj identifierad kostnad från bokföringsklar kostnad.
 2. En gemensam dokumentbedömning med explicita granskningsorsaker, separat momsstatus, skydd för verifierade fält och versionshanterade beslut. Flytta ekonomiska beräkningar från React stegvis, efter jämförelsetester.
