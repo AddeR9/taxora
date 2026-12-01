@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { portalRequest } from './portalRequest';
 import { BankWorkspace } from './BankWorkspace';
 import {bankApi} from './bankApi';
 import type {BankCostMonth} from './bankApi';
@@ -73,8 +74,11 @@ export function StatusChip({ status }: { status: Status }) {
   </span>;
 }
 
-export function MonthlyReports({ reports, onReportsChanged }: {
+export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetryReports, onReportsChanged }: {
   reports: Report[];
+  reportsLoading: boolean;
+  reportsFailed: boolean;
+  onRetryReports: () => void;
   onReportsChanged: () => Promise<void>;
 }) {
   // Month boundaries follow Sweden, not the browser's current time zone.
@@ -93,12 +97,16 @@ export function MonthlyReports({ reports, onReportsChanged }: {
   const [documents, setDocuments] = useState<DraftDocument[]>([]);
   const [uploadNotice, setUploadNotice] = useState("");
   const documentMonths = availableYears.flatMap(y => Array.from({ length: y === currentYear ? currentMonth : 12 }, (_, i) => `${y}-${String((y === currentYear ? currentMonth : 12) - i).padStart(2, '0')}`));
-  const [busy, setBusy] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [documentsReady,setDocumentsReady]=useState(false);
+  const [documentsLoading,setDocumentsLoading]=useState(true);
+  const [documentsFailed,setDocumentsFailed]=useState(false);
+  const [documentReadAttempt,setDocumentReadAttempt]=useState(0);
   const [error, setError] = useState('');
   const [costSnapshots,setCostSnapshots]=useState<{year:number;source:DraftDocument[];rows:MonthlyCostSnapshot[]}|null>(null);
   const [costSnapshotError,setCostSnapshotError]=useState('');
   useEffect(()=>{
-    if(busy)return;
+    if(busy||!documentsReady)return;
     let active=true;
     setCostSnapshotError('');
     listMonthlyCostSummaries(year).then(rows=>{
@@ -107,7 +115,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
       if(active){setCostSnapshots(null);setCostSnapshotError('Kostnadssummorna kunde inte hämtas. Uppdatera underlagen för att försöka igen.');}
     });
     return ()=>{active=false;};
-  },[year,documents,busy]);
+  },[year,documents,busy,documentsReady]);
   const [pendingBanks,setPendingBanks]=useState<PendingBankUpload[]>([]);
   const [bankRevision,setBankRevision]=useState(0);
   const [bankMonths,setBankMonths]=useState<BankCostMonth[]>([]);
@@ -117,38 +125,47 @@ export function MonthlyReports({ reports, onReportsChanged }: {
     bankApi.costMonths().then(result=>{if(active){setBankMonths(result);setBankError('');}}).catch(()=>{if(active){setBankMonths([]);setBankError('Bankkostnaderna kunde inte hämtas. Ladda om sidan.');}});
     return ()=>{active=false;};
   },[bankRevision,documents]);
-  const locked = useRef(true);
+  const locked = useRef(false);
   const revision = useRef(0);
+  // Loading existing documents is a read, not an upload lock. A stale response
+  // must never replace a newly uploaded document.
   useEffect(() => {
-    let active = true;
-    locked.current = true; setBusy(true);
-    listDocuments().then(rows => { if (active) setDocuments(rows); })
-      .catch(e => { if (active) setError(String(e.message ?? e)); })
-      .finally(() => { if (active) { locked.current = false; setBusy(false); } });
-    return () => { active = false; };
-  }, []);
+    const controller = new AbortController();
+    const generation = revision.current;
+    const current=()=>!controller.signal.aborted && generation===revision.current && !locked.current;
+    setDocumentsLoading(true);setDocumentsFailed(false);
+    portalRequest(listDocuments,controller.signal)
+      .then(rows=>{if(current()){setDocuments(rows);setDocumentsReady(true);}})
+      .catch(()=>{if(current()){setDocumentsFailed(true);setDocumentsReady(false);}})
+      .finally(()=>{if(current())setDocumentsLoading(false);});
+    return ()=>controller.abort();
+  },[documentReadAttempt]);
   const perform = async (action: () => Promise<void>) => {
     if (locked.current) return;
     locked.current = true; revision.current++; setBusy(true); setError('');
     try { await action(); }
     catch (e) { setError(e instanceof Error ? e.message : 'Dokumentåtgärden misslyckades.'); }
-    finally { locked.current = false; setBusy(false); }
+    finally {
+      locked.current = false; setBusy(false);
+      // A write invalidates an in-flight initial/list refresh; fetch a new snapshot.
+      if(documentsLoading||!documentsReady)setDocumentReadAttempt(n=>n+1);
+    }
   };
   const pendingAnalysis = documents.some(d => d.analysisState === 'queued' || d.analysisState === 'processing');
   useEffect(() => {
-    if (!pendingAnalysis) return;
+    if (!pendingAnalysis || !documentsReady || documentsLoading) return;
     let active = true; let running = false;
     const timer = window.setInterval(async () => {
       if (locked.current || running) return;
       running = true; const generation = revision.current;
       try {
-        const rows = await listDocuments();
+        const rows = await portalRequest(listDocuments);
         if (active && !locked.current && generation === revision.current) setDocuments(rows);
       } catch { /* keep pending UI; explicit refresh remains available */ }
       finally { running = false; }
     }, 4000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [pendingAnalysis]);
+  }, [pendingAnalysis,documentsReady,documentsLoading]);
   // The monthly list owns the persisted allocation so both summaries update in the same render.
   const allocateDocument = async (id: string, documentRevision: string, choices: LineAllocation[]) => {
     if (locked.current) throw new Error('En annan dokumentåtgärd pågår.');
@@ -159,7 +176,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
         ? { ...d, revision: result.revision, costAssessment: result.costAssessment ?? null, portalAssessment: result.portalAssessment ?? null, invoiceAllocation: { ...d.invoiceAllocation, allocation: result.allocation } }
         : d));
       return result;
-    } finally { locked.current = false; setBusy(false); }
+    } finally { locked.current = false; setBusy(false); if(documentsLoading||!documentsReady)setDocumentReadAttempt(n=>n+1); }
   };
   const confirmLoanDocument = async (id:string,documentRevision:string,registerLoan=false,registerVehicle=false,existingLoanId?:string,existingLoanRevision?:string)=>{
     if(locked.current)throw new Error('En annan dokumentåtgärd pågår.');
@@ -168,7 +185,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
       const result=await confirmLoan(id,documentRevision,registerLoan,registerVehicle,existingLoanId,existingLoanRevision);
       setDocuments(old=>old.map(d=>d.id===id?{...d,revision:result.revision,costAssessment:result.costAssessment??null,portalAssessment:result.portalAssessment??null,financing:result.financing}:d));
       return result;
-    }finally{locked.current=false;setBusy(false);}
+    }finally{locked.current=false;setBusy(false);if(documentsLoading||!documentsReady)setDocumentReadAttempt(n=>n+1);}
   };
   const confirmLeaseDocument=async(id:string,documentRevision:string)=>{
     if(locked.current)throw new Error('En annan dokumentåtgärd pågår.');
@@ -177,9 +194,9 @@ export function MonthlyReports({ reports, onReportsChanged }: {
       const result=await confirmLease(id,documentRevision);
       setDocuments(old=>old.map(d=>d.id===id?{...d,revision:result.revision,costAssessment:result.costAssessment??null,portalAssessment:result.portalAssessment??null,lease:result.lease}:d));
       return result;
-    }finally{locked.current=false;setBusy(false);}
+    }finally{locked.current=false;setBusy(false);if(documentsLoading||!documentsReady)setDocumentReadAttempt(n=>n+1);}
   };
-  const reloadDocuments = () => { void perform(async () => setDocuments(await listDocuments())); };
+  const reloadDocuments = () => { if(!locked.current){setError('');setDocumentsLoading(true);setDocumentsFailed(false);setDocumentReadAttempt(n=>n+1);} };
   const addDocuments = (files: File[]) => { void perform(async () => {
     setUploadNotice("");
     const failed: string[] = [];
@@ -222,7 +239,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
       } catch { failed.push('Rapporten sparades men översikten kunde inte uppdateras. Ladda om sidan.'); }
     }
     if (duplicates || reportMonthKeys.size) {
-      try { setDocuments(await listDocuments()); }
+      try { setDocuments(await portalRequest(listDocuments)); }
       catch { failed.push('Listan kunde inte uppdateras. Försök igen.'); }
     }
     if (failed.length) setError(failed.join(' · '));
@@ -232,7 +249,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
     if (!doc) return;
     const next = { ...doc, ...changes, analysisState: 'manual', costAssessment:null, portalAssessment:null };
     await saveDocument(next); setDocuments(old => old.map(d => d.id === id ? next : d));
-    setDocuments(await listDocuments());
+    setDocuments(await portalRequest(listDocuments));
   }); };
   const retryDocument = (id: string) => { void perform(async () => {
     const next = await retryIncomeDocument(id);
@@ -299,9 +316,11 @@ export function MonthlyReports({ reports, onReportsChanged }: {
 
   return <div className="taxora-accounting-workspace">
     <DocumentUpload documents={documents} onAdd={addDocuments} onUpdate={updateDocument} onRemove={removeDocument} onRetry={retryDocument} months={documentMonths} busy={busy} error={error} uploadNotice={uploadNotice} onReload={reloadDocuments}/>
+    {documentsLoading&&<p role="status" className="taxora-cost-caption">Hämtar tidigare underlag … Du kan bifoga nya filer under tiden.</p>}
+    {documentsFailed&&<div role="alert" className="portal-feedback portal-feedback-error"><p>Listan över tidigare underlag kunde inte hämtas. Du kan fortfarande bifoga nya filer.</p><button type="button" className="portal-minor-action" disabled={busy} onClick={reloadDocuments}>Försök igen</button></div>}
     {pendingBanks.length>0&&<BankUpload key={pendingBanks[0].id} item={pendingBanks[0]} disabled={busy} onCancel={()=>setPendingBanks(old=>old.slice(1))} onComplete={result=>{setPendingBanks(old=>old.slice(1));setBankRevision(n=>n+1);setUploadNotice(result.alreadyImported?"Kontoutdraget finns redan. Ingen dubblett skapades.":`Kontoutdrag sparat · ${result.rowCount} transaktioner.`);}}/>}
     {bankError&&<p role="alert">{bankError}</p>}
-    <BankWorkspace documents={documents} months={bankMonths} refreshVersion={bankRevision} onChanged={()=>setBankRevision(n=>n+1)}/>
+    {documentsReady&&<BankWorkspace documents={documents} months={bankMonths} refreshVersion={bankRevision} onChanged={()=>setBankRevision(n=>n+1)}/>}
     <section className="taxora-reports-card" aria-labelledby="taxora-monthly-title">
     <div className="taxora-reports-heading">
       <h2 id="taxora-monthly-title">Månadsöversikt</h2>
@@ -316,6 +335,9 @@ export function MonthlyReports({ reports, onReportsChanged }: {
       </div>
     </div>
     {costSnapshotError&&<p role="alert" className="taxora-cost-caption">{costSnapshotError}</p>}
+    {reportsLoading ? <p role="status" className="taxora-cost-caption">Hämtar månadsrapporter …</p> :
+      reportsFailed ? <div role="alert" className="portal-feedback portal-feedback-error"><p>Månadsrapporterna kunde inte hämtas. Du kan fortfarande bifoga underlag.</p><button type="button" className="portal-minor-action" onClick={onRetryReports}>Försök igen</button></div> :
+      !documentsReady ? <p className="taxora-cost-caption">{documentsFailed?'Månadsöversikten visas när underlagslistan har hämtats.':'Hämtar underlag till månadsöversikten …'}</p> : <>
     <div className="taxora-month-accordion">
       {visibleRows.length === 0 && <p className="taxora-doc-empty">Inga månader för det valda året ännu.</p>}
       {visibleRows.map(row => {
@@ -402,6 +424,7 @@ export function MonthlyReports({ reports, onReportsChanged }: {
     {year === currentYear && rows.length > 6 && <button type="button" className="taxora-show-months" onClick={() => setShowAll(value => !value)}>
       {showAll ? 'Visa färre månader' : `Visa alla månader (${rows.length})`} <span aria-hidden="true">›</span>
     </button>}
+    </>}
     <p className="taxora-report-hint">Preliminära belopp inkl. moms från mottagna underlag, inte bokförda. Intäkter avser rapporterat inkört; utgifter avser företagets andel av mottagna underlag inklusive eventuell moms, inte fastställda bokföringskostnader. Bankbetalningar utan verifierad koppling är inte extra kostnader att addera till underlagsutgifterna. Streck betyder att belopp saknas.</p>
     </section>
   </div>;

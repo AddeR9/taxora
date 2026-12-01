@@ -37,6 +37,7 @@ export function Portal({ brand, user, onLogout, initialProfile }: { brand: React
   const [loading, setLoading] = useState(true);
   const [reportError, setReportError] = useState(false);
   const [reportAttempt, setReportAttempt] = useState(0);
+  const reportGeneration = useRef(0);
   const [agencyUnavailable, setAgencyUnavailable] = useState(false);
   const [noticesUnavailable, setNoticesUnavailable] = useState(false);
   const [profile, setProfile] = useState(initialProfile);
@@ -102,11 +103,13 @@ export function Portal({ brand, user, onLogout, initialProfile }: { brand: React
 
   useEffect(() => {
     const controller = new AbortController();
+    const generation = ++reportGeneration.current;
+    const current = () => !controller.signal.aborted && generation === reportGeneration.current;
     setLoading(true);setReportError(false);
     portalRequest(getReports, controller.signal)
-      .then(value => {if (!controller.signal.aborted) setReports(value);})
-      .catch(() => {if (!controller.signal.aborted) setReportError(true);})
-      .finally(() => {if (!controller.signal.aborted) setLoading(false);});
+      .then(value => {if (current()) setReports(value);})
+      .catch(() => {if (current()) setReportError(true);})
+      .finally(() => {if (current()) setLoading(false);});
     return () => controller.abort();
   }, [reportAttempt]);
 
@@ -145,13 +148,21 @@ export function Portal({ brand, user, onLogout, initialProfile }: { brand: React
         <button className="portal-minor-action" type="button" onClick={() => openPanel('push')}>{sv ? 'Hantera notiser' : 'Manage notifications'}</button>
         <button className="taxora-header-icon" type="button" onClick={() => setHideNudge(true)} aria-label={sv ? 'Dölj påminnelsen' : 'Dismiss reminder'}><MenuIcon name="close"/></button>
       </section>}
-      {loading ? <p role="status" className="taxora-loading">{sv?'Hämtar månadsöversikt …':'Loading monthly overview …'}</p> : reportError ? <section className="portal-feedback portal-feedback-error" role="alert"><p>{sv?'Månadsöversikten kunde inte hämtas. Dina underlag finns kvar.':'Could not load the monthly overview. Your records have not been changed.'}</p><button type="button" className="portal-minor-action" onClick={()=>{setLoading(true);setReportError(false);setReportAttempt(n=>n+1);}}>{sv?'Försök igen':'Try again'}</button></section> : <>
-        <div className="taxora-dashboard-grid">
-          <MonthlyReports reports={reports} onReportsChanged={async () => setReports(await portalRequest(getReports))}/>
-
-        </div>
-
-      </>}
+      <div className="taxora-dashboard-grid">
+        <MonthlyReports reports={reports} reportsLoading={loading} reportsFailed={reportError}
+          onRetryReports={()=>{setLoading(true);setReportError(false);setReportAttempt(n=>n+1);}}
+          onReportsChanged={async () => {
+            const generation=++reportGeneration.current;
+            setLoading(true);setReportError(false);
+            try {
+              const value=await portalRequest(getReports);
+              if(generation===reportGeneration.current)setReports(value);
+            } catch(e) {
+              if(generation===reportGeneration.current)setReportError(true);
+              throw e;
+            } finally {if(generation===reportGeneration.current)setLoading(false);}
+          }}/>
+      </div>
     </main>
     <dialog ref={dialog} className="taxora-account-dialog" aria-labelledby="taxora-account-dialog-title" onClick={event => { if (event.target === event.currentTarget) closePanel(); }}>
       <div className="taxora-account-dialog-inner">

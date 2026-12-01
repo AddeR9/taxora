@@ -25,3 +25,16 @@ test('cleanup cancels in-flight request', async () => {
   controller.abort();
   await assert.rejects(pending, /cancelled/);
 });
+
+// Regression guard for the composition: the upload workspace is mounted without a
+// reports-loading conditional; the reports-only guard occurs after DocumentUpload.
+test('upload workspace is independent of report and document list loading', async () => {
+  const {readFile}=await import('node:fs/promises');
+  const portal=await readFile(new URL('../src/Portal.tsx',import.meta.url),'utf8');
+  const monthly=await readFile(new URL('../src/MonthlyReports.tsx',import.meta.url),'utf8');
+  assert.match(portal,/<div className="taxora-dashboard-grid">\s*<MonthlyReports/);
+  assert.match(monthly,/const \[busy, setBusy\] = useState\(false\)/);
+  assert.match(monthly,/const locked = useRef\(false\)/);
+  assert.ok(monthly.indexOf('<DocumentUpload') < monthly.indexOf('{reportsLoading ?'));
+  assert.match(monthly,/generation===revision.current && !locked.current/);
+});
