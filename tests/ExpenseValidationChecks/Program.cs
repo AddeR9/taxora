@@ -508,3 +508,40 @@ Console.WriteLine("Shared merchant identity checks passed.");
         dueMatchRange.PaymentEnd>new DateOnly(2025,3,1),"bounded query includes competing payments outside selected month");
 }
 Console.WriteLine("Cross-month invoice matching checks passed.");
+
+// Server owns preliminary document-cost amounts. Preserve the existing
+// conservative treatment of unconfirmed allocation, financing and lease views.
+{
+    var documentCostInput = new DocumentCostInput(Guid.NewGuid(),"invoice","needs_review","sorted",
+        "SEK",1251m,false,true,false,null,null,false,false,null,false);
+    var documentCostOrdinary = DocumentCostPolicy.Evaluate(documentCostInput);
+    Check(documentCostOrdinary.IsCost && documentCostOrdinary.Amount == 1251m &&
+        documentCostOrdinary.Revision == documentCostInput.Revision, "ordinary document cost proposal");
+    var documentCostAllocation = documentCostInput with { HasAllocation=true, Allocation=new(410m,841m) };
+    Check(DocumentCostPolicy.Evaluate(documentCostAllocation) is {IsCost:true, Amount:410m},
+        "confirmed business share only");
+    Check(DocumentCostPolicy.Evaluate(documentCostAllocation with {Allocation=new(0m,1251m)}) is {IsCost:false,IsPrivate:true,Amount:null},
+        "private share does not count");
+    Check(DocumentCostPolicy.Evaluate(documentCostAllocation with {Allocation=null}) is {IsCost:false,Amount:null} &&
+        DocumentCostPolicy.Evaluate(documentCostAllocation with {Allocation=new(410m,840m)}) is {IsCost:false,Amount:null},
+        "unconfirmed or inconsistent split never falls back to gross");
+    var documentCostFinance = documentCostInput with {Gross=5437m,Financing=new(4923.47m,394.12m,119m,0.41m,5437m),FinancingConfirmed=true};
+    Check(DocumentCostPolicy.Evaluate(documentCostFinance) is {IsFinancing:true,IsCost:true,Amount:513.53m},
+        "confirmed financing excludes principal");
+    Check(DocumentCostPolicy.Evaluate(documentCostFinance with {FinancingConfirmed=false}) is {IsFinancing:true,IsCost:false,Amount:null},
+        "unconfirmed financing cannot fall back to gross");
+    var documentCostLease = documentCostInput with {Gross=5050m,HasLease=true,Lease=new(5000m,50m,0m,5050m),LeaseConfirmed=true};
+    Check(DocumentCostPolicy.Evaluate(documentCostLease) is {IsLease:true,IsCost:true,Amount:5050m},
+        "confirmed periodic lease");
+    Check(DocumentCostPolicy.Evaluate(documentCostLease with {LeaseConfirmed=false}) is {IsLease:true,IsCost:false,Amount:null},
+        "unconfirmed lease never counted");
+    Check(DocumentCostPolicy.Evaluate(documentCostInput with {Currency="EUR"}) is {IsCost:true,Amount:null} &&
+        DocumentCostPolicy.Evaluate(documentCostInput with {Gross=null}) is {IsCost:true,Amount:null},
+        "foreign or missing amount cannot contribute to SEK summary");
+    Check(DocumentCostPolicy.Evaluate(documentCostInput with {Gross=0m}) is {IsCost:true,Amount:0m},
+        "explicit zero distinct from unknown");
+    Check(DocumentCostPolicy.Evaluate(documentCostInput with {AnalysisState="processing"}) is {IsCost:false,Amount:null} &&
+        DocumentCostPolicy.Evaluate(documentCostInput with {HasIncomeStatement=true}) is {IsCost:false,Amount:null},
+        "pending and income excluded");
+}
+Console.WriteLine("Shared document cost policy checks passed.");
