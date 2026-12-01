@@ -122,3 +122,14 @@ test('monthly view hides private and unknown, groups stations, preserves confirm
   assert.deepEqual(proposedReviews(rows).map(r=>[r.transactionId,r.category,r.businessAmount]),[['station','fuel',125]]);
   assert.equal(visibleCostGroups(rows,{[reviewKey(proposed)]:'car_wash'})[0].total,185);
 });
+
+test('server cost assessment is authoritative for the same document revision',()=>{
+  const costAssessment={revision:'r1',isCost:true,isPrivate:false,isFinancing:false,isLease:false,allocation:null,financingCost:null,leaseCost:null,amount:410};
+  const d=expense('server',1251,{revision:'r1',costAssessment,isExpenseCandidate:false});
+  assert.equal(isCostDocument(d),true);
+  assert.equal(costSummary([d]).total,410);
+  assert.equal(costSummary([{...d,costAssessment:{...costAssessment,amount:null}}]).total,null);
+  assert.equal(costSummary([{...d,costAssessment:{...costAssessment,isCost:false,amount:null}}]).total,null);
+  assert.equal(costSummary([{...d,revision:'r2'}]).total,null);
+  assert.equal(costSummary([{...d,costAssessment:null}]).total,null);
+});
