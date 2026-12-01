@@ -404,3 +404,48 @@ Console.WriteLine("Shared expense category policy checks passed.");
     Check(!corrupt.LegacyExpenseCandidate && corrupt.HasPosting, "malformed hint preserves conservative legacy exclusion");
 }
 Console.WriteLine("Shared document assessment checks passed.");
+
+// Date semantics: keep source issue date, current service period, due date,
+// and document placement separate; a bank payment is not inferred.
+{
+    var datePolicyToday = new DateOnly(2026, 12, 1);
+    var datePolicyIssue = new DateOnly(2024, 9, 27);
+    var datePolicyDue = new DateOnly(2024, 11, 1);
+    var datePolicyEnd = new DateOnly(2024, 11, 30);
+    var datePolicyFacts = DocumentDatePolicy.ExtractInvoiceDates("invoice", false,
+        "2024-09-27", "2024-11-01", "2024-11-01", "2024-11-30");
+    Check(datePolicyFacts is not null && datePolicyFacts.DueDate == datePolicyDue &&
+        datePolicyFacts.ServicePeriodEnd == datePolicyEnd, "distinct invoice dates extracted");
+    Check(DocumentDatePolicy.ResolveDocumentDate("invoice", false, "2024-09-27", datePolicyToday) == datePolicyIssue,
+        "invoice issue date retained");
+    var datePolicyMonth = DocumentDatePolicy.DocumentMonth(datePolicyIssue);
+    var datePolicyView = DocumentDatePolicy.Describe("invoice", datePolicyIssue, datePolicyMonth, datePolicyFacts);
+    Check(datePolicyView.DocumentMonth == new DateOnly(2024, 9, 1) &&
+        datePolicyView.DueDate == datePolicyDue && datePolicyView.ServicePeriodStart == datePolicyDue &&
+        datePolicyView.ServicePeriodEnd == datePolicyEnd && datePolicyView.InvoiceDateFactsState == "ai_proposed",
+        "invoice dates never move document month");
+    var datePolicyMoved = DocumentDatePolicy.Describe("invoice", datePolicyIssue, new DateOnly(2024, 12, 1), datePolicyFacts);
+    Check(datePolicyMoved.DocumentMonth == new DateOnly(2024, 12, 1) &&
+        datePolicyMoved.DocumentDate == datePolicyIssue && datePolicyMoved.DueDate == datePolicyDue,
+        "manual placement remains separate from source facts");
+    var datePolicyConflict = DocumentDatePolicy.Describe("invoice", datePolicyDue, datePolicyMonth, datePolicyFacts);
+    Check(datePolicyConflict.InvoiceDateFactsState == "date_conflict" && datePolicyConflict.DueDate is null &&
+        datePolicyConflict.ServicePeriodStart is null, "stale date facts cannot override corrected issue date");
+    Check(DocumentDatePolicy.Describe("receipt", datePolicyIssue, datePolicyMonth, datePolicyFacts).DueDate is null,
+        "invoice facts never applied to a receipt");
+    Check(DocumentDatePolicy.Describe("invoice", datePolicyIssue, datePolicyMonth, null).InvoiceDateFactsState == "unknown",
+        "legacy invoice facts remain unknown");
+    Check(DocumentDatePolicy.ExtractInvoiceDates("invoice", true, "2024-09-27", "2024-11-01", null, null) is null,
+        "ambiguous reading does not supply dates");
+    Check(DocumentDatePolicy.ExtractInvoiceDates("invoice", false, null, "2024-11-01", null, null) is null,
+        "due date not a substitute for issue date");
+    Check(DocumentDatePolicy.ExtractInvoiceDates("invoice", false, "2024-09-27", "2024-11-01", "2024-11-30", "2024-11-01")?.ServicePeriodStart is null,
+        "reversed coverage interval rejected");
+    Check(DocumentDatePolicy.ExtractInvoiceDates("invoice", false, "2026-12-01", "2027-01-01", "2027-01-01", "2027-01-31")?.DueDate == new DateOnly(2027, 1, 1),
+        "future due and service dates are allowed");
+    Check(DocumentDatePolicy.ResolveDocumentDate("invoice", false, "2027-01-01", datePolicyToday) is null &&
+        DocumentDatePolicy.ResolveDocumentDate("invoice", false, "2026-02-30", datePolicyToday) is null &&
+        DocumentDatePolicy.ResolveDocumentDate("invoice", true, "2024-09-27", datePolicyToday) is null,
+        "invalid future and ambiguous issue dates rejected");
+}
+Console.WriteLine("Document date policy checks passed.");
