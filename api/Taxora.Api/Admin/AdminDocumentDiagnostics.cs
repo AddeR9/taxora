@@ -128,10 +128,11 @@ public static class AdminDocumentDiagnostics
             var d = row.doc; var h = Hint(d);
             var assessment = DocumentAssessment.Evaluate(d);
             var issues = assessment.ReviewIssues.ToArray();
+            var portalAssessment = DocumentReadModel.Describe(d);
             return Results.Ok(new { d.Id,row.organization,d.FileName,d.ContentType,d.Kind,d.Status,d.Period,d.DocumentDate,
                 d.Supplier,d.Currency,d.GrossAmount,d.VatAmount,d.AnalysisState,d.PostingHintState,d.AnalysisModel,
                 d.AIInputTokens,d.AIOutputTokens,d.HintInputTokens,d.HintOutputTokens,d.Revision,
-                hasPosting=assessment.HasPosting, hint=h, issues, work=Route(d,h,issues), assessment, dates=DocumentAssessment.DescribeDates(d), supplierIdentity=DocumentAssessment.SupplierIdentity(d),
+                hasPosting=assessment.HasPosting, hint=h, issues, work=Route(d,h,issues), assessment, dates=portalAssessment.Dates, supplierIdentity=portalAssessment.SupplierIdentity, portalAssessment,
                 canRetry=analyzer.Enabled && CanRetry(d,h), canCorrect=CanCorrect(d,h),
                 primaryIssue=AdminWorkRouting.PrimaryIssue(issues),
                 canPreview=d.ContentType is ("application/pdf" or "image/jpeg" or "image/png" or "image/webp") });
