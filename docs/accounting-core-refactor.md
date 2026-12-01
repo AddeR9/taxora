@@ -29,6 +29,12 @@ En modulär monolit i befintlig .NET-backend. Importer och AI lämnar källfakta
 - PR #52:s administratörsgodkända bankkunskap finns ännu på separat branch. Integrera den senare med samma normalisering, inte genom ett nytt globalt register. Organisationslokal inlärning behåller striktare nycklar och separat betydelse; inga kundspecifika beslut delas.
 - Ingen automatisk kostnad, moms, kontering eller matchningsbekräftelse. Ingen migration eller UI-ändring.
 
+## Etapp 5A: bankavstämning över månadsgränser
+- Samma matchningsmotor och befintliga bekräftelse- och release-flöden används. Faktura med aktuellt AI-föreslaget förfallodatum får ett separat matchningsankare inom 120 dagar efter utställandet; båda ankarna har befintligt ±3 dagars toleransfönster. Exakt belopp, leverantör och ömsesidig unikhet krävs fortfarande. Inget datum ersätts.
+- Bredare, begränsade databasfönster inkluderar konkurrerande betalningar även från andra månader/konton; hela kandidatsetet måste rymmas inom befintliga gränser. Både datumankare för samma dokument räknas som ett dokument. Enbart förfallodatumträffar visas som förslag och exkluderas från masskoppling; API avvisar blandad masskoppling med sådana förslag.
+- Befintliga revisionskontroller, organisationsgränser, seriell transaktion och unika aktiva länkar bevaras. Ingen automatisk länk, bokföring, moms, ny sammanslagen månadssumma eller ny tabell. Betalning 30 december matchas inte enbart utifrån förfallodatum 1 november. Delbetalningar, mycket sena betalningar och manuellt kontrollerade referenser är separata kommande fall.
+- Tester täcker månadsgränser, konkurrerande betalningar/underlag, saknad förfallodag, fel belopp/leverantör, dubbla ankare och sökfönster.
+
 ## Nästa etapper
 1. Inventera samtliga beslutsvägar för dokument, bank och admin. Regressionstesta verkliga felmönster med syntetiska fixtures (inte kundunderlag). Särskilj identifierad kostnad från bokföringsklar kostnad.
 2. En gemensam dokumentbedömning med explicita granskningsorsaker, separat momsstatus, skydd för verifierade fält och versionshanterade beslut. Flytta ekonomiska beräkningar från React stegvis, efter jämförelsetester.
