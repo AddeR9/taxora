@@ -24,10 +24,10 @@ export async function listMonthlyCostSummaries(year:number): Promise<MonthlyCost
     { credentials:'include', cache:'no-store' }));
   return await response.json() as MonthlyCostSnapshot[];
 }
-export async function listDocuments(): Promise<DraftDocument[]> {
+export async function listDocuments(signal?: AbortSignal): Promise<DraftDocument[]> {
   const result: DraftDocument[] = [];
   for (let page = 0; page <= 10000; page++) {
-    const response = await checked(await fetch(base + '?page=' + page, { credentials: 'include', cache: 'no-store' }));
+    const response = await checked(await fetch(base + '?page=' + page, { credentials: 'include', cache: 'no-store', signal }));
     const rows = await response.json() as StoredDocument[];
     result.push(...rows.map(convert));
     if (rows.length < 200) return result;

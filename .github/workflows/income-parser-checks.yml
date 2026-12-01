@@ -2,6 +2,10 @@ name: Income parser checks
 on:
   pull_request:
     paths:
+      - 'src/**'
+      - 'tests/portal-request.test.mjs'
+      - 'package.json'
+      - 'package-lock.json'
       - 'api/Taxora.Api/**'
       - 'tests/IncomeParserChecks/**'
       - '.github/workflows/income-parser-checks.yml'
