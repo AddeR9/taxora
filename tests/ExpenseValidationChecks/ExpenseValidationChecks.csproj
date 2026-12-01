@@ -6,4 +6,5 @@
   <ItemGroup><Compile Include="../../api/Taxora.Api/Accounting/BankMerchantKnowledge.cs" Link="BankMerchantKnowledge.cs"/><Compile Include="../../api/Taxora.Api/Accounting/BankReviewLearning.cs" Link="BankReviewLearning.cs"/></ItemGroup>
   <ItemGroup><Compile Include="../../api/Taxora.Api/Accounting/ExpenseCategoryPolicy.cs" Link="ExpenseCategoryPolicy.cs"/></ItemGroup>
   <ItemGroup><Compile Include="../../api/Taxora.Api/Accounting/DocumentAssessmentPolicy.cs" Link="DocumentAssessmentPolicy.cs"/></ItemGroup>
+  <ItemGroup><Compile Include="../../api/Taxora.Api/Accounting/DocumentDatePolicy.cs" Link="DocumentDatePolicy.cs"/></ItemGroup>
 </Project>
