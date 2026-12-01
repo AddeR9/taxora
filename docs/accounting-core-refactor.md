@@ -40,6 +40,12 @@ En modulär monolit i befintlig .NET-backend. Importer och AI lämnar källfakta
 - API levererar ett additivt costAssessment-fält bundet till dokumentrevisionen, även efter fördelnings-, låne- och leasingbekräftelse. React använder serverns klassning och belopp för aktuella revisioner; inaktuellt eller null-resultat räknas inte. Befintlig klientlogik för äldre API-svar/testfixtures finns tillfälligt kvar.
 - Månadsaggregering, säker summering och ekonomisk dubblettkontroll över flera dokument kvarstår i React tills nästa etapp; inga ändrade bank- eller intäktssummor, migrationer eller bokföringsbeslut. Syntetiska backend- och UI-tester tillagda.
 
+## Etapp 6B: serverberäknad månadsöversikt
+- MonthlyCostPolicy aggregerar DocumentCostPolicy-resultat med decimalbelopp i ören, tidigare dubblettfingeravtryck (ursprunglig leverantör, datum, brutto, valuta) och samma konservativa regler för saknade/privata/oklassificerade underlag. Dubbletter utelämnas från summan, inte från dokumentlistan. Detta är inte en verifikation eller en sammanslagen bank-/bokföringssumma.
+- Ett tenant-isolerat GET /api/accounting-documents/cost-months?year=... beräknar alla tolv månader från samma dokumentläsning. Om mer än 10 000 dokument finns i året returneras inget partiellt resultat. Dokument-ID, revision, analysstatus och status följer med för jämförelse mot listan.
+- React använder ett och samma serverresultat för månadskort och expanderad dokumentlista. Vid ändring, pågående uppdatering, fel eller olika dokumentversioner visas ingen gammal summa. Ingen lokal ekonomisk fallback i dessa vyer. Äldre kostnadssummering behålls tillfälligt i test-/kompatibilitetskoden inför slutlig städning.
+- Syntetiska backend- och UI-tester täcker dubbletter, företagsandel, privata underlag, saknade belopp, exakta ören, tomma månader och inaktuella snapshots. Bankbetalningar visas fortfarande separat; inga migrationer eller bokföringsbeslut.
+
 ## Nästa etapper
 1. Inventera samtliga beslutsvägar för dokument, bank och admin. Regressionstesta verkliga felmönster med syntetiska fixtures (inte kundunderlag). Särskilj identifierad kostnad från bokföringsklar kostnad.
 2. En gemensam dokumentbedömning med explicita granskningsorsaker, separat momsstatus, skydd för verifierade fält och versionshanterade beslut. Flytta ekonomiska beräkningar från React stegvis, efter jämförelsetester.
