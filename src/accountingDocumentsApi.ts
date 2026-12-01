@@ -1,5 +1,5 @@
 import type { DocumentKind, DraftDocument } from './AccountingDocuments';
-import type { DocumentCostAssessment } from './costSummary';
+import type { DocumentCostAssessment, MonthlyCostSnapshot } from './costSummary';
 
 type StoredDocument = { id: string; fileName: string; period: string | null; kind: DocumentKind; analysisState: string; status: string; supplier?: string; documentDate?: string; grossAmount?: number; vatAmount?: number; currency?: string; incomeStatementJson?: string | null; isExpenseCandidate?: boolean; expenseValidation?: ExpenseValidation | null; expenseAccountHint?: string | null; expenseGuidance?: ExpenseGuidance | null; revision?: string; costAssessment?: DocumentCostAssessment | null; hasPosting?: boolean; invoiceAllocation?: InvoiceAllocationView | null; financing?: FinancingView | null; lease?: LeaseView | null };
 const base = '/api/accounting-documents';
@@ -18,6 +18,11 @@ async function csrf() {
   return (await response.json() as { token: string }).token;
 }
 const convert = (d: StoredDocument): DraftDocument => ({ ...d, month: d.period?.slice(0,7) ?? '' });
+export async function listMonthlyCostSummaries(year:number): Promise<MonthlyCostSnapshot[]> {
+  const response = await checked(await fetch(base + '/cost-months?year=' + encodeURIComponent(String(year)),
+    { credentials:'include', cache:'no-store' }));
+  return await response.json() as MonthlyCostSnapshot[];
+}
 export async function listDocuments(): Promise<DraftDocument[]> {
   const result: DraftDocument[] = [];
   for (let page = 0; page <= 10000; page++) {
