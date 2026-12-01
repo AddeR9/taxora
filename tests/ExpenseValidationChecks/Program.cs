@@ -336,3 +336,25 @@ Check(BankMerchantRules.Suggest("ST1X", -125m).Queue=="review","do not match par
     Check(BankDocumentMatching.Find(new[]{pay with {Amount=825m}},new[]{receipt}).Count==0,"refund not a match");
     Check(BankDocumentMatching.Find(new[]{pay with {Description="Swish"}},new[]{receipt with {Supplier="Swish"}}).Count==0,"generic transfer is not merchant identity");
 }
+
+// Shared account hints: lock existing behavior before centralizing more decisions.
+// No account hint constitutes approval, VAT treatment or a ledger entry.
+{
+    var expected = new (string Category, string Account)[] {
+        ("fuel", "5611"), ("vehicle_insurance", "5612"), ("vehicle_repair", "5613"),
+        ("vehicle_lease", "5615"), ("congestion_tax", "5616"), ("mobile_phone", "6212"),
+        ("accounting_service", "6530")
+    };
+    foreach (var (category, account) in expected)
+    {
+        Check(ExpenseCategoryPolicy.SuggestedAccount(category) == account, "shared account hint " + category);
+        Check(ExpenseCategoryPolicy.IsManualCorrectionCategory(category), "manual category " + category);
+    }
+    foreach (var category in new[] { "vehicle_wash", "unknown" })
+        Check(ExpenseCategoryPolicy.SuggestedAccount(category) is null &&
+            ExpenseCategoryPolicy.IsManualCorrectionCategory(category), "manual category without hint " + category);
+    foreach (var category in new string?[] { null, "", "complex", "insurance", "VEHICLE_INSURANCE", "not_a_category" })
+        Check(ExpenseCategoryPolicy.SuggestedAccount(category) is null &&
+            !ExpenseCategoryPolicy.IsManualCorrectionCategory(category), "unsupported document category " + category);
+}
+Console.WriteLine("Shared expense category policy checks passed.");
