@@ -24,6 +24,10 @@ internal static class DocumentAssessment
         }
     }
 
+    // Public, curated proposal only. Never return an unknown raw name as a shared identity.
+    internal static string? SupplierIdentity(AccountingDocument d) =>
+        MerchantIdentityPolicy.KnownIdentity(d.Supplier);
+
     internal static DocumentDateView DescribeDates(AccountingDocument d) =>
         DocumentDatePolicy.Describe(d.Kind, d.DocumentDate, d.Period, ReadHint(d)?.InvoiceDates);
 
