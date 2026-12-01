@@ -1,0 +1,28 @@
+# Accounting Core – stegvis refaktorering
+
+## Mål
+En modulär monolit i befintlig .NET-backend. Importer och AI lämnar källfakta och förslag, domänregler fattar beslut, portaler visar bedömningar. Original, organisationsisolering, revisioner, granskningsbeslut och bokföringshistorik bevaras. Ingen ny automatisk kontering.
+
+## Etapp 1: gemensam dokumenttaxonomi
+- ExpenseCategoryPolicy äger befintliga preliminära kontoförslag och tillåtna manuella rättningskategorier.
+- PostingSuggestion och AdminCorrections använder samma policy men behåller sina olika bevis- och behörighetskrav.
+- Specialhantering för leasing, lån, blandade köp och testdokument bevaras. Ingen förändring av JSON-kontrakt, databas eller frontend.
+- Bankkategorier har ännu separat semantik: exempelvis insurance är en osäker bankkategori, inte verifierad vehicle_insurance. Ingen tyst översättning.
+
+## Nästa etapper
+1. Inventera samtliga beslutsvägar för dokument, bank och admin. Regressionstesta verkliga felmönster med syntetiska fixtures (inte kundunderlag). Särskilj identifierad kostnad från bokföringsklar kostnad.
+2. En gemensam dokumentbedömning med explicita granskningsorsaker, separat momsstatus, skydd för verifierade fält och versionshanterade beslut. Flytta ekonomiska beräkningar från React stegvis, efter jämförelsetester.
+3. Separera fakturadatum, förfallodatum, tjänsteperiod, betalningsdatum och bokföringsperiod. Saknade fakta är okända; ingen gissning eller periodflytt utan underlag. Bokföringsmetod och periodisering hanteras separat.
+4. Samordna leverantörsidentitet och bankavstämning. Faktura och betalning är separata bevis för en affärshändelse; koppling kräver tillräcklig evidens och versionskontroll. Ambiguitet, delbetalningar och flera liknande fakturor får inte ge dubbelräkning.
+5. Gemensam read model för månadsöversikt, kostnadsförslag, admin och byrå. Skilj föreslaget, bekräftat, avstämt och bokfört. Logga begärd AI-omtolkning separat från slutförd bedömning, samt faktiska ändringar.
+6. Avlägsna gamla kodvägar först när ersättningen verifierats och data-/API-kompatibilitet säkerställts.
+
+## Acceptansfall före senare beteendeändringar
+- Syntetisk försäkringsfaktura med utställandedatum i september, förfallodatum i november och separat bankbetalning i december. Bevara samtliga datum; ingen betalningskoppling enbart på namn eller belopp.
+- Försäkring utan uttrycklig moms, okänd moms, blandad telefoni, amortering/ränta, leasing och testdokument bedöms separat.
+- Samma dokumentrevision ger samma klassificering i admin och företag. Företags-/privatbeslut och definitiv bokföring får inte skrivas över av AI.
+- Två möjliga bankmatchningar för samma faktura blir en avvikelse, inte två kostnader.
+- Oförändrade fält presenteras inte som faktiska rättningar.
+
+## Leveransgrind
+Alla sex workflows gröna för exakt PR-commit före staging. Testa syntetiska fall samt den faktiska avvikelsen i staging med behörig användare. Inga destruktiva migrationer, produktionsdeployment eller automatisk merge.
