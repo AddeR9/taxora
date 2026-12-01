@@ -3,6 +3,25 @@ export type DocumentCostAssessment = {
   allocation:{businessAmount:number;privateAmount:number}|null;
   financingCost:number|null; leaseCost:number|null; amount:number|null;
 };
+export type MonthlyCostSummary = {total:number|null; included:number; omitted:number; unclassified:number; incomplete:boolean};
+export type MonthlyCostSnapshot = {
+  month:string; summary:MonthlyCostSummary;
+  documents:{id:string;revision:string;analysisState:string;status:string}[];
+};
+// No economic decisions in this adapter: only validate that both views describe
+// the same set of documents and revisions. Never display a stale server total.
+export function currentMonthlyCost(snapshot:MonthlyCostSnapshot|undefined,
+    documents:{id:string;revision?:string;analysisState:string;status:string}[]):MonthlyCostSummary|null {
+  if(!snapshot || snapshot.documents.length!==documents.length) return null;
+  const stamps=new Map(snapshot.documents.map(d=>[d.id,d]));
+  const ids=new Set(documents.map(d=>d.id));
+  if(stamps.size!==snapshot.documents.length||ids.size!==documents.length) return null;
+  return documents.every(d=>{
+    const stamp=stamps.get(d.id);
+    return stamp && d.revision && stamp.revision===d.revision &&
+      stamp.analysisState===d.analysisState && stamp.status===d.status;
+  }) ? snapshot.summary : null;
+}
 export type ExpenseCandidate = {
   id: string; kind: string; analysisState: string; status: string;
   revision?:string; costAssessment?:DocumentCostAssessment|null;
