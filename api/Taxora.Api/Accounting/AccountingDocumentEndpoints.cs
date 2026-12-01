@@ -34,68 +34,10 @@ public static class AccountingDocumentEndpoints
         return (user, memberships[0].OrganizationId);
     }
 
-    // Expose only a preliminary expense classification, not the AI evidence or posting data.
-    private static bool IsExpenseCandidate(AccountingDocument d)
-    {
-        if (d.Kind is not ("receipt" or "invoice") || d.IncomeStatementJson != null ||
-            d.AnalysisState is "manual_akarnet" or "income_review" or "queued" or "processing" or "failed") return false;
-        try
-        {
-            PostingHint? hint = d.PostingHintsJson is null ? null :
-                System.Text.Json.JsonSerializer.Deserialize<PostingHint>(d.PostingHintsJson,
-                    new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
-            if (hint?.IsTestDocument == true || hint?.InvoiceLines?.Lines.Any(l=>l.Nature=="loan_principal")==true) return false;
-            if(LeaseRules.IsLease(hint?.Category,hint?.InvoiceLines) || hint?.ExpenseAccount=="5615")return d.Status=="reviewed"&&d.PostingJson!=null;
-            return (d.Status == "reviewed" && d.PostingJson != null) ||
-                (hint?.ExpenseAccount != null && hint.DocumentKind == d.Kind);
-        }
-        catch (System.Text.Json.JsonException) { return false; }
-    }
+    private static PostingHint? ReadHint(AccountingDocument d) => DocumentAssessment.ReadHint(d);
 
-    // Read-only validation of stored metadata. Never changes review or posting state.
-    private static ExpenseValidationResult? ExpenseValidation(AccountingDocument d)
-    {
-        if (d.Kind is not ("receipt" or "invoice") || d.IncomeStatementJson != null ||
-            d.AnalysisState != "sorted") return null;
-        PostingHint? hint;
-        try
-        {
-            hint = d.PostingHintsJson is null ? null :
-                System.Text.Json.JsonSerializer.Deserialize<PostingHint>(d.PostingHintsJson,
-                    new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
-        }
-        catch (System.Text.Json.JsonException) { return null; }
-        if (hint is null || hint.DocumentKind != d.Kind) return null;
-        var now = TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow, "Europe/Stockholm");
-        return ExpenseDocumentValidation.Validate(d.Kind, d.DocumentDate, d.Supplier, d.Currency,
-            d.GrossAmount, d.VatAmount, false, hint.IsTestDocument, DateOnly.FromDateTime(now.DateTime));
-    }
-
-    private static PostingHint? ReadHint(AccountingDocument d)
-    {
-        try { return d.PostingHintsJson is null ? null : System.Text.Json.JsonSerializer.Deserialize<PostingHint>(d.PostingHintsJson,
-            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)); }
-        catch (System.Text.Json.JsonException) { return null; }
-    }
-
-    private static string? ExpenseAccountHint(AccountingDocument d)
-    {
-        if (d.PostingHintsJson is null || d.PostingJson != null) return null;
-        try
-        {
-            var hint = System.Text.Json.JsonSerializer.Deserialize<PostingHint>(d.PostingHintsJson,
-                new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
-            return hint is { IsTestDocument: false } && hint.DocumentKind == d.Kind ? hint.ExpenseAccount : null;
-        }
-        catch (System.Text.Json.JsonException) { return null; }
-    }
-
-    private static ExpenseGuidance? Guidance(AccountingDocument d)
-    {
-        if (d.PostingJson != null || ExpenseValidation(d) is not { } validation) return null;
-        var hint=ReadHint(d);
-        return ExpenseReviewGuidance.Build(validation, LeaseRules.IsLease(hint?.Category,hint?.InvoiceLines)?null:ExpenseAccountHint(d), d.VatAmount);
-    }
+    private static ExpenseValidationResult? ExpenseValidation(AccountingDocument d) =>
+        DocumentAssessment.Evaluate(d).Validation;
 
     private static object? AllocationView(AccountingDocument d)
     {
@@ -164,11 +106,20 @@ public static class AccountingDocumentEndpoints
         return LeaseRules.Breakdown(hint.InvoiceLines,gross);
     }
 
-    private static object Dto(AccountingDocument d) => new
+    private static object Dto(AccountingDocument d)
     {
-        d.Id, d.FileName, d.ContentType, d.ByteLength, d.Kind, d.Period, d.Status, d.CreatedAt,
-        d.AnalysisState, d.DocumentDate, d.Supplier, d.Currency, d.GrossAmount, d.VatAmount, d.ReviewedAt, d.IncomeStatementJson, isExpenseCandidate = IsExpenseCandidate(d), expenseValidation = ExpenseValidation(d), expenseAccountHint = ExpenseAccountHint(d), expenseGuidance = Guidance(d), d.Revision, hasPosting = d.PostingJson != null, invoiceAllocation = AllocationView(d), financing = FinancingView(d), lease = LeaseView(d)
-    };
+        var assessment = DocumentAssessment.Evaluate(d);
+        return new
+        {
+            d.Id, d.FileName, d.ContentType, d.ByteLength, d.Kind, d.Period, d.Status, d.CreatedAt,
+            d.AnalysisState, d.DocumentDate, d.Supplier, d.Currency, d.GrossAmount, d.VatAmount, d.ReviewedAt,
+            d.IncomeStatementJson, isExpenseCandidate = assessment.LegacyExpenseCandidate,
+            expenseValidation = assessment.Validation, expenseAccountHint = assessment.AccountHint,
+            expenseGuidance = assessment.Guidance, d.Revision, hasPosting = assessment.HasPosting,
+            invoiceAllocation = AllocationView(d), financing = FinancingView(d), lease = LeaseView(d),
+            assessment
+        };
+    }
 
     private static string? Detect(byte[] b)
     {
