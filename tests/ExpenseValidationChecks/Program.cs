@@ -358,3 +358,49 @@ Check(BankMerchantRules.Suggest("ST1X", -125m).Queue=="review","do not match par
             !ExpenseCategoryPolicy.IsManualCorrectionCategory(category), "unsupported document category " + category);
 }
 Console.WriteLine("Shared expense category policy checks passed.");
+
+// A known cost type is not proof of VAT, payment, posting, or business use.
+{
+    var date = new DateOnly(2024, 9, 27);
+    var hint = new DocumentHintFacts("vehicle_insurance", "5612", "invoice", false,
+        InvoiceLineValidation.Assess(new[] { new InvoiceLineReading("Synthetic motor insurance", 1711m, "expense") }, 1711m), false);
+    var input = new DocumentAssessmentInput("invoice", "needs_review", "sorted", "done",
+        false, false, true, date, "Example Insurance AB", "SEK", 1711m, null, hint);
+    var assessment = DocumentAssessmentPolicy.Evaluate(input, today);
+    Check(assessment.CostCategory == "vehicle_insurance" && assessment.ClassificationState == "identified",
+        "classification independent of missing VAT");
+    Check(assessment.VatState == "missing" && assessment.Validation?.IsStructurallyValid == false &&
+        assessment.ReviewIssues.Contains("invalid_or_missing_vat") && !assessment.HasPosting,
+        "missing VAT is not assumed to be zero or a posted expense");
+    Check(assessment.LegacyExpenseCandidate && assessment.AccountHint == "5612", "legacy candidate and hint preserved");
+
+    var noAccount = DocumentAssessmentPolicy.Evaluate(input with { Hint = hint with { Account = null } }, today);
+    Check(noAccount.CostCategory == "vehicle_insurance" && !noAccount.LegacyExpenseCandidate &&
+        noAccount.ReviewIssues.Contains("special_classification"), "known category without account remains identifiable");
+    var zeroVat = DocumentAssessmentPolicy.Evaluate(input with { Vat = 0m }, today);
+    Check(zeroVat.VatState == "stated_zero" && zeroVat.Validation?.IsStructurallyValid == true &&
+        !zeroVat.HasPosting, "explicit zero does not establish posting");
+    var pending = DocumentAssessmentPolicy.Evaluate(input with { PostingHintState = "queued" }, today);
+    Check(pending.ClassificationState == "pending" && pending.ReviewIssues.SequenceEqual(new[]{"processing"}) &&
+        pending.LegacyExpenseCandidate, "retry shows pending without changing legacy eligibility");
+    var failed = DocumentAssessmentPolicy.Evaluate(input with { PostingHintState = "failed" }, today);
+    Check(failed.ClassificationState == "failed" && failed.ReviewIssues.Contains("posting_failed"), "retry failure visible");
+    var mismatch = DocumentAssessmentPolicy.Evaluate(input with { Hint = hint with { Kind = "receipt" } }, today);
+    Check(mismatch.CostCategory is null && !mismatch.LegacyExpenseCandidate &&
+        mismatch.ReviewIssues.Contains("kind_mismatch"), "kind mismatch cannot become classified cost");
+    var test = DocumentAssessmentPolicy.Evaluate(input with { Hint = hint with { IsTest = true } }, today);
+    Check(test.ClassificationState == "test_document" && !test.LegacyExpenseCandidate, "test document excluded");
+    var loan = DocumentAssessmentPolicy.Evaluate(input with { Hint = hint with { Lines =
+        InvoiceLineValidation.Assess(new[]{new InvoiceLineReading("Principal",1711m,"loan_principal")},1711m) } }, today);
+    Check(loan.ClassificationState == "special_review" && !loan.LegacyExpenseCandidate &&
+        loan.ReviewIssues.Contains("loan_review"), "principal is not ordinary cost");
+    var lease = DocumentAssessmentPolicy.Evaluate(input with { Hint = hint with { Category = "vehicle_lease", Account = "5615" } }, today);
+    Check(lease.ClassificationState == "special_review" && !lease.LegacyExpenseCandidate &&
+        lease.ReviewIssues.Contains("lease_review"), "unconfirmed lease is not ordinary cost");
+    var income = DocumentAssessmentPolicy.Evaluate(input with { HasIncomeStatement = true }, today);
+    Check(income.ClassificationState == "not_applicable" && !income.LegacyExpenseCandidate, "income remains separate");
+    var corrupt = DocumentAssessmentPolicy.Evaluate(input with { Hint = null, InvalidHint = true,
+        HasPosting = true, Status = "reviewed" }, today);
+    Check(!corrupt.LegacyExpenseCandidate && corrupt.HasPosting, "malformed hint preserves conservative legacy exclusion");
+}
+Console.WriteLine("Shared document assessment checks passed.");
