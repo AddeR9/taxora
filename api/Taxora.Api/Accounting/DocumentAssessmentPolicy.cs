@@ -16,6 +16,17 @@ public sealed record DocumentAssessmentResult(string? CostCategory, string Class
 // separate dimensions. Legacy decisions remain compatible during migration.
 public static class DocumentAssessmentPolicy
 {
+    // Review progress is independent of AI's proposed category and cost amount.
+    // These display states never grant review or posting permission.
+    public static string ReviewState(string status, string analysisState, string? hintState, bool hasPosting) =>
+        status == "excluded" ? "excluded" :
+        hasPosting ? "posted" :
+        status == "reviewed" ? "reviewed" :
+        analysisState is ("queued" or "processing") || hintState is ("queued" or "processing") ? "processing" :
+        analysisState == "failed" || hintState == "failed" ? "analysis_failed" :
+        analysisState == "manual_akarnet" ? "unverified_report" :
+        status == "needs_review" ? "needs_review" : "unknown";
+
     public static DocumentAssessmentResult Evaluate(DocumentAssessmentInput d, DateOnly today)
     {
         var h = d.Hint;
