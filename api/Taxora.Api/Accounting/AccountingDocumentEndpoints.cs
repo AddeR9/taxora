@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Taxora.Api.Data;
 using Taxora.Api.Connections;
+using static Taxora.Api.Accounting.DocumentReadModel;
 
 namespace Taxora.Api.Accounting;
 
@@ -39,36 +40,6 @@ public static class AccountingDocumentEndpoints
     private static ExpenseValidationResult? ExpenseValidation(AccountingDocument d) =>
         DocumentAssessment.Evaluate(d).Validation;
 
-    private sealed record AllocationDetails(IReadOnlyList<LineAllocation> Choices, decimal BusinessAmount, decimal PrivateAmount);
-    private sealed record AllocationReadModel(IReadOnlyList<InvoiceLineReading> Lines, AllocationDetails? Allocation);
-    private sealed record FinancingReadModel(LoanBreakdown Breakdown, bool Confirmed, Guid? LoanId, LoanRegistrationProposal? Proposal);
-    private sealed record LeaseReadModel(string State, LeaseBreakdown? Breakdown, bool Confirmed, IReadOnlyList<InvoiceLineReading>? Lines);
-
-    private static AllocationReadModel? AllocationView(AccountingDocument d)
-    {
-        var hint = ReadHint(d);
-        if (d.Kind is not ("receipt" or "invoice") || d.AnalysisState != "sorted" || d.Status != "needs_review" ||
-            d.PostingJson != null || d.IncomeStatementJson != null || hint is null || hint.IsTestDocument ||
-            hint.DocumentKind != d.Kind || d.Currency != "SEK" || d.GrossAmount is not decimal gross ||
-            LeaseRules.IsLease(hint.Category,hint.InvoiceLines) || !InvoiceAllocationRules.NeedsAllocation(hint.InvoiceLines, hint.Category) ||
-            InvoiceLineValidation.Assess(hint.InvoiceLines!.Lines.ToArray(), gross) is not { Reconciled: true }) return null;
-        return new(hint.InvoiceLines.Lines, hint.Allocation is null ? null :
-            new(hint.Allocation.Choices, hint.Allocation.BusinessAmount, hint.Allocation.PrivateAmount));
-    }
-
-    internal static LoanBreakdown? FinancingBreakdown(AccountingDocument d, PostingHint? hint)
-    {
-        if (d.Kind!="invoice" || d.AnalysisState!="sorted" || d.Status!="needs_review" ||
-            d.PostingJson!=null || d.IncomeStatementJson!=null || d.PostingHintState!="done" ||
-            hint is null || hint.IsTestDocument || hint.DocumentKind!=d.Kind || hint.Allocation!=null || LeaseRules.IsLease(hint.Category,hint.InvoiceLines) ||
-            d.GrossAmount is not decimal gross || d.VatAmount is not (null or 0m)) return null;
-        var today=DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow,"Europe/Stockholm").DateTime);
-        // Missing VAT is permitted only to display a proposed split; the owner must explicitly confirm no VAT.
-        var metadata=ExpenseDocumentValidation.Validate(d.Kind,d.DocumentDate,d.Supplier,d.Currency,gross,
-            d.VatAmount??0m,false,hint.IsTestDocument,today);
-        return metadata.IsStructurallyValid ? LoanPostingPreview.Breakdown(hint.InvoiceLines,gross) : null;
-    }
-
     private static async Task<LoanMatchResult> MatchLoan(TaxoraDb db,Guid organization,LoanRegistrationProposal? proposal,CancellationToken ct)
     {
         if(proposal is null)return new("unavailable");
@@ -84,49 +55,13 @@ public static class AccountingDocumentEndpoints
         return LoanRegistrationRules.Match(proposal,candidates);
     }
 
-    private static FinancingReadModel? FinancingView(AccountingDocument d)
-    {
-        var hint=ReadHint(d);
-        var split=FinancingBreakdown(d,hint);
-        return split is null ? null : new(split, hint!.LoanConfirmation!=null,
-            hint.LoanConfirmation?.LoanId, LoanRegistrationRules.Propose(d.Supplier,hint.LoanIdentity));
-    }
-
-    private static LeaseReadModel? LeaseView(AccountingDocument d)
-    {
-        var hint=ReadHint(d);
-        if(hint is null||hint.IsTestDocument||d.PostingJson!=null||d.IncomeStatementJson!=null||
-            !LeaseRules.IsLease(hint.Category,hint.InvoiceLines)&&hint.ExpenseAccount!="5615")return null;
-        var split=LeaseBreakdownFor(d,hint);
-        return new(split is null?"special_review":"periodic",split,
-            split!=null&&hint.LeaseConfirmation!=null,hint.InvoiceLines?.Lines);
-    }
-
-    private static LeaseBreakdown? LeaseBreakdownFor(AccountingDocument d,PostingHint hint)
-    {
-        if(d.Kind!="invoice"||d.Status!="needs_review"||d.AnalysisState!="sorted"||d.PostingHintState!="done"||
-            d.PostingJson!=null||d.IncomeStatementJson!=null||hint.IsTestDocument||hint.DocumentKind!="invoice"||
-            hint.Allocation!=null||hint.LoanConfirmation!=null||d.GrossAmount is not decimal gross||
-            !LeaseRules.IsLease(hint.Category,hint.InvoiceLines)||ExpenseValidation(d)?.IsStructurallyValid!=true)return null;
-        return LeaseRules.Breakdown(hint.InvoiceLines,gross);
-    }
-
-    private static DocumentCostResult CostAssessment(AccountingDocument d, DocumentAssessmentResult assessment,
-        AllocationReadModel? allocation, FinancingReadModel? financing, LeaseReadModel? lease) =>
-        DocumentCostPolicy.Evaluate(new(d.Revision,d.Kind,d.Status,d.AnalysisState,d.Currency,d.GrossAmount,
-            !string.IsNullOrEmpty(d.IncomeStatementJson),assessment.LegacyExpenseCandidate,allocation is not null,
-            allocation?.Allocation is { } a ? new(a.BusinessAmount,a.PrivateAmount) : null,
-            financing?.Breakdown,financing?.Confirmed == true,lease is not null,lease?.Breakdown,lease?.Confirmed == true));
-
-    private static DocumentCostResult CostAssessment(AccountingDocument d) =>
-        CostAssessment(d,DocumentAssessment.Evaluate(d),AllocationView(d),FinancingView(d),LeaseView(d));
-
     private static object Dto(AccountingDocument d)
     {
         var assessment = DocumentAssessment.Evaluate(d);
         var allocation = AllocationView(d);
         var financing = FinancingView(d);
         var lease = LeaseView(d);
+        var portalAssessment = Describe(d,assessment,CostAssessment(d,assessment,allocation,financing,lease));
         return new
         {
             d.Id, d.FileName, d.ContentType, d.ByteLength, d.Kind, d.Period, d.Status, d.CreatedAt,
@@ -135,8 +70,8 @@ public static class AccountingDocumentEndpoints
             expenseValidation = assessment.Validation, expenseAccountHint = assessment.AccountHint,
             expenseGuidance = assessment.Guidance, d.Revision, hasPosting = assessment.HasPosting,
             invoiceAllocation = allocation, financing, lease,
-            costAssessment = CostAssessment(d,assessment,allocation,financing,lease),
-            assessment, dates = DocumentAssessment.DescribeDates(d), supplierIdentity = DocumentAssessment.SupplierIdentity(d)
+            costAssessment = portalAssessment.CostAssessment,
+            assessment, dates = portalAssessment.Dates, supplierIdentity = portalAssessment.SupplierIdentity, portalAssessment
         };
     }
 
@@ -343,7 +278,7 @@ public static class AccountingDocumentEndpoints
                 .ExecuteUpdateAsync(s => s.SetProperty(d => d.PostingHintsJson, json).SetProperty(d => d.Revision, revision), ct);
             if (count != 1) return Results.Conflict(new { code = "stale_revision" });
             doc.PostingHintsJson=json; doc.Revision=revision;
-            return Results.Ok(new { revision, allocation = new { allocation.Choices, allocation.BusinessAmount, allocation.PrivateAmount }, costAssessment=CostAssessment(doc) });
+            return Results.Ok(new { revision, allocation = new { allocation.Choices, allocation.BusinessAmount, allocation.PrivateAmount }, costAssessment=CostAssessment(doc), portalAssessment=Describe(doc) });
         }).RequireRateLimiting("profile-update");
 
         // Confirm only a recurring rental invoice. This does not determine deductible VAT,
@@ -370,7 +305,7 @@ public static class AccountingDocumentEndpoints
             if(await target.ExecuteUpdateAsync(s=>s.SetProperty(d=>d.PostingHintsJson,json).SetProperty(d=>d.Revision,next),ct)!=1)
                 return Results.Conflict(new {code="stale_revision"});
             doc.PostingHintsJson=json; doc.Revision=next;
-            return Results.Ok(new {revision=next,lease=new {state="periodic",breakdown=split,confirmed=true,lines=hint.InvoiceLines?.Lines},costAssessment=CostAssessment(doc)});
+            return Results.Ok(new {revision=next,lease=new {state="periodic",breakdown=split,confirmed=true,lines=hint.InvoiceLines?.Lines},costAssessment=CostAssessment(doc), portalAssessment=Describe(doc)});
         }).RequireRateLimiting("profile-update");
 
         // Read-only, on-demand matching; no extra AI call and no document changes.
@@ -463,7 +398,7 @@ public static class AccountingDocumentEndpoints
             try{await tx.CommitAsync(ct);}
             catch(PostgresException ex) when(ex.SqlState=="40001"){return Results.Conflict(new {message="Underlaget har ändrats. Uppdatera sidan."});}
             doc.PostingHintsJson=json; doc.Revision=next;
-            return Results.Ok(new { revision=next, financing=new { breakdown=split,confirmed=true,loanId,proposal },costAssessment=CostAssessment(doc) });
+            return Results.Ok(new { revision=next, financing=new { breakdown=split,confirmed=true,loanId,proposal },costAssessment=CostAssessment(doc), portalAssessment=Describe(doc) });
         }).RequireRateLimiting("profile-update");
 
         // Separate read-only loan preview; never updates a balance or posts a journal.
