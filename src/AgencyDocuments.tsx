@@ -25,6 +25,8 @@ const portalLabels=(d:Doc)=>{
   return portal?portalAssessmentLabels(portal):null;
 };
 const label = (d: Doc) => portalLabels(d)?.review ?? 'Bedömning saknas';
+// Form completeness is a UI affordance, not a document assessment or approval.
+const hasReviewFields = (d:Doc) => !!d.period && !!d.documentDate && !!d.supplier && !!d.currency && d.grossAmount != null && d.vatAmount != null;
 const money = (value: number | null, currency: string | null) => value == null ? '–' : value.toLocaleString('sv-SE', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + ' ' + (currency ?? '');
 const canReview = (d: Doc) => !manualReport(d) && d.status === 'needs_review' && !pending(d);
 const initial = (d: Doc): Review => ({ kind:d.kind==='other'&&hint(d)?.documentKind?hint(d)!.documentKind!:d.kind, supplier:d.supplier??'', documentDate:d.documentDate??'', month:d.period?.slice(0,7)??'', currency:d.currency??'', grossAmount:d.grossAmount==null?'':String(d.grossAmount), vatAmount:d.vatAmount==null?'':String(d.vatAmount) });
@@ -146,7 +148,7 @@ export function PeriodDocuments({ organizationId, month, refreshVersion, onRevie
         <td>{manualReport(d)?(d.period?monthLabel(d.period.slice(0,7))+' (preliminär)':'Period okänd'):(d.documentDate ?? 'Datum saknas')}</td>
         <td>{money(d.grossAmount,d.currency)}</td><td>{money(d.vatAmount,d.currency)}</td><td><span className={'agency-period-status ' + (d.status === 'reviewed' ? 'is-complete' : pending(d) ? '' : 'is-pending')}>{label(d)}</span></td>
         <td className="agency-doc-action-cell"><div className="agency-doc-actions">
-          {canReview(d) && <button type="button" disabled={busy} className="agency-doc-main-action" onClick={()=>open(d)}>{complete(d)?'Granska & kontera':'Komplettera'}</button>}
+          {canReview(d) && <button type="button" disabled={busy} className="agency-doc-main-action" onClick={()=>open(d)}>{hasReviewFields(d)?'Granska & kontera':'Komplettera'}</button>}
           {d.status==='reviewed'&&<button type="button" className="agency-doc-main-action" disabled={busy||hintPending(d)} onClick={()=>openPosting(d)}>{d.postingJson?'Visa kontering':'Kontera'}</button>}
           <div className="agency-doc-secondary-actions">
             <a href={base+'/'+encodeURIComponent(d.id)+'/original'} download><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>Ladda ned original</a>
