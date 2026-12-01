@@ -25,8 +25,8 @@ async function json<T>(res: Response): Promise<T> {
   const data = await res.json().catch(() => ({})) as { message?: string };
   throw new Error(data.message || `Serverfel (${res.status})`);
 }
-async function get<T>(url: string): Promise<T> {
-  return json<T>(await fetch(url, { credentials: 'include', cache: 'no-store' }));
+async function get<T>(url: string, signal?: AbortSignal): Promise<T> {
+  return json<T>(await fetch(url, { credentials: 'include', cache: 'no-store', signal }));
 }
 async function post<T>(url: string, body: unknown = {}): Promise<T> {
   const { token } = await get<{ token: string }>('/api/auth/csrf');
@@ -42,7 +42,7 @@ export const agencyApi = {
   noticePreferences: () => get<AgencyNoticePreferences>('/api/agencies/notifications/preferences'),
   saveNoticePreferences: (value:AgencyNoticePreferences) => post<AgencyNoticePreferences>('/api/agencies/notifications/preferences',value),
   directory: () => get<DirectoryAgency[]>('/api/agencies/directory'),
-  selection: () => get<AgencySelection>('/api/account/agency'),
+  selection: (signal?: AbortSignal) => get<AgencySelection>('/api/account/agency', signal),
   mine: () => get<MyAgency[]>('/api/agencies/mine'),
   inbox: () => get<AgencyInboxItem[]>('/api/agencies/inbox'),
   reviewQueue: (month: string, kind: ReviewQueueKind, search: string, page: number) =>

@@ -36,14 +36,14 @@ async function decode<T>(res: Response): Promise<T> {
 export async function getConnection(): Promise<AkarnetState> {
   return decode(await fetch('/api/account/akarnet', { credentials: 'include', cache: 'no-store' }));
 }
-export async function getReports(): Promise<Report[]> {
-  return decode(await fetch('/api/account/reports', { credentials: 'include', cache: 'no-store' }));
+export async function getReports(signal?: AbortSignal): Promise<Report[]> {
+  return decode(await fetch('/api/account/reports', { credentials: 'include', cache: 'no-store', signal }));
 }
 export async function getSyncActivity(): Promise<SyncActivity> {
   return decode(await fetch('/api/account/sync/activity', { credentials: 'include', cache: 'no-store' }));
 }
-export async function getNotices(): Promise<Notice[]> {
-  return decode(await fetch('/api/account/notifications', { credentials: 'include', cache: 'no-store' }));
+export async function getNotices(signal?: AbortSignal): Promise<Notice[]> {
+  return decode(await fetch('/api/account/notifications', { credentials: 'include', cache: 'no-store', signal }));
 }
 export async function markNoticesRead(ids: string[]): Promise<{ readAt: string }> {
   const csrf = await csrfToken();

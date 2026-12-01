@@ -8,6 +8,7 @@ on:
       - 'api/Taxora.Api/Admin/**'
       - 'tests/cost-summary.test.mjs'
       - 'tests/invoice-allocation-ui.test.mjs'
+      - 'tests/portal-request.test.mjs'
       - 'package.json'
       - 'package-lock.json'
       - '.github/workflows/portal-sync-checks.yml'
@@ -18,6 +19,7 @@ on:
       - 'src/**'
       - 'tests/cost-summary.test.mjs'
       - 'tests/invoice-allocation-ui.test.mjs'
+      - 'tests/portal-request.test.mjs'
       - 'package.json'
       - 'package-lock.json'
       - '.github/workflows/portal-sync-checks.yml'
@@ -35,5 +37,5 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
-      - run: node --experimental-strip-types --test tests/cost-summary.test.mjs tests/invoice-allocation-ui.test.mjs
+      - run: node --experimental-strip-types --test tests/cost-summary.test.mjs tests/invoice-allocation-ui.test.mjs tests/portal-request.test.mjs
       - run: npm run build
