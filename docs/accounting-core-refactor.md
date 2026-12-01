@@ -9,6 +9,13 @@ En modulär monolit i befintlig .NET-backend. Importer och AI lämnar källfakta
 - Specialhantering för leasing, lån, blandade köp och testdokument bevaras. Ingen förändring av JSON-kontrakt, databas eller frontend.
 - Bankkategorier har ännu separat semantik: exempelvis insurance är en osäker bankkategori, inte verifierad vehicle_insurance. Ingen tyst översättning.
 
+## Etapp 2A: gemensam dokumentbedömning (read-only)
+- DocumentAssessmentPolicy är en ren funktion; DocumentAssessment översätter lagrade dokument och hint-JSON till fakta.
+- Företagarens dokument-API och adminens dokumentdetalj exponerar samma bedömning för samma dokumentrevision; adminens befintliga diagnostik och företagets befintliga kandidatur/validering/kontoförslag använder policyn.
+- Kostnadstyp, klassificeringsstatus, momsstatus, konteringsförslag och befintlig kontering hålls isär. Saknad moms är inte noll moms. Klassificeringen beskriver lagrat förslag, inte bekräftad affärshändelse.
+- Befintliga API-fält, kandidatur, granskningsrouting, kostnadssummor, skrivbehörigheter, finansierings-/leasingregler och databas bevaras. Nytt additivt assessment-fält; React och byråns skrivflöden är inte migrerade ännu.
+- Syntetiska regressionstester täcker försäkring, saknat konto, moms, omtolkning, fel, typkonflikt, testdokument, lån, leasing och intäkter. Ingen kunddata i Git.
+
 ## Nästa etapper
 1. Inventera samtliga beslutsvägar för dokument, bank och admin. Regressionstesta verkliga felmönster med syntetiska fixtures (inte kundunderlag). Särskilj identifierad kostnad från bokföringsklar kostnad.
 2. En gemensam dokumentbedömning med explicita granskningsorsaker, separat momsstatus, skydd för verifierade fält och versionshanterade beslut. Flytta ekonomiska beräkningar från React stegvis, efter jämförelsetester.
