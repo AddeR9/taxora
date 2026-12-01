@@ -46,6 +46,12 @@ En modulär monolit i befintlig .NET-backend. Importer och AI lämnar källfakta
 - React använder ett och samma serverresultat för månadskort och expanderad dokumentlista. Vid ändring, pågående uppdatering, fel eller olika dokumentversioner visas ingen gammal summa. Ingen lokal ekonomisk fallback i dessa vyer. Äldre kostnadssummering behålls tillfälligt i test-/kompatibilitetskoden inför slutlig städning.
 - Syntetiska backend- och UI-tester täcker dubbletter, företagsandel, privata underlag, saknade belopp, exakta ören, tomma månader och inaktuella snapshots. Bankbetalningar visas fortfarande separat; inga migrationer eller bokföringsbeslut.
 
+## Etapp 7A: gemensam dokumentläsmodell för portaler
+- DocumentReadModel flyttar befintliga fördelnings-, finansierings-, leasing- och kostnadsläsmodeller ur företagarendpointen. Samma regelkod används fortsatt vid befintliga bekräftelse- och förhandsgranskningsflöden.
+- Företagar-, admin- och byrå-API exponerar samma revisionsbundna portalAssessment med kostnadstyp, klassificeringsstatus, kostnadsbedömning, momsuppgifter, föreslagna datum och granskningsstatus. Byråns befintliga Visible-query, behörigheter, pagination och skrivflöden bevaras; adminrouting är fortsatt rollspecifik.
+- Gemensamma svenska presentationstexter används i företagets dokumentlista, adminens detalj och byråns dokumentlista/granskningsvy. En identifierad kostnadstyp är inte en godkänd granskning eller kontering. Inaktuell bedömning visas inte som aktuell.
+- Ingen förändring av konteringsbehörighet, journal, historik, migration eller ekonomisk periodisering. Äldre hint-/postingfält och specialiserade formulär bevaras för kompatibilitet. Adminens åtgärdshistorik, gemensamma månadssiffror i byrå/admin och PR #52-integration återstår.
+
 ## Nästa etapper
 1. Inventera samtliga beslutsvägar för dokument, bank och admin. Regressionstesta verkliga felmönster med syntetiska fixtures (inte kundunderlag). Särskilj identifierad kostnad från bokföringsklar kostnad.
 2. En gemensam dokumentbedömning med explicita granskningsorsaker, separat momsstatus, skydd för verifierade fält och versionshanterade beslut. Flytta ekonomiska beräkningar från React stegvis, efter jämförelsetester.
