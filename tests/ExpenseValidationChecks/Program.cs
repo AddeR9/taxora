@@ -579,3 +579,12 @@ Console.WriteLine("Shared document cost policy checks passed.");
         "income excluded from unresolved expenses");
 }
 Console.WriteLine("Shared monthly cost policy checks passed.");
+
+// Shared review labels describe progress, never grant posting permissions.
+Check(DocumentAssessmentPolicy.ReviewState("needs_review","sorted","done",false)=="needs_review","identified is not reviewed");
+Check(DocumentAssessmentPolicy.ReviewState("needs_review","sorted","queued",false)=="processing","hint retry processing");
+Check(DocumentAssessmentPolicy.ReviewState("needs_review","sorted","failed",false)=="analysis_failed","hint failed");
+Check(DocumentAssessmentPolicy.ReviewState("reviewed","sorted","done",false)=="reviewed","reviewed is not posted");
+Check(DocumentAssessmentPolicy.ReviewState("reviewed","sorted","done",true)=="posted","approved posting separate");
+Check(DocumentAssessmentPolicy.ReviewState("needs_review","manual_akarnet",null,false)=="unverified_report","unverified report separate");
+Check(DocumentAssessmentPolicy.ReviewState("excluded","sorted","done",true)=="excluded","excluded takes precedence");
