@@ -200,12 +200,13 @@ public static class AgencyDocumentEndpoints
             if (status == "pending") query = query.Where(d => d.Status == "needs_review");
             else if (status == "reviewed") query = query.Where(d => d.Status == "reviewed");
             else if (!string.IsNullOrEmpty(status)) return Results.BadRequest();
-            return Results.Ok(await query
+            var documents = await query
                 .OrderByDescending(d => d.Period).ThenByDescending(d => d.CreatedAt).ThenBy(d => d.Id)
-                .Skip((page ?? 0) * 100).Take(100)
-                .Select(d => new { d.Id, d.FileName, d.Kind, d.Period, d.DocumentDate, d.Supplier,
-                    d.GrossAmount, d.VatAmount, d.Currency, d.Status, d.AnalysisState, d.Revision, d.ReviewedAt, d.PostingJson, d.PostingHintsJson, d.PostingHintState, d.PostingHintStartedAt, d.IncomeStatementJson })
-                .ToListAsync(ct));
+                .Skip((page ?? 0) * 100).Take(100).ToListAsync(ct);
+            return Results.Ok(documents.Select(d => new { d.Id, d.FileName, d.Kind, d.Period, d.DocumentDate, d.Supplier,
+                d.GrossAmount, d.VatAmount, d.Currency, d.Status, d.AnalysisState, d.Revision, d.ReviewedAt,
+                d.PostingJson, d.PostingHintsJson, d.PostingHintState, d.PostingHintStartedAt, d.IncomeStatementJson,
+                portalAssessment = DocumentReadModel.Describe(d) }));
         });
 
         api.MapGet("/{id:guid}/original", async (Guid org, Guid id, HttpContext http, TaxoraDb db,
