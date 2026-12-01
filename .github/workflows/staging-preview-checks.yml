@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'src/**'
+      - 'api/Taxora.Api/Accounting/**'
+      - 'api/Taxora.Api/Admin/**'
       - 'package.json'
       - '.env.staging'
       - 'vercel.json'
