@@ -16,6 +16,13 @@ En modulär monolit i befintlig .NET-backend. Importer och AI lämnar källfakta
 - Befintliga API-fält, kandidatur, granskningsrouting, kostnadssummor, skrivbehörigheter, finansierings-/leasingregler och databas bevaras. Nytt additivt assessment-fält; React och byråns skrivflöden är inte migrerade ännu.
 - Syntetiska regressionstester täcker försäkring, saknat konto, moms, omtolkning, fel, typkonflikt, testdokument, lån, leasing och intäkter. Ingen kunddata i Git.
 
+## Etapp 3A: dokumentdatum och fakturans datumfakta
+- DocumentDatePolicy äger befintlig tolkning av utställande-/köpdatum och månadssortering. Ingen förändring av den befintliga placeringen.
+- AI extraherar separat aktuellt förfallodatum och aktuell tjänste-/försäkringsperiod, inte hela kontraktet eller framtida delbetalningar. De nya fakta sparas som valfria förslag i befintlig hint-JSON, med ankare i fakturadatum. Ingen migration eller automatisk omtolkning av äldre underlag.
+- Företagar- och admin-API exponerar samma dates-vy. Förslag visas endast när dokumenttyp och datum överensstämmer; manuell datumrättning kan annars göra förslaget inaktuellt. Saknade eller osäkra fakta förblir okända. Administrativ ersättning av hint kan ta bort förslag; detta återställer inte tidigare verifierade dokumentfält.
+- Betalningsdatum måste komma från separat verifierad bankhändelse eller annan betalningsevidens. Bokföringsperiod är ett senare beslut utifrån bokföringsmetod och händelse. Ingen ny bankmatchning, ekonomisk periodisering, ändrad månadssumma eller ny UI i denna etapp.
+- Syntetiska tester täcker datumroller, manuellt flyttad månad, inaktuella förslag, okända datum, omvänd period, framtida förfallodatum och felaktigt fakturadatum.
+
 ## Nästa etapper
 1. Inventera samtliga beslutsvägar för dokument, bank och admin. Regressionstesta verkliga felmönster med syntetiska fixtures (inte kundunderlag). Särskilj identifierad kostnad från bokföringsklar kostnad.
 2. En gemensam dokumentbedömning med explicita granskningsorsaker, separat momsstatus, skydd för verifierade fält och versionshanterade beslut. Flytta ekonomiska beräkningar från React stegvis, efter jämförelsetester.
