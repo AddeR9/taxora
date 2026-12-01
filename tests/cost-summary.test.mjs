@@ -133,3 +133,17 @@ test('server cost assessment is authoritative for the same document revision',()
   assert.equal(costSummary([{...d,revision:'r2'}]).total,null);
   assert.equal(costSummary([{...d,costAssessment:null}]).total,null);
 });
+
+import {currentMonthlyCost} from '../src/costSummary.ts';
+test('monthly view accepts only a complete current server snapshot',()=>{
+  const doc={id:'a',revision:'r1',analysisState:'sorted',status:'needs_review'};
+  const summary={total:410,included:1,omitted:0,unclassified:0,incomplete:false};
+  const snapshot={month:'2024-05',summary,documents:[doc]};
+  assert.equal(currentMonthlyCost(snapshot,[doc]),summary);
+  assert.equal(currentMonthlyCost(snapshot,[{...doc,revision:'r2'}]),null);
+  assert.equal(currentMonthlyCost(snapshot,[{...doc,analysisState:'processing'}]),null);
+  assert.equal(currentMonthlyCost(snapshot,[]),null);
+  assert.equal(currentMonthlyCost(snapshot,[doc,{...doc,id:'b'}]),null);
+  assert.equal(currentMonthlyCost(undefined,[doc]),null);
+  assert.equal(currentMonthlyCost({...snapshot,documents:[doc,doc]},[doc,doc]),null);
+});
