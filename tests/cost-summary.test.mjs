@@ -147,3 +147,13 @@ test('monthly view accepts only a complete current server snapshot',()=>{
   assert.equal(currentMonthlyCost(undefined,[doc]),null);
   assert.equal(currentMonthlyCost({...snapshot,documents:[doc,doc]},[doc,doc]),null);
 });
+
+import {currentPortalAssessment,portalAssessmentLabels} from '../src/documentAssessmentView.ts';
+test('all portals translate the same assessment without treating classification as review',()=>{
+  const value={revision:'r1',costAssessment:{revision:'r1'},reviewState:'needs_review',assessment:{costCategory:'vehicle_insurance',classificationState:'identified'}};
+  assert.deepEqual(portalAssessmentLabels(value),{category:'Bilförsäkring',classification:'Identifierad kostnadstyp',review:'Ej granskat'});
+  assert.equal(currentPortalAssessment(value,'r1'),value);
+  assert.equal(currentPortalAssessment(value,'r2'),null);
+  assert.equal(currentPortalAssessment({...value,costAssessment:{revision:'r2'}},'r1'),null);
+  assert.equal(portalAssessmentLabels({...value,reviewState:'posted'}).review,'Kontering godkänd');
+});
