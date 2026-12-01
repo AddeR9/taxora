@@ -1,7 +1,8 @@
 import type { DocumentKind, DraftDocument } from './AccountingDocuments';
 import type { DocumentCostAssessment, MonthlyCostSnapshot } from './costSummary';
+import type { PortalDocumentAssessment } from './documentAssessmentView';
 
-type StoredDocument = { id: string; fileName: string; period: string | null; kind: DocumentKind; analysisState: string; status: string; supplier?: string; documentDate?: string; grossAmount?: number; vatAmount?: number; currency?: string; incomeStatementJson?: string | null; isExpenseCandidate?: boolean; expenseValidation?: ExpenseValidation | null; expenseAccountHint?: string | null; expenseGuidance?: ExpenseGuidance | null; revision?: string; costAssessment?: DocumentCostAssessment | null; hasPosting?: boolean; invoiceAllocation?: InvoiceAllocationView | null; financing?: FinancingView | null; lease?: LeaseView | null };
+type StoredDocument = { id: string; fileName: string; period: string | null; kind: DocumentKind; analysisState: string; status: string; supplier?: string; documentDate?: string; grossAmount?: number; vatAmount?: number; currency?: string; incomeStatementJson?: string | null; isExpenseCandidate?: boolean; expenseValidation?: ExpenseValidation | null; expenseAccountHint?: string | null; expenseGuidance?: ExpenseGuidance | null; revision?: string; costAssessment?: DocumentCostAssessment | null; portalAssessment?: PortalDocumentAssessment | null; hasPosting?: boolean; invoiceAllocation?: InvoiceAllocationView | null; financing?: FinancingView | null; lease?: LeaseView | null };
 const base = '/api/accounting-documents';
 export class DocumentRequestError extends Error {
   constructor(message: string, public readonly code?: string) { super(message); }
@@ -67,7 +68,7 @@ export type ExpenseGuidance = { state: 'special_review' | 'needs_information'; s
 export type LineAllocation = {index:number; businessPercent:number};
 export type SavedAllocation = {choices:LineAllocation[]; businessAmount:number; privateAmount:number};
 export type InvoiceAllocationView = {lines:{description:string|null;amount:number|null;nature:string;subscription_suffix?:string|null}[];allocation:SavedAllocation|null};
-export async function saveInvoiceAllocation(id:string, revision:string, choices:LineAllocation[]):Promise<{revision:string;allocation:SavedAllocation;costAssessment?:DocumentCostAssessment|null}> {
+export async function saveInvoiceAllocation(id:string, revision:string, choices:LineAllocation[]):Promise<{revision:string;allocation:SavedAllocation;costAssessment?:DocumentCostAssessment|null;portalAssessment?:PortalDocumentAssessment|null}> {
   const response = await checked(await fetch(base+'/'+encodeURIComponent(id)+'/invoice-allocation',{
     method:'PUT',credentials:'include',cache:'no-store',headers:{'X-Taxora-CSRF':await csrf(),'Content-Type':'application/json'},
     body:JSON.stringify({revision,choices})
@@ -88,7 +89,7 @@ export async function getLoanMatch(id:string):Promise<{revision:string;match:Loa
   const response=await checked(await fetch(base+'/'+encodeURIComponent(id)+'/loan-match',{credentials:'include',cache:'no-store'}));
   return response.json();
 }
-export async function confirmLoan(id:string,revision:string,registerLoan=false,registerVehicle=false,existingLoanId?:string,existingLoanRevision?:string):Promise<{revision:string;financing:FinancingView;costAssessment?:DocumentCostAssessment|null}>{
+export async function confirmLoan(id:string,revision:string,registerLoan=false,registerVehicle=false,existingLoanId?:string,existingLoanRevision?:string):Promise<{revision:string;financing:FinancingView;costAssessment?:DocumentCostAssessment|null;portalAssessment?:PortalDocumentAssessment|null}>{
   const response=await checked(await fetch(base+'/'+encodeURIComponent(id)+'/loan-confirmation',{
     method:'PUT',credentials:'include',cache:'no-store',headers:{'X-Taxora-CSRF':await csrf(),'Content-Type':'application/json'},
     body:JSON.stringify({revision,confirmed:true,registerLoan,registerVehicle,existingLoanId,existingLoanRevision})
@@ -97,7 +98,7 @@ export async function confirmLoan(id:string,revision:string,registerLoan=false,r
 }
 
 export type LeaseView={state:'periodic'|'special_review';breakdown:{periodicAmount:number;fees:number;rounding:number;total:number}|null;confirmed:boolean;lines?:{description:string|null;amount:number|null;nature:string}[]|null};
-export async function confirmLease(id:string,revision:string):Promise<{revision:string;lease:LeaseView;costAssessment?:DocumentCostAssessment|null}>{
+export async function confirmLease(id:string,revision:string):Promise<{revision:string;lease:LeaseView;costAssessment?:DocumentCostAssessment|null;portalAssessment?:PortalDocumentAssessment|null}>{
   const response=await checked(await fetch(base+'/'+encodeURIComponent(id)+'/lease-confirmation',{
     method:'PUT',credentials:'include',cache:'no-store',headers:{'X-Taxora-CSRF':await csrf(),'Content-Type':'application/json'},
     body:JSON.stringify({revision,confirmed:true})
