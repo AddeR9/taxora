@@ -12,12 +12,7 @@ public static class PostingSuggestion
         var evidence = reading.ExpenseEvidence?.Trim();
         if (string.IsNullOrWhiteSpace(evidence) || evidence.Length > 180 || evidence.Any(char.IsControl)) evidence = null;
         var category = reading.ExpenseCategory ?? "unknown";
-        var account = !reading.Ambiguous && evidence is not null && reading.Kind is ("receipt" or "invoice") ? category switch
-        {
-            "fuel" => "5611", "vehicle_insurance" => "5612", "vehicle_repair" => "5613",
-            "vehicle_lease" => "5615", "congestion_tax" => "5616", "mobile_phone" => "6212",
-            "accounting_service" => "6530", _ => null
-        } : null;
+        var account = !reading.Ambiguous && evidence is not null && reading.Kind is ("receipt" or "invoice") ? ExpenseCategoryPolicy.SuggestedAccount(category) : null;
         var payment = reading.PaymentEvidence is ("card" or "cash" or "unpaid_invoice" or "bank_transfer")
             && !reading.Ambiguous ? reading.PaymentEvidence! : "unknown";
         var lines=InvoiceLineValidation.Assess(reading.InvoiceLines,reading.Gross);
