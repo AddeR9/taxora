@@ -474,3 +474,37 @@ Console.WriteLine("Document date policy checks passed.");
         "duplicate insurer documents do not become automatic matches");
 }
 Console.WriteLine("Shared merchant identity checks passed.");
+
+// Invoice due-date proposals extend matching without guessing payment dates.
+// All examples are synthetic; no customer data is committed.
+{
+    var dueMatchInvoice = new BankMatchDocument(Guid.NewGuid(), new DateOnly(2024,9,27),
+        "Example Insurance AB", 1700m, new DateOnly(2024,11,1));
+    var dueMatchPayment = new BankMatchPayment(Guid.NewGuid(),new DateOnly(2024,11,1),"Example Insurance AB",-1700m);
+    Check(BankDocumentMatching.Find(new[]{dueMatchPayment},new[]{dueMatchInvoice})[dueMatchPayment.Id] ==
+        new BankMatchHint("suggested",dueMatchInvoice.Id,"due_date"),"invoice due-date proposal across months");
+    Check(BankDocumentMatching.Find(new[]{dueMatchPayment},new[]{dueMatchInvoice with {ProposedDueDate=null}}).Count==0,
+        "unknown due date does not widen matching");
+    Check(BankDocumentMatching.Find(new[]{dueMatchPayment with {BookingDate=new DateOnly(2024,12,30)}},new[]{dueMatchInvoice}).Count==0,
+        "late December payment is not inferred from November due date");
+    Check(BankDocumentMatching.Find(new[]{dueMatchPayment with {Amount=-1699.99m}},new[]{dueMatchInvoice}).Count==0,
+        "due date never relaxes amount matching");
+    Check(BankDocumentMatching.Find(new[]{dueMatchPayment with {Description="Unrelated supplier"}},new[]{dueMatchInvoice}).Count==0,
+        "due date never relaxes merchant matching");
+    var dueMatchCompetingPayment = dueMatchPayment with {Id=Guid.NewGuid(),BookingDate=dueMatchInvoice.DocumentDate};
+    var dueMatchAmbiguous = BankDocumentMatching.Find(new[]{dueMatchPayment,dueMatchCompetingPayment},new[]{dueMatchInvoice});
+    Check(dueMatchAmbiguous[dueMatchPayment.Id].State=="ambiguous"&&dueMatchAmbiguous[dueMatchCompetingPayment.Id].State=="ambiguous",
+        "issue-date and due-date payments compete across months");
+    Check(BankDocumentMatching.Find(new[]{dueMatchPayment},new[]{dueMatchInvoice,dueMatchInvoice with {Id=Guid.NewGuid()}})[dueMatchPayment.Id].State=="ambiguous",
+        "two invoices with same due date remain ambiguous");
+    var dueMatchNearbyInvoice = dueMatchInvoice with {DocumentDate=dueMatchPayment.BookingDate.AddDays(-1)};
+    Check(BankDocumentMatching.Find(new[]{dueMatchPayment},new[]{dueMatchNearbyInvoice})[dueMatchPayment.Id]==
+        new BankMatchHint("suggested",dueMatchInvoice.Id),"two matching anchors on same document count once");
+    var dueMatchTooFar = dueMatchInvoice with {DocumentDate=dueMatchPayment.BookingDate.AddDays(-121)};
+    Check(BankDocumentMatching.Find(new[]{dueMatchPayment},new[]{dueMatchTooFar}).Count==0,
+        "unbounded payment terms are not guessed");
+    var dueMatchRange = BankDocumentMatching.SearchWindow(new DateOnly(2024,11,1),new DateOnly(2024,12,1));
+    Check(dueMatchRange.DocumentStart<=dueMatchInvoice.DocumentDate&&dueMatchRange.PaymentStart<=dueMatchCompetingPayment.BookingDate&&
+        dueMatchRange.PaymentEnd>new DateOnly(2025,3,1),"bounded query includes competing payments outside selected month");
+}
+Console.WriteLine("Cross-month invoice matching checks passed.");
