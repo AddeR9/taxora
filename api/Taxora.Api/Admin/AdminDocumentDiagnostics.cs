@@ -15,52 +15,13 @@ public static class AdminDocumentDiagnostics
     public sealed record RetryInput(Guid Revision, bool Confirmed);
     private static IQueryable<AccountingDocument> Active(TaxoraDb db) =>
         db.AccountingDocuments.AsNoTracking().Where(d => d.ExcludedAt == null);
-    private static PostingHint? Hint(AccountingDocument d)
-    {
-        try { return d.PostingHintsJson is null ? null : JsonSerializer.Deserialize<PostingHint>(d.PostingHintsJson, JsonOptions); }
-        catch (JsonException) { return null; }
-    }
+    private static PostingHint? Hint(AccountingDocument d) => DocumentAssessment.ReadHint(d);
     private static bool CanRetry(AccountingDocument d, PostingHint? h) =>
         d.Status == "needs_review" && d.PostingJson == null && d.IncomeStatementJson == null &&
         d.AnalysisState == "sorted" && d.PostingHintState is not ("processing" or "queued") &&
         h?.Allocation is null && h?.LoanConfirmation is null && h?.LeaseConfirmation is null && h?.IsTestDocument != true &&
         (d.PostingHintsJson == null || h != null) &&
         d.ContentType is ("application/pdf" or "image/jpeg" or "image/png" or "image/webp");
-    private static string[] Issues(AccountingDocument d, PostingHint? h)
-    {
-        var issues = new HashSet<string>();
-        if (d.AnalysisState == "failed") issues.Add("analysis_failed");
-        if (d.PostingHintState == "failed") issues.Add("posting_failed");
-        if (d.AnalysisState is ("queued" or "processing") || d.PostingHintState is ("queued" or "processing"))
-        { issues.Add("processing"); return issues.ToArray(); }
-        if (d.AnalysisState == "manual_akarnet" || d.IncomeStatementJson != null || d.AnalysisState == "income_review" ||
-            d.PostingJson != null || d.Status == "reviewed") return issues.ToArray();
-        if (d.Period is null) issues.Add("missing_period");
-        if (h is null) issues.Add("missing_hint");
-        else
-        {
-            if (h.IsTestDocument) issues.Add("test_document");
-            if (h.DocumentKind != d.Kind) issues.Add("kind_mismatch");
-            if (h.Category is "complex" or "unknown" || h.ExpenseAccount is null) issues.Add("special_classification");
-            if (LeaseRules.IsLease(h.Category,h.InvoiceLines)) issues.Add("lease_review");
-            if (h.InvoiceLines is null) issues.Add("missing_lines");
-            else
-            {
-                foreach (var issue in h.InvoiceLines.Issues) issues.Add(issue);
-                if (d.GrossAmount is decimal gross && InvoiceLineValidation.Assess(h.InvoiceLines.Lines.ToArray(), gross) is { } check)
-                    foreach (var issue in check.Issues) issues.Add(issue);
-                if (InvoiceAllocationRules.NeedsAllocation(h.InvoiceLines,h.Category) && h.Allocation is null) issues.Add("allocation_required");
-                if (h.InvoiceLines.Lines.Any(l => l.Nature == "loan_principal")) issues.Add("loan_review");
-            }
-        }
-        if (d.Kind is "invoice" or "receipt")
-        {
-            var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow,"Europe/Stockholm").DateTime);
-            foreach (var issue in ExpenseDocumentValidation.Validate(d.Kind,d.DocumentDate,d.Supplier,d.Currency,
-                d.GrossAmount,d.VatAmount,d.AnalysisState == "review",h?.IsTestDocument == true,today).Issues) issues.Add(issue);
-        }
-        return issues.OrderBy(x=>x).ToArray();
-    }
     private static string Route(AccountingDocument d, PostingHint? h, string[] issues) =>
         AdminWorkRouting.Classify(d.Status,d.PostingJson != null,d.AnalysisState,d.PostingHintState,
             d.Kind is ("invoice" or "receipt") && d.IncomeStatementJson == null && d.AnalysisState is not ("manual_akarnet" or "income_review"),
@@ -81,7 +42,7 @@ public static class AdminDocumentDiagnostics
         string? PostingHintState,string[] Issues,string Work,string PrimaryIssue);
     private static WorkItem Item(AccountingDocument d,string organization)
     {
-        var hint=Hint(d);var issues=Issues(d,hint);
+        var hint=Hint(d);var issues=DocumentAssessment.Evaluate(d).ReviewIssues.ToArray();
         return new(d.Id,organization,d.FileName,d.Supplier,d.Kind,d.Status,d.Period,d.CreatedAt,
             d.AnalysisState,d.PostingHintState,issues,Route(d,hint,issues),AdminWorkRouting.PrimaryIssue(issues));
     }
@@ -165,12 +126,14 @@ public static class AdminDocumentDiagnostics
                 where document.Id == id select new { doc=document,organization=o.DisplayName }).SingleOrDefaultAsync(ct);
             if (row is null) return Results.NotFound();
             var d = row.doc; var h = Hint(d);
+            var assessment = DocumentAssessment.Evaluate(d);
+            var issues = assessment.ReviewIssues.ToArray();
             return Results.Ok(new { d.Id,row.organization,d.FileName,d.ContentType,d.Kind,d.Status,d.Period,d.DocumentDate,
                 d.Supplier,d.Currency,d.GrossAmount,d.VatAmount,d.AnalysisState,d.PostingHintState,d.AnalysisModel,
                 d.AIInputTokens,d.AIOutputTokens,d.HintInputTokens,d.HintOutputTokens,d.Revision,
-                hasPosting=d.PostingJson != null, hint=h, issues=Issues(d,h), work=Route(d,h,Issues(d,h)),
+                hasPosting=assessment.HasPosting, hint=h, issues, work=Route(d,h,issues), assessment,
                 canRetry=analyzer.Enabled && CanRetry(d,h), canCorrect=CanCorrect(d,h),
-                primaryIssue=AdminWorkRouting.PrimaryIssue(Issues(d,h)),
+                primaryIssue=AdminWorkRouting.PrimaryIssue(issues),
                 canPreview=d.ContentType is ("application/pdf" or "image/jpeg" or "image/png" or "image/webp") });
         });
         group.MapGet("/documents/{id:guid}/original", async (Guid id,HttpContext http,TaxoraDb db,
