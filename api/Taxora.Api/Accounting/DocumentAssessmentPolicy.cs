@@ -50,10 +50,10 @@ public static class DocumentAssessmentPolicy
         // A merchant can suggest a broad category, but cannot establish what
         // was bought. Do not overwrite item-based classifications or special cases.
         string? supplierCategorySuggestion = null;
-        if (ordinary && d.Status == "needs_review" && !d.HasPosting && d.AnalysisState == "sorted" &&
-            d.PostingHintState == "done" && !d.InvalidHint && !pending && !failed &&
+        if (ordinary && d.Status == "needs_review" && !d.HasPosting && d.AnalysisState is ("sorted" or "manual" or "review") &&
+            d.PostingHintState is (null or "done") && !d.InvalidHint && !pending && !failed &&
             h?.IsTest != true && !lease && !hasPrincipal && ! (h?.HasAllocation ?? false) &&
-            (h is null || (matchingKind && h.Category == "unknown" && h.Account is null)) &&
+            (h is null || (h.Category is (null or "unknown") && h.Account is null)) &&
             h?.Lines?.Lines.Any(l => l.Nature is not ("expense" or "fee" or "rounding" or "unknown")) != true)
         {
             var merchantCategory = BankMerchantKnowledge.CategoryFor(MerchantIdentityPolicy.Normalize(d.Supplier));

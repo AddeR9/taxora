@@ -394,6 +394,10 @@ Console.WriteLine("Shared expense category policy checks passed.");
         DocumentAssessmentPolicy.Evaluate(insurerUnknown with { Status = "excluded" }, today).SupplierCategorySuggestion is null &&
         DocumentAssessmentPolicy.Evaluate(insurerUnknown with { InvalidHint = true }, today).SupplierCategorySuggestion is null,
         "pending, excluded and malformed documents do not receive proposals");
+    Check(DocumentAssessmentPolicy.Evaluate(insurerUnknown with { AnalysisState="manual", DocumentDate=null },today).SupplierCategorySuggestion=="insurance",
+        "manual month assignment retains supplier proposal");
+    Check(DocumentAssessmentPolicy.Evaluate(insurerUnknown with { AnalysisState="review", DocumentDate=null, Hint=null, PostingHintState=null },today).SupplierCategorySuggestion=="insurance",
+        "legacy document with missing dates and hint gets broad supplier proposal");
     var zeroVat = DocumentAssessmentPolicy.Evaluate(input with { Vat = 0m }, today);
     Check(zeroVat.VatState == "stated_zero" && zeroVat.Validation?.IsStructurallyValid == true &&
         !zeroVat.HasPosting, "explicit zero does not establish posting");
@@ -508,7 +512,7 @@ Console.WriteLine("Shared merchant identity checks passed.");
         "due date never relaxes amount matching");
     Check(BankDocumentMatching.Find(new[]{dueMatchPayment with {Description="Unrelated supplier"}},new[]{dueMatchInvoice}).Count==0,
         "due date never relaxes merchant matching");
-    var dueMatchCompetingPayment = dueMatchPayment with {Id=Guid.NewGuid(),BookingDate=dueMatchInvoice.DocumentDate};
+    var dueMatchCompetingPayment = dueMatchPayment with {Id=Guid.NewGuid(),BookingDate=dueMatchInvoice.DocumentDate!.Value};
     var dueMatchAmbiguous = BankDocumentMatching.Find(new[]{dueMatchPayment,dueMatchCompetingPayment},new[]{dueMatchInvoice});
     Check(dueMatchAmbiguous[dueMatchPayment.Id].State=="ambiguous"&&dueMatchAmbiguous[dueMatchCompetingPayment.Id].State=="ambiguous",
         "issue-date and due-date payments compete across months");
@@ -521,7 +525,7 @@ Console.WriteLine("Shared merchant identity checks passed.");
     Check(BankDocumentMatching.Find(new[]{dueMatchPayment},new[]{dueMatchTooFar}).Count==0,
         "unbounded payment terms are not guessed");
     var dueMatchRange = BankDocumentMatching.SearchWindow(new DateOnly(2024,11,1),new DateOnly(2024,12,1));
-    Check(dueMatchRange.DocumentStart<=dueMatchInvoice.DocumentDate&&dueMatchRange.PaymentStart<=dueMatchCompetingPayment.BookingDate&&
+    Check(dueMatchRange.DocumentStart<=dueMatchInvoice.DocumentDate!.Value&&dueMatchRange.PaymentStart<=dueMatchCompetingPayment.BookingDate&&
         dueMatchRange.PaymentEnd>new DateOnly(2025,3,1),"bounded query includes competing payments outside selected month");
 }
 {
@@ -531,6 +535,15 @@ Console.WriteLine("Shared merchant identity checks passed.");
         "BG 168-5783 Protector Försäkri",-1711m);
     Check(BankDocumentMatching.Find(new[]{payment},new[]{invoice})[payment.Id] ==
         new BankMatchHint("suggested",invoice.Id,"due_date"),"known insurer late giro payment suggested");
+    var placed=invoice with {DocumentDate=null,ProposedDueDate=null,InvoicePlacementMonth=new DateOnly(2024,12,1)};
+    Check(BankDocumentMatching.Find(new[]{payment},new[]{placed})[payment.Id]==new BankMatchHint("suggested",invoice.Id,"placement_month"),
+        "known insurer missing date can be proposed by manually selected month");
+    Check(BankDocumentMatching.Find(new[]{payment},new[]{placed with {Supplier="Unknown Insurance AB"}}).Count==0,
+        "placement fallback requires known identity");
+    Check(BankDocumentMatching.Find(new[]{payment with {BookingDate=new DateOnly(2025,1,1)}},new[]{placed}).Count==0,
+        "placement fallback cannot spill into next month");
+    Check(BankDocumentMatching.Find(new[]{payment},new[]{placed,placed with {Id=Guid.NewGuid()}})[payment.Id].State=="ambiguous",
+        "placement fallback retains duplicate protection");
     Check(BankDocumentMatching.Find(new[]{payment},new[]{invoice with {ProposedDueDate=null}}).Count==0,
         "late payment requires valid due date");
     Check(BankDocumentMatching.Find(new[]{payment with {BookingDate=new DateOnly(2025,1,1)}},new[]{invoice}).Count==0,

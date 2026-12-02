@@ -45,8 +45,9 @@ public static class BankImportEndpoints
     {
         var window=BankDocumentMatching.SearchWindow(start,end);
         var documents=await db.AccountingDocuments.AsNoTracking().Where(d=>d.OrganizationId==org&&d.ExcludedAt==null&&
-            (d.Kind=="receipt"||d.Kind=="invoice")&&d.IncomeStatementJson==null&&d.AnalysisState=="sorted"&&d.Currency=="SEK"&&
-            d.DocumentDate!=null&&d.DocumentDate>=window.DocumentStart&&d.DocumentDate<window.DocumentEnd&&d.Supplier!=null&&d.GrossAmount>0)
+            (d.Kind=="receipt"||d.Kind=="invoice")&&d.IncomeStatementJson==null&& (d.AnalysisState=="sorted"||d.AnalysisState=="manual"||d.AnalysisState=="review")&&d.Currency=="SEK"&&
+            ((d.DocumentDate!=null&&d.DocumentDate>=window.DocumentStart&&d.DocumentDate<window.DocumentEnd)||
+             (d.Kind=="invoice"&&d.Period!=null&&d.Period>=window.DocumentStart&&d.Period<window.DocumentEnd))&&d.Supplier!=null&&d.GrossAmount>0)
             .Take(5001).ToListAsync(ct);
         var payments=await OwnedTransactions(db,org).Where(t=>t.Amount<0&&t.BookingDate>=window.PaymentStart&&t.BookingDate<window.PaymentEnd)
             .Select(t=>new BankMatchPayment(t.Id,t.BookingDate,t.Description,t.Amount)).Take(10001).ToListAsync(ct);
@@ -57,7 +58,10 @@ public static class BankImportEndpoints
             // Only a current invoice-date proposal may extend the date window.
             // Failed or pending hint analysis must not supply a due-date anchor.
             var due=d.PostingHintState=="done"?DocumentAssessment.DescribeDates(d).DueDate:null;
-            return new BankMatchDocument(d.Id,d.DocumentDate!.Value,d.Supplier!,d.GrossAmount!.Value,due);
+            var hint=DocumentAssessment.ReadHint(d);
+            // Do not match explicitly marked test originals.
+            return new BankMatchDocument(d.Id,d.DocumentDate,d.Supplier!,hint?.IsTestDocument==true?0m:d.GrossAmount!.Value,due,
+                d.Kind=="invoice"&&d.PostingHintState is (null or "done")?d.Period:null);
         })):new Dictionary<Guid,BankMatchHint>();
         return (matches,documents.ToDictionary(d=>d.Id,d=>d.Revision),matchAvailable);
     }
@@ -351,7 +355,7 @@ public static class BankImportEndpoints
             var linked=await (from t in owned join r in latest on t.Id equals r.TransactionId
                 join l in db.BankDocumentLinks.AsNoTracking() on t.Id equals l.TransactionId
                 join d in db.AccountingDocuments.AsNoTracking() on l.DocumentId equals d.Id
-                where l.ReleasedAt==null&&l.ReviewVersion==r.Version&&d.OrganizationId==owner.Value.Organization&&d.ExcludedAt==null&&d.IncomeStatementJson==null&&d.AnalysisState=="sorted"&&d.Revision==l.DocumentRevision
+                where l.ReleasedAt==null&&l.ReviewVersion==r.Version&&d.OrganizationId==owner.Value.Organization&&d.ExcludedAt==null&&d.IncomeStatementJson==null&&(d.AnalysisState=="sorted"||d.AnalysisState=="manual"||d.AnalysisState=="review")&&d.Revision==l.DocumentRevision
                     &&(r.Decision=="business"||r.Decision=="mixed")&&r.BusinessAmount!=null
                 group r by new {t.BookingDate.Year,t.BookingDate.Month} into g
                 select new {g.Key.Year,g.Key.Month,Count=g.Count(),Amount=g.Sum(r=>r.BusinessAmount??0m)}).ToListAsync(ct);
@@ -383,7 +387,7 @@ public static class BankImportEndpoints
             var linkedIds=active.Values.Select(l=>l.DocumentId).Concat(matches.Values.Where(m=>m.DocumentId.HasValue).Select(m=>m.DocumentId!.Value)).Distinct().ToArray();
             var reserved=await db.BankDocumentLinks.AsNoTracking().Where(l=>l.ReleasedAt==null&&linkedIds.Contains(l.DocumentId)).Select(l=>l.DocumentId).ToListAsync(ct);
             var reservedSet=reserved.ToHashSet();
-            var docState=await db.AccountingDocuments.AsNoTracking().Where(d=>d.OrganizationId==owner.Value.Organization&&linkedIds.Contains(d.Id)&&d.ExcludedAt==null&&d.IncomeStatementJson==null&&d.AnalysisState=="sorted")
+            var docState=await db.AccountingDocuments.AsNoTracking().Where(d=>d.OrganizationId==owner.Value.Organization&&linkedIds.Contains(d.Id)&&d.ExcludedAt==null&&d.IncomeStatementJson==null&&(d.AnalysisState=="sorted"||d.AnalysisState=="manual"||d.AnalysisState=="review"))
                 .Select(d=>new {d.Id,d.Revision}).ToDictionaryAsync(d=>d.Id,d=>d.Revision,ct);
             object MatchDto(BankImportTransaction row)
             {
@@ -458,7 +462,7 @@ public static class BankImportEndpoints
                         !matches.TryGetValue(link.TransactionId,out var hint)||hint.State!="suggested"||hint.DocumentId!=link.DocumentId||
                         !revisions.TryGetValue(link.DocumentId,out var revision)||revision!=link.DocumentRevision)
                         return Results.Conflict(new {code="link_changed"});
-                    if(hint.MatchBasis=="due_date"&&input.Links.Length!=1)
+                    if(hint.MatchBasis is not null&&input.Links.Length!=1)
                         return Results.BadRequest(new {code="invoice_match_individual_review"});
                     db.BankDocumentLinks.Add(new BankDocumentLink {TransactionId=link.TransactionId,DocumentId=link.DocumentId,
                         ReviewVersion=review.Version,DocumentRevision=revision,ConfirmedByUserId=owner.Value.User});

@@ -65,5 +65,5 @@ export function bankMatchQueue(rows:readonly BankRow[]){
     if(bankLinkInput(row))ready.push(row);
     else if(isProposedCost(row)&&row.documentMatch?.state==='suggested'&&row.documentMatch.documentId&&row.documentMatch.documentRevision)pending.push(row);
   }
-  return {ready,pending,bulk:ready.filter(row=>row.documentMatch?.matchBasis!=='due_date')};
+  return {ready,pending,bulk:ready.filter(row=>!row.documentMatch?.matchBasis)};
 }

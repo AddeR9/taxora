@@ -87,14 +87,15 @@ test('match queue exposes ready and pending matches but keeps invoice review ind
   const base={...bankRow('payment',-1711,'likely_business','insurance'),review:{version:2,decision:'business',category:'insurance',businessAmount:1711},
     documentMatch:{state:'suggested',documentId:'doc',documentRevision:'rev',matchBasis:'due_date'}};
   const receipt={...base,id:'receipt-payment',documentMatch:{...base.documentMatch,documentId:'receipt',matchBasis:null}};
+  const placement={...base,id:'placement',documentMatch:{...base.documentMatch,documentId:'placed',matchBasis:'placement_month'}};
   const pending={...base,id:'pending',review:{version:0,decision:'unreviewed',category:null,businessAmount:null}};
   const linked={...base,id:'linked',documentMatch:{...base.documentMatch,state:'linked'}};
   const ambiguous={...base,id:'ambiguous',documentMatch:{state:'ambiguous'}};
   const stale={...base,id:'stale',documentMatch:{...base.documentMatch,state:'stale'}};
   const privateRow={...base,id:'private',review:{version:3,decision:'private',category:null,businessAmount:0}};
   const missingRevision={...base,id:'missing',documentMatch:{state:'suggested',documentId:'doc'}};
-  const queue=bankMatchQueue([base,receipt,pending,linked,ambiguous,stale,privateRow,missingRevision]);
-  assert.deepEqual(queue.ready.map(r=>r.id),['payment','receipt-payment']);
+  const queue=bankMatchQueue([base,receipt,placement,pending,linked,ambiguous,stale,privateRow,missingRevision]);
+  assert.deepEqual(queue.ready.map(r=>r.id),['payment','receipt-payment','placement']);
   assert.deepEqual(queue.pending.map(r=>r.id),['pending']);
   assert.deepEqual(queue.bulk.map(r=>r.id),['receipt-payment']);
   assert.deepEqual(bankLinkInput(base),{transactionId:'payment',reviewVersion:2,documentId:'doc',documentRevision:'rev'});
