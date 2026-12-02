@@ -64,3 +64,9 @@
 @media(max-width:420px){.taxora-expense-row .taxora-bank-rowhead{gap:6px;font-size:14px}.taxora-expense-row .taxora-bank-rowhead>strong{font-size:13px}.taxora-expense-more{width:44px}.taxora-bank-group-toggle{gap:7px;padding:10px}}
 
 .taxora-bank-match{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px}.taxora-bank-match small{color:#1c6b45;font-weight:650}.taxora-bank-match a{color:#0c2344;font-size:13px;text-decoration:underline;padding:6px 0}
+
+.taxora-match-queue{display:grid;gap:10px;border:1px solid #b5c5d6;border-radius:8px;padding:14px;background:#f5f8fc;min-width:0}
+.taxora-match-queue h3,.taxora-match-queue p{margin:0}
+.taxora-match-candidate{display:grid;gap:8px;padding:12px;border:1px solid #d7dde6;border-radius:6px;background:#fff;min-width:0}
+.taxora-match-original{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 10px;color:#0c2344;text-decoration:underline;font-size:14px}
+.taxora-match-candidate .taxora-bank-choices{align-items:center}
