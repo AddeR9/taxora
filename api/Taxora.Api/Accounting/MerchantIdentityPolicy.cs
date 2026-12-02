@@ -18,6 +18,10 @@ public static class MerchantIdentityPolicy
             chars.Append(char.IsLetterOrDigit(c) ? char.ToUpperInvariant(c) : ' ');
         }
         var result = string.Join(" ", chars.ToString().Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        // Strip a structured giro prefix only when followed by a merchant name.
+        // The number is not itself proof of a document's bank account.
+        result = System.Text.RegularExpressions.Regex.Replace(result,
+            @"^(?:BG|BANKGIRO|PG|PLUSGIRO) [0-9]{2,8}(?: [0-9]{1,5})? (?=[A-Z])", "");
         foreach (var prefix in new[] { "KORTKOP ", "KORTBETALNING ", "KORTTRANSAKTION " })
             if (result.StartsWith(prefix, StringComparison.Ordinal)) return result[prefix.Length..];
         return result;

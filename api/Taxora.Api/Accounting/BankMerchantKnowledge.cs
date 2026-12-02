@@ -39,6 +39,7 @@ internal static class BankMerchantKnowledge
         ("TELENOR", "telephony", "TELENOR"),
         ("TELE2", "telephony", "TELE2"),
         ("AKARNET", "reporting_centre", "AKARNET"),
+        ("PROTECTOR FORSAKRI", "insurance", "PROTECTOR FORSAKRING"),
         ("PROTECTOR FORSAKRING", "insurance", "PROTECTOR FORSAKRING"),
         ("PROTECTOR FORSIKRING", "insurance", "PROTECTOR FORSAKRING"),
         ("IF FORSAKRING", "insurance", null),

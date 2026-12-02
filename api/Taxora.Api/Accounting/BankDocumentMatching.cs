@@ -12,13 +12,15 @@ public static class BankDocumentMatching
     public const int WindowDays=3;
     // Explicit bounded proposal policy, not a legal payment term.
     public const int MaximumInvoiceDueLagDays=120;
+    public const int MaximumKnownMerchantLateDays=60;
+    private const int MaximumAnchorSpan=MaximumInvoiceDueLagDays+MaximumKnownMerchantLateDays;
 
     // Include all documents that could match a target payment, and all payments
     // that could compete for any of those documents (including adjacent months).
     // The endpoint fails closed if either complete bounded set exceeds its cap.
     public static BankMatchSearchWindow SearchWindow(DateOnly start,DateOnly end) =>
-        new(start.AddDays(-MaximumInvoiceDueLagDays-WindowDays),end.AddDays(WindowDays),
-            start.AddDays(-MaximumInvoiceDueLagDays-2*WindowDays),end.AddDays(MaximumInvoiceDueLagDays+2*WindowDays));
+        new(start.AddDays(-MaximumAnchorSpan-WindowDays),end.AddDays(WindowDays),
+            start.AddDays(-MaximumAnchorSpan-2*WindowDays),end.AddDays(MaximumAnchorSpan+2*WindowDays));
 
     public static IReadOnlyDictionary<Guid,BankMatchHint> Find(IEnumerable<BankMatchPayment> payments,IEnumerable<BankMatchDocument> documents)
     {
@@ -35,7 +37,14 @@ public static class BankDocumentMatching
             }
             Add(doc.DocumentDate,false);
             if(doc.ProposedDueDate is DateOnly due && due.DayNumber-doc.DocumentDate.DayNumber is >0 and <=MaximumInvoiceDueLagDays)
+            {
                 Add(due,true);
+                // Only curated identities may use a bounded late-payment proposal.
+                // All competing payments/documents still participate in ambiguity checks.
+                if(MerchantIdentityPolicy.KnownIdentity(doc.Supplier) is not null)
+                    for(var offset=WindowDays+1;offset<=MaximumKnownMerchantLateDays;offset++)
+                        Add(due.AddDays(offset-WindowDays),true);
+            }
         }
         var candidates=new Dictionary<Guid,(HashSet<Guid> Found,HashSet<Guid> IssueMatches)>();
         var references=new Dictionary<Guid,int>();

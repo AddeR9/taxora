@@ -507,6 +507,22 @@ Console.WriteLine("Shared merchant identity checks passed.");
     Check(dueMatchRange.DocumentStart<=dueMatchInvoice.DocumentDate&&dueMatchRange.PaymentStart<=dueMatchCompetingPayment.BookingDate&&
         dueMatchRange.PaymentEnd>new DateOnly(2025,3,1),"bounded query includes competing payments outside selected month");
 }
+{
+    var invoice = new BankMatchDocument(Guid.NewGuid(), new DateOnly(2024,9,27),
+        "Protector Forsikring ASA",1711m,new DateOnly(2024,11,1));
+    var payment = new BankMatchPayment(Guid.NewGuid(),new DateOnly(2024,12,30),
+        "BG 168-5783 Protector Försäkri",-1711m);
+    Check(BankDocumentMatching.Find(new[]{payment},new[]{invoice})[payment.Id] ==
+        new BankMatchHint("suggested",invoice.Id,"due_date"),"known insurer late giro payment suggested");
+    Check(BankDocumentMatching.Find(new[]{payment},new[]{invoice with {ProposedDueDate=null}}).Count==0,
+        "late payment requires valid due date");
+    Check(BankDocumentMatching.Find(new[]{payment with {BookingDate=new DateOnly(2025,1,1)}},new[]{invoice}).Count==0,
+        "late payment window bounded");
+    Check(BankDocumentMatching.Find(new[]{payment},new[]{invoice,invoice with {Id=Guid.NewGuid()}})[payment.Id].State=="ambiguous",
+        "late payment cannot choose between duplicate invoices");
+    Check(BankDocumentMatching.Find(new[]{payment,payment with {Id=Guid.NewGuid(),BookingDate=new DateOnly(2024,11,1)}},new[]{invoice})[payment.Id].State=="ambiguous",
+        "late payment competes with on-time payment");
+}
 Console.WriteLine("Cross-month invoice matching checks passed.");
 
 // Server owns preliminary document-cost amounts. Preserve the existing
