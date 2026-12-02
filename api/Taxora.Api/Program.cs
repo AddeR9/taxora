@@ -25,14 +25,15 @@ const string ExternalCookie = "TaxoraExternal";
 var migrateOnly = args.Contains("--migrate-only", StringComparer.Ordinal);
 var archiveCheck = args.Contains("--archive-check", StringComparer.Ordinal);
 var archiveApply = args.Contains("--archive-apply", StringComparer.Ordinal);
-if ((migrateOnly ? 1 : 0) + (archiveCheck ? 1 : 0) + (archiveApply ? 1 : 0) > 1)
+var archiveInventory = args.Contains("--archive-inventory", StringComparer.Ordinal);
+if ((migrateOnly ? 1 : 0) + (archiveCheck ? 1 : 0) + (archiveApply ? 1 : 0) + (archiveInventory ? 1 : 0) > 1)
     throw new InvalidOperationException("Choose exactly one maintenance mode.");
 var builder = WebApplication.CreateBuilder(args.Where(a =>
-    a is not ("--migrate-only" or "--archive-check" or "--archive-apply")).ToArray());
+    a is not ("--migrate-only" or "--archive-check" or "--archive-apply" or "--archive-inventory")).ToArray());
 
 // Read the platform port directly, without shell expansion of the Docker command.
 // Explicit --urls / ASPNETCORE_URLS remain authoritative for local and test runs.
-if (!migrateOnly && !archiveCheck && !archiveApply &&
+if (!migrateOnly && !archiveCheck && !archiveApply && !archiveInventory &&
     string.IsNullOrWhiteSpace(builder.Configuration["urls"]) &&
     builder.Configuration["PORT"] is { Length: > 0 } platformPort)
 {
@@ -40,6 +41,16 @@ if (!migrateOnly && !archiveCheck && !archiveApply &&
             System.Globalization.CultureInfo.InvariantCulture, out var port) || port is < 1 or > 65535)
         throw new InvalidOperationException("Invalid platform PORT.");
     builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
+}
+
+if (archiveInventory)
+{
+    var target = builder.Configuration.GetConnectionString("TaxoraDb")
+        ?? throw new InvalidOperationException("Archive database connection missing.");
+    var options = new DbContextOptionsBuilder<TaxoraDb>().UseNpgsql(target).Options;
+    await using var db = new TaxoraDb(options);
+    await LegacyReportArchive.InventoryAsync(db, CancellationToken.None);
+    return;
 }
 
 if (archiveCheck || archiveApply)
@@ -52,7 +63,7 @@ if (archiveCheck || archiveApply)
     await using var db = new TaxoraDb(options);
     using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(2) };
     await LegacyReportArchive.RunAsync(db, builder.Environment,
-        new AkarnetCloudBrowserClient(http, builder.Configuration),
+        new LegacyCloudReportReader(http, builder.Configuration),
         new S3AccountingObjectStore(builder.Configuration), archiveApply, CancellationToken.None);
     return;
 }
@@ -123,6 +134,8 @@ builder.Services.AddSingleton(new OtpHasher(otpSecret!));
 builder.Services.AddHttpClient<ResendEmailSender>();
 builder.Services.AddHttpClient<AgencyInvitationSender>();
 builder.Services.AddHttpClient<AkarnetCloudBrowserClient>(client =>
+    client.Timeout = TimeSpan.FromSeconds(45));
+builder.Services.AddHttpClient<LegacyCloudReportReader>(client =>
     client.Timeout = TimeSpan.FromSeconds(45));
 if (resendEnabled)
     builder.Services.AddScoped<ILoginEmailSender>(sp => sp.GetRequiredService<ResendEmailSender>());

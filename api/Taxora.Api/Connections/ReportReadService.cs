@@ -18,7 +18,7 @@ public static class ReportReadService
             .OrderByDescending(d => d.CreatedAt).ThenByDescending(d => d.Id).FirstOrDefaultAsync(ct);
 
     public static async Task<byte[]?> ReadVerifiedAsync(SourceDocument doc, IWebHostEnvironment env,
-        AkarnetCloudBrowserClient browser, IAccountingObjectStore store, CancellationToken ct)
+        LegacyCloudReportReader legacyReader, IAccountingObjectStore store, CancellationToken ct)
     {
         if (doc.ByteLength <= 0 || doc.ByteLength > 50 * 1024 * 1024 ||
             Path.GetExtension(doc.FileName).ToLowerInvariant() is not (".xls" or ".xlsx")) return null;
@@ -45,7 +45,7 @@ public static class ReportReadService
             if (key.Length != 3 || !Guid.TryParseExact(key[1], "N", out var org) ||
                 !Guid.TryParseExact(key[2], "N", out var run) || org != doc.OrganizationId || run != doc.SyncRunId)
                 return null;
-            bytes = await browser.DownloadReportAsync(org, run, ct);
+            bytes = await legacyReader.DownloadReportAsync(org, run, ct);
         }
         else
         {
@@ -59,7 +59,7 @@ public static class ReportReadService
     }
 
     public static async Task<ReportDetails> DetailsAsync(TaxoraDb db, MonthlyReport report,
-        IWebHostEnvironment env, AkarnetCloudBrowserClient browser, IAccountingObjectStore store, CancellationToken ct)
+        IWebHostEnvironment env, LegacyCloudReportReader legacyReader, IAccountingObjectStore store, CancellationToken ct)
     {
         var doc = await LatestAsync(db, report, ct);
         if (report.Source != "akarnet") return new(report.Status, null, doc is not null);
@@ -68,7 +68,7 @@ public static class ReportReadService
         string? temp = null;
         try
         {
-            var bytes = await ReadVerifiedAsync(doc, env, browser, store, ct);
+            var bytes = await ReadVerifiedAsync(doc, env, legacyReader, store, ct);
             if (bytes is null) return new(fallback, null, false);
             temp = Path.Combine(Path.GetTempPath(), "taxora-report-" + Guid.NewGuid().ToString("N") + Path.GetExtension(doc.FileName));
             await File.WriteAllBytesAsync(temp, bytes, ct);
@@ -90,12 +90,12 @@ public static class ReportReadService
     }
 
     public static async Task<IResult> DownloadAsync(TaxoraDb db, MonthlyReport report, HttpContext http,
-        IWebHostEnvironment env, AkarnetCloudBrowserClient browser, IAccountingObjectStore store, Func<Task<bool>> stillAuthorized, CancellationToken ct)
+        IWebHostEnvironment env, LegacyCloudReportReader legacyReader, IAccountingObjectStore store, Func<Task<bool>> stillAuthorized, CancellationToken ct)
     {
         var doc = await LatestAsync(db, report, ct);
         if (doc is null) return Results.NotFound();
         byte[]? bytes;
-        try { bytes = await ReadVerifiedAsync(doc, env, browser, store, ct); }
+        try { bytes = await ReadVerifiedAsync(doc, env, legacyReader, store, ct); }
         catch (Exception ex) when (ex is not OperationCanceledException) { return Results.StatusCode(503); }
         if (bytes is null || !await stillAuthorized()) return Results.NotFound();
         http.Response.Headers.CacheControl = "no-store, private";
