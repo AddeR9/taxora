@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { bankApi } from './bankApi';
 import type {BankCostMonth,BankRow,ReviewInput,ManualDraft,LinkInput} from './bankApi';
 import type { DraftDocument } from './AccountingDocuments';
-import {displayedCost,isConfirmedCost,isProposedCost,proposedReviews,reviewKey,searchBankRows,suggestedCostCategory,visibleCostGroups} from './bankCostView';
+import {displayedCost,isConfirmedCost,isProposedCost,proposedReviews,reviewKey,searchBankRows,suggestedCostCategory,visibleCostGroups,bankLinkInput,bankMatchQueue} from './bankCostView';
 import './bankWorkspace.css';
 
 const categories:Record<string,string>={fuel:'Drivmedel',petrol:'Bensin',diesel:'Diesel',charging:'Elbilsladdning',car_wash:'Biltvätt',tyres:'Däck och däckbyte',service:'Service och reparation',parking:'Parkering',inspection:'Besiktning',vehicle_tax_or_fee:'Fordonsskatt / avgift',insurance:'Försäkring',financing:'Finansiering',telephony:'Telefoni',reporting_centre:'Redovisningscentral',other:'Övrigt'};
@@ -30,7 +30,7 @@ function ExpenseRow({row,category,busy,onSave,onCategory,onRemove,onLink,onRelea
       {exception?<button type="button" className="taxora-bank-secondary" disabled={busy} onClick={()=>start('add')}>Lägg till</button>:
         <button type="button" className="taxora-expense-more" aria-label={'Åtgärder för '+row.description} aria-expanded={menu} disabled={busy} onClick={()=>setMenu(!menu)}>⋮</button>}
     </div>
-    {!exception&&row.documentMatch?.state==='suggested'&&row.documentMatch.documentId&&<div className="taxora-bank-match"><small>{row.documentMatch.matchBasis==='due_date'?'Möjlig fakturamatchning via förfallodatum – kontrollera originalet':'Möjligt matchande underlag'}</small>{isConfirmedCost(row)&&<button type="button" className="taxora-bank-secondary" disabled={busy} onClick={()=>onLink(row)}>Koppla underlag</button>}<a href={'/api/accounting-documents/'+encodeURIComponent(row.documentMatch.documentId)+'/original'} download>Visa original</a></div>}
+    {!exception&&row.documentMatch?.state==='suggested'&&row.documentMatch.documentId&&<div className="taxora-bank-match"><small>{row.documentMatch.matchBasis==='placement_month'?'Möjlig matchning via vald månad – kontrollera originalet':row.documentMatch.matchBasis==='due_date'?'Möjlig fakturamatchning (även sen betalning) – kontrollera originalet':'Möjligt matchande underlag'}</small>{isConfirmedCost(row)&&<button type="button" className="taxora-bank-secondary" disabled={busy} onClick={()=>onLink(row)}>Koppla underlag</button>}<a href={'/api/accounting-documents/'+encodeURIComponent(row.documentMatch.documentId)+'/original'} download>Visa original</a></div>}
     {row.documentMatch?.state==='linked'&&<div className="taxora-bank-match"><small>✓ Underlag kopplat</small><a href={'/api/accounting-documents/'+encodeURIComponent(row.documentMatch.documentId!)+'/original'} download>Visa original</a><button type="button" className="taxora-bank-secondary" disabled={busy} onClick={()=>onRelease(row.documentMatch!.linkId!)}>Ta bort koppling</button></div>}
     {row.documentMatch?.state==='stale'&&<div className="taxora-bank-match"><small>Underlaget eller kostnaden har ändrats.</small><button type="button" className="taxora-bank-secondary" disabled={busy} onClick={()=>onRelease(row.documentMatch!.linkId!)}>Ta bort gammal koppling</button></div>}
     {!exception&&row.documentMatch?.state==='reserved'&&<small>Underlaget är kopplat till en annan betalning.</small>}
@@ -109,11 +109,21 @@ export function BankWorkspace({documents,months,refreshVersion,onChanged}:{docum
     setUndo(removed?{row:removed,month:current}:null);setNotice(success);onChanged();
   });
   const remove=(r:BankRow)=>saveReview([{transactionId:r.id,version:r.review.version,decision:'private',category:null,businessAmount:0}],'Kostnaden har tagits bort.',r);
-  const linkInput=(r:BankRow):LinkInput|null=>isConfirmedCost(r)&&r.documentMatch?.state==='suggested'&&r.documentMatch.documentId&&r.documentMatch.documentRevision?{transactionId:r.id,reviewVersion:r.review.version,documentId:r.documentMatch.documentId,documentRevision:r.documentMatch.documentRevision}:null;
-  const confirmLinks=(rows:BankRow[])=>void run(async()=>{const links=rows.map(linkInput).filter((l):l is LinkInput=>l!==null);if(!links.length)return;await bankApi.confirmLinks(current,links);setNotice('Underlagen har kopplats.');onChanged();});
+  const confirmLinks=(rows:BankRow[])=>void run(async()=>{
+    const links=rows.map(bankLinkInput).filter((l):l is LinkInput=>l!==null);
+    if(!links.length)return;
+    const result=await bankApi.confirmLinks(current,links);
+    // Do not keep actionable suggestions on screen after a successful write.
+    setRows(old=>old.filter(r=>!links.some(l=>l.transactionId===r.id)));
+    setLoadedMonth('');
+    setNotice(result.count===1?'Underlaget har kopplats.':result.count+' underlag har kopplats.');
+    onChanged();
+  });
   const releaseLink=(id:string)=>void run(async()=>{await bankApi.releaseLink(id);setNotice('Kopplingen har tagits bort.');onChanged();});
   const activeRows=loadedMonth===current?rows:[];
-  const linkable=activeRows.filter(r=>linkInput(r)!==null&&r.documentMatch?.matchBasis!=='due_date');
+  const matchQueue=bankMatchQueue(activeRows);
+  const [matchLimit,setMatchLimit]=useState(10);
+  useEffect(()=>setMatchLimit(10),[current]);
   const groups=visibleCostGroups(activeRows,overrides);
   const proposals=proposedReviews(activeRows,overrides);
   const proposedAmount=proposals.reduce((n,r)=>n+Math.round(r.businessAmount*100),0)/100;
@@ -133,10 +143,28 @@ export function BankWorkspace({documents,months,refreshVersion,onChanged}:{docum
       {analysis==='done'&&<small>Automatisk analys avslutad. Kontrollera kostnadsförslagen.</small>}
       {loading?<p role="status">Läser kostnader …</p>:loadedMonth===current&&<>
         <div className="taxora-bank-overview"><small>Föreslagna företagskostnader</small><strong className="taxora-bank-total">{money(proposedAmount)}</strong><small>{proposals.length} köp att bekräfta</small>{confirmed.length>0&&<small>Bekräftat från banken: {money(confirmedAmount)}</small>}</div>
+        {(matchQueue.ready.length>0||matchQueue.pending.length>0)&&<section className="taxora-match-queue" aria-label="Matchande underlag">
+          <h3>Matchande underlag <span>({matchQueue.ready.length+matchQueue.pending.length})</span></h3>
+          <p>Taxora har hittat möjliga kopplingar mellan betalningar och dina uppladdade underlag.</p>
+          {matchQueue.pending.length>0&&<small>{matchQueue.pending.length} förslag kan kopplas när du har bekräftat företagskostnaderna nedan.</small>}
+          {matchQueue.ready.slice(0,matchLimit).map(r=>{
+            const match=r.documentMatch!;
+            const doc=documents.find(d=>d.id===match.documentId&&d.revision===match.documentRevision);
+            const due=doc?.portalAssessment?.revision===doc?.revision?doc?.portalAssessment?.dates.dueDate:null;
+            return <div key={r.id} className="taxora-match-candidate">
+              <div className="taxora-bank-rowhead"><div><strong>{doc?.supplier||doc?.fileName||r.description}</strong><small>Bankbetalning {r.bookingDate}{due?' · Förfallodatum '+due:''}</small></div><strong>{money(-r.amount)}</strong></div>
+              {doc&&<small>{doc.kind==='invoice'?'Faktura':'Kvitto'}{doc.documentDate?' · '+doc.documentDate:''}{doc.grossAmount!=null?' · '+money(doc.grossAmount):''}</small>}
+              {match.matchBasis==='placement_month'&&<small>Samma leverantör och belopp i vald månad. Fakturadatum eller förfallodatum saknas eller är osäkert. Kontrollera originalet.</small>}
+              {match.matchBasis==='due_date'&&<small>Fakturadatum och betalningsdatum kan skilja sig. Kontrollera att betalningen avser just detta underlag.</small>}
+              <div className="taxora-bank-choices"><a className="taxora-match-original" href={'/api/accounting-documents/'+encodeURIComponent(match.documentId!)+'/original'} download>Visa original</a><button type="button" className="taxora-doc-primary" disabled={disabled} onClick={()=>confirmLinks([r])}>Bekräfta koppling</button></div>
+            </div>;
+          })}
+          {matchQueue.ready.length>matchLimit&&<button type="button" className="taxora-bank-secondary" onClick={()=>setMatchLimit(n=>n+10)}>Visa fler matchningar ({matchQueue.ready.length-matchLimit})</button>}
+          {matchQueue.bulk.length>1&&<button type="button" className="taxora-bank-secondary" disabled={disabled} onClick={()=>confirmLinks(matchQueue.bulk)}>Bekräfta {matchQueue.bulk.length} matchningar med direkt datummatch</button>}
+        </section>}
         {groups.length===0&&<p>Inga föreslagna eller bekräftade kostnader för månaden.</p>}
         {groups.map(g=><CostGroup key={current+':'+g.key} title={categories[g.key]||g.key} rows={g.rows} total={g.total} category={g.key} busy={disabled} onSave={r=>saveReview([r],'Kostnaden har sparats.')} onCategory={(r,c)=>setOverrides(old=>({...old,[reviewKey(r)]:c}))} onRemove={remove} onLink={r=>confirmLinks([r])} onRelease={releaseLink}/>)}
         {proposals.length>0&&<button type="button" className="taxora-doc-primary" disabled={disabled} onClick={()=>saveReview(proposals,'Kostnaderna har bekräftats.')}>Bekräfta samtliga kostnader ({proposals.length})</button>}
-        {linkable.length>0&&<button type="button" className="taxora-bank-secondary" disabled={disabled} onClick={()=>confirmLinks(linkable)}>Bekräfta {linkable.length} matchande underlag</button>}
         <small>Bekräftade bankbetalningar visas direkt i månadsöversikten. Taxora söker efter matchande kvitton och fakturor. Bekräfta matchande underlag för att skilja kopplade betalningar från betalningar som ännu inte är avstämda. Drivmedel behöver rätt bränsletyp och underlag för moms.</small>
       </>}
     </>:<p>Bifoga ett kontoutdrag ovan så hittar Taxora möjliga företagskostnader.</p>}

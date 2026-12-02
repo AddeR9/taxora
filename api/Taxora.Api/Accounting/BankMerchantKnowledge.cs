@@ -39,6 +39,7 @@ internal static class BankMerchantKnowledge
         ("TELENOR", "telephony", "TELENOR"),
         ("TELE2", "telephony", "TELE2"),
         ("AKARNET", "reporting_centre", "AKARNET"),
+        ("PROTECTOR FORSAKRI", "insurance", "PROTECTOR FORSAKRING"),
         ("PROTECTOR FORSAKRING", "insurance", "PROTECTOR FORSAKRING"),
         ("PROTECTOR FORSIKRING", "insurance", "PROTECTOR FORSAKRING"),
         ("IF FORSAKRING", "insurance", null),
@@ -52,6 +53,14 @@ internal static class BankMerchantKnowledge
 
     internal static readonly (string Alias, string Category)[] Business =
         Entries.Select(x => (x.Alias, x.Category)).ToArray();
+
+    // The same merchant taxonomy is used for bank triage and document proposals.
+    internal static string? CategoryFor(string normalizedName)
+    {
+        foreach (var (alias, category) in Business)
+            if (MerchantIdentityPolicy.Matches(normalizedName, alias)) return category;
+        return null;
+    }
 
     internal static readonly (string Alias, string Key)[] Identities =
         Entries.Where(x => x.Identity is not null).Select(x => (x.Alias, x.Identity!)).ToArray();

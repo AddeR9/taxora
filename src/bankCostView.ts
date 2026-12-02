@@ -1,4 +1,4 @@
-import type { BankRow } from './bankApi';
+import type { BankRow, LinkInput } from './bankApi';
 
 export type CostGroup = { key: string; rows: BankRow[] };
 
@@ -51,4 +51,19 @@ export function visibleCostGroups(rows:readonly BankRow[],overrides:Record<strin
 }
 export function proposedReviews(rows:readonly BankRow[],overrides:Record<string,string>={}){
   return rows.filter(isProposedCost).map(r=>({transactionId:r.id,version:r.review.version,decision:'business',category:overrides[reviewKey(r)]||suggestedCostCategory(r),businessAmount:-r.amount}));
+}
+
+// A match is evidence to review, never a new cost or a posting.
+export function bankLinkInput(row:BankRow):LinkInput|null {
+  const match=row.documentMatch;
+  return isConfirmedCost(row)&&match?.state==='suggested'&&match.documentId&&match.documentRevision
+    ?{transactionId:row.id,reviewVersion:row.review.version,documentId:match.documentId,documentRevision:match.documentRevision}:null;
+}
+export function bankMatchQueue(rows:readonly BankRow[]){
+  const ready:BankRow[]=[], pending:BankRow[]=[];
+  for(const row of rows){
+    if(bankLinkInput(row))ready.push(row);
+    else if(isProposedCost(row)&&row.documentMatch?.state==='suggested'&&row.documentMatch.documentId&&row.documentMatch.documentRevision)pending.push(row);
+  }
+  return {ready,pending,bulk:ready.filter(row=>!row.documentMatch?.matchBasis)};
 }

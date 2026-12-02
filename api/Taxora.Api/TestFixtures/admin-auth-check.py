@@ -1,6 +1,7 @@
 """Synthetic admin authentication integration checks; local CI only."""
 import base64, hashlib, hmac, http.cookiejar, json, pathlib, re, struct, sys, time
 import urllib.error, urllib.request
+from development_login_log import wait_for_login_codes
 
 base = "http://127.0.0.1:5080"
 log = pathlib.Path(sys.argv[1])
@@ -21,9 +22,10 @@ def client():
     return request
 def login(email):
     r=client()
-    r("/api/auth/email/start","POST",{"email":email})
-    matches=re.findall(r"Taxora verification code for "+re.escape(email)+r": ([0-9]{6})",log.read_text())
-    assert matches
+    started=r("/api/auth/email/start","POST",{"email":email})
+    assert started["sent"] is True
+    matches=wait_for_login_codes(log,email)
+    assert len(matches)==1, "Expected exactly one code for the synthetic login"
     r("/api/auth/email/verify","POST",{"email":email,"code":matches[-1]})
     return r
 def otp(key=secret):
@@ -88,7 +90,7 @@ first = cooldown("/api/auth/email/start","POST",{"email":email})
 assert first["sent"] is True and first["retryAfterSeconds"] == 60
 blocked = cooldown("/api/auth/email/start","POST",{"email":email},status=429)
 assert blocked["sent"] is False and 1 <= blocked["retryAfterSeconds"] <= 60
-matches=re.findall(r"Taxora verification code for "+re.escape(email)+r": ([0-9]{6})",log.read_text())
+matches=wait_for_login_codes(log,email)
 assert len(matches) == 1, "Cooldown must not issue a second code"
 cooldown("/api/auth/email/verify","POST",{"email":email,"code":matches[0]})
 cooldown("/api/auth/logout","POST")

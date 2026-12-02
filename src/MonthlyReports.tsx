@@ -381,7 +381,7 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
                 <span className="taxora-month-overview-value">
                   <small>{bankMonth?'Underlagsutgifter':'Utgifter'}{!costs && hasDocuments ? <span className="taxora-overview-qualifier"> · ej aktuell</span> : costIncomplete ? <span className="taxora-overview-qualifier"> · ofullständigt</span> : null}</small>
                   <strong className={costText === '–' ? 'taxora-overview-muted' : undefined} title={costText}>{costText}</strong>
-                  {bankMonth&&<><small>Bankbetalningar utan verifierad koppling</small><strong title="Bekräftade betalningar utan giltig underlagskoppling, inte extra bokförda kostnader">{bankMonth.confirmedCount>bankMonth.linkedCount?formatDocumentAmount(bankMonth.confirmedAmount-bankMonth.linkedAmount,'SEK'):'–'}</strong></>}
+                  
                 </span>
               </span>
             </button>
@@ -413,7 +413,7 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
                 {incomeDocuments.map(doc => <IncomeStatementCard key={doc.id} json={doc.incomeStatementJson} fileName={doc.fileName} originalUrl={'/api/accounting-documents/' + encodeURIComponent(doc.id) + '/original'} busy={busy} onRetry={doc.status === "needs_review" ? () => retryDocument(doc.id) : undefined} onRemove={doc.status === "needs_review" ? () => removeDocument(doc.id) : undefined}/>)}
                 {possibleOverlap && <small className="taxora-overlap-note">Intäkter visas separat tills eventuella överlappningar har kontrollerats.</small>}
               </section>}
-              {bankMonth&&<section className="taxora-income-section"><h4>Bankkostnader <span className="taxora-section-count">{bankMonth.confirmedCount} bekräftade</span></h4><strong>{formatDocumentAmount(bankMonth.confirmedAmount,'SEK')}</strong><p>{bankMonth.linkedCount} kopplade betalningar · {formatDocumentAmount(bankMonth.linkedAmount,'SEK')}. Kopplade bankbetalningar adderas inte till underlagsutgifterna. Övriga bankbetalningar är inte avstämda och visas separat.</p></section>}
+              {bankMonth&&<section className="taxora-income-section"><h4>Bekräftade bankbetalningar <span className="taxora-section-count">{bankMonth.confirmedCount} köp</span></h4><strong>{formatDocumentAmount(bankMonth.confirmedAmount,'SEK')}</strong><p>Med kopplat underlag: {bankMonth.linkedCount} köp · {formatDocumentAmount(bankMonth.linkedAmount,'SEK')}</p><p>Utan kopplat underlag: {bankMonth.confirmedCount-bankMonth.linkedCount} köp · {formatDocumentAmount(bankMonth.confirmedAmount-bankMonth.linkedAmount,'SEK')}</p><small>Bankbetalningar och underlagsutgifter visas separat för att undvika dubbelräkning.</small></section>}
               {!hasDocuments && <p className="taxora-doc-empty">Inga underlag ännu.</p>}
               {hasDocuments && <MonthlyDocuments documents={otherDocuments} summary={costs} months={documentMonths} onUpdate={updateDocument} onRemove={removeDocument} busy={busy} onAllocate={allocateDocument} onConfirmLoan={confirmLoanDocument} onConfirmLease={confirmLeaseDocument}/>}
             </>}
