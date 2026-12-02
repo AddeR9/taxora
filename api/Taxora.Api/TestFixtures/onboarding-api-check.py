@@ -7,6 +7,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from development_login_log import wait_for_login_codes
 
 BASE = "http://127.0.0.1:5080"
 LOG = pathlib.Path(sys.argv[1])
@@ -27,9 +28,9 @@ def session(email):
             actual, body = response.code, response.read()
         assert actual == status, (path, actual, status, body)
         return json.loads(body) if body else None
-    request("/api/auth/email/start", "POST", {"email": email})
-    codes = re.findall(r"Taxora verification code for " + re.escape(email) + r": ([0-9]{6})", LOG.read_text())
-    assert codes, "No local development login code"
+    started = request("/api/auth/email/start", "POST", {"email": email})
+    assert started["sent"] is True
+    codes = wait_for_login_codes(LOG, email)
     request("/api/auth/email/verify", "POST", {"email": email, "code": codes[-1]})
     return request
 
