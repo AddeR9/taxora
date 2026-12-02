@@ -9,6 +9,8 @@ on:
       - 'package.json'
       - '.env.staging'
       - 'vercel.json'
+      - 'Dockerfile'
+      - 'api/Taxora.Api/**'
       - '.github/workflows/staging-preview-checks.yml'
   push:
     branches:
@@ -44,3 +46,5 @@ jobs:
         run: |
           test -f dist/index.html
           grep -Rq 'demo@example.test' dist/assets
+      - name: Build deployment Docker image
+        run: docker build -t taxora-web-cloud .
