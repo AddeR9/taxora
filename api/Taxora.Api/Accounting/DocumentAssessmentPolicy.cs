@@ -10,7 +10,7 @@ public sealed record DocumentAssessmentInput(string Kind, string Status, string 
 public sealed record DocumentAssessmentResult(string? CostCategory, string ClassificationState,
     string VatState, bool LegacyExpenseCandidate, string? AccountHint,
     ExpenseValidationResult? Validation, ExpenseGuidance? Guidance,
-    IReadOnlyList<string> ReviewIssues, bool HasPosting);
+    IReadOnlyList<string> ReviewIssues, bool HasPosting, string? SupplierCategorySuggestion = null);
 
 // Pure, read-only policy: classification, structural evidence and posting are
 // separate dimensions. Legacy decisions remain compatible during migration.
@@ -47,6 +47,21 @@ public static class DocumentAssessmentPolicy
             d.InvalidHint || !matchingKind || category is null ? "unknown" :
             lease || hasPrincipal || category == "complex" ? "special_review" : "identified";
 
+        // A merchant can suggest a broad category, but cannot establish what
+        // was bought. Do not overwrite item-based classifications or special cases.
+        string? supplierCategorySuggestion = null;
+        if (ordinary && d.Status == "needs_review" && !d.HasPosting && d.AnalysisState == "sorted" &&
+            d.PostingHintState == "done" && !d.InvalidHint && !pending && !failed &&
+            h?.IsTest != true && !lease && !hasPrincipal && ! (h?.HasAllocation ?? false) &&
+            (h is null || (matchingKind && h.Category == "unknown" && h.Account is null)) &&
+            h?.Lines?.Lines.Any(l => l.Nature is not ("expense" or "fee" or "rounding" or "unknown")) != true)
+        {
+            var merchantCategory = BankMerchantKnowledge.CategoryFor(MerchantIdentityPolicy.Normalize(d.Supplier));
+            if (merchantCategory is "insurance" or "telephony" or "car_wash" or "tyres" or "inspection" or
+                "parking" or "fuel_or_vehicle_purchase" or "service_or_parts" or "charging" or "vehicle_tax_or_fee")
+                supplierCategorySuggestion = merchantCategory;
+        }
+
         // Do not change the existing company cost summary or its eligibility
         // gates in this extraction. In particular, a category alone is not a cost.
         bool legacyCandidate = ordinary && d.AnalysisState is not ("queued" or "processing" or "failed") &&
@@ -69,7 +84,7 @@ public static class DocumentAssessmentPolicy
             d.Vat == 0m ? "stated_zero" : "stated_amount";
 
         return new(category, classificationState, vatState, legacyCandidate, accountHint,
-            validation, guidance, ReviewIssues(d, today, pending), d.HasPosting);
+            validation, guidance, ReviewIssues(d, today, pending), d.HasPosting, supplierCategorySuggestion);
     }
 
     private static ExpenseValidationResult Validate(DocumentAssessmentInput d, bool ambiguous, DateOnly today) =>

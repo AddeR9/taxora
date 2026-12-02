@@ -23,8 +23,8 @@ public static class BankMerchantRules
         if (signedAmount > 0m)
             return !Private.Any(alias => Matches(name, alias)) && Settlements.Any(alias => Matches(name, alias))
                 ? new("settlement_review", "platform_settlement") : new("review", null);
-        foreach (var (alias, category) in BankMerchantKnowledge.Business)
-            if (Matches(name, alias)) return new("likely_business", category);
+        if (BankMerchantKnowledge.CategoryFor(name) is string category)
+            return new("likely_business", category);
         if (Private.Any(alias => Matches(name, alias))) return new("likely_private", null);
         return new("review", null);
     }

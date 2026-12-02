@@ -10,7 +10,7 @@ import type { ExpenseValidation, ExpenseGuidance, InvoiceAllocationView, LineAll
 import { ReportActionsMenu } from './ReportActionsMenu';
 import type { DocumentCostAssessment, MonthlyCostSummary } from './costSummary';
 import type { PortalDocumentAssessment } from './documentAssessmentView';
-import {currentPortalAssessment,portalAssessmentLabels} from './documentAssessmentView';
+import {currentPortalAssessment,portalAssessmentLabels,supplierCategoryLabel} from './documentAssessmentView';
 import { isCostDocument, isPrivateDocument, confirmedAllocation, isFinancingDocument, isLeaseDocument, formatDocumentAmount, formatDocumentDate } from './costSummary';
 
 export type DocumentKind = 'receipt' | 'invoice' | 'other';
@@ -126,6 +126,8 @@ export function MonthlyDocuments({ documents, summary, months, onUpdate, onRemov
   const costs = ordinary.filter(doc=>isCostDocument(doc)&&!isFinancingDocument(doc)&&!isLeaseDocument(doc));
   const privateDocs = ordinary.filter(isPrivateDocument);
   const other = ordinary.filter(doc => !isCostDocument(doc) && !isPrivateDocument(doc) && !isFinancingDocument(doc) && !isLeaseDocument(doc));
+  const proposed = other.filter(doc=>!!supplierCategoryLabel(currentPortalAssessment(doc.portalAssessment,doc.revision)));
+  const remainingOther = other.filter(doc=>!proposed.includes(doc));
   const showFilters = costs.length >= 5 && new Set(costs.map(doc => doc.kind)).size > 1;
   const visible = costs.filter(doc => !showFilters || filter === 'all' || doc.kind === filter);
   const renderDocument = (doc: DraftDocument) => {
@@ -173,6 +175,7 @@ export function MonthlyDocuments({ documents, summary, months, onUpdate, onRemov
     {financing.length > 0 && <section className="taxora-other-documents"><h3>Finansieringsunderlag <span className="taxora-section-count">{financing.length} st</span></h3>{financing.map(renderDocument)}</section>}
     {leases.length>0&&<section className="taxora-other-documents"><h3>Leasingunderlag <span className="taxora-section-count">{leases.length} st</span></h3>{leases.map(renderDocument)}</section>}
     {privateDocs.length > 0 && <section className="taxora-other-documents"><h3>Privata underlag <span className="taxora-section-count">{privateDocs.length} st</span></h3>{privateDocs.map(renderDocument)}</section>}
-    {other.length > 0 && <section className="taxora-other-documents"><h3>Övriga underlag <span className="taxora-section-count">{other.length} st</span></h3>{other.map(renderDocument)}</section>}
+    {proposed.length > 0 && <section className="taxora-other-documents"><h3>Föreslagen kostnadstyp <span className="taxora-section-count">{proposed.length} st</span></h3><small className="taxora-cost-caption">Kontrollera vad som köpts. Beloppen är ännu inte med i underlagssumman.</small>{proposed.map(renderDocument)}</section>}
+    {remainingOther.length > 0 && <section className="taxora-other-documents"><h3>Övriga underlag <span className="taxora-section-count">{remainingOther.length} st</span></h3>{remainingOther.map(renderDocument)}</section>}
   </div>;
 }

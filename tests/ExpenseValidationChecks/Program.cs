@@ -377,6 +377,23 @@ Console.WriteLine("Shared expense category policy checks passed.");
     var noAccount = DocumentAssessmentPolicy.Evaluate(input with { Hint = hint with { Account = null } }, today);
     Check(noAccount.CostCategory == "vehicle_insurance" && !noAccount.LegacyExpenseCandidate &&
         noAccount.ReviewIssues.Contains("special_classification"), "known category without account remains identifiable");
+    var insurerUnknown = input with { Supplier = "Protector Forsikring ASA", Hint = hint with { Category = "unknown", Account = null } };
+    var insurerProposal = DocumentAssessmentPolicy.Evaluate(insurerUnknown, today);
+    Check(insurerProposal.SupplierCategorySuggestion == "insurance" && insurerProposal.CostCategory is null &&
+        !insurerProposal.LegacyExpenseCandidate && insurerProposal.AccountHint is null && insurerProposal.VatState == "missing" &&
+        !insurerProposal.HasPosting, "merchant category is a proposal, not vehicle insurance posting or VAT");
+    Check(DocumentAssessmentPolicy.Evaluate(insurerUnknown with { Supplier = "Comviq" }, today).SupplierCategorySuggestion == "telephony",
+        "shared merchant classification works beyond insurance");
+    Check(DocumentAssessmentPolicy.Evaluate(insurerUnknown with { Supplier = "Toyota Finans" }, today).SupplierCategorySuggestion is null,
+        "financing is not an ordinary expense proposal");
+    Check(DocumentAssessmentPolicy.Evaluate(insurerUnknown with { Hint = hint }, today).SupplierCategorySuggestion is null,
+        "document category wins over supplier proposal");
+    Check(DocumentAssessmentPolicy.Evaluate(insurerUnknown with { Hint = hint with { Category = "complex", Account = null } }, today).SupplierCategorySuggestion is null,
+        "complex purchase remains complex");
+    Check(DocumentAssessmentPolicy.Evaluate(insurerUnknown with { PostingHintState = "queued" }, today).SupplierCategorySuggestion is null &&
+        DocumentAssessmentPolicy.Evaluate(insurerUnknown with { Status = "excluded" }, today).SupplierCategorySuggestion is null &&
+        DocumentAssessmentPolicy.Evaluate(insurerUnknown with { InvalidHint = true }, today).SupplierCategorySuggestion is null,
+        "pending, excluded and malformed documents do not receive proposals");
     var zeroVat = DocumentAssessmentPolicy.Evaluate(input with { Vat = 0m }, today);
     Check(zeroVat.VatState == "stated_zero" && zeroVat.Validation?.IsStructurallyValid == true &&
         !zeroVat.HasPosting, "explicit zero does not establish posting");
