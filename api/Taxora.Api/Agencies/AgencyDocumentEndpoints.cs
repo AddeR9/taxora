@@ -60,14 +60,14 @@ public static class AgencyDocumentEndpoints
                     db.AgencyMembers.Any(m => m.AgencyId == l.AgencyId && m.UserId == uid)));
 
         api.MapGet("/reports/{reportId:guid}/details", async (Guid org, Guid reportId, HttpContext http,
-            TaxoraDb db, IWebHostEnvironment env, AkarnetCloudBrowserClient browser, IAccountingObjectStore store, CancellationToken ct) =>
+            TaxoraDb db, IWebHostEnvironment env, LegacyCloudReportReader legacyReader, IAccountingObjectStore store, CancellationToken ct) =>
         {
             var uid = UserId(http);
             if (uid is null) return Results.Unauthorized();
             var scope = AgencyReports(db, uid.Value, org).Where(r => r.Id == reportId);
             var report = await scope.FirstOrDefaultAsync(ct);
             if (report is null) return Results.NotFound();
-            var details = await ReportReadService.DetailsAsync(db, report, env, browser, store, ct);
+            var details = await ReportReadService.DetailsAsync(db, report, env, legacyReader, store, ct);
             if (!await scope.AnyAsync(ct)) return Results.NotFound();
             http.Response.Headers.CacheControl = "no-store, private";
             return Results.Ok(new { details.Status, details.Summary, details.HasFile, details.ManualUpload,
@@ -75,7 +75,7 @@ public static class AgencyDocumentEndpoints
         });
 
         api.MapPost("/reports/{reportId:guid}/sales-posting", async (Guid org, Guid reportId, SalesPostingInput input,
-            HttpContext http, IAntiforgery csrf, TaxoraDb db, IWebHostEnvironment env, AkarnetCloudBrowserClient browser, IAccountingObjectStore store, CancellationToken ct) =>
+            HttpContext http, IAntiforgery csrf, TaxoraDb db, IWebHostEnvironment env, LegacyCloudReportReader legacyReader, IAccountingObjectStore store, CancellationToken ct) =>
         {
             var uid = UserId(http);
             if (uid is null) return Results.Unauthorized();
@@ -88,7 +88,7 @@ public static class AgencyDocumentEndpoints
                     db.AgencyMembers.Any(m => m.AgencyId == l.AgencyId && m.UserId == uid.Value && (m.Role == "owner" || m.Role == "admin"))));
             var report = await scope.FirstOrDefaultAsync(ct);
             if (report is null) return Results.Conflict(new { message = "Rapporten har ändrats. Uppdatera perioden." });
-            var details = await ReportReadService.DetailsAsync(db, report, env, browser, store, ct);
+            var details = await ReportReadService.DetailsAsync(db, report, env, legacyReader, store, ct);
             if (details.ManualUpload && !input.ManualSourceConfirmed)
                 return Results.BadRequest(new { message = "Bekräfta rapportens företagstillhörighet och fullständighet innan kontering." });
             var snapshot = SalesPosting.Create(details, input.PaymentAccount, uid.Value, agency.Value);
@@ -137,14 +137,14 @@ public static class AgencyDocumentEndpoints
         });
 
         api.MapGet("/reports/{reportId:guid}/file", async (Guid org, Guid reportId, HttpContext http,
-            TaxoraDb db, IWebHostEnvironment env, AkarnetCloudBrowserClient browser, IAccountingObjectStore store, CancellationToken ct) =>
+            TaxoraDb db, IWebHostEnvironment env, LegacyCloudReportReader legacyReader, IAccountingObjectStore store, CancellationToken ct) =>
         {
             var uid = UserId(http);
             if (uid is null) return Results.Unauthorized();
             var scope = AgencyReports(db, uid.Value, org).Where(r => r.Id == reportId);
             var report = await scope.FirstOrDefaultAsync(ct);
             if (report is null) return Results.NotFound();
-            return await ReportReadService.DownloadAsync(db, report, http, env, browser, store, () => scope.AnyAsync(ct), ct);
+            return await ReportReadService.DownloadAsync(db, report, http, env, legacyReader, store, () => scope.AnyAsync(ct), ct);
         });
         api.MapGet("/periods", async (Guid org, Guid? customerId, HttpContext http, TaxoraDb db, IConfiguration config, CancellationToken ct) =>
         {
