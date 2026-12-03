@@ -51,3 +51,9 @@ Varje etapp ska kunna granskas och testas separat. CI ska verifiera exakt PR-com
 - Program.cs samordnar start, konfiguration, byggande av host, middleware, databasstart och endpoints. Composition innehåller separata klasser för DI, autentiseringsregistrering, rate limits, request pipeline, databasstart, underhållslägen och endpointregistrering. Auth/AuthenticationEndpoints äger befintliga auth-rutter.
 - Befintliga tjänstelivslängder, registreringsordning, middlewareordning, cookie-/CSRF-inställningar, OTP-gränser, Google-verifiering, produktionskrav och underhållsspärrar bevaras. RuntimeSettings innehåller endast icke-hemliga uppgifter. Inga nya beroenden eller ändrade routes.
 - Databasstartens befintliga stängning av övergivna Åkarnet-försök behålls (ingen ny automatisk migrering i produktion). Befintliga CI-smoke-, onboarding-, admin- och migrationskontroller ska verifiera extraktionen. Ingen UI-, databas- eller affärsregeländring.
+
+## Etapp 4B: AI- och lagringsgränser
+
+- Application äger IDocumentAnalyzer, IBankTransactionAnalyzer, IAccountingObjectStore och tillhörande analysresultat. Befintliga namespaces och JSON-attribut behålls för kompatibilitet. Domain är oberoende av leverantör och externa paket.
+- Infrastructure implementerar OpenAI-dokumentanalys, bankklassificering och S3-lagring. Befintliga prompts, scheman, modellval, konfigurationsnycklar, gränser och svarskontroller bevaras. API:s workers och endpoints använder gränssnitt; arbetsflöden, åtkomstkontroller och lagringsnycklar förändras inte. Dokumentdatum avgörs av befintlig domänpolicy.
+- Test med falsk HTTP-transport verifierar analysgränser, befintliga JSON-kontrakt och att lagring inte efterfrågas vid ogiltig konfiguration. Inga verkliga AI-anrop, uppladdningar eller kostnader i test. Email, webpush och äldre Åkarnet-adaptrar återstår. Ingen ekonomisk regel, schema- eller UI-ändring.

@@ -253,7 +253,7 @@ public static class BankImportEndpoints
         });
 
         // Explicit bounded analysis; no paid calls from GET or import transactions.
-        api.MapPost("/batches/{batchId:guid}/analyze", async (Guid batchId,HttpContext http,TaxoraDb db,IAntiforgery csrf,BankTransactionAnalyzer analyzer,CancellationToken ct) =>
+        api.MapPost("/batches/{batchId:guid}/analyze", async (Guid batchId,HttpContext http,TaxoraDb db,IAntiforgery csrf,IBankTransactionAnalyzer analyzer,CancellationToken ct) =>
         {
             http.Response.Headers.CacheControl="no-store";
             var owner=await Owner(http,db,ct);
@@ -316,7 +316,7 @@ public static class BankImportEndpoints
         }).RequireRateLimiting("bank-review");
 
         // Bank payments are deliberately separate from document outlays until reconciliation.
-        api.MapGet("/analysis/{month}",async (string month,HttpContext http,TaxoraDb db,IConfiguration config,BankTransactionAnalyzer analyzer,CancellationToken ct)=>
+        api.MapGet("/analysis/{month}",async (string month,HttpContext http,TaxoraDb db,IConfiguration config,IBankTransactionAnalyzer analyzer,CancellationToken ct)=>
         {
             http.Response.Headers.CacheControl="no-store";
             var owner=await Owner(http,db,ct);
