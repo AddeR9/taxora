@@ -51,3 +51,10 @@ Varje etapp ska kunna granskas och testas separat. CI ska verifiera exakt PR-com
 - Program.cs samordnar start, konfiguration, byggande av host, middleware, databasstart och endpoints. Composition innehåller separata klasser för DI, autentiseringsregistrering, rate limits, request pipeline, databasstart, underhållslägen och endpointregistrering. Auth/AuthenticationEndpoints äger befintliga auth-rutter.
 - Befintliga tjänstelivslängder, registreringsordning, middlewareordning, cookie-/CSRF-inställningar, OTP-gränser, Google-verifiering, produktionskrav och underhållsspärrar bevaras. RuntimeSettings innehåller endast icke-hemliga uppgifter. Inga nya beroenden eller ändrade routes.
 - Databasstartens befintliga stängning av övergivna Åkarnet-försök behålls (ingen ny automatisk migrering i produktion). Befintliga CI-smoke-, onboarding-, admin- och migrationskontroller ska verifiera extraktionen. Ingen UI-, databas- eller affärsregeländring.
+
+## Etapp 4B: externa integrationer
+
+- Application äger kontrakt för dokumentanalys, bankklassificering, dokumentlagring och e-post. Befintliga JSON-fält och namespaces behålls. AI-resultat är fortfarande förslag/fakta, inte bokföringsbeslut.
+- Infrastructure implementerar AI-klienter, S3, Resend, byråinbjudningar och historisk rapporttransport. AWS-paketet flyttas dit. Byråinbjudningar använder IHostEnvironment i stället för ett webbspecifikt beroende. DevelopmentEmailSender ligger kvar i API:t och registreras endast enligt befintlig utvecklingsspärr.
+- API injicerar Application-kontrakt för AI, fillagring och e-post. Dokumentdatum avgörs genom befintlig ren DocumentDatePolicy. AI-prompter, modellinställningar, request-/responseformat, timeout, store=false, leverantörsval och behörighetsregler ändras inte. BankAiPrivacy och bakgrundsjobb är kvar i API tills orkestrering extraheras. Historiska Åkarnet-klienter flyttas eller avvecklas separat.
+- Regressionstest använder syntetisk HTTP-handler (inga riktiga API-anrop) och kontrollerar assemblygränser, AI-resultat och store=false. Ingen ändring av schema, bokföringsregler eller UI.

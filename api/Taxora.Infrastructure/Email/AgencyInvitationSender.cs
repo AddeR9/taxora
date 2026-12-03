@@ -1,6 +1,9 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using Taxora.Api.Email;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace Taxora.Api.Agencies;
 
@@ -8,7 +11,7 @@ namespace Taxora.Api.Agencies;
 // The recipient must authenticate with the same verified email and explicitly accept.
 public sealed class AgencyInvitationSender(
     HttpClient client, IConfiguration configuration,
-    IWebHostEnvironment environment, ILogger<AgencyInvitationSender> logger)
+    IHostEnvironment environment, ILogger<AgencyInvitationSender> logger) : IAgencyInvitationSender
 {
     // Agency -> taxi company. This is a notification, not an access token.
     public async Task SendCustomerAsync(string recipient, string agencyName, CancellationToken ct)

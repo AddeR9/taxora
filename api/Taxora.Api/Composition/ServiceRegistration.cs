@@ -57,8 +57,8 @@ internal static class ServiceRegistration
 
         builder.Services.AddSingleton<IAccountingObjectStore, S3AccountingObjectStore>();
         builder.Services.AddHttpClient("accounting-ai", client => client.Timeout = TimeSpan.FromSeconds(90));
-        builder.Services.AddSingleton<AccountingAnalyzer>();
-        builder.Services.AddSingleton<BankTransactionAnalyzer>();
+        builder.Services.AddSingleton<IAccountingAnalyzer, AccountingAnalyzer>();
+        builder.Services.AddSingleton<IBankTransactionAnalyzer, BankTransactionAnalyzer>();
         builder.Services.AddHostedService<AccountingAnalysisWorker>();
         builder.Services.AddHostedService<BankAiWorker>();
         builder.Services.AddHostedService<AgencyNoticeWorker>();
@@ -69,7 +69,7 @@ internal static class ServiceRegistration
         builder.Services.AddScoped(sp => new MonthlyCostOverview(sp.GetRequiredService<IMonthlyCostSource>(), TimeProvider.System));
         builder.Services.AddSingleton(new OtpHasher(otpSecret!));
         builder.Services.AddHttpClient<ResendEmailSender>();
-        builder.Services.AddHttpClient<AgencyInvitationSender>();
+        builder.Services.AddHttpClient<IAgencyInvitationSender, AgencyInvitationSender>();
         builder.Services.AddHttpClient<AkarnetCloudBrowserClient>(client =>
             client.Timeout = TimeSpan.FromSeconds(45));
         builder.Services.AddHttpClient<LegacyCloudReportReader>(client =>

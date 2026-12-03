@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Configuration;
+
 namespace Taxora.Api.Connections;
 
 // Read-only compatibility transport for historical cloud: reports.

@@ -2,19 +2,19 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.Extensions.Configuration;
 
 namespace Taxora.Api.Accounting;
 
 // Suggestions only. This service does not import, approve or post transactions.
-public sealed record BankAiCandidate(Guid Id, string Description);
 public sealed record BankAiReading(
     [property: JsonPropertyName("id")] Guid Id,
     [property: JsonPropertyName("queue")] string Queue,
     [property: JsonPropertyName("category")] string? Category);
 
-public sealed class BankTransactionAnalyzer(IConfiguration config, IHttpClientFactory clients)
+public sealed class BankTransactionAnalyzer(IConfiguration config, IHttpClientFactory clients) : IBankTransactionAnalyzer
 {
-    public const int MaxBatchSize = 40;
+    public const int MaxBatchSize = IBankTransactionAnalyzer.MaxBatchSize;
     public bool Enabled => config.GetValue<bool>("AccountingAI:Enabled")
         && config.GetValue<bool>("AccountingAI:BankEnabled")
         && !string.IsNullOrWhiteSpace(config["AccountingAI:ApiKey"]);

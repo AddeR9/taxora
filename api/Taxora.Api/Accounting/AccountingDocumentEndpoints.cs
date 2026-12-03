@@ -118,7 +118,7 @@ public static class AccountingDocumentEndpoints
         });
 
         api.MapPost("", async (HttpContext http, IAntiforgery antiforgery, TaxoraDb db,
-            IAccountingObjectStore store, AccountingAnalyzer analyzer, CancellationToken ct) =>
+            IAccountingObjectStore store, IAccountingAnalyzer analyzer, CancellationToken ct) =>
         {
             var owner = await Owner(http, db, ct);
             if (owner is null) return Results.Forbid();

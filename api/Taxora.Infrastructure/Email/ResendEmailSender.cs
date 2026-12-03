@@ -1,22 +1,8 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using Microsoft.Extensions.Configuration;
 
 namespace Taxora.Api.Email;
-
-public interface ILoginEmailSender
-{
-    Task SendCodeAsync(string to, string code, CancellationToken cancellationToken);
-}
-
-// Only registered in local Development when Resend is not configured.
-public sealed class DevelopmentEmailSender(ILogger<DevelopmentEmailSender> logger) : ILoginEmailSender
-{
-    public Task SendCodeAsync(string to, string code, CancellationToken cancellationToken)
-    {
-        logger.LogWarning("LOCAL DEVELOPMENT ONLY: Taxora verification code for {Address}: {Code}", to, code);
-        return Task.CompletedTask;
-    }
-}
 
 public sealed class ResendEmailSender(HttpClient client, IConfiguration config) : ILoginEmailSender
 {
