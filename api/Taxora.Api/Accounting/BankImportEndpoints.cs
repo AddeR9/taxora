@@ -4,6 +4,8 @@ using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Taxora.Api.Data;
+using Taxora.Application.Banking;
+using static Taxora.Api.Accounting.BankTransactionQueries;
 
 namespace Taxora.Api.Accounting;
 
@@ -33,11 +35,6 @@ public static class BankImportEndpoints
     private static object ManualDto(ManualExpenseDraft d) => new {d.Id,d.ExpenseDate,d.Merchant,d.Amount,d.Category,d.Payment,d.DocumentId,d.Note,d.CreatedAt};
     private static bool Retryable(PostgresException e) => e.SqlState is "23505" or "40001" or "40P01";
 
-    private static IQueryable<BankImportTransaction> OwnedTransactions(TaxoraDb db,Guid org) =>
-        from t in db.BankImportTransactions.AsNoTracking()
-        join b in db.BankImportBatches on t.BatchId equals b.Id
-        join a in db.BankImportAccounts on b.AccountId equals a.Id
-        where a.OrganizationId==org select t;
     private static bool TryMonth(string month,out DateOnly start) =>
         DateOnly.TryParseExact(month+"-01","yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture,
             System.Globalization.DateTimeStyles.None,out start) && start.Year>=2000 && start.Year<=DateTime.UtcNow.Year;
@@ -339,33 +336,12 @@ public static class BankImportEndpoints
             return Results.Ok(new {state});
         });
 
-        api.MapGet("/cost-months",async (HttpContext http,TaxoraDb db,CancellationToken ct)=>
+        api.MapGet("/cost-months", async (HttpContext http, TaxoraDb db, BankCostOverview overview, CancellationToken ct) =>
         {
-            http.Response.Headers.CacheControl="no-store";
-            var owner=await Owner(http,db,ct);
-            if(owner is null)return Results.StatusCode(403);
-            var owned=OwnedTransactions(db,owner.Value.Organization).Where(t=>t.Amount<0);
-            var months=await owned.GroupBy(t=>new {t.BookingDate.Year,t.BookingDate.Month})
-                .Select(g=>new {g.Key.Year,g.Key.Month,Count=g.Count()}).ToListAsync(ct);
-            var latest=db.BankTransactionReviews.AsNoTracking().Where(r=>!db.BankTransactionReviews.Any(o=>o.TransactionId==r.TransactionId&&o.Version>r.Version));
-            var totals=await (from t in owned join r in latest on t.Id equals r.TransactionId
-                where (r.Decision=="business"||r.Decision=="mixed") && r.BusinessAmount!=null
-                group r by new {t.BookingDate.Year,t.BookingDate.Month} into g
-                select new {g.Key.Year,g.Key.Month,Count=g.Count(),Amount=g.Sum(r=>r.BusinessAmount??0m)}).ToListAsync(ct);
-            var linked=await (from t in owned join r in latest on t.Id equals r.TransactionId
-                join l in db.BankDocumentLinks.AsNoTracking() on t.Id equals l.TransactionId
-                join d in db.AccountingDocuments.AsNoTracking() on l.DocumentId equals d.Id
-                where l.ReleasedAt==null&&l.ReviewVersion==r.Version&&d.OrganizationId==owner.Value.Organization&&d.ExcludedAt==null&&d.IncomeStatementJson==null&&(d.AnalysisState=="sorted"||d.AnalysisState=="manual"||d.AnalysisState=="review")&&d.Revision==l.DocumentRevision
-                    &&(r.Decision=="business"||r.Decision=="mixed")&&r.BusinessAmount!=null
-                group r by new {t.BookingDate.Year,t.BookingDate.Month} into g
-                select new {g.Key.Year,g.Key.Month,Count=g.Count(),Amount=g.Sum(r=>r.BusinessAmount??0m)}).ToListAsync(ct);
-            var linkedByMonth=linked.ToDictionary(x=>(x.Year,x.Month));
-            var byMonth=totals.ToDictionary(x=>(x.Year,x.Month));
-            return Results.Ok(months.OrderByDescending(x=>x.Year).ThenByDescending(x=>x.Month).Select(m=>{
-                var total=byMonth.GetValueOrDefault((m.Year,m.Month));
-                var matched=linkedByMonth.GetValueOrDefault((m.Year,m.Month));
-                return new {month=$"{m.Year:D4}-{m.Month:D2}",transactionCount=m.Count,confirmedCount=total?.Count??0,confirmedAmount=total?.Amount??0m,linkedCount=matched?.Count??0,linkedAmount=matched?.Amount??0m};
-            }));
+            http.Response.Headers.CacheControl = "no-store";
+            var owner = await Owner(http, db, ct);
+            if (owner is null) return Results.StatusCode(403);
+            return Results.Ok(await overview.ExecuteAsync(owner.Value.Organization, ct));
         });
         api.MapGet("/costs/{month}",async (string month,HttpContext http,TaxoraDb db,CancellationToken ct)=>
         {

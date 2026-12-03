@@ -8,6 +8,7 @@
   <ItemGroup>
     <ProjectReference Include="../../api/Taxora.Domain/Taxora.Domain.csproj" />
     <ProjectReference Include="../../api/Taxora.Application/Taxora.Application.csproj" />
+    <ProjectReference Include="../../api/Taxora.Infrastructure/Taxora.Infrastructure.csproj" />
     <ProjectReference Include="../../api/Taxora.Api/Taxora.Api.csproj" />
   </ItemGroup>
 </Project>

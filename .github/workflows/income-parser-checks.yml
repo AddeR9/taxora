@@ -9,6 +9,7 @@ on:
       - 'api/Taxora.Api/**'
       - 'api/Taxora.Domain/**'
       - 'api/Taxora.Application/**'
+      - 'api/Taxora.Infrastructure/**'
       - 'tests/IncomeParserChecks/**'
       - '.github/workflows/income-parser-checks.yml'
   workflow_dispatch:
