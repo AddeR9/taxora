@@ -13,9 +13,11 @@ FROM mcr.microsoft.com/dotnet/sdk:10.0 AS backend
 WORKDIR /src
 COPY api/Taxora.Api/Taxora.Api.csproj api/Taxora.Api/
 COPY api/Taxora.Domain/Taxora.Domain.csproj api/Taxora.Domain/
+COPY api/Taxora.Application/Taxora.Application.csproj api/Taxora.Application/
 RUN dotnet restore api/Taxora.Api/Taxora.Api.csproj
 COPY api/Taxora.Api/ api/Taxora.Api/
 COPY api/Taxora.Domain/ api/Taxora.Domain/
+COPY api/Taxora.Application/ api/Taxora.Application/
 RUN dotnet publish api/Taxora.Api/Taxora.Api.csproj -c Release -o /publish --no-restore
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime

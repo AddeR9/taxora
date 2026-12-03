@@ -9,6 +9,7 @@ on:
       - 'package-lock.json'
       - 'api/Taxora.Api/**'
       - 'api/Taxora.Domain/**'
+      - 'api/Taxora.Application/**'
       - '.github/workflows/v5-database-checks.yml'
   push:
     branches:
@@ -16,6 +17,7 @@ on:
     paths:
       - 'api/Taxora.Api/**'
       - 'api/Taxora.Domain/**'
+      - 'api/Taxora.Application/**'
       - '.github/workflows/v5-database-checks.yml'
 
 permissions:
