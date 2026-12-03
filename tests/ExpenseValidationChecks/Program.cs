@@ -702,3 +702,5 @@ await DocumentPostingUseCaseChecks.RunAsync();
 PaymentDomainChecks.Run();
 
 AccountingEventDomainChecks.Run();
+
+FiscalPeriodDomainChecks.Run();
