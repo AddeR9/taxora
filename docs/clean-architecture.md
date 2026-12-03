@@ -25,3 +25,9 @@ Varje etapp ska kunna granskas och testas separat. CI ska verifiera exakt PR-com
 - API behåller behörighetskontroll och HTTP-status; EfMonthlyCostSource implementerar ett avgränsat läsinterface med samma tenantfilter, sortering och maxgräns. Ingen ny journal eller ändrad beräkning.
 - Typade resultat ersätter anonyma API-objekt för just detta flöde, med oförändrade JSON-fältnamn under befintliga webbstandarder. Testar use case med falsk datakälla och fast klocka, inklusive placering, revisioner, tomma månader och övergräns.
 - Docker och CI omfattar Application. Ingen migration eller UI-ändring. Övriga endpoints och Infrastructure-projektet återstår.
+
+## Etapp 2B/3A: banköversikt och första infrastrukturgräns
+
+- BankCostOverview i Application äger sammanställning, sortering och typat resultat för befintlig bankkostnadsöversikt. EfBankCostSource behåller samma tre EF-frågor, senaste review-version, tenant- och dokumentrevisionsfilter. BankTransactionQueries delar befintlig tenant-avgränsning med övriga bankendpoints. Ingen ändring av ekonomiska belopp eller matchningsregler; de tre läsningarnas befintliga konsistensegenskaper ändras inte.
+- Taxora.Infrastructure innehåller de oförändrade bank-CSV-, Excel-, PDF- och inkomsttextparseradaptrarna. Namespaces behålls tillfälligt. API refererar till Infrastructure, inte tvärtom. IncomeParserChecks refererar direkt till Infrastructure och Domain; intern Poppler-teståtkomst flyttas dit. Åkarnets egen Excel-läsare ligger kvar i API:t och behåller sina paket.
+- Syntetiska tester verifierar sortering, tomma månader, belopp, scope, cancellation, JSON-kontrakt och assemblygränser. Docker och CI omfattar Infrastructure. Ingen migration, UI-ändring eller bokföringsmetod i denna etapp. EF och andra adaptrar flyttas senare.

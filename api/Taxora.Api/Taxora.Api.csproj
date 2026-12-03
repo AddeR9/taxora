@@ -8,10 +8,9 @@
   <ItemGroup>
     <ProjectReference Include="../Taxora.Domain/Taxora.Domain.csproj" />
     <ProjectReference Include="../Taxora.Application/Taxora.Application.csproj" />
-    <InternalsVisibleTo Include="IncomeParserChecks" />
+    <ProjectReference Include="../Taxora.Infrastructure/Taxora.Infrastructure.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="PdfPig" Version="0.1.11" />
     <PackageReference Include="WebPush" Version="1.0.13" />
     <PackageReference Include="AWSSDK.S3" Version="4.1.2" />
     <PackageReference Include="ExcelDataReader" Version="3.7.0" />

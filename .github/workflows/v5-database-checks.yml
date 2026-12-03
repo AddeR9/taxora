@@ -10,6 +10,7 @@ on:
       - 'api/Taxora.Api/**'
       - 'api/Taxora.Domain/**'
       - 'api/Taxora.Application/**'
+      - 'api/Taxora.Infrastructure/**'
       - '.github/workflows/v5-database-checks.yml'
   push:
     branches:
@@ -18,6 +19,7 @@ on:
       - 'api/Taxora.Api/**'
       - 'api/Taxora.Domain/**'
       - 'api/Taxora.Application/**'
+      - 'api/Taxora.Infrastructure/**'
       - '.github/workflows/v5-database-checks.yml'
 
 permissions:

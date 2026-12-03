@@ -684,3 +684,5 @@ Check(DocumentAssessmentPolicy.ReviewState("excluded","sorted","done",true)=="ex
 Console.WriteLine("Legacy client cost regression scenarios verified by backend policy.");
 
 await MonthlyCostOverviewChecks.RunAsync();
+
+await BankCostOverviewChecks.RunAsync();
