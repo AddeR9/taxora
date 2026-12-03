@@ -39,3 +39,9 @@ Varje etapp ska kunna granskas och testas separat. CI ska verifiera exakt PR-com
 - EF CLI använder Infrastructure som target project och API som startup project. CI verifierar oförändrad snapshot, migrering av tom databas och uppgradering av syntetiska V4-data. Befintligt --migrate-only-flöde i API behålls. README uppdateras.
 - Regressionstest kontrollerar att context, entiteter, samtliga 31 befintliga migrationer och snapshot ligger i samma Infrastructure-assembly, inklusive första och sista migrations-ID. Ingen anslutning till produktions- eller stagingdatabas i testet.
 - Nästa steg: dela upp EF-konfigurationer per entitet/område efter gränsens verifiering; separera dokumentläsmodell, AI och skrivflöden stegvis. API behåller tills vidare direkta EF-paket eftersom kvarvarande endpoints fortfarande använder EF.
+
+## Etapp 3C: separata EF-konfigurationer
+
+- Varje befintlig EF-entitet har en egen fil under Persistence/Entities och en IEntityTypeConfiguration<T> under Persistence/Configurations. Alla 30 befintliga mappningsblock flyttas utan ändring av uttryck, ordning eller inställningar.
+- TaxoraDb behåller DbSet-namn och registrerar konfigurationerna explicit i ursprunglig ordning. Explicit registrering väljs i stället för assembly-scanning för att undvika oavsiktliga konventions- och ordningseffekter. Entiteters namespaces, egenskaper och standardvärden är oförändrade.
+- Regressionstest kontrollerar att samtliga mappade entiteter har exakt en konfiguration och att EF-modellen inte avviker från befintlig snapshot. Migrations-ID:n och historik kontrolleras fortsatt i CI, inklusive tom databas och syntetisk legacy-uppgradering. Ingen ny migration, schemaändring eller ändring av API/affärslogik.

@@ -31,6 +31,19 @@ internal static class PersistenceArchitectureChecks
         Check(migrationsAssembly.Assembly == assembly &&
             migrationsAssembly.ModelSnapshot?.GetType().Assembly == assembly,
             "EF discovers migrations and model snapshot in infrastructure by convention");
+        // Every mapped entity has exactly one explicit configuration in Infrastructure.
+        var configuredTypes = assembly.GetTypes()
+            .SelectMany(type => type.GetInterfaces()
+                .Where(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IEntityTypeConfiguration<>))
+                .Select(i => i.GetGenericArguments()[0]))
+            .ToArray();
+        var mappedTypes = db.Model.GetEntityTypes().Select(e => e.ClrType).ToHashSet();
+        Check(configuredTypes.Length == configuredTypes.Distinct().Count() &&
+            mappedTypes.SetEquals(configuredTypes),
+            "each mapped entity has exactly one configuration");
+        Check(!db.Database.HasPendingModelChanges(),
+            "configuration extraction preserves the existing EF model snapshot");
+
         string[] historicalIds =
         [
             "20261119230000_AdoptExistingTaxoraSchema",
