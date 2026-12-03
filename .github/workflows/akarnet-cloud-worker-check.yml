@@ -6,6 +6,7 @@ on:
       - 'Dockerfile.akarnet-worker'
       - 'Dockerfile'
       - 'api/Taxora.Api/**'
+      - 'api/Taxora.Domain/**'
       - 'src/**'
       - '.github/workflows/akarnet-cloud-worker-check.yml'
   workflow_dispatch:

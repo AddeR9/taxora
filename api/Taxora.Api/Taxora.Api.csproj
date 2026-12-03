@@ -6,6 +6,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../Taxora.Domain/Taxora.Domain.csproj" />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="PdfPig" Version="0.1.11" />
     <PackageReference Include="WebPush" Version="1.0.13" />
     <PackageReference Include="AWSSDK.S3" Version="4.1.2" />

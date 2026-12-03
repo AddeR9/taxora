@@ -10,6 +10,16 @@ void Check(bool ok, string name) { if (!ok) throw new Exception("Failed: " + nam
 void Reject(ExpenseValidationResult result, string issue) =>
     Check(!result.IsStructurallyValid && result.Issues.Contains(issue), issue);
 
+// Exercise production assemblies, not separately compiled copies of source files.
+var domainAssembly = typeof(ExpenseDocumentValidation).Assembly;
+Check(domainAssembly.GetName().Name == "Taxora.Domain", "expense rules run from domain assembly");
+Check(typeof(BankDocumentMatching).Assembly == domainAssembly &&
+    typeof(MonthlyCostPolicy).Assembly == domainAssembly, "shared accounting and matching domain assembly");
+Check(!domainAssembly.GetReferencedAssemblies().Any(a => a.Name is "Taxora.Api" ||
+    a.Name?.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal) == true ||
+    a.Name?.StartsWith("Microsoft.AspNetCore", StringComparison.Ordinal) == true ||
+    a.Name?.StartsWith("Npgsql", StringComparison.Ordinal) == true), "domain has no API or persistence dependency");
+
 Check(Validate() is { IsStructurallyValid: true, NetAmount: 1000m }, "ordinary receipt");
 Check(Validate(kind: "invoice", vat: 0m) is { IsStructurallyValid: true, NetAmount: 1250m }, "explicit zero VAT");
 Reject(Validate(vat: null), "invalid_or_missing_vat");
