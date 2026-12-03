@@ -700,3 +700,5 @@ SharedExpensePostingChecks.Run();
 await DocumentPostingUseCaseChecks.RunAsync();
 
 PaymentDomainChecks.Run();
+
+AccountingEventDomainChecks.Run();
