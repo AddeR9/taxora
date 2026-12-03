@@ -57,8 +57,8 @@ internal static class ServiceRegistration
 
         builder.Services.AddSingleton<IAccountingObjectStore, S3AccountingObjectStore>();
         builder.Services.AddHttpClient("accounting-ai", client => client.Timeout = TimeSpan.FromSeconds(90));
-        builder.Services.AddSingleton<AccountingAnalyzer>();
-        builder.Services.AddSingleton<BankTransactionAnalyzer>();
+        builder.Services.AddSingleton<IDocumentAnalyzer, AccountingAnalyzer>();
+        builder.Services.AddSingleton<IBankTransactionAnalyzer, BankTransactionAnalyzer>();
         builder.Services.AddHostedService<AccountingAnalysisWorker>();
         builder.Services.AddHostedService<BankAiWorker>();
         builder.Services.AddHostedService<AgencyNoticeWorker>();

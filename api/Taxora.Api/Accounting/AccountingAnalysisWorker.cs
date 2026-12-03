@@ -5,7 +5,7 @@ using Taxora.Api.Data;
 namespace Taxora.Api.Accounting;
 
 // Single durable job per uploaded document. Claims are conditional; never overwrite a manual edit or exclusion.
-public sealed class AccountingAnalysisWorker(IServiceScopeFactory scopes, AccountingAnalyzer analyzer,
+public sealed class AccountingAnalysisWorker(IServiceScopeFactory scopes, IDocumentAnalyzer analyzer,
     IAccountingObjectStore store, ILogger<AccountingAnalysisWorker> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -49,7 +49,7 @@ public sealed class AccountingAnalysisWorker(IServiceScopeFactory scopes, Accoun
             var reading = result.Reading;
             var hints = PostingSuggestion.Build(reading);
             var swedishNow = TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow, "Europe/Stockholm");
-            var date = AccountingAnalyzer.ResolveDate(reading, DateOnly.FromDateTime(swedishNow.DateTime));
+            var date = DocumentDatePolicy.ResolveDocumentDate(reading.Kind, reading.Ambiguous, reading.Date, DateOnly.FromDateTime(swedishNow.DateTime));
             DateOnly? period = DocumentDatePolicy.DocumentMonth(date);
             var kind = reading.Kind is "receipt" or "invoice" or "other" ? reading.Kind! : "other";
             var supplier = reading.Supplier?.Trim();

@@ -120,7 +120,7 @@ public static class AdminDocumentDiagnostics
             var selected=await rows.Skip((index-1)*50).Take(50).ToListAsync(ct);
             return Results.Ok(new {items=selected.Select(r=>Item(r.doc,r.organization)),total,page=index});
         });
-        group.MapGet("/documents/{id:guid}", async (Guid id,TaxoraDb db,AccountingAnalyzer analyzer,CancellationToken ct) =>
+        group.MapGet("/documents/{id:guid}", async (Guid id,TaxoraDb db,IDocumentAnalyzer analyzer,CancellationToken ct) =>
         {
             var row = await (from document in Active(db) join o in db.Organizations.AsNoTracking() on document.OrganizationId equals o.Id
                 where document.Id == id select new { doc=document,organization=o.DisplayName }).SingleOrDefaultAsync(ct);
@@ -155,7 +155,7 @@ public static class AdminDocumentDiagnostics
         });
         // Re-run classification and line extraction through the legacy hint worker, preserving existing metadata.
         group.MapPost("/documents/{id:guid}/retry", async (Guid id,RetryInput input,HttpContext http,TaxoraDb db,
-            IAntiforgery csrf,AccountingAnalyzer analyzer,CancellationToken ct) =>
+            IAntiforgery csrf,IDocumentAnalyzer analyzer,CancellationToken ct) =>
         {
             if (!Guid.TryParse(http.User.FindFirstValue(ClaimTypes.NameIdentifier),out var actor)) return Results.Unauthorized();
             if (!input.Confirmed || !await csrf.IsRequestValidAsync(http)) return Results.BadRequest();
