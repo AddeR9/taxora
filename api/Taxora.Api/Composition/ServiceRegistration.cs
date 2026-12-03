@@ -12,6 +12,7 @@ using Taxora.Api.Notifications;
 using Taxora.Application.Banking;
 using Taxora.Application.Documents;
 using Taxora.Infrastructure.Persistence.Banking;
+using Taxora.Infrastructure.Persistence.Documents;
 
 namespace Taxora.Api.Composition;
 
@@ -65,6 +66,11 @@ internal static class ServiceRegistration
         builder.Services.AddHostedService<AgencyNoticeWorker>();
         builder.Services.AddDbContext<TaxoraDb>(options => options.UseNpgsql(dbConnection));
         builder.Services.AddScoped<IMonthlyCostSource, EfMonthlyCostSource>();
+        builder.Services.AddScoped<IDocumentPostingPreviewSource, EfDocumentPostingPreviewSource>();
+        builder.Services.AddScoped<PreviewExpensePosting>();
+        builder.Services.AddScoped(sp => new PreviewLoanPosting(sp.GetRequiredService<IDocumentPostingPreviewSource>(), TimeProvider.System));
+        builder.Services.AddScoped<IExpenseApprovalStore, EfExpenseApprovalStore>();
+        builder.Services.AddScoped(sp => new ApproveExpensePosting(sp.GetRequiredService<IExpenseApprovalStore>(), TimeProvider.System));
         builder.Services.AddScoped<IBankCostSource, EfBankCostSource>();
         builder.Services.AddScoped<BankCostOverview>();
         builder.Services.AddScoped<IBankReviewStore, EfBankReviewStore>();

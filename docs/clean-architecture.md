@@ -77,3 +77,9 @@ Varje etapp ska kunna granskas och testas separat. CI ska verifiera exakt PR-com
 - Ingen bokföring, periodändring eller ny skatteregel. Regressioner jämför exakta rader för samtliga befintliga konton, noll/partiell/full moms, spärrade konton/belopp och bekräftelser. Ekonomiska förslag är inte bokförda verifikationer.
 
 - CI: den tidigare automatiska Åkarnet Cloud Worker Checks ersätts i samma workflow-fil och jobb-ID av Taxora API runtime checks. Behåller explicit produktionsmigration, Railway HTTPS/CSRF-smoke, frontendbygge och produktions-Dockerbygge. Avvecklar gamla browser-/worker-/Semel-kontroller från CI; historisk integrationskod och Dockerfile lämnas orörda. Branch protection måste verifieras separat före merge eftersom checknamnet ändras.
+
+## Etapp 5D: dokumentens konterings-use cases
+
+- PreviewExpensePosting och PreviewLoanPosting i Application återanvänder Domain-regler; EfDocumentPostingPreviewSource avgränsar dokumentläsningen till organisation, originalets status och befintliga specialgrindar. Låneförhandsgranskning använder TimeProvider för svensk kalenderdag. Ingen bokföring eller ny periodregel.
+- ApproveExpensePosting i Application behåller valideringsordningen och konteringspolicyn. EfExpenseApprovalStore gör den revisions- och behörighetsvillkorade uppdateringen med samma query vid läsning och skrivning. AgencyDocumentQueries delas med övriga byråendpoints. Befintligt godkännandeförslag i JSON har samma fält och radordning; ingen ledger-skrivning.
+- DocumentReadModel och EfMonthlyCostSource flyttas till Infrastructure, med befintliga namespaces och oförändrade beräkningar. HTTP-lagret behåller CSRF, autentisering, no-store, rate limits, routes och status/felkoder. Regressioner med falska adapters testar källgrindar, revision, konto/moms, leasing, behörighet, villkorad skrivning och JSON-kompatibilitet.

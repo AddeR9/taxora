@@ -4,18 +4,18 @@ namespace Taxora.Api.Accounting;
 
 // Shared read model for authorized portal endpoints. No access checks or writes
 // belong here; callers retain their own organization and role restrictions.
-internal static class DocumentReadModel
+public static class DocumentReadModel
 {
     private static PostingHint? ReadHint(AccountingDocument d) => DocumentAssessment.ReadHint(d);
     private static ExpenseValidationResult? ExpenseValidation(AccountingDocument d) =>
         DocumentAssessment.Evaluate(d).Validation;
 
-    internal sealed record AllocationDetails(IReadOnlyList<LineAllocation> Choices, decimal BusinessAmount, decimal PrivateAmount);
-    internal sealed record AllocationReadModel(IReadOnlyList<InvoiceLineReading> Lines, AllocationDetails? Allocation);
-    internal sealed record FinancingReadModel(LoanBreakdown Breakdown, bool Confirmed, Guid? LoanId, LoanRegistrationProposal? Proposal);
-    internal sealed record LeaseReadModel(string State, LeaseBreakdown? Breakdown, bool Confirmed, IReadOnlyList<InvoiceLineReading>? Lines);
+    public sealed record AllocationDetails(IReadOnlyList<LineAllocation> Choices, decimal BusinessAmount, decimal PrivateAmount);
+    public sealed record AllocationReadModel(IReadOnlyList<InvoiceLineReading> Lines, AllocationDetails? Allocation);
+    public sealed record FinancingReadModel(LoanBreakdown Breakdown, bool Confirmed, Guid? LoanId, LoanRegistrationProposal? Proposal);
+    public sealed record LeaseReadModel(string State, LeaseBreakdown? Breakdown, bool Confirmed, IReadOnlyList<InvoiceLineReading>? Lines);
 
-    internal static AllocationReadModel? AllocationView(AccountingDocument d)
+    public static AllocationReadModel? AllocationView(AccountingDocument d)
     {
         var hint = ReadHint(d);
         if (d.Kind is not ("receipt" or "invoice") || d.AnalysisState != "sorted" || d.Status != "needs_review" ||
@@ -27,7 +27,7 @@ internal static class DocumentReadModel
             new(hint.Allocation.Choices, hint.Allocation.BusinessAmount, hint.Allocation.PrivateAmount));
     }
 
-    internal static LoanBreakdown? FinancingBreakdown(AccountingDocument d, PostingHint? hint)
+    public static LoanBreakdown? FinancingBreakdown(AccountingDocument d, PostingHint? hint)
     {
         if (d.Kind!="invoice" || d.AnalysisState!="sorted" || d.Status!="needs_review" ||
             d.PostingJson!=null || d.IncomeStatementJson!=null || d.PostingHintState!="done" ||
@@ -40,7 +40,7 @@ internal static class DocumentReadModel
         return metadata.IsStructurallyValid ? LoanPostingPreview.Breakdown(hint.InvoiceLines,gross) : null;
     }
 
-    internal static FinancingReadModel? FinancingView(AccountingDocument d)
+    public static FinancingReadModel? FinancingView(AccountingDocument d)
     {
         var hint=ReadHint(d);
         var split=FinancingBreakdown(d,hint);
@@ -48,7 +48,7 @@ internal static class DocumentReadModel
             hint.LoanConfirmation?.LoanId, LoanRegistrationRules.Propose(d.Supplier,hint.LoanIdentity));
     }
 
-    internal static LeaseReadModel? LeaseView(AccountingDocument d)
+    public static LeaseReadModel? LeaseView(AccountingDocument d)
     {
         var hint=ReadHint(d);
         if(hint is null||hint.IsTestDocument||d.PostingJson!=null||d.IncomeStatementJson!=null||
@@ -58,7 +58,7 @@ internal static class DocumentReadModel
             split!=null&&hint.LeaseConfirmation!=null,hint.InvoiceLines?.Lines);
     }
 
-    internal static LeaseBreakdown? LeaseBreakdownFor(AccountingDocument d,PostingHint hint)
+    public static LeaseBreakdown? LeaseBreakdownFor(AccountingDocument d,PostingHint hint)
     {
         if(d.Kind!="invoice"||d.Status!="needs_review"||d.AnalysisState!="sorted"||d.PostingHintState!="done"||
             d.PostingJson!=null||d.IncomeStatementJson!=null||hint.IsTestDocument||hint.DocumentKind!="invoice"||
@@ -67,26 +67,26 @@ internal static class DocumentReadModel
         return LeaseRules.Breakdown(hint.InvoiceLines,gross);
     }
 
-    internal static DocumentCostResult CostAssessment(AccountingDocument d, DocumentAssessmentResult assessment,
+    public static DocumentCostResult CostAssessment(AccountingDocument d, DocumentAssessmentResult assessment,
         AllocationReadModel? allocation, FinancingReadModel? financing, LeaseReadModel? lease) =>
         DocumentCostPolicy.Evaluate(new(d.Revision,d.Kind,d.Status,d.AnalysisState,d.Currency,d.GrossAmount,
             !string.IsNullOrEmpty(d.IncomeStatementJson),assessment.LegacyExpenseCandidate,allocation is not null,
             allocation?.Allocation is { } a ? new(a.BusinessAmount,a.PrivateAmount) : null,
             financing?.Breakdown,financing?.Confirmed == true,lease is not null,lease?.Breakdown,lease?.Confirmed == true));
 
-    internal static DocumentCostResult CostAssessment(AccountingDocument d) =>
+    public static DocumentCostResult CostAssessment(AccountingDocument d) =>
         CostAssessment(d,DocumentAssessment.Evaluate(d),AllocationView(d),FinancingView(d),LeaseView(d));
 
-    internal sealed record PortalView(Guid Revision, DocumentAssessmentResult Assessment,
+    public sealed record PortalView(Guid Revision, DocumentAssessmentResult Assessment,
         DocumentCostResult CostAssessment, DocumentDateView Dates, string? SupplierIdentity, string ReviewState);
 
-    internal static PortalView Describe(AccountingDocument d, DocumentAssessmentResult assessment,
+    public static PortalView Describe(AccountingDocument d, DocumentAssessmentResult assessment,
         DocumentCostResult costAssessment) =>
         new(d.Revision, assessment, costAssessment, DocumentAssessment.DescribeDates(d),
             DocumentAssessment.SupplierIdentity(d),
             DocumentAssessmentPolicy.ReviewState(d.Status,d.AnalysisState,d.PostingHintState,assessment.HasPosting));
 
-    internal static PortalView Describe(AccountingDocument d)
+    public static PortalView Describe(AccountingDocument d)
     {
         var assessment = DocumentAssessment.Evaluate(d);
         return Describe(d, assessment, CostAssessment(d,assessment,AllocationView(d),FinancingView(d),LeaseView(d)));

@@ -696,3 +696,5 @@ await SaveBankReviewsChecks.RunAsync();
 await BankReconciliationChecks.RunAsync();
 
 SharedExpensePostingChecks.Run();
+
+await DocumentPostingUseCaseChecks.RunAsync();
