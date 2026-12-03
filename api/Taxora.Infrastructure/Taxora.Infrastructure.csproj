@@ -6,10 +6,13 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Taxora.Domain/Taxora.Domain.csproj" />
+    <ProjectReference Include="../Taxora.Application/Taxora.Application.csproj" />
     <InternalsVisibleTo Include="IncomeParserChecks" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="PdfPig" Version="0.1.11" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.3" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.3" PrivateAssets="all" />
     <PackageReference Include="ExcelDataReader" Version="3.7.0" />
     <PackageReference Include="System.Text.Encoding.CodePages" Version="10.0.0" />
   </ItemGroup>
