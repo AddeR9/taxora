@@ -692,3 +692,5 @@ PersistenceArchitectureChecks.Run();
 await IntegrationBoundaryChecks.RunAsync();
 
 await SaveBankReviewsChecks.RunAsync();
+
+await BankReconciliationChecks.RunAsync();

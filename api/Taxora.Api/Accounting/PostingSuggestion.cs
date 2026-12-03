@@ -4,7 +4,6 @@ using Taxora.Api.Data;
 namespace Taxora.Api.Accounting;
 
 // Preliminary taxonomy -> fixed BAS example mapping. Never approve or post automatically.
-public sealed record PostingHint(string Category, string? ExpenseAccount, string? Evidence, string PaymentEvidence, string RuleVersion, string? DocumentKind, bool IsTestDocument, InvoiceLineAssessment? InvoiceLines = null, InvoiceAllocation? Allocation = null, LoanConfirmation? LoanConfirmation = null, LoanIdentity? LoanIdentity = null, LeaseConfirmation? LeaseConfirmation = null, InvoiceDateFacts? InvoiceDates = null);
 public static class PostingSuggestion
 {
     public static string? Build(DocumentReading reading)

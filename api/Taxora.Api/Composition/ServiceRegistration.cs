@@ -69,6 +69,10 @@ internal static class ServiceRegistration
         builder.Services.AddScoped<BankCostOverview>();
         builder.Services.AddScoped<IBankReviewStore, EfBankReviewStore>();
         builder.Services.AddScoped<SaveBankReviews>();
+        builder.Services.AddScoped<EfBankMatchSource>();
+        builder.Services.AddScoped<IBankReconciliationStore, EfBankReconciliationStore>();
+        builder.Services.AddScoped<ConfirmBankDocumentLinks>();
+        builder.Services.AddScoped<ReleaseBankDocumentLink>();
         builder.Services.AddScoped(sp => new MonthlyCostOverview(sp.GetRequiredService<IMonthlyCostSource>(), TimeProvider.System));
         builder.Services.AddSingleton(new OtpHasher(otpSecret!));
         builder.Services.AddHttpClient<ResendEmailSender>();
