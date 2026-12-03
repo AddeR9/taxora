@@ -686,3 +686,5 @@ Console.WriteLine("Legacy client cost regression scenarios verified by backend p
 await MonthlyCostOverviewChecks.RunAsync();
 
 await BankCostOverviewChecks.RunAsync();
+
+PersistenceArchitectureChecks.Run();

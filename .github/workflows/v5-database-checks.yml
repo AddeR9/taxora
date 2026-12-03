@@ -56,9 +56,9 @@ jobs:
       - name: Install EF tooling
         run: dotnet tool install --global dotnet-ef --version 10.0.3
       - name: Check EF model matches snapshot
-        run: dotnet ef migrations has-pending-model-changes --configuration Release --no-build --project api/Taxora.Api/Taxora.Api.csproj --startup-project api/Taxora.Api/Taxora.Api.csproj
+        run: dotnet ef migrations has-pending-model-changes --configuration Release --no-build --project api/Taxora.Infrastructure/Taxora.Infrastructure.csproj --startup-project api/Taxora.Api/Taxora.Api.csproj
       - name: Migrate a fresh Postgres database
-        run: dotnet ef database update --configuration Release --no-build --project api/Taxora.Api/Taxora.Api.csproj --startup-project api/Taxora.Api/Taxora.Api.csproj
+        run: dotnet ef database update --configuration Release --no-build --project api/Taxora.Infrastructure/Taxora.Infrastructure.csproj --startup-project api/Taxora.Api/Taxora.Api.csproj
       - name: Check non-granting customer invitations on clean database
         run: docker exec -i ${{ job.services.postgres.id }} psql -U taxora -d taxora -v ON_ERROR_STOP=1 < api/Taxora.Api/TestFixtures/agency-invitations-verify.sql
       - name: Check SyncRun states, tenant isolation and retry constraints
@@ -104,19 +104,19 @@ jobs:
       - name: Migrate test database only to V4
         env:
           ConnectionStrings__TaxoraDb: Host=localhost;Port=5432;Database=taxora_legacy;Username=taxora;Password=ci_only_not_production
-        run: dotnet ef database update 20261119230000_AdoptExistingTaxoraSchema --configuration Release --no-build --project api/Taxora.Api/Taxora.Api.csproj --startup-project api/Taxora.Api/Taxora.Api.csproj
+        run: dotnet ef database update 20261119230000_AdoptExistingTaxoraSchema --configuration Release --no-build --project api/Taxora.Infrastructure/Taxora.Infrastructure.csproj --startup-project api/Taxora.Api/Taxora.Api.csproj
       - name: Insert synthetic taxi and accounting-agency records
         run: docker exec -i ${{ job.services.postgres.id }} psql -U taxora -d taxora_legacy -v ON_ERROR_STOP=1 < api/Taxora.Api/TestFixtures/v5-seed-legacy.sql
       - name: Upgrade existing V4 test records to V5 (before restored profile cards)
         env:
           ConnectionStrings__TaxoraDb: Host=localhost;Port=5432;Database=taxora_legacy;Username=taxora;Password=ci_only_not_production
-        run: dotnet ef database update 20261122120000_AkarnetPortalBridgeDocuments --configuration Release --no-build --project api/Taxora.Api/Taxora.Api.csproj --startup-project api/Taxora.Api/Taxora.Api.csproj
+        run: dotnet ef database update 20261122120000_AkarnetPortalBridgeDocuments --configuration Release --no-build --project api/Taxora.Infrastructure/Taxora.Infrastructure.csproj --startup-project api/Taxora.Api/Taxora.Api.csproj
       - name: Simulate earlier locally-created profile columns and values
         run: docker exec -i ${{ job.services.postgres.id }} psql -U taxora -d taxora_legacy -v ON_ERROR_STOP=1 < api/Taxora.Api/TestFixtures/profile-existing-before.sql
       - name: Upgrade existing profile database to latest migrations
         env:
           ConnectionStrings__TaxoraDb: Host=localhost;Port=5432;Database=taxora_legacy;Username=taxora;Password=ci_only_not_production
-        run: dotnet ef database update --configuration Release --no-build --project api/Taxora.Api/Taxora.Api.csproj --startup-project api/Taxora.Api/Taxora.Api.csproj
+        run: dotnet ef database update --configuration Release --no-build --project api/Taxora.Infrastructure/Taxora.Infrastructure.csproj --startup-project api/Taxora.Api/Taxora.Api.csproj
       - name: Assert existing profile values survive the migration
         run: docker exec -i ${{ job.services.postgres.id }} psql -U taxora -d taxora_legacy -v ON_ERROR_STOP=1 < api/Taxora.Api/TestFixtures/profile-existing-after.sql
       - name: Assert existing data, free subscription and agency links survive

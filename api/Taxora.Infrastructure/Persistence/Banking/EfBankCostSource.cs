@@ -5,8 +5,8 @@ using static Taxora.Api.Accounting.BankTransactionQueries;
 
 namespace Taxora.Api.Accounting;
 
-// Temporary EF adapter; query predicates and separate read semantics are unchanged.
-internal sealed class EfBankCostSource(TaxoraDb db) : IBankCostSource
+// EF adapter; query predicates and separate read semantics are unchanged.
+public sealed class EfBankCostSource(TaxoraDb db) : IBankCostSource
 {
     public async Task<BankCostFacts> ReadAsync(Guid organizationId, CancellationToken ct)
     {
