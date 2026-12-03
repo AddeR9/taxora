@@ -690,3 +690,5 @@ await BankCostOverviewChecks.RunAsync();
 PersistenceArchitectureChecks.Run();
 
 await IntegrationBoundaryChecks.RunAsync();
+
+await SaveBankReviewsChecks.RunAsync();

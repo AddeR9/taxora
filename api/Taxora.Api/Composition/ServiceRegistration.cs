@@ -11,6 +11,7 @@ using Taxora.Api.Email;
 using Taxora.Api.Notifications;
 using Taxora.Application.Banking;
 using Taxora.Application.Documents;
+using Taxora.Infrastructure.Persistence.Banking;
 
 namespace Taxora.Api.Composition;
 
@@ -66,6 +67,8 @@ internal static class ServiceRegistration
         builder.Services.AddScoped<IMonthlyCostSource, EfMonthlyCostSource>();
         builder.Services.AddScoped<IBankCostSource, EfBankCostSource>();
         builder.Services.AddScoped<BankCostOverview>();
+        builder.Services.AddScoped<IBankReviewStore, EfBankReviewStore>();
+        builder.Services.AddScoped<SaveBankReviews>();
         builder.Services.AddScoped(sp => new MonthlyCostOverview(sp.GetRequiredService<IMonthlyCostSource>(), TimeProvider.System));
         builder.Services.AddSingleton(new OtpHasher(otpSecret!));
         builder.Services.AddHttpClient<ResendEmailSender>();
