@@ -45,3 +45,9 @@ Varje etapp ska kunna granskas och testas separat. CI ska verifiera exakt PR-com
 - Varje befintlig EF-entitet har en egen fil under Persistence/Entities och en IEntityTypeConfiguration<T> under Persistence/Configurations. Alla 30 befintliga mappningsblock flyttas utan ändring av uttryck, ordning eller inställningar.
 - TaxoraDb behåller DbSet-namn och registrerar konfigurationerna explicit i ursprunglig ordning. Explicit registrering väljs i stället för assembly-scanning för att undvika oavsiktliga konventions- och ordningseffekter. Entiteters namespaces, egenskaper och standardvärden är oförändrade.
 - Regressionstest kontrollerar att samtliga mappade entiteter har exakt en konfiguration och att EF-modellen inte avviker från befintlig snapshot. Migrations-ID:n och historik kontrolleras fortsatt i CI, inklusive tom databas och syntetisk legacy-uppgradering. Ingen ny migration, schemaändring eller ändring av API/affärslogik.
+
+## Etapp 4A: composition root
+
+- Program.cs samordnar start, konfiguration, byggande av host, middleware, databasstart och endpoints. Composition innehåller separata klasser för DI, autentiseringsregistrering, rate limits, request pipeline, databasstart, underhållslägen och endpointregistrering. Auth/AuthenticationEndpoints äger befintliga auth-rutter.
+- Befintliga tjänstelivslängder, registreringsordning, middlewareordning, cookie-/CSRF-inställningar, OTP-gränser, Google-verifiering, produktionskrav och underhållsspärrar bevaras. RuntimeSettings innehåller endast icke-hemliga uppgifter. Inga nya beroenden eller ändrade routes.
+- Databasstartens befintliga stängning av övergivna Åkarnet-försök behålls (ingen ny automatisk migrering i produktion). Befintliga CI-smoke-, onboarding-, admin- och migrationskontroller ska verifiera extraktionen. Ingen UI-, databas- eller affärsregeländring.
