@@ -38,8 +38,16 @@ public static class AccountingDocumentEndpoints
 
     private static PostingHint? ReadHint(AccountingDocument d) => DocumentAssessment.ReadHint(d);
 
-    private static ExpenseValidationResult? ExpenseValidation(AccountingDocument d) =>
-        DocumentAssessment.Evaluate(d).Validation;
+    private static IResult PreviewResult(DocumentPreviewResult result) => result.Error switch
+    {
+        DocumentPreviewError.None => Results.Ok(result.Value),
+        DocumentPreviewError.NotFound => Results.NotFound(),
+        DocumentPreviewError.SpecialReviewRequired => Results.Conflict(new { code = "special_review_required" }),
+        DocumentPreviewError.ExpenseValidationUnavailable => Results.Conflict(new { code = "expense_validation_unavailable" }),
+        DocumentPreviewError.StaleRevision => Results.Conflict(new { code = "stale_revision" }),
+        DocumentPreviewError.LoanValidationUnavailable => Results.Conflict(new { code = "loan_validation_unavailable" }),
+        _ => throw new ArgumentOutOfRangeException(nameof(result))
+    };
 
     private static async Task<LoanMatchResult> MatchLoan(TaxoraDb db,Guid organization,LoanRegistrationProposal? proposal,CancellationToken ct)
     {
@@ -189,27 +197,15 @@ public static class AccountingDocumentEndpoints
 
         // Owner-only calculation: no changes to the document, review, or ledger.
         api.MapPost("/{id:guid}/expense-preview", async (Guid id, ExpensePreviewInput input,
-            HttpContext http, IAntiforgery antiforgery, TaxoraDb db, CancellationToken ct) =>
+            HttpContext http, IAntiforgery antiforgery, TaxoraDb db, PreviewExpensePosting preview, CancellationToken ct) =>
         {
             var owner = await Owner(http, db, ct);
             if (owner is null) return Results.Forbid();
             if (!await antiforgery.IsRequestValidAsync(http)) return Results.BadRequest();
             http.Response.Headers.CacheControl = "no-store";
-            var doc = await db.AccountingDocuments.AsNoTracking().FirstOrDefaultAsync(d =>
-                d.Id == id && d.OrganizationId == owner.Value.Organization &&
-                d.ExcludedAt == null && d.PostingJson == null, ct);
-            if (doc is null) return Results.NotFound();
-            if (LeaseView(doc) is not null || AllocationView(doc) is not null || ReadHint(doc)?.InvoiceLines?.Lines.Any(l => l.Nature is "loan_principal" or "asset_installment") == true)
-                return Results.Conflict(new { code = "special_review_required" });
-            var validation = ExpenseValidation(doc);
-            if (validation is null || doc.GrossAmount is not decimal gross || doc.VatAmount is not decimal vat)
-                return Results.Conflict(new { code = "expense_validation_unavailable" });
-            return Results.Ok(new {
-                revision = doc.Revision,
-                ruleVersion = ExpensePostingPreview.RuleVersion,
-                preview = ExpensePostingPreview.Build(validation, gross, vat, input.ExpenseAccount,
-                    input.PaymentAccount, input.DeductibleVat, input.PaymentConfirmed, input.VatConfirmed)
-            });
+            return PreviewResult(await preview.ExecuteAsync(owner.Value.Organization, id,
+                new(input.ExpenseAccount, input.PaymentAccount, input.DeductibleVat,
+                    input.PaymentConfirmed, input.VatConfirmed), ct));
         }).RequireRateLimiting("profile-update");
 
         // Suggestions derive only from earlier owner-confirmed documents in the same organization.
@@ -389,31 +385,15 @@ public static class AccountingDocumentEndpoints
 
         // Separate read-only loan preview; never updates a balance or posts a journal.
         api.MapPost("/{id:guid}/loan-preview", async (Guid id, LoanPreviewInput input,
-            HttpContext http, IAntiforgery antiforgery, TaxoraDb db, CancellationToken ct) =>
+            HttpContext http, IAntiforgery antiforgery, TaxoraDb db, PreviewLoanPosting preview, CancellationToken ct) =>
         {
             var owner = await Owner(http, db, ct);
             if (owner is null) return Results.Forbid();
             if (!await antiforgery.IsRequestValidAsync(http)) return Results.BadRequest();
             http.Response.Headers.CacheControl = "no-store";
-            var doc = await db.AccountingDocuments.AsNoTracking().FirstOrDefaultAsync(d =>
-                d.Id == id && d.OrganizationId == owner.Value.Organization && d.ExcludedAt == null &&
-                d.PostingJson == null && d.Status == "needs_review", ct);
-            if (doc is null) return Results.NotFound();
-            if (doc.Revision != input.Revision) return Results.Conflict(new { code = "stale_revision" });
-            var hint = ReadHint(doc);
-            if (doc.Kind != "invoice" || doc.AnalysisState != "sorted" || doc.IncomeStatementJson != null ||
-                hint is null || hint.DocumentKind != doc.Kind || doc.GrossAmount is not decimal gross ||
-                hint.InvoiceLines is null)
-                return Results.Conflict(new { code = "loan_validation_unavailable" });
-            var now = TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow, "Europe/Stockholm");
-            // Missing VAT remains unknown in storage. Zero is used only for this explicitly confirmed calculation.
-            var validation = ExpenseDocumentValidation.Validate(doc.Kind, doc.DocumentDate, doc.Supplier,
-                doc.Currency, gross, doc.VatAmount ?? (input.NoVatConfirmed ? 0m : null),
-                false, hint.IsTestDocument, DateOnly.FromDateTime(now.DateTime));
-            return Results.Ok(new { revision = doc.Revision, ruleVersion = LoanPostingPreview.RuleVersion,
-                preview = LoanPostingPreview.Build(validation, hint.InvoiceLines, gross, doc.VatAmount,
-                    input.LoanAccount, input.PaymentAccount, input.LoanConfirmed, input.PaymentConfirmed,
-                    input.NoVatConfirmed, input.FeeTreatmentConfirmed) });
+            return PreviewResult(await preview.ExecuteAsync(owner.Value.Organization, id,
+                new(input.Revision, input.LoanAccount, input.PaymentAccount, input.LoanConfirmed,
+                    input.PaymentConfirmed, input.NoVatConfirmed, input.FeeTreatmentConfirmed), ct));
         }).RequireRateLimiting("profile-update");
 
         api.MapGet("/{id:guid}/original", async (Guid id, HttpContext http, TaxoraDb db, IAccountingObjectStore store, CancellationToken ct) =>

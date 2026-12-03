@@ -4,8 +4,8 @@ using Taxora.Application.Documents;
 
 namespace Taxora.Api.Accounting;
 
-// Temporary infrastructure adapter in the API project until persistence is extracted.
-internal sealed class EfMonthlyCostSource(TaxoraDb db) : IMonthlyCostSource
+// Tenant-scoped document cost projection.
+public sealed class EfMonthlyCostSource(TaxoraDb db) : IMonthlyCostSource
 {
     public async Task<MonthlyCostSourceResult> ReadAsync(Guid organizationId, DateOnly start,
         DateOnly endExclusive, int maximumDocuments, CancellationToken ct)
