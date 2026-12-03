@@ -682,3 +682,5 @@ Check(DocumentAssessmentPolicy.ReviewState("excluded","sorted","done",true)=="ex
         "missing, foreign and unresolved documents do not become zero");
 }
 Console.WriteLine("Legacy client cost regression scenarios verified by backend policy.");
+
+await MonthlyCostOverviewChecks.RunAsync();

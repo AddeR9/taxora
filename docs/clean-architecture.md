@@ -18,3 +18,10 @@
 ## Leverans
 
 Varje etapp ska kunna granskas och testas separat. CI ska verifiera exakt PR-commit innan staging. Ingen automatisk merge, deployment eller datamigration i denna etapp.
+
+## Etapp 2A: första Application-use case
+
+- Taxora.Application refererar bara till Domain. MonthlyCostOverview äger validering av år, läsgräns, månadsgruppering och revisionsbundna resultat. Domänens befintliga MonthlyCostPolicy äger fortfarande alla beloppsregler.
+- API behåller behörighetskontroll och HTTP-status; EfMonthlyCostSource implementerar ett avgränsat läsinterface med samma tenantfilter, sortering och maxgräns. Ingen ny journal eller ändrad beräkning.
+- Typade resultat ersätter anonyma API-objekt för just detta flöde, med oförändrade JSON-fältnamn under befintliga webbstandarder. Testar use case med falsk datakälla och fast klocka, inklusive placering, revisioner, tomma månader och övergräns.
+- Docker och CI omfattar Application. Ingen migration eller UI-ändring. Övriga endpoints och Infrastructure-projektet återstår.

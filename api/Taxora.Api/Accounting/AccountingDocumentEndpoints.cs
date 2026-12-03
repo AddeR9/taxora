@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Taxora.Api.Data;
 using Taxora.Api.Connections;
+using Taxora.Application.Documents;
 using static Taxora.Api.Accounting.DocumentReadModel;
 
 namespace Taxora.Api.Accounting;
@@ -101,34 +102,19 @@ public static class AccountingDocumentEndpoints
             return Results.Ok(docs.Select(Dto));
         });
 
-        // One tenant-scoped snapshot supplies both the collapsed and expanded month.
-        // Never return a partial total from a truncated document set.
-        api.MapGet("/cost-months", async (int year, HttpContext http, TaxoraDb db, CancellationToken ct) =>
+        api.MapGet("/cost-months", async (int year, HttpContext http, TaxoraDb db,
+            MonthlyCostOverview overview, CancellationToken ct) =>
         {
             var owner = await Owner(http, db, ct);
             if (owner is null) return Results.Forbid();
             http.Response.Headers.CacheControl = "no-store";
-            if (year < 2000 || year > DateTime.UtcNow.Year + 1) return Results.BadRequest();
-            var start = new DateOnly(year,1,1);
-            var end = start.AddYears(1);
-            var docs = await db.AccountingDocuments.AsNoTracking()
-                .Where(d => d.OrganizationId == owner.Value.Organization && d.ExcludedAt == null &&
-                    d.Period >= start && d.Period < end)
-                .OrderByDescending(d => d.CreatedAt).ThenBy(d => d.Id).Take(10001).ToListAsync(ct);
-            if (docs.Count > 10000) return Results.BadRequest(new {code="document_summary_limit"});
-            var byMonth = docs.ToLookup(d => d.Period!.Value.Month);
-            var months = Enumerable.Range(1,12).Select(month =>
+            var result = await overview.ExecuteAsync(owner.Value.Organization, year, ct);
+            return result.Error switch
             {
-                var rows = byMonth[month].ToArray();
-                var summary = MonthlyCostPolicy.Calculate(rows.Select(d => new MonthlyCostDocument(
-                    d.Id,d.Revision,d.AnalysisState,d.Status,d.Supplier,d.DocumentDate,d.GrossAmount,d.Currency,
-                    !string.IsNullOrEmpty(d.IncomeStatementJson),CostAssessment(d))));
-                return new {
-                    month = $"{year:D4}-{month:D2}", summary,
-                    documents = rows.Select(d => new { d.Id,d.Revision,d.AnalysisState,d.Status }).ToArray()
-                };
-            }).ToArray();
-            return Results.Ok(months);
+                MonthlyCostOverviewError.InvalidYear => Results.BadRequest(),
+                MonthlyCostOverviewError.DocumentSummaryLimit => Results.BadRequest(new { code = "document_summary_limit" }),
+                _ => Results.Ok(result.Months)
+            };
         });
 
         api.MapPost("", async (HttpContext http, IAntiforgery antiforgery, TaxoraDb db,
