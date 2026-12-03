@@ -227,7 +227,7 @@ public static class AgencyDocumentEndpoints
         });
 
         api.MapPost("/{id:guid}/posting-hint", async (Guid org, Guid id, ReopenInput input, HttpContext http,
-            IAntiforgery csrf, TaxoraDb db, AccountingAnalyzer analyzer, CancellationToken ct) =>
+            IAntiforgery csrf, TaxoraDb db, IAccountingAnalyzer analyzer, CancellationToken ct) =>
         {
             var uid = UserId(http);
             if (uid is null) return Results.Unauthorized();

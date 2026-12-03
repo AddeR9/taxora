@@ -1,14 +1,8 @@
 using Amazon.S3;
 using Amazon.S3.Model;
+using Microsoft.Extensions.Configuration;
 
 namespace Taxora.Api.Accounting;
-
-public interface IAccountingObjectStore
-{
-    bool IsConfigured { get; }
-    Task PutAsync(string key, byte[] content, string contentType, CancellationToken ct);
-    Task<byte[]> ReadAsync(string key, CancellationToken ct);
-}
 
 // No public URLs or client-side credentials; originals are accessed through authorized API endpoints.
 public sealed class S3AccountingObjectStore(IConfiguration configuration) : IAccountingObjectStore

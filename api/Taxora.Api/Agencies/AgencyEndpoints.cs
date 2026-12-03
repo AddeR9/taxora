@@ -117,7 +117,7 @@ public static class AgencyEndpoints
 
         // Used when the firm does not exist in the directory.
         account.MapPost("/invite-email", async (InviteAgencyEmailRequest input, HttpContext ctx,
-            IAntiforgery csrf, TaxoraDb db, AgencyInvitationSender sender, CancellationToken ct) =>
+            IAntiforgery csrf, TaxoraDb db, IAgencyInvitationSender sender, CancellationToken ct) =>
         {
             if (!await ValidCsrf(ctx, csrf)) return Results.BadRequest(new { message = "Uppdatera sidan och försök igen." });
             var uid = CurrentUser(ctx);
@@ -261,7 +261,7 @@ public static class AgencyEndpoints
         // with the invited address and explicitly accept before an active link is created.
         agency.MapPost("/{agencyId:guid}/invite-customer", async (Guid agencyId,
             InviteCustomerRequest input, HttpContext ctx, IAntiforgery csrf, TaxoraDb db,
-            AgencyInvitationSender sender, CancellationToken ct) =>
+            IAgencyInvitationSender sender, CancellationToken ct) =>
         {
             if (!await ValidCsrf(ctx, csrf)) return Results.BadRequest(new { message = "Uppdatera sidan och försök igen." });
             var uid = CurrentUser(ctx);

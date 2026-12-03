@@ -688,3 +688,5 @@ await MonthlyCostOverviewChecks.RunAsync();
 await BankCostOverviewChecks.RunAsync();
 
 PersistenceArchitectureChecks.Run();
+
+await IntegrationBoundaryChecks.RunAsync();
