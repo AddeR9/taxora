@@ -694,3 +694,5 @@ await IntegrationBoundaryChecks.RunAsync();
 await SaveBankReviewsChecks.RunAsync();
 
 await BankReconciliationChecks.RunAsync();
+
+SharedExpensePostingChecks.Run();

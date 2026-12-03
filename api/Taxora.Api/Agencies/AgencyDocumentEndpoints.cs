@@ -36,10 +36,6 @@ public static class AgencyDocumentEndpoints
     private static bool ValidAmount(decimal? value) =>
         value is decimal v && v >= -9999999999999999m && v <= 9999999999999999m && decimal.Round(v, 2) == v;
 
-    // Initial bounded scope: ordinary positive SEK expense; no loan, asset, split or reverse-charge posting.
-    private static readonly HashSet<string> ExpenseAccounts = new() { "5611", "5612", "5613", "5615", "5616", "5619", "6212", "6530" };
-    private static readonly HashSet<string> PaymentAccounts = new() { "1930", "2440" };
-
     private static Task<Guid?> WriterAgency(TaxoraDb db, Guid uid, Guid org, CancellationToken ct) =>
         db.AgencyClientLinks.Where(l => l.OrganizationId == org && l.Status == "active" &&
             db.AgencyMembers.Any(m => m.AgencyId == l.AgencyId && m.UserId == uid && (m.Role == "owner" || m.Role == "admin")))
@@ -257,17 +253,18 @@ public static class AgencyDocumentEndpoints
             if (!await csrf.IsRequestValidAsync(http) || !input.Confirmed) return Results.BadRequest();
             var agency = await WriterAgency(db, uid.Value, org, ct);
             if (agency is null) return Results.Forbid();
-            if (input.ExpenseAccount is null || !ExpenseAccounts.Contains(input.ExpenseAccount) ||
-                input.PaymentAccount is null || !PaymentAccounts.Contains(input.PaymentAccount) ||
-                !ValidAmount(input.DeductibleVat) || input.DeductibleVat < 0)
+            if (!ExpensePostingPolicy.IsExpenseAccount(input.ExpenseAccount) ||
+                !ExpensePostingPolicy.IsAgencyPaymentAccount(input.PaymentAccount) ||
+                input.DeductibleVat is not decimal confirmedVat || !ExpensePostingPolicy.IsValidMoney(confirmedVat))
                 return Results.BadRequest(new { message = "Välj konton och ange avdragsgill moms." });
             var target = WriterScope(db, uid.Value, org, agency.Value).Where(d => d.Id == id &&
                 d.Revision == input.Revision && d.Status == "reviewed" && d.AnalysisState != "manual_akarnet" && d.IncomeStatementJson == null && d.AnalysisState != "income_review" && d.PostingJson == null &&
                 d.PostingHintState != "queued" && d.PostingHintState != "processing" && d.Period != null && d.Currency == "SEK" && (d.Kind == "receipt" || d.Kind == "invoice"));
             var doc = await target.AsNoTracking().FirstOrDefaultAsync(ct);
             if (doc is null) return Results.Conflict(new { message = "Underlaget har ändrats eller stöds inte av den enkla konteringen." });
-            if (doc.GrossAmount is not decimal gross || gross <= 0 || doc.VatAmount is not decimal vat ||
-                vat < 0 || vat > gross || input.DeductibleVat!.Value > vat || input.DeductibleVat.Value >= gross)
+            if (doc.GrossAmount is not decimal gross || doc.VatAmount is not decimal vat ||
+                !ExpensePostingPolicy.HasValidSourceBounds(gross, vat) ||
+                !ExpensePostingPolicy.IsValidDeductibleVat(gross, vat, confirmedVat))
                 return Results.BadRequest(new { message = "Kontrollera belopp och avdragsgill moms. Avancerad kontering stöds ännu inte." });
             if(doc.PostingHintsJson!=null)
             {
@@ -278,13 +275,11 @@ public static class AgencyDocumentEndpoints
                     (LeaseRules.Breakdown(hint.InvoiceLines,gross) is null||hint.LeaseConfirmation is null||input.ExpenseAccount!="5615"))
                     return Results.Conflict(new {message="Leasingunderlaget kräver särskild bedömning innan kontering."});
             }
-            var deductible = input.DeductibleVat.Value;
-            var lines = new List<PostingLine> { new(input.ExpenseAccount, gross - deductible, 0) };
-            if (deductible > 0) lines.Add(new("2641", deductible, 0));
-            lines.Add(new(input.PaymentAccount, 0, gross));
-            if (lines.Sum(l => l.Debit) != lines.Sum(l => l.Credit)) return Results.BadRequest();
-            var posting = JsonSerializer.Serialize(new ApprovedPosting(input.ExpenseAccount, input.PaymentAccount,
-                deductible, lines.ToArray(), uid.Value, agency.Value, DateTimeOffset.UtcNow), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            var draft = ExpensePostingPolicy.BuildLines(gross, vat, input.ExpenseAccount, input.PaymentAccount, confirmedVat);
+            if (!ExpensePostingPolicy.IsBalanced(draft)) return Results.BadRequest();
+            var lines = draft.Select(line => new PostingLine(line.Account, line.Debit, line.Credit)).ToArray();
+            var posting = JsonSerializer.Serialize(new ApprovedPosting(input.ExpenseAccount!, input.PaymentAccount!,
+                confirmedVat, lines, uid.Value, agency.Value, DateTimeOffset.UtcNow), new JsonSerializerOptions(JsonSerializerDefaults.Web));
             var count = await target.ExecuteUpdateAsync(s => s.SetProperty(d => d.PostingJson, posting)
                 .SetProperty(d => d.Revision, Guid.NewGuid()), ct);
             return count == 1 ? Results.Ok(new { message = "Konteringsförslaget har godkänts. Det är inte bokfört." })
