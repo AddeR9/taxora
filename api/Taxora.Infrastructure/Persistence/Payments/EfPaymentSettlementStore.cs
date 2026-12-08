@@ -71,9 +71,7 @@ public sealed class EfPaymentSettlementStore(DbContextOptions<TaxoraDb> options)
             await tx.CommitAsync(ct);
             return new(SettlementWriteError.None);
         }
-        catch (DbUpdateException ex) when (ex.InnerException is PostgresException pg && IsConflict(pg))
-        { return new(SettlementWriteError.Conflict); }
-        catch (PostgresException ex) when (IsConflict(ex))
+        catch (Exception ex) when (IsConflict(ex))
         { return new(SettlementWriteError.Conflict); }
     }
 
@@ -128,7 +126,7 @@ public sealed class EfPaymentSettlementStore(DbContextOptions<TaxoraDb> options)
             await tx.CommitAsync(ct);
             return new(SettlementWriteError.None);
         }
-        catch (PostgresException ex) when (IsConflict(ex))
+        catch (Exception ex) when (IsConflict(ex))
         { return new(SettlementWriteError.Conflict); }
     }
 
@@ -157,5 +155,10 @@ public sealed class EfPaymentSettlementStore(DbContextOptions<TaxoraDb> options)
         PaymentPersistenceMapper.ToDomain(row.Allocation, PaymentPersistenceMapper.ToDomain(row.Payment),
             PaymentPersistenceMapper.ToDomain(row.Document));
 
-    private static bool IsConflict(PostgresException ex) => ex.SqlState is "23505" or "40001" or "40P01";
+    private static bool IsConflict(Exception ex) => ex switch
+    {
+        PostgresException pg => pg.SqlState is "23505" or "40001" or "40P01",
+        DbUpdateException or InvalidOperationException when ex.InnerException is { } inner => IsConflict(inner),
+        _ => false
+    };
 }

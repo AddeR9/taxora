@@ -64,9 +64,7 @@ public sealed class EfAccountingEventStore(DbContextOptions<TaxoraDb> options) :
             await tx.CommitAsync(ct);
             return new(AccountingEventRegistrationError.None, AccountingEventPersistenceMapper.ToDomain(record));
         }
-        catch (DbUpdateException ex) when (ex.InnerException is PostgresException pg && IsConflict(pg))
-        { return new(AccountingEventRegistrationError.Conflict); }
-        catch (PostgresException ex) when (IsConflict(ex))
+        catch (Exception ex) when (IsConflict(ex))
         { return new(AccountingEventRegistrationError.Conflict); }
     }
 
@@ -77,5 +75,10 @@ public sealed class EfAccountingEventStore(DbContextOptions<TaxoraDb> options) :
         a.Direction == b.Direction && a.Amount == b.Amount && a.OccurredOn == b.OccurredOn &&
         a.EvidenceConfirmedBy == b.EvidenceConfirmedBy && a.EvidenceConfirmedAt == b.EvidenceConfirmedAt;
 
-    private static bool IsConflict(PostgresException ex) => ex.SqlState is "23505" or "40001" or "40P01";
+    private static bool IsConflict(Exception ex) => ex switch
+    {
+        PostgresException pg => pg.SqlState is "23505" or "40001" or "40P01",
+        DbUpdateException or InvalidOperationException when ex.InnerException is { } inner => IsConflict(inner),
+        _ => false
+    };
 }
