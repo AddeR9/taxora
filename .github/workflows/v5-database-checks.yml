@@ -61,6 +61,12 @@ jobs:
         run: dotnet ef database update --configuration Release --no-build --project api/Taxora.Infrastructure/Taxora.Infrastructure.csproj --startup-project api/Taxora.Api/Taxora.Api.csproj
       - name: Verify payment persistence constraints on fresh database
         run: docker exec -i ${{ job.services.postgres.id }} psql -U taxora -d taxora -v ON_ERROR_STOP=1 < api/Taxora.Api/TestFixtures/payment-persistence-verify.sql
+      - name: Create isolated payment settlement test database
+        run: docker exec ${{ job.services.postgres.id }} psql -U taxora -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE taxora_payments TEMPLATE taxora;'
+      - name: Verify transactional payment settlement use cases on disposable PostgreSQL
+        env:
+          TAXORA_PAYMENT_TEST_DB: Host=localhost;Port=5432;Database=taxora_payments;Username=taxora;Password=ci_only_not_production
+        run: dotnet run --configuration Release --project tests/ExpenseValidationChecks/ExpenseValidationChecks.csproj
       - name: Check non-granting customer invitations on clean database
         run: docker exec -i ${{ job.services.postgres.id }} psql -U taxora -d taxora -v ON_ERROR_STOP=1 < api/Taxora.Api/TestFixtures/agency-invitations-verify.sql
       - name: Check SyncRun states, tenant isolation and retry constraints
