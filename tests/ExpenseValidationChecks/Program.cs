@@ -706,3 +706,6 @@ PaymentPersistenceMappingChecks.Run();
 AccountingEventDomainChecks.Run();
 
 FiscalPeriodDomainChecks.Run();
+
+if (Environment.GetEnvironmentVariable("TAXORA_PAYMENT_TEST_DB") is { Length: > 0 } paymentTestConnection)
+    await PaymentSettlementStoreChecks.RunAsync(paymentTestConnection);
