@@ -5,7 +5,7 @@ namespace Taxora.Application.Payments;
 public enum SettlementWriteError
 {
     None, InvalidRequest, NotAuthorized, NotFound, RevisionUnavailable,
-    Rejected, Conflict, AlreadyReleased, InvalidHistory
+    Rejected, Conflict, AlreadyReleased, InvalidHistory, EventRegistered
 }
 
 public sealed record SettlementWriteResult(SettlementWriteError Error,

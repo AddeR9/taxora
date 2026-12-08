@@ -19,6 +19,7 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
     public DbSet<OrganizationSubscription> OrganizationSubscriptions => Set<OrganizationSubscription>();
     public DbSet<SubscriptionChange> SubscriptionChanges => Set<SubscriptionChange>();
     public DbSet<SyncRun> SyncRuns => Set<SyncRun>();
+    public DbSet<AccountingEventRecord> AccountingEvents => Set<AccountingEventRecord>();
     public DbSet<PaymentRecord> Payments => Set<PaymentRecord>();
     public DbSet<SettlementDocumentRecord> SettlementDocuments => Set<SettlementDocumentRecord>();
     public DbSet<PaymentAllocationRecord> PaymentAllocations => Set<PaymentAllocationRecord>();
@@ -75,6 +76,7 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
         modelBuilder.ApplyConfiguration(new PaymentRecordConfiguration());
         modelBuilder.ApplyConfiguration(new SettlementDocumentRecordConfiguration());
         modelBuilder.ApplyConfiguration(new PaymentAllocationRecordConfiguration());
+        modelBuilder.ApplyConfiguration(new AccountingEventRecordConfiguration());
         modelBuilder.ApplyConfiguration(new SubscriptionChangeConfiguration());
     }
 }

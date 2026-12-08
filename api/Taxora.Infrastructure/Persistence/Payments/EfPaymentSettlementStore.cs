@@ -96,6 +96,12 @@ public sealed class EfPaymentSettlementStore(DbContextOptions<TaxoraDb> options)
             {
                 allocation = Restore(row);
                 if (!allocation.IsActive) return new(SettlementWriteError.AlreadyReleased);
+                // Registration reads the active allocation in its own serializable
+                // transaction; this predicate read and release update cannot both
+                // commit against a competing event registration.
+                if (await db.AccountingEvents.AnyAsync(e => e.OrganizationId == command.OrganizationId &&
+                    e.AllocationId == command.AllocationId, ct))
+                    return new(SettlementWriteError.EventRegistered);
                 if (command.ReleasedAt < allocation.ConfirmedAt)
                     return new(SettlementWriteError.InvalidRequest);
                 var released = release(allocation);
