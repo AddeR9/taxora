@@ -24,12 +24,18 @@ public sealed class FiscalPeriod
         if (month is < 1 or > 12) throw new ArgumentOutOfRangeException(nameof(month));
         if (revision == Guid.Empty) throw new ArgumentException("Period revision is required.", nameof(revision));
 
+        if (lockedBy.HasValue != lockedAt.HasValue || lockedBy == Guid.Empty || lockedAt == default(DateTimeOffset))
+            throw new ArgumentException("Lock requires valid actor and timestamp.");
         FiscalYear = fiscalYear;
         Month = month;
         Revision = revision;
         LockedBy = lockedBy;
         LockedAt = lockedAt;
     }
+
+    // Restore a historical period snapshot without changing its revision.
+    public static FiscalPeriod Restore(FiscalYear fiscalYear, int month, Guid revision,
+        Guid? lockedBy, DateTimeOffset? lockedAt) => new(fiscalYear, month, revision, lockedBy, lockedAt);
 
     public bool Contains(DateOnly date) => date >= Start && date <= End;
 

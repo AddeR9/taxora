@@ -84,6 +84,10 @@ internal static class PersistenceArchitectureChecks
         Check(mappedTypes.Contains(typeof(PaymentRecord)) && mappedTypes.Contains(typeof(SettlementDocumentRecord)) && mappedTypes.Contains(typeof(PaymentAllocationRecord)), "payment records mapped in infrastructure");
         Check(ids.Contains("20261208120000_AccountingEventPersistence", StringComparer.Ordinal) &&
             mappedTypes.Contains(typeof(AccountingEventRecord)), "accounting event persistence discovered");
+        Check(ids.Contains("20261208130000_PostingAndFiscalPersistence", StringComparer.Ordinal) &&
+            mappedTypes.Contains(typeof(FiscalYearRecord)) && mappedTypes.Contains(typeof(FiscalPeriodRecord)) &&
+            mappedTypes.Contains(typeof(PostingRecord)) && mappedTypes.Contains(typeof(PostingLineRecord)),
+            "posting and fiscal persistence discovered");
         Check(!assembly.GetReferencedAssemblies().Any(a => a.Name == "Taxora.Api"),
             "infrastructure has no reverse dependency on API");
         Console.WriteLine("Persistence architecture and migration discovery checks passed.");

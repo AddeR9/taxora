@@ -9,6 +9,7 @@ internal sealed class AccountingEventRecordConfiguration : IEntityTypeConfigurat
     public void Configure(EntityTypeBuilder<AccountingEventRecord> entity)
     {
         entity.HasKey(x => x.Id);
+        entity.HasAlternateKey(x => new { x.OrganizationId, x.Id }).HasName("AK_AccountingEvents_TenantId");
         entity.Property(x => x.Id).ValueGeneratedNever();
         entity.Property(x => x.Amount).HasColumnType("numeric");
         entity.HasIndex(x => new { x.OrganizationId, x.AllocationId }).IsUnique();
