@@ -18,6 +18,24 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
 
         NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+        modelBuilder.Entity<BankSettlementSourceRecord>(b =>
+        {
+            b.Property<Guid>("OrganizationId").ValueGeneratedNever().HasColumnType("uuid");
+            b.Property<Guid>("PaymentId").ValueGeneratedNever().HasColumnType("uuid");
+            b.Property<int>("Direction").HasColumnType("integer");
+            b.Property<Guid>("LinkId").HasColumnType("uuid");
+            b.Property<Guid>("TransactionId").HasColumnType("uuid");
+            b.Property<int>("ReviewVersion").HasColumnType("integer");
+            b.HasKey("OrganizationId", "PaymentId");
+            b.HasIndex("LinkId").IsUnique();
+            b.HasIndex("TransactionId").IsUnique();
+            b.HasIndex("OrganizationId", "PaymentId", "Direction").HasDatabaseName("IX_BankSettlementSources_Payment");
+            b.ToTable("BankSettlementSources", t =>
+            {
+                t.HasCheckConstraint("CK_BankSettlementSources_Direction", "\"Direction\" = 0");
+                t.HasCheckConstraint("CK_BankSettlementSources_Review", "\"ReviewVersion\" > 0");
+            });
+        });
         modelBuilder.Entity<FiscalYearRecord>(b =>
         {
             b.Property<Guid>("Id").ValueGeneratedNever().HasColumnType("uuid");
@@ -2456,6 +2474,12 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
         modelBuilder.Entity<PostingLineRecord>(b =>
         {
             b.HasOne<PostingRecord>().WithMany().HasForeignKey("OrganizationId", "PostingId").HasPrincipalKey("OrganizationId", "Id").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_PostingProposalLines_Proposals").IsRequired();
+        });
+        modelBuilder.Entity<BankSettlementSourceRecord>(b =>
+        {
+            b.HasOne<PaymentRecord>().WithMany().HasForeignKey("OrganizationId", "PaymentId", "Direction").HasPrincipalKey("OrganizationId", "Id", "Direction").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_BankSettlementSources_Payments").IsRequired();
+            b.HasOne<BankDocumentLink>().WithMany().HasForeignKey("LinkId").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_BankSettlementSources_Links").IsRequired();
+            b.HasOne<BankImportTransaction>().WithMany().HasForeignKey("TransactionId").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_BankSettlementSources_Transactions").IsRequired();
         });
     }
 }

@@ -1,3 +1,4 @@
+using Taxora.Domain.Accounting;
 using Taxora.Application.Accounting;
 using Taxora.Infrastructure.Persistence.Accounting;
 using Microsoft.EntityFrameworkCore;
@@ -178,5 +179,6 @@ internal static class PaymentSettlementStoreChecks
         Check(!eventRows.Any(x => x.AllocationId == winner.Id) || raceRow.ReleasedAt == null,
             "no persisted event with released source");
         Console.WriteLine("PostgreSQL accounting event registration checks passed.");
+        await AccountingWorkspaceChecks.RunAsync(options, org, owner, viewer, outsider, registered.Event!);
     }
 }
