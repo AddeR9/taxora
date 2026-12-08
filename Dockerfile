@@ -12,8 +12,14 @@ RUN VITE_TAXORA_STAGING_PREVIEW=false npm run build
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS backend
 WORKDIR /src
 COPY api/Taxora.Api/Taxora.Api.csproj api/Taxora.Api/
+COPY api/Taxora.Domain/Taxora.Domain.csproj api/Taxora.Domain/
+COPY api/Taxora.Application/Taxora.Application.csproj api/Taxora.Application/
+COPY api/Taxora.Infrastructure/Taxora.Infrastructure.csproj api/Taxora.Infrastructure/
 RUN dotnet restore api/Taxora.Api/Taxora.Api.csproj
 COPY api/Taxora.Api/ api/Taxora.Api/
+COPY api/Taxora.Domain/ api/Taxora.Domain/
+COPY api/Taxora.Application/ api/Taxora.Application/
+COPY api/Taxora.Infrastructure/ api/Taxora.Infrastructure/
 RUN dotnet publish api/Taxora.Api/Taxora.Api.csproj -c Release -o /publish --no-restore
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime

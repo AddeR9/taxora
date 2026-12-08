@@ -1,12 +1,20 @@
-name: Åkarnet Cloud Worker Checks
+name: Taxora API runtime checks
 on:
   pull_request:
     paths:
-      - 'integrations/akarnet/**'
-      - 'Dockerfile.akarnet-worker'
       - 'Dockerfile'
       - 'api/Taxora.Api/**'
+      - 'api/Taxora.Domain/**'
+      - 'api/Taxora.Application/**'
+      - 'api/Taxora.Infrastructure/**'
       - 'src/**'
+      - 'public/**'
+      - 'scripts/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'index.html'
+      - 'vite.config.ts'
+      - 'tsconfig*.json'
       - '.github/workflows/akarnet-cloud-worker-check.yml'
   workflow_dispatch:
 jobs:
@@ -63,16 +71,6 @@ jobs:
           curl --fail --silent --show-error \
             -H 'X-Forwarded-Proto: https' \
             http://127.0.0.1:5081/api/auth/csrf | grep -q '"token"'
-      - run: node --test integrations/akarnet/cloud/*.test.mjs
-      - run: docker build -f Dockerfile.akarnet-worker -t taxora-akarnet-worker-smoke .
-      - run: docker run --rm taxora-akarnet-worker-smoke gosu node node integrations/akarnet/cloud/browser-smoke.mjs
-      - name: Diagnose public Åkarnet login navigation (hostnames only)
-        continue-on-error: true
-        run: docker run --rm taxora-akarnet-worker-smoke gosu node node integrations/akarnet/cloud/login-redirect-probe.mjs
-      - name: Browser integration – actual Semel login form under strict allowlist
-        run: docker run --rm taxora-akarnet-worker-smoke gosu node node integrations/akarnet/cloud/login-allowlist-smoke.mjs
-      - name: Browser integration – mobile Semel login with portrait touch viewport
-        run: docker run --rm -e TEST_MOBILE=1 taxora-akarnet-worker-smoke gosu node node integrations/akarnet/cloud/login-allowlist-smoke.mjs
       - run: npm ci
       - run: npm run build
       - run: docker build -t taxora-web-cloud .

@@ -7,6 +7,9 @@ on:
       - 'package.json'
       - 'package-lock.json'
       - 'api/Taxora.Api/**'
+      - 'api/Taxora.Domain/**'
+      - 'api/Taxora.Application/**'
+      - 'api/Taxora.Infrastructure/**'
       - 'tests/ExpenseValidationChecks/**'
       - '.github/workflows/expense-validation-checks.yml'
   workflow_dispatch:

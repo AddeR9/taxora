@@ -7,6 +7,8 @@ using Microsoft.EntityFrameworkCore;
 using Taxora.Api.Accounting;
 using Taxora.Api.Connections;
 using Taxora.Api.Data;
+using Taxora.Application.Documents;
+using static Taxora.Infrastructure.Persistence.Documents.AgencyDocumentQueries;
 
 namespace Taxora.Api.Agencies;
 
@@ -23,32 +25,11 @@ public sealed record ApprovedPosting(string ExpenseAccount, string PaymentAccoun
 
 public static class AgencyDocumentEndpoints
 {
-    // The active link and membership are checked inside every document query, including the conditional review write.
-    private static IQueryable<AccountingDocument> Visible(TaxoraDb db, Guid uid, Guid org, bool write = false) =>
-        db.AccountingDocuments.Where(d => d.OrganizationId == org && d.ExcludedAt == null &&
-            db.AgencyClientLinks.Any(l => l.OrganizationId == d.OrganizationId && l.Status == "active" &&
-                db.AgencyMembers.Any(m => m.AgencyId == l.AgencyId && m.UserId == uid &&
-                    (!write || m.Role == "owner" || m.Role == "admin"))));
-
     private static Guid? UserId(HttpContext http) =>
         Guid.TryParse(http.User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
 
     private static bool ValidAmount(decimal? value) =>
         value is decimal v && v >= -9999999999999999m && v <= 9999999999999999m && decimal.Round(v, 2) == v;
-
-    // Initial bounded scope: ordinary positive SEK expense; no loan, asset, split or reverse-charge posting.
-    private static readonly HashSet<string> ExpenseAccounts = new() { "5611", "5612", "5613", "5615", "5616", "5619", "6212", "6530" };
-    private static readonly HashSet<string> PaymentAccounts = new() { "1930", "2440" };
-
-    private static Task<Guid?> WriterAgency(TaxoraDb db, Guid uid, Guid org, CancellationToken ct) =>
-        db.AgencyClientLinks.Where(l => l.OrganizationId == org && l.Status == "active" &&
-            db.AgencyMembers.Any(m => m.AgencyId == l.AgencyId && m.UserId == uid && (m.Role == "owner" || m.Role == "admin")))
-            .Select(l => l.AgencyId).FirstOrDefaultAsync(ct);
-
-    private static IQueryable<AccountingDocument> WriterScope(TaxoraDb db, Guid uid, Guid org, Guid agency) =>
-        Visible(db, uid, org, true).Where(d => db.AgencyClientLinks.Any(l =>
-            l.OrganizationId == org && l.Status == "active" && l.AgencyId == agency &&
-            db.AgencyMembers.Any(m => m.AgencyId == agency && m.UserId == uid && (m.Role == "owner" || m.Role == "admin"))));
 
     public static void MapAgencyDocumentEndpoints(this WebApplication app)
     {
@@ -227,7 +208,7 @@ public static class AgencyDocumentEndpoints
         });
 
         api.MapPost("/{id:guid}/posting-hint", async (Guid org, Guid id, ReopenInput input, HttpContext http,
-            IAntiforgery csrf, TaxoraDb db, AccountingAnalyzer analyzer, CancellationToken ct) =>
+            IAntiforgery csrf, TaxoraDb db, IAccountingAnalyzer analyzer, CancellationToken ct) =>
         {
             var uid = UserId(http);
             if (uid is null) return Results.Unauthorized();
@@ -250,45 +231,27 @@ public static class AgencyDocumentEndpoints
         });
 
         api.MapPost("/{id:guid}/posting", async (Guid org, Guid id, PostingInput input, HttpContext http,
-            IAntiforgery csrf, TaxoraDb db, CancellationToken ct) =>
+            IAntiforgery csrf, ApproveExpensePosting approve, CancellationToken ct) =>
         {
             var uid = UserId(http);
             if (uid is null) return Results.Unauthorized();
-            if (!await csrf.IsRequestValidAsync(http) || !input.Confirmed) return Results.BadRequest();
-            var agency = await WriterAgency(db, uid.Value, org, ct);
-            if (agency is null) return Results.Forbid();
-            if (input.ExpenseAccount is null || !ExpenseAccounts.Contains(input.ExpenseAccount) ||
-                input.PaymentAccount is null || !PaymentAccounts.Contains(input.PaymentAccount) ||
-                !ValidAmount(input.DeductibleVat) || input.DeductibleVat < 0)
-                return Results.BadRequest(new { message = "Välj konton och ange avdragsgill moms." });
-            var target = WriterScope(db, uid.Value, org, agency.Value).Where(d => d.Id == id &&
-                d.Revision == input.Revision && d.Status == "reviewed" && d.AnalysisState != "manual_akarnet" && d.IncomeStatementJson == null && d.AnalysisState != "income_review" && d.PostingJson == null &&
-                d.PostingHintState != "queued" && d.PostingHintState != "processing" && d.Period != null && d.Currency == "SEK" && (d.Kind == "receipt" || d.Kind == "invoice"));
-            var doc = await target.AsNoTracking().FirstOrDefaultAsync(ct);
-            if (doc is null) return Results.Conflict(new { message = "Underlaget har ändrats eller stöds inte av den enkla konteringen." });
-            if (doc.GrossAmount is not decimal gross || gross <= 0 || doc.VatAmount is not decimal vat ||
-                vat < 0 || vat > gross || input.DeductibleVat!.Value > vat || input.DeductibleVat.Value >= gross)
-                return Results.BadRequest(new { message = "Kontrollera belopp och avdragsgill moms. Avancerad kontering stöds ännu inte." });
-            if(doc.PostingHintsJson!=null)
+            if (!await csrf.IsRequestValidAsync(http)) return Results.BadRequest();
+            var result = await approve.ExecuteAsync(uid.Value, org, id,
+                new(input.Revision, input.ExpenseAccount, input.PaymentAccount, input.DeductibleVat, input.Confirmed), ct);
+            return result switch
             {
-                PostingHint? hint;
-                try{hint=JsonSerializer.Deserialize<PostingHint>(doc.PostingHintsJson,new JsonSerializerOptions(JsonSerializerDefaults.Web));}
-                catch(JsonException){return Results.Conflict(new {message="Klassificeringen behöver granskas."});}
-                if(hint is not null && (LeaseRules.IsLease(hint.Category,hint.InvoiceLines)||hint.ExpenseAccount=="5615") &&
-                    (LeaseRules.Breakdown(hint.InvoiceLines,gross) is null||hint.LeaseConfirmation is null||input.ExpenseAccount!="5615"))
-                    return Results.Conflict(new {message="Leasingunderlaget kräver särskild bedömning innan kontering."});
-            }
-            var deductible = input.DeductibleVat.Value;
-            var lines = new List<PostingLine> { new(input.ExpenseAccount, gross - deductible, 0) };
-            if (deductible > 0) lines.Add(new("2641", deductible, 0));
-            lines.Add(new(input.PaymentAccount, 0, gross));
-            if (lines.Sum(l => l.Debit) != lines.Sum(l => l.Credit)) return Results.BadRequest();
-            var posting = JsonSerializer.Serialize(new ApprovedPosting(input.ExpenseAccount, input.PaymentAccount,
-                deductible, lines.ToArray(), uid.Value, agency.Value, DateTimeOffset.UtcNow), new JsonSerializerOptions(JsonSerializerDefaults.Web));
-            var count = await target.ExecuteUpdateAsync(s => s.SetProperty(d => d.PostingJson, posting)
-                .SetProperty(d => d.Revision, Guid.NewGuid()), ct);
-            return count == 1 ? Results.Ok(new { message = "Konteringsförslaget har godkänts. Det är inte bokfört." })
-                : Results.Conflict(new { message = "Underlaget har ändrats. Uppdatera listan." });
+                ApproveExpenseError.None => Results.Ok(new { message = "Konteringsförslaget har godkänts. Det är inte bokfört." }),
+                ApproveExpenseError.InvalidRequest => Results.BadRequest(),
+                ApproveExpenseError.Forbidden => Results.Forbid(),
+                ApproveExpenseError.InvalidAccounts => Results.BadRequest(new { message = "Välj konton och ange avdragsgill moms." }),
+                ApproveExpenseError.SourceChanged => Results.Conflict(new { message = "Underlaget har ändrats eller stöds inte av den enkla konteringen." }),
+                ApproveExpenseError.InvalidAmounts => Results.BadRequest(new { message = "Kontrollera belopp och avdragsgill moms. Avancerad kontering stöds ännu inte." }),
+                ApproveExpenseError.InvalidClassification => Results.Conflict(new { message = "Klassificeringen behöver granskas." }),
+                ApproveExpenseError.LeaseReviewRequired => Results.Conflict(new { message = "Leasingunderlaget kräver särskild bedömning innan kontering." }),
+                ApproveExpenseError.Unbalanced => Results.BadRequest(),
+                ApproveExpenseError.WriteConflict => Results.Conflict(new { message = "Underlaget har ändrats. Uppdatera listan." }),
+                _ => throw new ArgumentOutOfRangeException(nameof(result))
+            };
         });
 
         api.MapPost("/{id:guid}/reopen", async (Guid org, Guid id, ReopenInput input, HttpContext http,

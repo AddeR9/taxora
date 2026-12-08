@@ -5,6 +5,9 @@ on:
     paths:
       - 'src/**'
       - 'api/Taxora.Api/Accounting/**'
+      - 'api/Taxora.Domain/**'
+      - 'api/Taxora.Application/**'
+      - 'api/Taxora.Infrastructure/**'
       - 'api/Taxora.Api/Admin/**'
       - 'api/Taxora.Api/Connections/**'
       - 'api/Taxora.Api/Agencies/**'

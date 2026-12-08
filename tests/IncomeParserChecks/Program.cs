@@ -85,6 +85,9 @@ static byte[] MakePdf(string text)
     pdf.Append("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n").Append(xref).Append("\n%%EOF\n");
     return encoding.GetBytes(pdf.ToString());
 }
+Check(typeof(IncomePdfReader).Assembly.GetName().Name == "Taxora.Infrastructure" &&
+    typeof(UberMonthlySummaryParser).Assembly == typeof(IncomePdfReader).Assembly,
+    "PDF and income parsers are production infrastructure adapters");
 var uberPdf = MakePdf(uber);
 var boltPdf = MakePdf(bolt);
 Check(IncomePdfReader.ReadPoppler(uberPdf).Statement == a, "Uber PDF Poppler extraction");

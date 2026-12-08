@@ -4,6 +4,9 @@ using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Taxora.Api.Data;
+using Taxora.Application.Banking;
+using Taxora.Infrastructure.Persistence.Banking;
+using static Taxora.Api.Accounting.BankTransactionQueries;
 
 namespace Taxora.Api.Accounting;
 
@@ -29,42 +32,37 @@ public static class BankImportEndpoints
     public sealed record ReleaseInput(Guid LinkId,bool Confirmed);
     public sealed record ReviewRequest(ReviewInput[]? Rows, bool Confirmed);
     public sealed record ManualInput(Guid Id, DateOnly ExpenseDate, string? Merchant, decimal Amount, string? Category, string? Payment, Guid? DocumentId, string? Note, bool Confirmed);
+    private static BankReviewInput[]? ReviewRows(ReviewRequest input) =>
+        input.Rows?.Select(row => row is null ? null! :
+            new BankReviewInput(row.TransactionId, row.Version, row.Decision, row.Category, row.BusinessAmount)).ToArray();
+
+    private static IResult ReviewResult(BankReviewResult result) => result.Error switch
+    {
+        BankReviewError.None => Results.Ok(new { count = result.Count }),
+        BankReviewError.NotFound => Results.NotFound(),
+        BankReviewError.ReviewChanged => Results.Conflict(new { code = "review_changed" }),
+        BankReviewError.InvalidReview => Results.BadRequest(new { code = "invalid_review" }),
+        BankReviewError.InvalidRequest => Results.BadRequest(),
+        _ => throw new ArgumentOutOfRangeException(nameof(result))
+    };
+
+    private static IResult LinkResult(BankLinkResult result) => result.Error switch
+    {
+        BankLinkError.None => Results.Ok(new { count = result.Count }),
+        BankLinkError.NotFound => Results.NotFound(),
+        BankLinkError.LinkChanged => Results.Conflict(new { code = "link_changed" }),
+        BankLinkError.IndividualReviewRequired => Results.BadRequest(new { code = "invoice_match_individual_review" }),
+        BankLinkError.InvalidRequest => Results.BadRequest(),
+        _ => throw new ArgumentOutOfRangeException(nameof(result))
+    };
+
     private static object ReviewDto(BankTransactionReview? r) => new { version = r?.Version ?? 0, decision = r?.Decision ?? "unreviewed", category = r?.Category, businessAmount = r?.BusinessAmount };
     private static object ManualDto(ManualExpenseDraft d) => new {d.Id,d.ExpenseDate,d.Merchant,d.Amount,d.Category,d.Payment,d.DocumentId,d.Note,d.CreatedAt};
     private static bool Retryable(PostgresException e) => e.SqlState is "23505" or "40001" or "40P01";
 
-    private static IQueryable<BankImportTransaction> OwnedTransactions(TaxoraDb db,Guid org) =>
-        from t in db.BankImportTransactions.AsNoTracking()
-        join b in db.BankImportBatches on t.BatchId equals b.Id
-        join a in db.BankImportAccounts on b.AccountId equals a.Id
-        where a.OrganizationId==org select t;
     private static bool TryMonth(string month,out DateOnly start) =>
         DateOnly.TryParseExact(month+"-01","yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture,
             System.Globalization.DateTimeStyles.None,out start) && start.Year>=2000 && start.Year<=DateTime.UtcNow.Year;
-    private static async Task<(IReadOnlyDictionary<Guid,BankMatchHint> Matches,Dictionary<Guid,Guid> Revisions,bool Available)> MatchCandidates(TaxoraDb db,Guid org,DateOnly start,DateOnly end,CancellationToken ct)
-    {
-        var window=BankDocumentMatching.SearchWindow(start,end);
-        var documents=await db.AccountingDocuments.AsNoTracking().Where(d=>d.OrganizationId==org&&d.ExcludedAt==null&&
-            (d.Kind=="receipt"||d.Kind=="invoice")&&d.IncomeStatementJson==null&& (d.AnalysisState=="sorted"||d.AnalysisState=="manual"||d.AnalysisState=="review")&&d.Currency=="SEK"&&
-            ((d.DocumentDate!=null&&d.DocumentDate>=window.DocumentStart&&d.DocumentDate<window.DocumentEnd)||
-             (d.Kind=="invoice"&&d.Period!=null&&d.Period>=window.DocumentStart&&d.Period<window.DocumentEnd))&&d.Supplier!=null&&d.GrossAmount>0)
-            .Take(5001).ToListAsync(ct);
-        var payments=await OwnedTransactions(db,org).Where(t=>t.Amount<0&&t.BookingDate>=window.PaymentStart&&t.BookingDate<window.PaymentEnd)
-            .Select(t=>new BankMatchPayment(t.Id,t.BookingDate,t.Description,t.Amount)).Take(10001).ToListAsync(ct);
-        // Never use a truncated candidate set to claim a unique match.
-        var matchAvailable=documents.Count<=5000&&payments.Count<=10000;
-        var matches=matchAvailable?BankDocumentMatching.Find(payments,documents.Select(d=>
-        {
-            // Only a current invoice-date proposal may extend the date window.
-            // Failed or pending hint analysis must not supply a due-date anchor.
-            var due=d.PostingHintState=="done"?DocumentAssessment.DescribeDates(d).DueDate:null;
-            var hint=DocumentAssessment.ReadHint(d);
-            // Do not match explicitly marked test originals.
-            return new BankMatchDocument(d.Id,d.DocumentDate,d.Supplier!,hint?.IsTestDocument==true?0m:d.GrossAmount!.Value,due,
-                d.Kind=="invoice"&&d.PostingHintState is (null or "done")?d.Period:null);
-        })):new Dictionary<Guid,BankMatchHint>();
-        return (matches,documents.ToDictionary(d=>d.Id,d=>d.Revision),matchAvailable);
-    }
     internal static async Task<IReadOnlyDictionary<string,BankMerchantSuggestion>> LearnedSuggestions(
         TaxoraDb db,Guid org,CancellationToken ct)
     {
@@ -256,7 +254,7 @@ public static class BankImportEndpoints
         });
 
         // Explicit bounded analysis; no paid calls from GET or import transactions.
-        api.MapPost("/batches/{batchId:guid}/analyze", async (Guid batchId,HttpContext http,TaxoraDb db,IAntiforgery csrf,BankTransactionAnalyzer analyzer,CancellationToken ct) =>
+        api.MapPost("/batches/{batchId:guid}/analyze", async (Guid batchId,HttpContext http,TaxoraDb db,IAntiforgery csrf,IBankTransactionAnalyzer analyzer,CancellationToken ct) =>
         {
             http.Response.Headers.CacheControl="no-store";
             var owner=await Owner(http,db,ct);
@@ -291,35 +289,21 @@ public static class BankImportEndpoints
                 currency = "SEK", suggestion = EffectiveSuggestion(r,cached,learned), review = ReviewDto(latest.GetValueOrDefault(r.Id)) }));
         });
 
-        api.MapPut("/batches/{batchId:guid}/reviews", async (Guid batchId, ReviewRequest input, HttpContext http, TaxoraDb db, IAntiforgery csrf, CancellationToken ct) =>
+        api.MapPut("/batches/{batchId:guid}/reviews", async (Guid batchId, ReviewRequest input,
+            HttpContext http, TaxoraDb db, IAntiforgery csrf, SaveBankReviews saveReviews, CancellationToken ct) =>
         {
             http.Response.Headers.CacheControl = "no-store";
             var owner = await Owner(http, db, ct);
             if (owner is null) return Results.StatusCode(403);
-            if (!await csrf.IsRequestValidAsync(http) || !input.Confirmed || input.Rows is not {Length: > 0 and <= 500} ||
-                input.Rows.Any(r => r is null) || input.Rows.Select(r=>r.TransactionId).Distinct().Count()!=input.Rows.Length) return Results.BadRequest();
-            if (!await (from b in db.BankImportBatches join a in db.BankImportAccounts on b.AccountId equals a.Id
-                where b.Id == batchId && a.OrganizationId == owner.Value.Organization select b.Id).AnyAsync(ct)) return Results.NotFound();
-            var ids = input.Rows.Select(r=>r.TransactionId).ToArray();
-            var rows = await db.BankImportTransactions.AsNoTracking().Where(r=>r.BatchId==batchId && ids.Contains(r.Id)).ToDictionaryAsync(r=>r.Id,ct);
-            if (rows.Count != ids.Length) return Results.NotFound();
-            var versions = await db.BankTransactionReviews.AsNoTracking().Where(r=>ids.Contains(r.TransactionId))
-                .GroupBy(r=>r.TransactionId).Select(g=>new {Id=g.Key,Version=g.Max(r=>r.Version)}).ToDictionaryAsync(r=>r.Id,r=>r.Version,ct);
-            foreach (var r in input.Rows)
-            {
-                if (r.Version != versions.GetValueOrDefault(r.TransactionId) || r.Version == int.MaxValue) return Results.Conflict(new {code="review_changed"});
-                if (!BankReviewRules.Valid(rows[r.TransactionId].Amount,r.Decision,r.Category,r.BusinessAmount)) return Results.BadRequest(new {code="invalid_review"});
-                db.BankTransactionReviews.Add(new BankTransactionReview {TransactionId=r.TransactionId,Version=r.Version+1,Decision=r.Decision!,Category=r.Category,
-                    BusinessAmount=r.BusinessAmount,ReviewedByUserId=owner.Value.User});
-            }
-            // Unique transaction/version index rejects concurrent edits; SaveChanges is atomic.
-            try { await db.SaveChangesAsync(ct); }
-            catch (DbUpdateException e) when (e.InnerException is PostgresException pg && Retryable(pg)) {return Results.Conflict(new {code="review_changed"});}
-            return Results.Ok(new {count=input.Rows.Length});
+            if (!await csrf.IsRequestValidAsync(http)) return Results.BadRequest();
+
+            var result = await saveReviews.ExecuteAsync(owner.Value.Organization, owner.Value.User,
+                new BankReviewScope.Batch(batchId), input.Confirmed, ReviewRows(input), ct);
+            return ReviewResult(result);
         }).RequireRateLimiting("bank-review");
 
         // Bank payments are deliberately separate from document outlays until reconciliation.
-        api.MapGet("/analysis/{month}",async (string month,HttpContext http,TaxoraDb db,IConfiguration config,BankTransactionAnalyzer analyzer,CancellationToken ct)=>
+        api.MapGet("/analysis/{month}",async (string month,HttpContext http,TaxoraDb db,IConfiguration config,IBankTransactionAnalyzer analyzer,CancellationToken ct)=>
         {
             http.Response.Headers.CacheControl="no-store";
             var owner=await Owner(http,db,ct);
@@ -339,35 +323,14 @@ public static class BankImportEndpoints
             return Results.Ok(new {state});
         });
 
-        api.MapGet("/cost-months",async (HttpContext http,TaxoraDb db,CancellationToken ct)=>
+        api.MapGet("/cost-months", async (HttpContext http, TaxoraDb db, BankCostOverview overview, CancellationToken ct) =>
         {
-            http.Response.Headers.CacheControl="no-store";
-            var owner=await Owner(http,db,ct);
-            if(owner is null)return Results.StatusCode(403);
-            var owned=OwnedTransactions(db,owner.Value.Organization).Where(t=>t.Amount<0);
-            var months=await owned.GroupBy(t=>new {t.BookingDate.Year,t.BookingDate.Month})
-                .Select(g=>new {g.Key.Year,g.Key.Month,Count=g.Count()}).ToListAsync(ct);
-            var latest=db.BankTransactionReviews.AsNoTracking().Where(r=>!db.BankTransactionReviews.Any(o=>o.TransactionId==r.TransactionId&&o.Version>r.Version));
-            var totals=await (from t in owned join r in latest on t.Id equals r.TransactionId
-                where (r.Decision=="business"||r.Decision=="mixed") && r.BusinessAmount!=null
-                group r by new {t.BookingDate.Year,t.BookingDate.Month} into g
-                select new {g.Key.Year,g.Key.Month,Count=g.Count(),Amount=g.Sum(r=>r.BusinessAmount??0m)}).ToListAsync(ct);
-            var linked=await (from t in owned join r in latest on t.Id equals r.TransactionId
-                join l in db.BankDocumentLinks.AsNoTracking() on t.Id equals l.TransactionId
-                join d in db.AccountingDocuments.AsNoTracking() on l.DocumentId equals d.Id
-                where l.ReleasedAt==null&&l.ReviewVersion==r.Version&&d.OrganizationId==owner.Value.Organization&&d.ExcludedAt==null&&d.IncomeStatementJson==null&&(d.AnalysisState=="sorted"||d.AnalysisState=="manual"||d.AnalysisState=="review")&&d.Revision==l.DocumentRevision
-                    &&(r.Decision=="business"||r.Decision=="mixed")&&r.BusinessAmount!=null
-                group r by new {t.BookingDate.Year,t.BookingDate.Month} into g
-                select new {g.Key.Year,g.Key.Month,Count=g.Count(),Amount=g.Sum(r=>r.BusinessAmount??0m)}).ToListAsync(ct);
-            var linkedByMonth=linked.ToDictionary(x=>(x.Year,x.Month));
-            var byMonth=totals.ToDictionary(x=>(x.Year,x.Month));
-            return Results.Ok(months.OrderByDescending(x=>x.Year).ThenByDescending(x=>x.Month).Select(m=>{
-                var total=byMonth.GetValueOrDefault((m.Year,m.Month));
-                var matched=linkedByMonth.GetValueOrDefault((m.Year,m.Month));
-                return new {month=$"{m.Year:D4}-{m.Month:D2}",transactionCount=m.Count,confirmedCount=total?.Count??0,confirmedAmount=total?.Amount??0m,linkedCount=matched?.Count??0,linkedAmount=matched?.Amount??0m};
-            }));
+            http.Response.Headers.CacheControl = "no-store";
+            var owner = await Owner(http, db, ct);
+            if (owner is null) return Results.StatusCode(403);
+            return Results.Ok(await overview.ExecuteAsync(owner.Value.Organization, ct));
         });
-        api.MapGet("/costs/{month}",async (string month,HttpContext http,TaxoraDb db,CancellationToken ct)=>
+        api.MapGet("/costs/{month}",async (string month,HttpContext http,TaxoraDb db,EfBankMatchSource matchSource,CancellationToken ct)=>
         {
             http.Response.Headers.CacheControl="no-store";
             var owner=await Owner(http,db,ct);
@@ -382,7 +345,7 @@ public static class BankImportEndpoints
                 .Where(r=>!db.BankTransactionReviews.Any(o=>o.TransactionId==r.TransactionId&&o.Version>r.Version)).ToDictionaryAsync(r=>r.TransactionId,ct);
             var learned=await LearnedSuggestions(db,owner.Value.Organization,ct);
             var cached=await db.BankAiSuggestions.AsNoTracking().Where(s=>ids.Contains(s.TransactionId)).ToDictionaryAsync(s=>s.TransactionId,ct);
-            var (matches,revisions,matchAvailable)=await MatchCandidates(db,owner.Value.Organization,start,end,ct);
+            var (matches,revisions,matchAvailable)=await matchSource.ReadAsync(owner.Value.Organization,start,end,ct);
             var active=await db.BankDocumentLinks.AsNoTracking().Where(l=>ids.Contains(l.TransactionId)&&l.ReleasedAt==null).ToDictionaryAsync(l=>l.TransactionId,ct);
             var linkedIds=active.Values.Select(l=>l.DocumentId).Concat(matches.Values.Where(m=>m.DocumentId.HasValue).Select(m=>m.DocumentId!.Value)).Distinct().ToArray();
             var reserved=await db.BankDocumentLinks.AsNoTracking().Where(l=>l.ReleasedAt==null&&linkedIds.Contains(l.DocumentId)).Select(l=>l.DocumentId).ToListAsync(ct);
@@ -406,83 +369,43 @@ public static class BankImportEndpoints
                 suggestion=EffectiveSuggestion(r,cached,learned),review=ReviewDto(latest.GetValueOrDefault(r.Id)),
                 documentMatch=MatchDto(r)}));
         });
-        api.MapPut("/costs/{month}/reviews",async (string month,ReviewRequest input,HttpContext http,TaxoraDb db,IAntiforgery csrf,CancellationToken ct)=>
+        api.MapPut("/costs/{month}/reviews", async (string month, ReviewRequest input,
+            HttpContext http, TaxoraDb db, IAntiforgery csrf, SaveBankReviews saveReviews, CancellationToken ct) =>
         {
-            http.Response.Headers.CacheControl="no-store";
-            var owner=await Owner(http,db,ct);
-            if(owner is null)return Results.StatusCode(403);
-            if(!TryMonth(month,out var start)||!await csrf.IsRequestValidAsync(http)||!input.Confirmed||
-                input.Rows is not {Length:>0 and <=5000}||input.Rows.Any(r=>r is null)||
-                input.Rows.Select(r=>r.TransactionId).Distinct().Count()!=input.Rows.Length)return Results.BadRequest();
-            var end=start.AddMonths(1);var ids=input.Rows.Select(r=>r.TransactionId).ToArray();
-            var rows=await OwnedTransactions(db,owner.Value.Organization).Where(t=>t.Amount<0&&t.BookingDate>=start&&t.BookingDate<end&&ids.Contains(t.Id)).ToDictionaryAsync(t=>t.Id,ct);
-            if(rows.Count!=ids.Length)return Results.NotFound();
-            var versions=await db.BankTransactionReviews.AsNoTracking().Where(r=>ids.Contains(r.TransactionId))
-                .GroupBy(r=>r.TransactionId).Select(g=>new {Id=g.Key,Version=g.Max(r=>r.Version)}).ToDictionaryAsync(r=>r.Id,r=>r.Version,ct);
-            foreach(var r in input.Rows)
-            {
-                if(r.Version!=versions.GetValueOrDefault(r.TransactionId)||r.Version==int.MaxValue)return Results.Conflict(new {code="review_changed"});
-                if(!BankReviewRules.Valid(rows[r.TransactionId].Amount,r.Decision,r.Category,r.BusinessAmount))return Results.BadRequest(new {code="invalid_review"});
-                db.BankTransactionReviews.Add(new BankTransactionReview {TransactionId=r.TransactionId,Version=r.Version+1,Decision=r.Decision!,Category=r.Category,
-                    BusinessAmount=r.BusinessAmount,ReviewedByUserId=owner.Value.User});
-            }
-            // One SaveChanges transaction across all accounts/batches in this month.
-            try{await db.SaveChangesAsync(ct);}
-            catch(DbUpdateException e) when(e.InnerException is PostgresException pg&&Retryable(pg)){return Results.Conflict(new {code="review_changed"});}
-            return Results.Ok(new {count=input.Rows.Length});
+            http.Response.Headers.CacheControl = "no-store";
+            var owner = await Owner(http, db, ct);
+            if (owner is null) return Results.StatusCode(403);
+            if (!TryMonth(month, out var start) || !await csrf.IsRequestValidAsync(http)) return Results.BadRequest();
+
+            var result = await saveReviews.ExecuteAsync(owner.Value.Organization, owner.Value.User,
+                new BankReviewScope.Month(start), input.Confirmed, ReviewRows(input), ct);
+            return ReviewResult(result);
         }).RequireRateLimiting("bank-review");
 
-        // Explicit confirmation, not a heuristic posting. All links in one month are saved atomically.
-        api.MapPut("/costs/{month}/links",async (string month,LinkRequest input,HttpContext http,TaxoraDb db,IAntiforgery csrf,CancellationToken ct)=>
+        // Explicit confirmation, not a heuristic posting.
+        api.MapPut("/costs/{month}/links", async (string month, LinkRequest input, HttpContext http,
+            TaxoraDb db, IAntiforgery csrf, ConfirmBankDocumentLinks confirmLinks, CancellationToken ct) =>
         {
-            http.Response.Headers.CacheControl="no-store";
-            var owner=await Owner(http,db,ct);
-            if(owner is null)return Results.StatusCode(403);
-            if(!TryMonth(month,out var start)||!await csrf.IsRequestValidAsync(http)||!input.Confirmed||
-                input.Links is not {Length:>0 and <=5000}||input.Links.Any(l=>l is null)||
-                input.Links.Select(l=>l.TransactionId).Distinct().Count()!=input.Links.Length||
-                input.Links.Select(l=>l.DocumentId).Distinct().Count()!=input.Links.Length)return Results.BadRequest();
-            var end=start.AddMonths(1);var ids=input.Links.Select(l=>l.TransactionId).ToArray();
-            var docIds=input.Links.Select(l=>l.DocumentId).ToArray();
-            await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
-            try
-            {
-                var owned=await OwnedTransactions(db,owner.Value.Organization).Where(t=>t.Amount<0&&t.BookingDate>=start&&t.BookingDate<end&&ids.Contains(t.Id)).Select(t=>t.Id).ToListAsync(ct);
-                if(owned.Count!=ids.Length)return Results.NotFound();
-                var latest=await db.BankTransactionReviews.AsNoTracking().Where(r=>ids.Contains(r.TransactionId))
-                    .Where(r=>!db.BankTransactionReviews.Any(o=>o.TransactionId==r.TransactionId&&o.Version>r.Version)).ToDictionaryAsync(r=>r.TransactionId,ct);
-                if(await db.BankDocumentLinks.AnyAsync(l=>l.ReleasedAt==null&&(ids.Contains(l.TransactionId)||docIds.Contains(l.DocumentId)),ct))
-                    return Results.Conflict(new {code="link_changed"});
-                var (matches,revisions,available)=await MatchCandidates(db,owner.Value.Organization,start,end,ct);
-                if(!available)return Results.Conflict(new {code="link_changed"});
-                foreach(var link in input.Links)
-                {
-                    var review=latest.GetValueOrDefault(link.TransactionId);
-                    if(review==null||review.Version!=link.ReviewVersion||review.Decision is not ("business" or "mixed")||
-                        !matches.TryGetValue(link.TransactionId,out var hint)||hint.State!="suggested"||hint.DocumentId!=link.DocumentId||
-                        !revisions.TryGetValue(link.DocumentId,out var revision)||revision!=link.DocumentRevision)
-                        return Results.Conflict(new {code="link_changed"});
-                    if(hint.MatchBasis is not null&&input.Links.Length!=1)
-                        return Results.BadRequest(new {code="invoice_match_individual_review"});
-                    db.BankDocumentLinks.Add(new BankDocumentLink {TransactionId=link.TransactionId,DocumentId=link.DocumentId,
-                        ReviewVersion=review.Version,DocumentRevision=revision,ConfirmedByUserId=owner.Value.User});
-                }
-                await db.SaveChangesAsync(ct);await tx.CommitAsync(ct);
-                return Results.Ok(new {count=input.Links.Length});
-            }
-            catch(DbUpdateException e) when(e.InnerException is PostgresException pg&&Retryable(pg)){return Results.Conflict(new {code="link_changed"});}
-            catch(PostgresException e) when(Retryable(e)){return Results.Conflict(new {code="link_changed"});}
+            http.Response.Headers.CacheControl = "no-store";
+            var owner = await Owner(http, db, ct);
+            if (owner is null) return Results.StatusCode(403);
+            if (!TryMonth(month, out var start) || !await csrf.IsRequestValidAsync(http)) return Results.BadRequest();
+
+            var links = input.Links?.Select(link => link is null ? null! :
+                new BankLinkInput(link.TransactionId, link.ReviewVersion, link.DocumentId, link.DocumentRevision)).ToArray();
+            return LinkResult(await confirmLinks.ExecuteAsync(owner.Value.Organization, owner.Value.User,
+                start, input.Confirmed, links, ct));
         }).RequireRateLimiting("bank-review");
-        api.MapPut("/links/release",async (ReleaseInput input,HttpContext http,TaxoraDb db,IAntiforgery csrf,CancellationToken ct)=>
+
+        api.MapPut("/links/release", async (ReleaseInput input, HttpContext http, TaxoraDb db,
+            IAntiforgery csrf, ReleaseBankDocumentLink releaseLink, CancellationToken ct) =>
         {
-            http.Response.Headers.CacheControl="no-store";
-            var owner=await Owner(http,db,ct);
-            if(owner is null)return Results.StatusCode(403);
-            if(!await csrf.IsRequestValidAsync(http)||!input.Confirmed)return Results.BadRequest();
-            var owned=OwnedTransactions(db,owner.Value.Organization);
-            var changed=await db.BankDocumentLinks.Where(l=>l.Id==input.LinkId&&l.ReleasedAt==null&&owned.Any(t=>t.Id==l.TransactionId))
-                .ExecuteUpdateAsync(set=>set.SetProperty(l=>l.ReleasedAt,(DateTimeOffset?)DateTimeOffset.UtcNow).SetProperty(l=>l.ReleasedByUserId,(Guid?)owner.Value.User),ct);
-            return changed==1?Results.Ok(new {count=1}):Results.NotFound();
+            http.Response.Headers.CacheControl = "no-store";
+            var owner = await Owner(http, db, ct);
+            if (owner is null) return Results.StatusCode(403);
+            if (!await csrf.IsRequestValidAsync(http)) return Results.BadRequest();
+            return LinkResult(await releaseLink.ExecuteAsync(owner.Value.Organization, owner.Value.User,
+                input.LinkId, input.Confirmed, ct));
         }).RequireRateLimiting("bank-review");
 
         api.MapGet("/manual-expenses", async (HttpContext http, TaxoraDb db, CancellationToken ct) =>

@@ -4,7 +4,7 @@ using Taxora.Api.Data;
 namespace Taxora.Api.Accounting;
 
 // One claimed job per import. Interrupted paid work is never retried automatically.
-public sealed class BankAiWorker(IServiceScopeFactory scopes,BankTransactionAnalyzer analyzer,
+public sealed class BankAiWorker(IServiceScopeFactory scopes,IBankTransactionAnalyzer analyzer,
     IConfiguration config,ILogger<BankAiWorker> logger):BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken ct)
@@ -50,8 +50,8 @@ public sealed class BankAiWorker(IServiceScopeFactory scopes,BankTransactionAnal
                 &&!string.IsNullOrWhiteSpace(t.Description)&&t.Description.Length<=500&&!t.Description.Any(char.IsControl))
                 .Select(t=>new BankAiCandidate(t.Id, BankAiPrivacy.Minimize(t.Description)))
                 .Where(t=>t.Description.Length>0)
-                .Take(BankTransactionAnalyzer.MaxBatchSize+1).ToArray();
-            var batch=candidates.Take(BankTransactionAnalyzer.MaxBatchSize).ToArray();
+                .Take(IBankTransactionAnalyzer.MaxBatchSize+1).ToArray();
+            var batch=candidates.Take(IBankTransactionAnalyzer.MaxBatchSize).ToArray();
             // Reserve paid attempts before contacting the provider, including failed attempts.
             // A transaction-scoped advisory lock serializes reservations across replicas.
             if(batch.Length>0)

@@ -75,14 +75,14 @@ till exempel med följande kommando från projektets rot (efter att
 `dotnet-ef` och .NET 10 SDK har installerats):
 
 ```powershell
-dotnet ef database update --project api/Taxora.Api --startup-project api/Taxora.Api
+dotnet ef database update --project api/Taxora.Infrastructure --startup-project api/Taxora.Api
 ```
 
 För kommande modelländringar skapar vi nya EF-migrationer och kontrollerar
 den genererade SQL-koden innan databasen uppdateras:
 
 ```powershell
-dotnet ef migrations add BeskrivandeNamn --project api/Taxora.Api --startup-project api/Taxora.Api
+dotnet ef migrations add BeskrivandeNamn --project api/Taxora.Infrastructure --startup-project api/Taxora.Api --output-dir Persistence/Migrations --namespace Taxora.Api.Migrations
 ```
 
 ### Starta webbappen
