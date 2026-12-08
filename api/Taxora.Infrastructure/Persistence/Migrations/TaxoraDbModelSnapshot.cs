@@ -18,6 +18,66 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
 
         NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+        modelBuilder.Entity<PaymentRecord>(b =>
+        {
+            b.Property<Guid>("Id").ValueGeneratedNever().HasColumnType("uuid");
+            b.Property<Guid>("OrganizationId").HasColumnType("uuid");
+            b.Property<Guid>("EvidenceId").HasColumnType("uuid");
+            b.Property<int>("Direction").HasColumnType("integer");
+            b.Property<decimal>("Amount").HasColumnType("numeric");
+            b.Property<DateOnly>("PaymentDate").HasColumnType("date");
+            b.HasKey("Id");
+            b.HasAlternateKey("OrganizationId", "Id", "Direction").HasName("AK_Payments_TenantIdDirection");
+            b.HasIndex("OrganizationId", "EvidenceId").IsUnique();
+            b.ToTable("Payments", t =>
+            {
+                t.HasCheckConstraint("CK_Payments_Amount", "\"Amount\" > 0 AND \"Amount\" <= 9999999999999999.99 AND \"Amount\" = trunc(\"Amount\", 2)");
+                t.HasCheckConstraint("CK_Payments_Direction", "\"Direction\" IN (0, 1)");
+                t.HasCheckConstraint("CK_Payments_Identity", "\"Id\" <> '00000000-0000-0000-0000-000000000000' AND \"EvidenceId\" <> '00000000-0000-0000-0000-000000000000'");
+                t.HasCheckConstraint("CK_Payments_Date", "\"PaymentDate\" > DATE '0001-01-01'");
+            });
+        });
+        modelBuilder.Entity<SettlementDocumentRecord>(b =>
+        {
+            b.Property<Guid>("OrganizationId").ValueGeneratedNever().HasColumnType("uuid");
+            b.Property<Guid>("DocumentId").ValueGeneratedNever().HasColumnType("uuid");
+            b.Property<Guid>("Revision").ValueGeneratedNever().HasColumnType("uuid");
+            b.Property<int>("Direction").HasColumnType("integer");
+            b.Property<decimal>("GrossAmount").HasColumnType("numeric");
+            b.HasKey("OrganizationId", "DocumentId", "Revision");
+            b.HasAlternateKey("OrganizationId", "DocumentId", "Revision", "Direction").HasName("AK_SettlementDocuments_TenantRevisionDirection");
+            b.ToTable("SettlementDocuments", t =>
+            {
+                t.HasCheckConstraint("CK_SettlementDocuments_Amount", "\"GrossAmount\" > 0 AND \"GrossAmount\" <= 9999999999999999.99 AND \"GrossAmount\" = trunc(\"GrossAmount\", 2)");
+                t.HasCheckConstraint("CK_SettlementDocuments_Direction", "\"Direction\" IN (0, 1)");
+                t.HasCheckConstraint("CK_SettlementDocuments_Identity", "\"DocumentId\" <> '00000000-0000-0000-0000-000000000000' AND \"Revision\" <> '00000000-0000-0000-0000-000000000000'");
+            });
+        });
+        modelBuilder.Entity<PaymentAllocationRecord>(b =>
+        {
+            b.Property<Guid>("Id").ValueGeneratedNever().HasColumnType("uuid");
+            b.Property<Guid>("OrganizationId").HasColumnType("uuid");
+            b.Property<Guid>("PaymentId").HasColumnType("uuid");
+            b.Property<Guid>("DocumentId").HasColumnType("uuid");
+            b.Property<Guid>("DocumentRevision").HasColumnType("uuid");
+            b.Property<int>("Direction").HasColumnType("integer");
+            b.Property<decimal>("Amount").HasColumnType("numeric");
+            b.Property<Guid>("ConfirmedBy").HasColumnType("uuid");
+            b.Property<DateTimeOffset>("ConfirmedAt").HasColumnType("timestamp with time zone");
+            b.Property<Guid?>("ReleasedBy").HasColumnType("uuid");
+            b.Property<DateTimeOffset?>("ReleasedAt").HasColumnType("timestamp with time zone");
+            b.HasKey("Id");
+            b.HasIndex("OrganizationId", "PaymentId", "Direction").HasDatabaseName("IX_PaymentAllocations_Payment");
+            b.HasIndex("OrganizationId", "DocumentId", "DocumentRevision", "Direction").HasDatabaseName("IX_PaymentAllocations_Document");
+            b.HasIndex("ConfirmedBy");
+            b.HasIndex("ReleasedBy");
+            b.ToTable("PaymentAllocations", t =>
+            {
+                t.HasCheckConstraint("CK_PaymentAllocations_Amount", "\"Amount\" > 0 AND \"Amount\" <= 9999999999999999.99 AND \"Amount\" = trunc(\"Amount\", 2)");
+                t.HasCheckConstraint("CK_PaymentAllocations_Identity", "\"Id\" <> '00000000-0000-0000-0000-000000000000'");
+                t.HasCheckConstraint("CK_PaymentAllocations_Release", "(\"ReleasedBy\" IS NULL AND \"ReleasedAt\" IS NULL) OR (\"ReleasedBy\" IS NOT NULL AND \"ReleasedAt\" IS NOT NULL AND \"ReleasedAt\" >= \"ConfirmedAt\")");
+            });
+        });
         modelBuilder.Entity<BankAiSuggestion>(b =>
         {
             b.Property<Guid>("TransactionId").ValueGeneratedNever().HasColumnType("uuid");
@@ -1079,6 +1139,21 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
         modelBuilder.Entity<AgencyNoticePreference>(b =>
         {
             b.HasOne<TaxoraUser>().WithMany().HasForeignKey("UserId").OnDelete(DeleteBehavior.Cascade).IsRequired();
+        });
+        modelBuilder.Entity<PaymentRecord>(b =>
+        {
+            b.HasOne<Organization>().WithMany().HasForeignKey("OrganizationId").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_Payments_Organizations").IsRequired();
+        });
+        modelBuilder.Entity<SettlementDocumentRecord>(b =>
+        {
+            b.HasOne<Organization>().WithMany().HasForeignKey("OrganizationId").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_SettlementDocuments_Organizations").IsRequired();
+        });
+        modelBuilder.Entity<PaymentAllocationRecord>(b =>
+        {
+            b.HasOne<PaymentRecord>().WithMany().HasForeignKey("OrganizationId", "PaymentId", "Direction").HasPrincipalKey("OrganizationId", "Id", "Direction").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_PaymentAllocations_Payments").IsRequired();
+            b.HasOne<SettlementDocumentRecord>().WithMany().HasForeignKey("OrganizationId", "DocumentId", "DocumentRevision", "Direction").HasPrincipalKey("OrganizationId", "DocumentId", "Revision", "Direction").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_PaymentAllocations_SettlementDocuments").IsRequired();
+            b.HasOne<TaxoraUser>().WithMany().HasForeignKey("ConfirmedBy").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_PaymentAllocations_ConfirmedBy").IsRequired();
+            b.HasOne<TaxoraUser>().WithMany().HasForeignKey("ReleasedBy").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_PaymentAllocations_ReleasedBy");
         });
     }
 }
