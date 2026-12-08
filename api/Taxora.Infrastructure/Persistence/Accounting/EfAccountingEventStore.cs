@@ -1,6 +1,5 @@
 using System.Data;
 using Microsoft.EntityFrameworkCore;
-using Npgsql;
 using Taxora.Api.Data;
 using Taxora.Application.Accounting;
 using Taxora.Domain.Accounting;
@@ -56,7 +55,7 @@ public sealed class EfAccountingEventStore(DbContextOptions<TaxoraDb> options) :
                     return new(AccountingEventRegistrationError.InvalidEvidence);
                 record = AccountingEventPersistenceMapper.ToRecord(value, request.ActorId, command.RegisteredAt);
             }
-            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+            catch (Exception ex) when ((ex is ArgumentException or InvalidOperationException) && !PostgresWriteConflict.IsConflict(ex))
             { return new(AccountingEventRegistrationError.InvalidEvidence); }
 
             db.AccountingEvents.Add(record);
@@ -64,7 +63,7 @@ public sealed class EfAccountingEventStore(DbContextOptions<TaxoraDb> options) :
             await tx.CommitAsync(ct);
             return new(AccountingEventRegistrationError.None, AccountingEventPersistenceMapper.ToDomain(record));
         }
-        catch (Exception ex) when (IsConflict(ex))
+        catch (Exception ex) when (PostgresWriteConflict.IsConflict(ex))
         { return new(AccountingEventRegistrationError.Conflict); }
     }
 
@@ -74,11 +73,4 @@ public sealed class EfAccountingEventStore(DbContextOptions<TaxoraDb> options) :
         a.DocumentId == b.DocumentId && a.DocumentRevision == b.DocumentRevision &&
         a.Direction == b.Direction && a.Amount == b.Amount && a.OccurredOn == b.OccurredOn &&
         a.EvidenceConfirmedBy == b.EvidenceConfirmedBy && a.EvidenceConfirmedAt == b.EvidenceConfirmedAt;
-
-    private static bool IsConflict(Exception ex) => ex switch
-    {
-        PostgresException pg => pg.SqlState is "23505" or "40001" or "40P01",
-        DbUpdateException or InvalidOperationException when ex.InnerException is { } inner => IsConflict(inner),
-        _ => false
-    };
 }

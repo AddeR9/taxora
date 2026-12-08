@@ -1,6 +1,5 @@
 using System.Data;
 using Microsoft.EntityFrameworkCore;
-using Npgsql;
 using Taxora.Api.Data;
 using Taxora.Api.Accounting;
 using Taxora.Application.Payments;
@@ -82,13 +81,9 @@ public sealed class EfVerifiedBankSettlementStore(DbContextOptions<TaxoraDb> opt
             await tx.CommitAsync(ct);
             return new(BankSettlementImportError.None, economic.Id);
         }
-        catch (DbUpdateException ex) when (ex.InnerException is PostgresException pg && IsConflict(pg))
-        { return new(BankSettlementImportError.Conflict); }
-        catch (PostgresException ex) when (IsConflict(ex))
+        catch (Exception ex) when (PostgresWriteConflict.IsConflict(ex))
         { return new(BankSettlementImportError.Conflict); }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or OverflowException)
         { return new(BankSettlementImportError.UnsupportedEvidence); }
     }
-
-    private static bool IsConflict(PostgresException ex) => ex.SqlState is "23505" or "40001" or "40P01";
 }

@@ -137,12 +137,19 @@ internal static class AccountingWorkspaceChecks
         var locked = await lockTask;
         Check(saved.Error is AccountingWorkspaceError.None or AccountingWorkspaceError.Conflict or
             AccountingWorkspaceError.StaleRevision or AccountingWorkspaceError.PeriodLocked,
-            "competing save returns bounded outcome");
+            "competing save returns bounded outcome, actual: " + saved.Error);
         Check(locked.Error is AccountingWorkspaceError.None or AccountingWorkspaceError.Conflict,
-            "competing lock returns bounded outcome");
+            "competing lock returns bounded outcome, actual: " + locked.Error);
         if (locked.Error == AccountingWorkspaceError.Conflict)
             Check((await workspace.LockPeriodAsync(raceLock, ct)).Error == AccountingWorkspaceError.None,
                 "retry lock after conflicting proposal");
+        var racePeriod = await read.FiscalPeriods.AsNoTracking().SingleAsync(p =>
+            p.FiscalYearId == yearId && p.Month == 11, ct);
+        Check(racePeriod.Revision == raceLock.NewRevision && racePeriod.OpenRevision == november.Revision &&
+            racePeriod.LockedBy == owner && racePeriod.LockedAt.HasValue,
+            "race leaves the expected persisted lock and original revision");
+        Check((await workspace.LockPeriodAsync(raceLock, ct)).Error == AccountingWorkspaceError.StaleRevision,
+            "original revision cannot lock the period again");
         var storedRaceLines = await read.PostingProposalLines.AsNoTracking()
             .Where(l => l.PostingId == raceProposal.PostingId).CountAsync(ct);
         Check(storedRaceLines == (saved.Error == AccountingWorkspaceError.None ? 2 : 0),

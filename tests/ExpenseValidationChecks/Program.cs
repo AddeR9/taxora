@@ -703,6 +703,8 @@ PaymentDomainChecks.Run();
 
 PaymentPersistenceMappingChecks.Run();
 
+PostgresWriteConflictChecks.Run();
+
 AccountingEventDomainChecks.Run();
 
 FiscalPeriodDomainChecks.Run();

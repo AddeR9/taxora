@@ -1,6 +1,5 @@
 using System.Data;
 using Microsoft.EntityFrameworkCore;
-using Npgsql;
 using Taxora.Api.Data;
 using Taxora.Application.Payments;
 using Taxora.Domain.Payments;
@@ -49,7 +48,7 @@ public sealed class EfPaymentSettlementStore(DbContextOptions<TaxoraDb> options)
                 document = PaymentPersistenceMapper.ToDomain(documents[0]);
                 history = rows.Select(Restore).ToArray();
             }
-            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+            catch (Exception ex) when ((ex is ArgumentException or InvalidOperationException) && !PostgresWriteConflict.IsConflict(ex))
             { return new(SettlementWriteError.InvalidHistory); }
 
             var result = decide(new(payment, document, history));
@@ -63,7 +62,7 @@ public sealed class EfPaymentSettlementStore(DbContextOptions<TaxoraDb> options)
 
             PaymentAllocationRecord record;
             try { record = PaymentPersistenceMapper.ToRecord(allocation, payment, document); }
-            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+            catch (Exception ex) when ((ex is ArgumentException or InvalidOperationException) && !PostgresWriteConflict.IsConflict(ex))
             { return new(SettlementWriteError.InvalidHistory); }
 
             db.PaymentAllocations.Add(record);
@@ -71,7 +70,7 @@ public sealed class EfPaymentSettlementStore(DbContextOptions<TaxoraDb> options)
             await tx.CommitAsync(ct);
             return new(SettlementWriteError.None);
         }
-        catch (Exception ex) when (IsConflict(ex))
+        catch (Exception ex) when (PostgresWriteConflict.IsConflict(ex))
         { return new(SettlementWriteError.Conflict); }
     }
 
@@ -114,7 +113,7 @@ public sealed class EfPaymentSettlementStore(DbContextOptions<TaxoraDb> options)
                 updated = PaymentPersistenceMapper.ToRecord(released,
                     PaymentPersistenceMapper.ToDomain(row.Payment), PaymentPersistenceMapper.ToDomain(row.Document));
             }
-            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+            catch (Exception ex) when ((ex is ArgumentException or InvalidOperationException) && !PostgresWriteConflict.IsConflict(ex))
             { return new(SettlementWriteError.InvalidHistory); }
 
             // Only release fields may change; confirmation evidence remains intact.
@@ -126,7 +125,7 @@ public sealed class EfPaymentSettlementStore(DbContextOptions<TaxoraDb> options)
             await tx.CommitAsync(ct);
             return new(SettlementWriteError.None);
         }
-        catch (Exception ex) when (IsConflict(ex))
+        catch (Exception ex) when (PostgresWriteConflict.IsConflict(ex))
         { return new(SettlementWriteError.Conflict); }
     }
 
@@ -154,11 +153,4 @@ public sealed class EfPaymentSettlementStore(DbContextOptions<TaxoraDb> options)
     private static PaymentAllocation Restore(HistoryRow row) =>
         PaymentPersistenceMapper.ToDomain(row.Allocation, PaymentPersistenceMapper.ToDomain(row.Payment),
             PaymentPersistenceMapper.ToDomain(row.Document));
-
-    private static bool IsConflict(Exception ex) => ex switch
-    {
-        PostgresException pg => pg.SqlState is "23505" or "40001" or "40P01",
-        DbUpdateException or InvalidOperationException when ex.InnerException is { } inner => IsConflict(inner),
-        _ => false
-    };
 }

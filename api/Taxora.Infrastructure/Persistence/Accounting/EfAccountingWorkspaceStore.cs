@@ -1,6 +1,5 @@
 using System.Data;
 using Microsoft.EntityFrameworkCore;
-using Npgsql;
 using Taxora.Api.Data;
 using Taxora.Application.Accounting;
 using Taxora.Domain.Accounting;
@@ -105,9 +104,7 @@ public sealed class EfAccountingWorkspaceStore(DbContextOptions<TaxoraDb> option
             await tx.CommitAsync(ct);
             return result;
         }
-        catch (DbUpdateException ex) when (ex.InnerException is PostgresException pg && IsConflict(pg))
-        { return new(AccountingWorkspaceError.Conflict); }
-        catch (PostgresException ex) when (IsConflict(ex))
+        catch (Exception ex) when (PostgresWriteConflict.IsConflict(ex))
         { return new(AccountingWorkspaceError.Conflict); }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or OverflowException)
         { return new(AccountingWorkspaceError.InvalidProposal); }
@@ -118,5 +115,4 @@ public sealed class EfAccountingWorkspaceStore(DbContextOptions<TaxoraDb> option
     private static Task<FiscalPeriodRecord?> ReadPeriod(TaxoraDb db, Guid org, Guid id, int month, CancellationToken ct) =>
         db.FiscalPeriods.AsNoTracking().SingleOrDefaultAsync(p => p.OrganizationId == org &&
             p.FiscalYearId == id && p.Month == month, ct);
-    private static bool IsConflict(PostgresException ex) => ex.SqlState is "23505" or "40001" or "40P01";
 }
