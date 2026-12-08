@@ -701,6 +701,8 @@ await DocumentPostingUseCaseChecks.RunAsync();
 
 PaymentDomainChecks.Run();
 
+PaymentPersistenceMappingChecks.Run();
+
 AccountingEventDomainChecks.Run();
 
 FiscalPeriodDomainChecks.Run();

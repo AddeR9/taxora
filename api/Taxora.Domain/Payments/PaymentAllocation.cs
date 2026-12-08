@@ -20,6 +20,17 @@ public sealed class PaymentAllocation
         Guid documentRevision, SekAmount amount, Guid confirmedBy, DateTimeOffset confirmedAt,
         Guid? releasedBy = null, DateTimeOffset? releasedAt = null)
     {
+        if (id == Guid.Empty || organizationId == Guid.Empty || paymentId == Guid.Empty ||
+            documentId == Guid.Empty || documentRevision == Guid.Empty || confirmedBy == Guid.Empty)
+            throw new ArgumentException("Allocation, source and confirmation identities are required.");
+        ArgumentNullException.ThrowIfNull(amount);
+        if (confirmedAt == default)
+            throw new ArgumentOutOfRangeException(nameof(confirmedAt));
+        if (releasedBy.HasValue != releasedAt.HasValue || releasedBy == Guid.Empty)
+            throw new ArgumentException("Release requires both a valid actor and timestamp.");
+        if (releasedAt.HasValue && releasedAt.Value < confirmedAt)
+            throw new ArgumentOutOfRangeException(nameof(releasedAt));
+
         Id = id;
         OrganizationId = organizationId;
         PaymentId = paymentId;
@@ -31,6 +42,15 @@ public sealed class PaymentAllocation
         ReleasedBy = releasedBy;
         ReleasedAt = releasedAt;
     }
+
+    // Rehydrate previously confirmed evidence without performing a new confirmation.
+    // The caller must establish provenance and authorization; this checks only
+    // intrinsic invariants, not current revisions or aggregate settlement limits.
+    public static PaymentAllocation Restore(Guid id, Guid organizationId, Guid paymentId,
+        Guid documentId, Guid documentRevision, SekAmount amount, Guid confirmedBy,
+        DateTimeOffset confirmedAt, Guid? releasedBy, DateTimeOffset? releasedAt) =>
+        new(id, organizationId, paymentId, documentId, documentRevision, amount,
+            confirmedBy, confirmedAt, releasedBy, releasedAt);
 
     public PaymentAllocation Release(Guid actorId, DateTimeOffset releasedAt)
     {
