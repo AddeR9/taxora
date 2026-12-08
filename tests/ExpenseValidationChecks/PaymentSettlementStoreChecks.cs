@@ -1,3 +1,5 @@
+using Taxora.Application.Accounting;
+using Taxora.Infrastructure.Persistence.Accounting;
 using Microsoft.EntityFrameworkCore;
 using Taxora.Api.Data;
 using Taxora.Application.Payments;
@@ -130,5 +132,51 @@ internal static class PaymentSettlementStoreChecks
             "persisted concurrent totals");
         Check(history.Count == 6, "only successful operations create records");
         Console.WriteLine("PostgreSQL settlement use case and concurrency checks passed.");
+
+        var register = new RegisterSettlementEvent(new EfAccountingEventStore(options), TimeProvider.System);
+        RegisterSettlementEventRequest EventRequest(ConfirmSettlementRequest source) =>
+            new(org, owner, source.AllocationId, source.DocumentRevision, Guid.NewGuid(), true);
+        Task<AccountingEventRegistrationResult> Register(RegisterSettlementEventRequest request) =>
+            register.ExecuteAsync(request, CancellationToken.None);
+        var eventRequest = EventRequest(split);
+        Check((await Register(eventRequest with { Confirmed = false })).Error == AccountingEventRegistrationError.InvalidRequest,
+            "explicit event confirmation required");
+        Check((await Register(eventRequest with { ActorId = viewer })).Error == AccountingEventRegistrationError.NotAuthorized,
+            "viewer cannot register event");
+        Check((await Register(eventRequest with { OrganizationId = otherOrg, ActorId = outsider })).Error ==
+            AccountingEventRegistrationError.NotFound, "event source tenant isolation");
+        Check((await Register(eventRequest with { DocumentRevision = Guid.NewGuid() })).Error ==
+            AccountingEventRegistrationError.RevisionUnavailable, "event revision checked");
+        Check((await Register(EventRequest(first))).Error == AccountingEventRegistrationError.ReleasedAllocation,
+            "released source cannot create event");
+        var registered = await Register(eventRequest);
+        Check(registered.Error == AccountingEventRegistrationError.None &&
+            registered.Event is { } e && e.Id == eventRequest.EventId && e.Amount.Value == 40m &&
+            e.OccurredOn == p.PaymentDate && e.PaymentEvidenceId == p.EvidenceId,
+            "register event from allocated amount and payment date");
+        Check((await Register(eventRequest with { EventId = Guid.NewGuid() })).Error ==
+            AccountingEventRegistrationError.AlreadyRegistered, "same allocation cannot create a second event");
+        Check((await Release(split.AllocationId)).Error == SettlementWriteError.EventRegistered,
+            "registered event protects settlement history");
+        // Use the already-persisted winner of the same-payment concurrency scenario.
+        var winner = history.Single(a => a.PaymentId == cp.Id && a.ReleasedAt == null);
+        var raceRequest = new RegisterSettlementEventRequest(org, owner, winner.Id,
+            winner.DocumentRevision, Guid.NewGuid(), true);
+        var registrationTask = Register(raceRequest);
+        var releaseTask = Release(winner.Id);
+        await Task.WhenAll(registrationTask, releaseTask);
+        var raceEvent = await registrationTask;
+        var raceRelease = await releaseTask;
+        Check((raceEvent.Error == AccountingEventRegistrationError.None) !=
+            (raceRelease.Error == SettlementWriteError.None), "registration and release cannot both succeed");
+        var eventRows = await read.AccountingEvents.AsNoTracking().Where(x => x.OrganizationId == org).ToListAsync();
+        var restored = AccountingEventPersistenceMapper.ToDomain(eventRows.Single(x => x.AllocationId == split.AllocationId));
+        Check(restored.Id == registered.Event!.Id && restored.DocumentRevision == split.DocumentRevision &&
+            restored.EvidenceConfirmedAt == registered.Event.EvidenceConfirmedAt && restored.Amount.Value == 40m,
+            "event snapshot round trip");
+        var raceRow = await read.PaymentAllocations.AsNoTracking().SingleAsync(a => a.Id == winner.Id);
+        Check(!eventRows.Any(x => x.AllocationId == winner.Id) || raceRow.ReleasedAt == null,
+            "no persisted event with released source");
+        Console.WriteLine("PostgreSQL accounting event registration checks passed.");
     }
 }

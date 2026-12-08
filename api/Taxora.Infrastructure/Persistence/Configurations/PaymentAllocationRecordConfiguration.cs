@@ -9,6 +9,7 @@ internal sealed class PaymentAllocationRecordConfiguration : IEntityTypeConfigur
     public void Configure(EntityTypeBuilder<PaymentAllocationRecord> entity)
     {
         entity.HasKey(x => x.Id);
+        entity.HasAlternateKey(x => new { x.OrganizationId, x.Id }).HasName("AK_PaymentAllocations_TenantId");
         entity.Property(x => x.Id).ValueGeneratedNever();
         entity.Property(x => x.Amount).HasColumnType("numeric");
         entity.HasIndex(x => new { x.OrganizationId, x.PaymentId, x.Direction }).HasDatabaseName("IX_PaymentAllocations_Payment");

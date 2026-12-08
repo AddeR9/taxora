@@ -18,6 +18,34 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
 
         NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+        modelBuilder.Entity<AccountingEventRecord>(b =>
+        {
+            b.Property<Guid>("Id").ValueGeneratedNever().HasColumnType("uuid");
+            b.Property<Guid>("OrganizationId").HasColumnType("uuid");
+            b.Property<Guid>("PaymentId").HasColumnType("uuid");
+            b.Property<Guid>("PaymentEvidenceId").HasColumnType("uuid");
+            b.Property<Guid>("AllocationId").HasColumnType("uuid");
+            b.Property<Guid>("DocumentId").HasColumnType("uuid");
+            b.Property<Guid>("DocumentRevision").HasColumnType("uuid");
+            b.Property<int>("Direction").HasColumnType("integer");
+            b.Property<decimal>("Amount").HasColumnType("numeric");
+            b.Property<DateOnly>("OccurredOn").HasColumnType("date");
+            b.Property<Guid>("EvidenceConfirmedBy").HasColumnType("uuid");
+            b.Property<DateTimeOffset>("EvidenceConfirmedAt").HasColumnType("timestamp with time zone");
+            b.Property<Guid>("RegisteredBy").HasColumnType("uuid");
+            b.Property<DateTimeOffset>("RegisteredAt").HasColumnType("timestamp with time zone");
+            b.HasKey("Id");
+            b.HasIndex("OrganizationId", "AllocationId").IsUnique();
+            b.HasIndex("RegisteredBy");
+            b.ToTable("AccountingEvents", t =>
+            {
+                t.HasCheckConstraint("CK_AccountingEvents_Amount", "\"Amount\" > 0 AND \"Amount\" <= 9999999999999999.99 AND \"Amount\" = trunc(\"Amount\", 2)");
+                t.HasCheckConstraint("CK_AccountingEvents_Direction", "\"Direction\" IN (0, 1)");
+                t.HasCheckConstraint("CK_AccountingEvents_Date", "\"OccurredOn\" > DATE '0001-01-01'");
+                t.HasCheckConstraint("CK_AccountingEvents_Audit", "\"RegisteredAt\" >= \"EvidenceConfirmedAt\"");
+                t.HasCheckConstraint("CK_AccountingEvents_Identity", "\"Id\" <> '00000000-0000-0000-0000-000000000000' AND \"PaymentId\" <> '00000000-0000-0000-0000-000000000000' AND \"PaymentEvidenceId\" <> '00000000-0000-0000-0000-000000000000' AND \"DocumentId\" <> '00000000-0000-0000-0000-000000000000' AND \"DocumentRevision\" <> '00000000-0000-0000-0000-000000000000' AND \"EvidenceConfirmedBy\" <> '00000000-0000-0000-0000-000000000000' AND \"RegisteredBy\" <> '00000000-0000-0000-0000-000000000000'");
+            });
+        });
         modelBuilder.Entity<PaymentRecord>(b =>
         {
             b.Property<Guid>("Id").ValueGeneratedNever().HasColumnType("uuid");
@@ -67,6 +95,7 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
             b.Property<Guid?>("ReleasedBy").HasColumnType("uuid");
             b.Property<DateTimeOffset?>("ReleasedAt").HasColumnType("timestamp with time zone");
             b.HasKey("Id");
+            b.HasAlternateKey("OrganizationId", "Id").HasName("AK_PaymentAllocations_TenantId");
             b.HasIndex("OrganizationId", "PaymentId", "Direction").HasDatabaseName("IX_PaymentAllocations_Payment");
             b.HasIndex("OrganizationId", "DocumentId", "DocumentRevision", "Direction").HasDatabaseName("IX_PaymentAllocations_Document");
             b.HasIndex("ConfirmedBy");
@@ -1154,6 +1183,11 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
             b.HasOne<SettlementDocumentRecord>().WithMany().HasForeignKey("OrganizationId", "DocumentId", "DocumentRevision", "Direction").HasPrincipalKey("OrganizationId", "DocumentId", "Revision", "Direction").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_PaymentAllocations_SettlementDocuments").IsRequired();
             b.HasOne<TaxoraUser>().WithMany().HasForeignKey("ConfirmedBy").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_PaymentAllocations_ConfirmedBy").IsRequired();
             b.HasOne<TaxoraUser>().WithMany().HasForeignKey("ReleasedBy").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_PaymentAllocations_ReleasedBy");
+        });
+        modelBuilder.Entity<AccountingEventRecord>(b =>
+        {
+            b.HasOne<PaymentAllocationRecord>().WithMany().HasForeignKey("OrganizationId", "AllocationId").HasPrincipalKey("OrganizationId", "Id").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_AccountingEvents_Allocations").IsRequired();
+            b.HasOne<TaxoraUser>().WithMany().HasForeignKey("RegisteredBy").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_AccountingEvents_RegisteredBy").IsRequired();
         });
     }
 }
