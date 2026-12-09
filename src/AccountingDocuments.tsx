@@ -6,6 +6,8 @@ import { InvoiceAllocationCard } from './InvoiceAllocationCard';
 import { LeaseCard } from './LeaseCard';
 import { LoanFinancingCard } from './LoanFinancingCard';
 import { ExpensePreviewCard } from './ExpensePreviewCard';
+import { CategoryOverrideEditor } from './CategoryOverrideEditor';
+import type { CategoryCorrectionView } from './CategoryOverrideEditor';
 import type { ExpenseValidation, ExpenseGuidance, InvoiceAllocationView, LineAllocation, SavedAllocation, FinancingView, LeaseView } from './accountingDocumentsApi';
 import { ReportActionsMenu } from './ReportActionsMenu';
 import type { DocumentCostAssessment, MonthlyCostSummary } from './costSummary';
@@ -14,7 +16,7 @@ import {currentPortalAssessment,portalAssessmentLabels,supplierCategoryLabel} fr
 import { isCostDocument, isPrivateDocument, confirmedAllocation, isFinancingDocument, isLeaseDocument, formatDocumentAmount, formatDocumentDate } from './costSummary';
 
 export type DocumentKind = 'receipt' | 'invoice' | 'other';
-export type DraftDocument = { id: string; fileName: string; month: string; kind: DocumentKind; analysisState: string; status: string; supplier?: string | null; documentDate?: string | null; grossAmount?: number | null; vatAmount?: number | null; currency?: string | null; incomeStatementJson?: string | null; expenseValidation?: ExpenseValidation | null; expenseAccountHint?: string | null; expenseGuidance?: ExpenseGuidance | null; revision?: string; costAssessment?: DocumentCostAssessment | null; portalAssessment?: PortalDocumentAssessment | null; hasPosting?: boolean; invoiceAllocation?: InvoiceAllocationView | null; financing?: FinancingView | null; lease?: LeaseView | null };
+export type DraftDocument = { id: string; fileName: string; month: string; kind: DocumentKind; analysisState: string; status: string; supplier?: string | null; documentDate?: string | null; grossAmount?: number | null; vatAmount?: number | null; currency?: string | null; incomeStatementJson?: string | null; expenseValidation?: ExpenseValidation | null; expenseAccountHint?: string | null; expenseGuidance?: ExpenseGuidance | null; revision?: string; costAssessment?: DocumentCostAssessment | null; portalAssessment?: PortalDocumentAssessment | null; hasPosting?: boolean; categoryCorrection?: CategoryCorrectionView | null; invoiceAllocation?: InvoiceAllocationView | null; financing?: FinancingView | null; lease?: LeaseView | null };
 export const kindLabels: Record<DocumentKind, string> = { receipt: 'Kvitto', invoice: 'Faktura', other: 'Övrigt' };
 export const monthLabel = (key: string) => {
   const [year, month] = key.split('-').map(Number);
@@ -109,12 +111,13 @@ function ManualReportRow({ doc, busy, onRemove }: { doc: DraftDocument; busy: bo
   </div>;
 }
 
-export function MonthlyDocuments({ documents, summary, months, onUpdate, onRemove, busy, onAllocate, onConfirmLoan, onConfirmLease }: {
+export function MonthlyDocuments({ documents, summary, months, onUpdate, onRemove, busy, onAllocate, onConfirmLoan, onConfirmLease, onCorrectCategory }: {
   documents: DraftDocument[]; summary: MonthlyCostSummary | null; months: string[]; busy: boolean;
   onUpdate: (id: string, changes: Partial<Pick<DraftDocument, 'month' | 'kind'>>) => void;
   onRemove: (id: string) => void;
   onAllocate: (id: string, revision: string, choices: LineAllocation[]) => Promise<{revision: string; allocation: SavedAllocation}>;
   onConfirmLease:(id:string,revision:string)=>Promise<{revision:string;lease:LeaseView}>;
+  onCorrectCategory:(id:string,revision:string,category:string)=>Promise<void>;
   onConfirmLoan: (id:string, revision:string,registerLoan?:boolean,registerVehicle?:boolean,existingLoanId?:string,existingLoanRevision?:string)=>Promise<{revision:string;financing:FinancingView}>;
 }) {
   const [filter, setFilter] = useState<'all' | 'receipt' | 'invoice'>('all');
@@ -155,6 +158,7 @@ export function MonthlyDocuments({ documents, summary, months, onUpdate, onRemov
       {doc.lease && !doc.hasPosting && <LeaseCard key={doc.id+':'+doc.revision} doc={doc} busy={busy} onConfirm={onConfirmLease}/>}
       {!doc.lease && !doc.financing && !doc.invoiceAllocation && doc.expenseValidation && !doc.hasPosting && <ExpensePreviewCard key={doc.id + ":" + (doc.revision ?? "")} doc={doc} busy={busy}/>}
       {canEdit && editing === doc.id && <div className="taxora-doc-edit">
+        {doc.categoryCorrection && doc.revision && <CategoryOverrideEditor key={doc.id+":"+doc.revision} value={doc.categoryCorrection} busy={busy} onSave={category=>onCorrectCategory(doc.id,doc.revision!,category)}/>}
         <label>Dokumenttyp<select disabled={busy} value={doc.kind} onChange={e => onUpdate(doc.id, {kind:e.target.value as DocumentKind})}>{Object.entries(kindLabels).map(([key,label]) => <option key={key} value={key}>{label}</option>)}</select></label>
         <label>Flytta till månad<select disabled={busy} value={doc.month} onChange={e => onUpdate(doc.id, {month:e.target.value})}><option value="">Behöver granskas</option>{months.map(month => <option key={month} value={month}>{monthLabel(month)}</option>)}</select></label>
         <button type="button" className="taxora-doc-link" onClick={() => setEditing(null)}>Stäng</button>
