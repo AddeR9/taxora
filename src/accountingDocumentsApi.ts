@@ -5,7 +5,8 @@ import type { PortalDocumentAssessment } from './documentAssessmentView';
 type StoredDocument = { id: string; fileName: string; period: string | null; kind: DocumentKind; analysisState: string; status: string; supplier?: string; documentDate?: string; grossAmount?: number; vatAmount?: number; currency?: string; incomeStatementJson?: string | null; expenseValidation?: ExpenseValidation | null; expenseAccountHint?: string | null; expenseGuidance?: ExpenseGuidance | null; revision?: string; costAssessment?: DocumentCostAssessment | null; portalAssessment?: PortalDocumentAssessment | null; hasPosting?: boolean; invoiceAllocation?: InvoiceAllocationView | null; financing?: FinancingView | null; lease?: LeaseView | null };
 const base = '/api/accounting-documents';
 export class DocumentRequestError extends Error {
-  constructor(message: string, public readonly code?: string) { super(message); }
+  readonly code?: string;
+  constructor(message: string, code?: string) { super(message); this.code = code; }
 }
 async function checked(response: Response) {
   if (response.ok) return response;
@@ -41,11 +42,27 @@ export async function uploadDocument(file: File): Promise<UploadResult> {
   const body = await response.json();
   return body.reportImported === true ? body as Extract<UploadResult, {reportImported:true}> : {reportImported:false, document:convert(body as StoredDocument)};
 }
+export async function correctDocumentCategory(id:string,revision:string,category:string):Promise<DraftDocument> {
+  const response=await checked(await fetch(base+'/'+encodeURIComponent(id)+'/category',{
+    method:'PUT',credentials:'include',headers:{'X-Taxora-CSRF':await csrf(),'Content-Type':'application/json'},
+    body:JSON.stringify({revision,category})
+  }));
+  return convert(await response.json() as StoredDocument);
+}
 export async function saveDocument(doc: DraftDocument) {
   await checked(await fetch(base + '/' + encodeURIComponent(doc.id), { method: 'PUT', credentials: 'include', headers: { 'X-Taxora-CSRF': await csrf(), 'Content-Type': 'application/json' }, body: JSON.stringify({ month: doc.month || null, kind: doc.kind }) }));
 }
-export async function excludeDocument(id: string) {
-  await checked(await fetch(base + '/' + encodeURIComponent(id), { method: 'DELETE', credentials: 'include', headers: { 'X-Taxora-CSRF': await csrf() } }));
+export async function excludeDocument(id: string): Promise<string | null> {
+  const response = await checked(await fetch(base + '/' + encodeURIComponent(id), { method: 'DELETE', credentials: 'include', headers: { 'X-Taxora-CSRF': await csrf() } }));
+  return response.headers.get('X-Taxora-Excluded-Revision');
+}
+
+export async function restoreDocument(id: string, revision: string): Promise<void> {
+  await checked(await fetch(base + '/' + encodeURIComponent(id) + '/restore', {
+    method: 'POST', credentials: 'include',
+    headers: { 'X-Taxora-CSRF': await csrf(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ revision })
+  }));
 }
 
 export async function retryIncomeDocument(id: string): Promise<DraftDocument> {

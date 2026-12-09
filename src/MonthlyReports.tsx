@@ -12,7 +12,7 @@ import { currentMonthlyCost, formatDocumentAmount } from './costSummary';
 import type { MonthlyCostSnapshot } from './costSummary';
 import { DocumentUpload, MonthlyDocuments, isIncomeDocument } from './AccountingDocuments';
 import type { DraftDocument } from './AccountingDocuments';
-import { listDocuments, listMonthlyCostSummaries, uploadDocument, saveDocument, excludeDocument, retryIncomeDocument, DocumentRequestError, saveInvoiceAllocation, confirmLoan, confirmLease } from './accountingDocumentsApi';
+import { listDocuments, listMonthlyCostSummaries, uploadDocument, saveDocument, correctDocumentCategory, excludeDocument, restoreDocument, retryIncomeDocument, DocumentRequestError, saveInvoiceAllocation, confirmLoan, confirmLease } from './accountingDocumentsApi';
 import type { LineAllocation } from './accountingDocumentsApi';
 import './accountingDocuments.css';
 import { getReportDetails, reportDownloadUrl } from './connectionApi';
@@ -96,6 +96,8 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
   const [expandedReports, setExpandedReports] = useState<string[]>([]);
   const [documents, setDocuments] = useState<DraftDocument[]>([]);
   const [uploadNotice, setUploadNotice] = useState("");
+  const [removedDocument,setRemovedDocument]=useState<{id:string;revision:string;name:string}|null>(null);
+  const [documentActionNotice,setDocumentActionNotice]=useState("");
   const documentMonths = availableYears.flatMap(y => Array.from({ length: y === currentYear ? currentMonth : 12 }, (_, i) => `${y}-${String((y === currentYear ? currentMonth : 12) - i).padStart(2, '0')}`));
   const [busy, setBusy] = useState(false);
   const [documentsReady,setDocumentsReady]=useState(false);
@@ -251,13 +253,35 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
     await saveDocument(next); setDocuments(old => old.map(d => d.id === id ? next : d));
     setDocuments(await portalRequest(listDocuments));
   }); };
+  const correctCategory=async(id:string,documentRevision:string,category:string)=>{
+    if(locked.current)throw new Error('En annan ändring pågår.');
+    locked.current=true;revision.current++;setBusy(true);setError('');
+    try{
+      const next=await correctDocumentCategory(id,documentRevision,category);
+      setDocuments(old=>old.map(d=>d.id===id?next:d));
+    }finally{
+      locked.current=false;setBusy(false);
+      if(documentsLoading||!documentsReady)setDocumentReadAttempt(n=>n+1);
+    }
+  };
   const retryDocument = (id: string) => { void perform(async () => {
     const next = await retryIncomeDocument(id);
     setDocuments(old => old.map(d => d.id === id ? next : d));
     if (next.month) { setYear(Number(next.month.slice(0,4))); setShowAll(true); setExpanded(old => old.includes(next.month) ? old : [...old,next.month]); }
   }); };
   const removeDocument = (id: string) => { void perform(async () => {
-    await excludeDocument(id); setDocuments(old => old.filter(d => d.id !== id));
+    const doc=documents.find(d=>d.id===id);
+    const exclusionRevision=await excludeDocument(id);
+    setDocuments(old=>old.filter(d=>d.id!==id));
+    setRemovedDocument(exclusionRevision&&doc?{id,revision:exclusionRevision,name:doc.supplier||doc.fileName}:null);
+    setDocumentActionNotice('Underlaget har tagits bort.');
+  }); };
+  const undoDocumentRemoval=()=>{ if(!removedDocument)return; void perform(async()=>{
+    await restoreDocument(removedDocument.id,removedDocument.revision);
+    setRemovedDocument(null);
+    setDocumentActionNotice('Underlaget har återställts.');
+    try { setDocuments(await portalRequest(listDocuments)); }
+    catch { setDocumentsReady(false); setDocumentReadAttempt(n=>n+1); }
   }); };
   const [details, setDetails] = useState<Record<string, ReportDetails>>({});
   useEffect(() => {
@@ -315,6 +339,11 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
   const position = availableYears.indexOf(year);
 
   return <div className="taxora-accounting-workspace">
+    {documentActionNotice&&<div className="taxora-document-undo">
+      <span role="status">{removedDocument?removedDocument.name+': ':''}{documentActionNotice}</span>
+      {removedDocument&&<button type="button" className="taxora-bank-secondary" disabled={busy} onClick={undoDocumentRemoval}>Ångra</button>}
+      <button type="button" className="taxora-doc-link" aria-label="Stäng meddelande" onClick={()=>{setRemovedDocument(null);setDocumentActionNotice('');}}>Stäng</button>
+    </div>}
     <DocumentUpload documents={documents} onAdd={addDocuments} onUpdate={updateDocument} onRemove={removeDocument} onRetry={retryDocument} months={documentMonths} busy={busy} error={error} uploadNotice={uploadNotice} onReload={reloadDocuments}/>
     {documentsLoading&&<p role="status" className="taxora-cost-caption">Hämtar tidigare underlag … Du kan bifoga nya filer under tiden.</p>}
     {documentsFailed&&<div role="alert" className="portal-feedback portal-feedback-error"><p>Listan över tidigare underlag kunde inte hämtas. Du kan fortfarande bifoga nya filer.</p><button type="button" className="portal-minor-action" disabled={busy} onClick={reloadDocuments}>Försök igen</button></div>}
@@ -415,7 +444,7 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
               </section>}
               {bankMonth&&<section className="taxora-income-section"><h4>Bekräftade bankbetalningar <span className="taxora-section-count">{bankMonth.confirmedCount} köp</span></h4><strong>{formatDocumentAmount(bankMonth.confirmedAmount,'SEK')}</strong><p>Med kopplat underlag: {bankMonth.linkedCount} köp · {formatDocumentAmount(bankMonth.linkedAmount,'SEK')}</p><p>Utan kopplat underlag: {bankMonth.confirmedCount-bankMonth.linkedCount} köp · {formatDocumentAmount(bankMonth.confirmedAmount-bankMonth.linkedAmount,'SEK')}</p><small>Bankbetalningar och underlagsutgifter visas separat för att undvika dubbelräkning.</small></section>}
               {!hasDocuments && <p className="taxora-doc-empty">Inga underlag ännu.</p>}
-              {hasDocuments && <MonthlyDocuments documents={otherDocuments} summary={costs} months={documentMonths} onUpdate={updateDocument} onRemove={removeDocument} busy={busy} onAllocate={allocateDocument} onConfirmLoan={confirmLoanDocument} onConfirmLease={confirmLeaseDocument}/>}
+              {hasDocuments && <MonthlyDocuments documents={otherDocuments} summary={costs} months={documentMonths} onUpdate={updateDocument} onRemove={removeDocument} busy={busy} onAllocate={allocateDocument} onConfirmLoan={confirmLoanDocument} onConfirmLease={confirmLeaseDocument} onCorrectCategory={correctCategory}/>}
             </>}
           </div>
         </article>;

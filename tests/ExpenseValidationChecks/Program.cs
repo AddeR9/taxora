@@ -41,6 +41,18 @@ Reject(Validate(supplier: " "), "invalid_supplier");
 Check(Validate(gross: decimal.MaxValue).NetAmount is null, "overflow guard");
 Console.WriteLine("Expense structural validation checks passed.");
 
+Check(OwnerCategoryPolicy.IsSupported("fuel") && !OwnerCategoryPolicy.IsSupported("vehicle_lease") &&
+    !OwnerCategoryPolicy.IsSupported("unknown"), "owner ordinary category allowlist");
+Check(OwnerCategoryPolicy.CanChange("fuel","5611",null,false,false), "ordinary legacy category correction");
+Check(!OwnerCategoryPolicy.CanChange("complex",null,null,false,false), "complex document blocked");
+Check(!OwnerCategoryPolicy.CanChange("fuel","5611",null,true,false), "special confirmation blocked");
+Check(!OwnerCategoryPolicy.CanChange("fuel","5611",null,false,true), "test document blocked");
+Check(!OwnerCategoryPolicy.CanChange("fuel","5613",null,false,false), "inconsistent account blocked");
+var correctionLines=InvoiceLineValidation.Assess(new[]{new InvoiceLineReading("Service",100m,"expense")},100m);
+Check(OwnerCategoryPolicy.CanChange("unknown",null,correctionLines,false,false), "ordinary reconciled unknown correction");
+var assetLines=InvoiceLineValidation.Assess(new[]{new InvoiceLineReading("Equipment",100m,"asset_installment")},100m);
+Check(!OwnerCategoryPolicy.CanChange("fuel","5611",assetLines,false,false), "asset installment blocked");
+
 var valid = Validate();
 ExpenseDraftResult Preview(string? payment = "1930", decimal? deductible = 250m,
     bool paymentConfirmed = true, bool vatConfirmed = true, string? expense = "5611") =>

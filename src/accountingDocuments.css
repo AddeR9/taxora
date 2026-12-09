@@ -275,3 +275,7 @@
  .taxora-loan-contract .taxora-loan-balance-note{display:block}
  .taxora-loan-contract .taxora-financing-match{display:grid;gap:8px;min-width:0;overflow-wrap:anywhere}
 }
+
+.taxora-document-undo{position:sticky;top:8px;z-index:5;display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:12px;border:1px solid #b5c5d6;border-radius:8px;background:#fff;color:#0c2344;box-shadow:0 2px 8px #0c234415}
+.taxora-document-undo>span{flex:1;min-width:120px;overflow-wrap:anywhere;font-size:14px}
+.taxora-document-undo button{min-height:44px}
