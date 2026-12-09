@@ -80,6 +80,16 @@ internal static class PersistenceArchitectureChecks
         ];
         Check(historicalIds.All(id => ids.Contains(id, StringComparer.Ordinal)),
             "all 31 historical migration IDs remain discoverable");
+        Check(ids.Contains("20261208110000_PaymentPersistenceFoundation", StringComparer.Ordinal), "payment persistence migration discovered");
+        Check(mappedTypes.Contains(typeof(PaymentRecord)) && mappedTypes.Contains(typeof(SettlementDocumentRecord)) && mappedTypes.Contains(typeof(PaymentAllocationRecord)), "payment records mapped in infrastructure");
+        Check(ids.Contains("20261208120000_AccountingEventPersistence", StringComparer.Ordinal) &&
+            mappedTypes.Contains(typeof(AccountingEventRecord)), "accounting event persistence discovered");
+        Check(ids.Contains("20261208130000_PostingAndFiscalPersistence", StringComparer.Ordinal) &&
+            mappedTypes.Contains(typeof(FiscalYearRecord)) && mappedTypes.Contains(typeof(FiscalPeriodRecord)) &&
+            mappedTypes.Contains(typeof(PostingRecord)) && mappedTypes.Contains(typeof(PostingLineRecord)),
+            "posting and fiscal persistence discovered");
+        Check(ids.Contains("20261208131000_VerifiedBankSettlementSource", StringComparer.Ordinal) &&
+            mappedTypes.Contains(typeof(BankSettlementSourceRecord)), "verified bank settlement source discovered");
         Check(!assembly.GetReferencedAssemblies().Any(a => a.Name == "Taxora.Api"),
             "infrastructure has no reverse dependency on API");
         Console.WriteLine("Persistence architecture and migration discovery checks passed.");

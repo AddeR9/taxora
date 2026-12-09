@@ -2,7 +2,8 @@ using Taxora.Domain.Payments;
 
 namespace Taxora.Domain.Accounting;
 
-public enum PostingSide { Debit, Credit }
+// Stable persistence values.
+public enum PostingSide { Debit = 0, Credit = 1 }
 
 // One positive amount on exactly one side. Account syntax is not proof that
 // the account exists in the organization's chart or is suitable for the event.

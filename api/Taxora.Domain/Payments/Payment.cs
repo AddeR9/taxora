@@ -1,6 +1,7 @@
 namespace Taxora.Domain.Payments;
 
-public enum PaymentDirection { Outgoing, Incoming }
+// Stable persisted values; never reorder or reuse them.
+public enum PaymentDirection { Outgoing = 0, Incoming = 1 }
 
 // Explicitly established payment evidence, not an AI proposal or a bank review.
 // EvidenceId identifies the source evidence; deduplication belongs to the ingestion boundary.

@@ -8,6 +8,7 @@
     <ProjectReference Include="../Taxora.Domain/Taxora.Domain.csproj" />
     <ProjectReference Include="../Taxora.Application/Taxora.Application.csproj" />
     <InternalsVisibleTo Include="IncomeParserChecks" />
+    <InternalsVisibleTo Include="ExpenseValidationChecks" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="PdfPig" Version="0.1.11" />

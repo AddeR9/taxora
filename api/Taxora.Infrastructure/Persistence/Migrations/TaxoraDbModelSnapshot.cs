@@ -18,6 +18,188 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
 
         NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+        modelBuilder.Entity<BankSettlementSourceRecord>(b =>
+        {
+            b.Property<Guid>("OrganizationId").ValueGeneratedNever().HasColumnType("uuid");
+            b.Property<Guid>("PaymentId").ValueGeneratedNever().HasColumnType("uuid");
+            b.Property<int>("Direction").HasColumnType("integer");
+            b.Property<Guid>("LinkId").HasColumnType("uuid");
+            b.Property<Guid>("TransactionId").HasColumnType("uuid");
+            b.Property<int>("ReviewVersion").HasColumnType("integer");
+            b.HasKey("OrganizationId", "PaymentId");
+            b.HasIndex("LinkId").IsUnique();
+            b.HasIndex("TransactionId").IsUnique();
+            b.HasIndex("OrganizationId", "PaymentId", "Direction").HasDatabaseName("IX_BankSettlementSources_Payment");
+            b.ToTable("BankSettlementSources", t =>
+            {
+                t.HasCheckConstraint("CK_BankSettlementSources_Direction", "\"Direction\" = 0");
+                t.HasCheckConstraint("CK_BankSettlementSources_Review", "\"ReviewVersion\" > 0");
+            });
+        });
+        modelBuilder.Entity<FiscalYearRecord>(b =>
+        {
+            b.Property<Guid>("Id").ValueGeneratedNever().HasColumnType("uuid");
+            b.Property<Guid>("OrganizationId").HasColumnType("uuid");
+            b.Property<int>("Year").HasColumnType("integer");
+            b.HasKey("Id");
+            b.HasAlternateKey("OrganizationId", "Id").HasName("AK_FiscalYears_TenantId");
+            b.HasIndex("OrganizationId", "Year").IsUnique();
+            b.ToTable("FiscalYears", t =>
+            {
+                t.HasCheckConstraint("CK_FiscalYears_Year", "\"Year\" BETWEEN 1 AND 9999");
+                t.HasCheckConstraint("CK_FiscalYears_Identity", "\"Id\" <> '00000000-0000-0000-0000-000000000000'");
+            });
+        });
+        modelBuilder.Entity<FiscalPeriodRecord>(b =>
+        {
+            b.Property<Guid>("OrganizationId").ValueGeneratedNever().HasColumnType("uuid");
+            b.Property<Guid>("FiscalYearId").ValueGeneratedNever().HasColumnType("uuid");
+            b.Property<int>("Month").ValueGeneratedNever().HasColumnType("integer");
+            b.Property<Guid>("OpenRevision").HasColumnType("uuid");
+            b.Property<Guid>("Revision").HasColumnType("uuid");
+            b.Property<Guid?>("LockedBy").HasColumnType("uuid");
+            b.Property<DateTimeOffset?>("LockedAt").HasColumnType("timestamp with time zone");
+            b.HasKey("OrganizationId", "FiscalYearId", "Month");
+            b.HasAlternateKey("OrganizationId", "FiscalYearId", "Month", "OpenRevision").HasName("AK_FiscalPeriods_OpenRevision");
+            b.HasIndex("LockedBy");
+            b.ToTable("FiscalPeriods", t =>
+            {
+                t.HasCheckConstraint("CK_FiscalPeriods_Month", "\"Month\" BETWEEN 1 AND 12");
+                t.HasCheckConstraint("CK_FiscalPeriods_Revisions", "\"OpenRevision\" <> '00000000-0000-0000-0000-000000000000' AND \"Revision\" <> '00000000-0000-0000-0000-000000000000'");
+                t.HasCheckConstraint("CK_FiscalPeriods_Lock", "(\"LockedBy\" IS NULL AND \"LockedAt\" IS NULL AND \"Revision\" = \"OpenRevision\") OR (\"LockedBy\" IS NOT NULL AND \"LockedAt\" IS NOT NULL AND \"Revision\" <> \"OpenRevision\")");
+            });
+        });
+        modelBuilder.Entity<PostingRecord>(b =>
+        {
+            b.Property<Guid>("Id").ValueGeneratedNever().HasColumnType("uuid");
+            b.Property<Guid>("OrganizationId").HasColumnType("uuid");
+            b.Property<Guid>("EventId").HasColumnType("uuid");
+            b.Property<Guid>("FiscalYearId").HasColumnType("uuid");
+            b.Property<int>("Month").HasColumnType("integer");
+            b.Property<Guid>("PeriodRevision").HasColumnType("uuid");
+            b.Property<DateOnly>("AccountingDate").HasColumnType("date");
+            b.Property<string>("RuleVersion").IsRequired().HasMaxLength(100).HasColumnType("character varying(100)");
+            b.Property<Guid>("ConfirmedBy").HasColumnType("uuid");
+            b.Property<DateTimeOffset>("ConfirmedAt").HasColumnType("timestamp with time zone");
+            b.HasKey("Id");
+            b.HasAlternateKey("OrganizationId", "Id").HasName("AK_PostingProposals_TenantId");
+            b.HasIndex("OrganizationId", "EventId").IsUnique();
+            b.HasIndex("OrganizationId", "FiscalYearId", "Month", "PeriodRevision").HasDatabaseName("IX_PostingProposals_Period");
+            b.HasIndex("ConfirmedBy");
+            b.ToTable("PostingProposals", t =>
+            {
+                t.HasCheckConstraint("CK_PostingProposals_Identity", "\"Id\" <> '00000000-0000-0000-0000-000000000000'");
+                t.HasCheckConstraint("CK_PostingProposals_Date", "\"AccountingDate\" > DATE '0001-01-01'");
+                t.HasCheckConstraint("CK_PostingProposals_RuleVersion", "length(btrim(\"RuleVersion\")) > 0 AND \"RuleVersion\" = btrim(\"RuleVersion\")");
+            });
+        });
+        modelBuilder.Entity<PostingLineRecord>(b =>
+        {
+            b.Property<Guid>("OrganizationId").ValueGeneratedNever().HasColumnType("uuid");
+            b.Property<Guid>("PostingId").ValueGeneratedNever().HasColumnType("uuid");
+            b.Property<int>("LineNumber").ValueGeneratedNever().HasColumnType("integer");
+            b.Property<string>("Account").IsRequired().HasMaxLength(4).HasColumnType("character varying(4)");
+            b.Property<int>("Side").HasColumnType("integer");
+            b.Property<decimal>("Amount").HasColumnType("numeric");
+            b.HasKey("OrganizationId", "PostingId", "LineNumber");
+            b.ToTable("PostingProposalLines", t =>
+            {
+                t.HasCheckConstraint("CK_PostingProposalLines_Amount", "\"Amount\" > 0 AND \"Amount\" <= 9999999999999999.99 AND \"Amount\" = trunc(\"Amount\", 2)");
+                t.HasCheckConstraint("CK_PostingProposalLines_Side", "\"Side\" IN (0, 1)");
+                t.HasCheckConstraint("CK_PostingProposalLines_Account", "\"Account\" ~ '^[1-9][0-9]{3}$'");
+                t.HasCheckConstraint("CK_PostingProposalLines_Number", "\"LineNumber\" BETWEEN 1 AND 1000");
+            });
+        });
+        modelBuilder.Entity<AccountingEventRecord>(b =>
+        {
+            b.Property<Guid>("Id").ValueGeneratedNever().HasColumnType("uuid");
+            b.Property<Guid>("OrganizationId").HasColumnType("uuid");
+            b.Property<Guid>("PaymentId").HasColumnType("uuid");
+            b.Property<Guid>("PaymentEvidenceId").HasColumnType("uuid");
+            b.Property<Guid>("AllocationId").HasColumnType("uuid");
+            b.Property<Guid>("DocumentId").HasColumnType("uuid");
+            b.Property<Guid>("DocumentRevision").HasColumnType("uuid");
+            b.Property<int>("Direction").HasColumnType("integer");
+            b.Property<decimal>("Amount").HasColumnType("numeric");
+            b.Property<DateOnly>("OccurredOn").HasColumnType("date");
+            b.Property<Guid>("EvidenceConfirmedBy").HasColumnType("uuid");
+            b.Property<DateTimeOffset>("EvidenceConfirmedAt").HasColumnType("timestamp with time zone");
+            b.Property<Guid>("RegisteredBy").HasColumnType("uuid");
+            b.Property<DateTimeOffset>("RegisteredAt").HasColumnType("timestamp with time zone");
+            b.HasKey("Id");
+            b.HasAlternateKey("OrganizationId", "Id").HasName("AK_AccountingEvents_TenantId");
+            b.HasIndex("OrganizationId", "AllocationId").IsUnique();
+            b.HasIndex("RegisteredBy");
+            b.ToTable("AccountingEvents", t =>
+            {
+                t.HasCheckConstraint("CK_AccountingEvents_Amount", "\"Amount\" > 0 AND \"Amount\" <= 9999999999999999.99 AND \"Amount\" = trunc(\"Amount\", 2)");
+                t.HasCheckConstraint("CK_AccountingEvents_Direction", "\"Direction\" IN (0, 1)");
+                t.HasCheckConstraint("CK_AccountingEvents_Date", "\"OccurredOn\" > DATE '0001-01-01'");
+                t.HasCheckConstraint("CK_AccountingEvents_Audit", "\"RegisteredAt\" >= \"EvidenceConfirmedAt\"");
+                t.HasCheckConstraint("CK_AccountingEvents_Identity", "\"Id\" <> '00000000-0000-0000-0000-000000000000' AND \"PaymentId\" <> '00000000-0000-0000-0000-000000000000' AND \"PaymentEvidenceId\" <> '00000000-0000-0000-0000-000000000000' AND \"DocumentId\" <> '00000000-0000-0000-0000-000000000000' AND \"DocumentRevision\" <> '00000000-0000-0000-0000-000000000000' AND \"EvidenceConfirmedBy\" <> '00000000-0000-0000-0000-000000000000' AND \"RegisteredBy\" <> '00000000-0000-0000-0000-000000000000'");
+            });
+        });
+        modelBuilder.Entity<PaymentRecord>(b =>
+        {
+            b.Property<Guid>("Id").ValueGeneratedNever().HasColumnType("uuid");
+            b.Property<Guid>("OrganizationId").HasColumnType("uuid");
+            b.Property<Guid>("EvidenceId").HasColumnType("uuid");
+            b.Property<int>("Direction").HasColumnType("integer");
+            b.Property<decimal>("Amount").HasColumnType("numeric");
+            b.Property<DateOnly>("PaymentDate").HasColumnType("date");
+            b.HasKey("Id");
+            b.HasAlternateKey("OrganizationId", "Id", "Direction").HasName("AK_Payments_TenantIdDirection");
+            b.HasIndex("OrganizationId", "EvidenceId").IsUnique();
+            b.ToTable("Payments", t =>
+            {
+                t.HasCheckConstraint("CK_Payments_Amount", "\"Amount\" > 0 AND \"Amount\" <= 9999999999999999.99 AND \"Amount\" = trunc(\"Amount\", 2)");
+                t.HasCheckConstraint("CK_Payments_Direction", "\"Direction\" IN (0, 1)");
+                t.HasCheckConstraint("CK_Payments_Identity", "\"Id\" <> '00000000-0000-0000-0000-000000000000' AND \"EvidenceId\" <> '00000000-0000-0000-0000-000000000000'");
+                t.HasCheckConstraint("CK_Payments_Date", "\"PaymentDate\" > DATE '0001-01-01'");
+            });
+        });
+        modelBuilder.Entity<SettlementDocumentRecord>(b =>
+        {
+            b.Property<Guid>("OrganizationId").ValueGeneratedNever().HasColumnType("uuid");
+            b.Property<Guid>("DocumentId").ValueGeneratedNever().HasColumnType("uuid");
+            b.Property<Guid>("Revision").ValueGeneratedNever().HasColumnType("uuid");
+            b.Property<int>("Direction").HasColumnType("integer");
+            b.Property<decimal>("GrossAmount").HasColumnType("numeric");
+            b.HasKey("OrganizationId", "DocumentId", "Revision");
+            b.HasAlternateKey("OrganizationId", "DocumentId", "Revision", "Direction").HasName("AK_SettlementDocuments_TenantRevisionDirection");
+            b.ToTable("SettlementDocuments", t =>
+            {
+                t.HasCheckConstraint("CK_SettlementDocuments_Amount", "\"GrossAmount\" > 0 AND \"GrossAmount\" <= 9999999999999999.99 AND \"GrossAmount\" = trunc(\"GrossAmount\", 2)");
+                t.HasCheckConstraint("CK_SettlementDocuments_Direction", "\"Direction\" IN (0, 1)");
+                t.HasCheckConstraint("CK_SettlementDocuments_Identity", "\"DocumentId\" <> '00000000-0000-0000-0000-000000000000' AND \"Revision\" <> '00000000-0000-0000-0000-000000000000'");
+            });
+        });
+        modelBuilder.Entity<PaymentAllocationRecord>(b =>
+        {
+            b.Property<Guid>("Id").ValueGeneratedNever().HasColumnType("uuid");
+            b.Property<Guid>("OrganizationId").HasColumnType("uuid");
+            b.Property<Guid>("PaymentId").HasColumnType("uuid");
+            b.Property<Guid>("DocumentId").HasColumnType("uuid");
+            b.Property<Guid>("DocumentRevision").HasColumnType("uuid");
+            b.Property<int>("Direction").HasColumnType("integer");
+            b.Property<decimal>("Amount").HasColumnType("numeric");
+            b.Property<Guid>("ConfirmedBy").HasColumnType("uuid");
+            b.Property<DateTimeOffset>("ConfirmedAt").HasColumnType("timestamp with time zone");
+            b.Property<Guid?>("ReleasedBy").HasColumnType("uuid");
+            b.Property<DateTimeOffset?>("ReleasedAt").HasColumnType("timestamp with time zone");
+            b.HasKey("Id");
+            b.HasAlternateKey("OrganizationId", "Id").HasName("AK_PaymentAllocations_TenantId");
+            b.HasIndex("OrganizationId", "PaymentId", "Direction").HasDatabaseName("IX_PaymentAllocations_Payment");
+            b.HasIndex("OrganizationId", "DocumentId", "DocumentRevision", "Direction").HasDatabaseName("IX_PaymentAllocations_Document");
+            b.HasIndex("ConfirmedBy");
+            b.HasIndex("ReleasedBy");
+            b.ToTable("PaymentAllocations", t =>
+            {
+                t.HasCheckConstraint("CK_PaymentAllocations_Amount", "\"Amount\" > 0 AND \"Amount\" <= 9999999999999999.99 AND \"Amount\" = trunc(\"Amount\", 2)");
+                t.HasCheckConstraint("CK_PaymentAllocations_Identity", "\"Id\" <> '00000000-0000-0000-0000-000000000000'");
+                t.HasCheckConstraint("CK_PaymentAllocations_Release", "(\"ReleasedBy\" IS NULL AND \"ReleasedAt\" IS NULL) OR (\"ReleasedBy\" IS NOT NULL AND \"ReleasedAt\" IS NOT NULL AND \"ReleasedAt\" >= \"ConfirmedAt\")");
+            });
+        });
         modelBuilder.Entity<BankAiSuggestion>(b =>
         {
             b.Property<Guid>("TransactionId").ValueGeneratedNever().HasColumnType("uuid");
@@ -1079,6 +1261,51 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
         modelBuilder.Entity<AgencyNoticePreference>(b =>
         {
             b.HasOne<TaxoraUser>().WithMany().HasForeignKey("UserId").OnDelete(DeleteBehavior.Cascade).IsRequired();
+        });
+        modelBuilder.Entity<PaymentRecord>(b =>
+        {
+            b.HasOne<Organization>().WithMany().HasForeignKey("OrganizationId").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_Payments_Organizations").IsRequired();
+        });
+        modelBuilder.Entity<SettlementDocumentRecord>(b =>
+        {
+            b.HasOne<Organization>().WithMany().HasForeignKey("OrganizationId").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_SettlementDocuments_Organizations").IsRequired();
+        });
+        modelBuilder.Entity<PaymentAllocationRecord>(b =>
+        {
+            b.HasOne<PaymentRecord>().WithMany().HasForeignKey("OrganizationId", "PaymentId", "Direction").HasPrincipalKey("OrganizationId", "Id", "Direction").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_PaymentAllocations_Payments").IsRequired();
+            b.HasOne<SettlementDocumentRecord>().WithMany().HasForeignKey("OrganizationId", "DocumentId", "DocumentRevision", "Direction").HasPrincipalKey("OrganizationId", "DocumentId", "Revision", "Direction").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_PaymentAllocations_SettlementDocuments").IsRequired();
+            b.HasOne<TaxoraUser>().WithMany().HasForeignKey("ConfirmedBy").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_PaymentAllocations_ConfirmedBy").IsRequired();
+            b.HasOne<TaxoraUser>().WithMany().HasForeignKey("ReleasedBy").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_PaymentAllocations_ReleasedBy");
+        });
+        modelBuilder.Entity<AccountingEventRecord>(b =>
+        {
+            b.HasOne<PaymentAllocationRecord>().WithMany().HasForeignKey("OrganizationId", "AllocationId").HasPrincipalKey("OrganizationId", "Id").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_AccountingEvents_Allocations").IsRequired();
+            b.HasOne<TaxoraUser>().WithMany().HasForeignKey("RegisteredBy").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_AccountingEvents_RegisteredBy").IsRequired();
+        });
+        modelBuilder.Entity<FiscalYearRecord>(b =>
+        {
+            b.HasOne<Organization>().WithMany().HasForeignKey("OrganizationId").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_FiscalYears_Organizations").IsRequired();
+        });
+        modelBuilder.Entity<FiscalPeriodRecord>(b =>
+        {
+            b.HasOne<FiscalYearRecord>().WithMany().HasForeignKey("OrganizationId", "FiscalYearId").HasPrincipalKey("OrganizationId", "Id").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_FiscalPeriods_FiscalYears").IsRequired();
+            b.HasOne<TaxoraUser>().WithMany().HasForeignKey("LockedBy").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_FiscalPeriods_LockedBy");
+        });
+        modelBuilder.Entity<PostingRecord>(b =>
+        {
+            b.HasOne<AccountingEventRecord>().WithMany().HasForeignKey("OrganizationId", "EventId").HasPrincipalKey("OrganizationId", "Id").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_PostingProposals_Events").IsRequired();
+            b.HasOne<FiscalPeriodRecord>().WithMany().HasForeignKey("OrganizationId", "FiscalYearId", "Month", "PeriodRevision").HasPrincipalKey("OrganizationId", "FiscalYearId", "Month", "OpenRevision").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_PostingProposals_Periods").IsRequired();
+            b.HasOne<TaxoraUser>().WithMany().HasForeignKey("ConfirmedBy").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_PostingProposals_ConfirmedBy").IsRequired();
+        });
+        modelBuilder.Entity<PostingLineRecord>(b =>
+        {
+            b.HasOne<PostingRecord>().WithMany().HasForeignKey("OrganizationId", "PostingId").HasPrincipalKey("OrganizationId", "Id").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_PostingProposalLines_Proposals").IsRequired();
+        });
+        modelBuilder.Entity<BankSettlementSourceRecord>(b =>
+        {
+            b.HasOne<PaymentRecord>().WithMany().HasForeignKey("OrganizationId", "PaymentId", "Direction").HasPrincipalKey("OrganizationId", "Id", "Direction").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_BankSettlementSources_Payments").IsRequired();
+            b.HasOne<BankDocumentLink>().WithMany().HasForeignKey("LinkId").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_BankSettlementSources_Links").IsRequired();
+            b.HasOne<BankImportTransaction>().WithMany().HasForeignKey("TransactionId").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_BankSettlementSources_Transactions").IsRequired();
         });
     }
 }
