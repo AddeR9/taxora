@@ -5,7 +5,8 @@ import type { PortalDocumentAssessment } from './documentAssessmentView';
 type StoredDocument = { id: string; fileName: string; period: string | null; kind: DocumentKind; analysisState: string; status: string; supplier?: string; documentDate?: string; grossAmount?: number; vatAmount?: number; currency?: string; incomeStatementJson?: string | null; expenseValidation?: ExpenseValidation | null; expenseAccountHint?: string | null; expenseGuidance?: ExpenseGuidance | null; revision?: string; costAssessment?: DocumentCostAssessment | null; portalAssessment?: PortalDocumentAssessment | null; hasPosting?: boolean; invoiceAllocation?: InvoiceAllocationView | null; financing?: FinancingView | null; lease?: LeaseView | null };
 const base = '/api/accounting-documents';
 export class DocumentRequestError extends Error {
-  constructor(message: string, public readonly code?: string) { super(message); }
+  readonly code?: string;
+  constructor(message: string, code?: string) { super(message); this.code = code; }
 }
 async function checked(response: Response) {
   if (response.ok) return response;
