@@ -15,6 +15,7 @@ on:
       - 'tests/cost-summary.test.mjs'
       - 'tests/invoice-allocation-ui.test.mjs'
       - 'tests/portal-request.test.mjs'
+      - 'tests/document-undo.test.mjs'
       - 'package.json'
       - 'package-lock.json'
       - '.github/workflows/portal-sync-checks.yml'
@@ -26,6 +27,7 @@ on:
       - 'tests/cost-summary.test.mjs'
       - 'tests/invoice-allocation-ui.test.mjs'
       - 'tests/portal-request.test.mjs'
+      - 'tests/document-undo.test.mjs'
       - 'package.json'
       - 'package-lock.json'
       - '.github/workflows/portal-sync-checks.yml'
@@ -43,5 +45,5 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci
-      - run: node --experimental-strip-types --test tests/cost-summary.test.mjs tests/invoice-allocation-ui.test.mjs tests/portal-request.test.mjs
+      - run: node --experimental-strip-types --test tests/cost-summary.test.mjs tests/invoice-allocation-ui.test.mjs tests/portal-request.test.mjs tests/document-undo.test.mjs
       - run: npm run build

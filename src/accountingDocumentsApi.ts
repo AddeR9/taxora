@@ -44,8 +44,17 @@ export async function uploadDocument(file: File): Promise<UploadResult> {
 export async function saveDocument(doc: DraftDocument) {
   await checked(await fetch(base + '/' + encodeURIComponent(doc.id), { method: 'PUT', credentials: 'include', headers: { 'X-Taxora-CSRF': await csrf(), 'Content-Type': 'application/json' }, body: JSON.stringify({ month: doc.month || null, kind: doc.kind }) }));
 }
-export async function excludeDocument(id: string) {
-  await checked(await fetch(base + '/' + encodeURIComponent(id), { method: 'DELETE', credentials: 'include', headers: { 'X-Taxora-CSRF': await csrf() } }));
+export async function excludeDocument(id: string): Promise<string | null> {
+  const response = await checked(await fetch(base + '/' + encodeURIComponent(id), { method: 'DELETE', credentials: 'include', headers: { 'X-Taxora-CSRF': await csrf() } }));
+  return response.headers.get('X-Taxora-Excluded-Revision');
+}
+
+export async function restoreDocument(id: string, revision: string): Promise<void> {
+  await checked(await fetch(base + '/' + encodeURIComponent(id) + '/restore', {
+    method: 'POST', credentials: 'include',
+    headers: { 'X-Taxora-CSRF': await csrf(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ revision })
+  }));
 }
 
 export async function retryIncomeDocument(id: string): Promise<DraftDocument> {

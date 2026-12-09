@@ -12,6 +12,7 @@ using static Taxora.Api.Accounting.DocumentReadModel;
 namespace Taxora.Api.Accounting;
 
 public sealed record AccountingDocumentUpdate(string? Month, string? Kind);
+public sealed record RestoreDocumentInput(Guid Revision);
 public sealed record ExpensePreviewInput(string? ExpenseAccount, string? PaymentAccount,
     decimal? DeductibleVat, bool PaymentConfirmed, bool VatConfirmed);
 
@@ -35,6 +36,18 @@ public static class AccountingDocumentEndpoints
         if (memberships.Count != 1 || memberships[0].Role is not ("owner" or "admin")) return null;
         return (user, memberships[0].OrganizationId);
     }
+
+    // Only unposted ordinary documents without settlement history can be restored
+    // directly. Financial reversals and linked documents need a separate workflow.
+    private static IQueryable<AccountingDocument> RestorableDocuments(TaxoraDb db, Guid organization) =>
+        db.AccountingDocuments.Where(d => d.OrganizationId == organization &&
+            (d.Kind == "receipt" || d.Kind == "invoice") &&
+            (d.AnalysisState == "sorted" || d.AnalysisState == "manual" || d.AnalysisState == "failed") &&
+            d.IncomeStatementJson == null && d.PostingJson == null && d.ReviewedAt == null &&
+            !db.BankDocumentLinks.Any(l => l.DocumentId == d.Id) &&
+            !db.SettlementDocuments.Any(s => s.OrganizationId == organization && s.DocumentId == d.Id) &&
+            !db.PaymentAllocations.Any(a => a.OrganizationId == organization && a.DocumentId == d.Id) &&
+            !db.AccountingEvents.Any(e => e.OrganizationId == organization && e.DocumentId == d.Id));
 
     private static PostingHint? ReadHint(AccountingDocument d) => DocumentAssessment.ReadHint(d);
 
@@ -467,11 +480,34 @@ public static class AccountingDocumentEndpoints
             if (owner is null) return Results.Forbid();
             if (!await antiforgery.IsRequestValidAsync(http)) return Results.BadRequest();
             var now = DateTimeOffset.UtcNow;
+            var excludedRevision = Guid.NewGuid();
             var count = await db.AccountingDocuments.Where(d => d.Id == id && d.OrganizationId == owner.Value.Organization &&
-                d.ExcludedAt == null && d.Status == "needs_review")
+                d.ExcludedAt == null && d.Status == "needs_review" && d.PostingJson == null)
                 .ExecuteUpdateAsync(s => s.SetProperty(d => d.ExcludedAt, now)
-                    .SetProperty(d => d.ExcludedByUserId, owner.Value.User).SetProperty(d => d.Status, "excluded").SetProperty(d => d.Revision, Guid.NewGuid()), ct);
-            return count == 1 ? Results.NoContent() : Results.NotFound();
+                    .SetProperty(d => d.ExcludedByUserId, owner.Value.User).SetProperty(d => d.Status, "excluded").SetProperty(d => d.Revision, excludedRevision), ct);
+            if (count != 1) return Results.NotFound();
+            if (await RestorableDocuments(db, owner.Value.Organization).AnyAsync(d => d.Id == id &&
+                d.Status == "excluded" && d.Revision == excludedRevision && d.ExcludedByUserId == owner.Value.User, ct))
+                http.Response.Headers["X-Taxora-Excluded-Revision"] = excludedRevision.ToString();
+            return Results.NoContent();
         });
+
+        api.MapPost("/{id:guid}/restore", async (Guid id, RestoreDocumentInput input, HttpContext http,
+            IAntiforgery antiforgery, TaxoraDb db, CancellationToken ct) =>
+        {
+            var owner = await Owner(http, db, ct);
+            if (owner is null) return Results.Forbid();
+            if (!await antiforgery.IsRequestValidAsync(http) || input.Revision == Guid.Empty) return Results.BadRequest();
+
+            // The exclusion revision is a single-use optimistic concurrency token.
+            // Never reopen reviewed/posted documents or silently revive old links.
+            var count = await RestorableDocuments(db, owner.Value.Organization).Where(d => d.Id == id &&
+                d.Revision == input.Revision && d.ExcludedAt != null && d.Status == "excluded" &&
+                d.ExcludedByUserId == owner.Value.User)
+                .ExecuteUpdateAsync(s => s.SetProperty(d => d.ExcludedAt, (DateTimeOffset?)null)
+                    .SetProperty(d => d.ExcludedByUserId, (Guid?)null)
+                    .SetProperty(d => d.Status, "needs_review").SetProperty(d => d.Revision, Guid.NewGuid()), ct);
+            return count == 1 ? Results.NoContent() : Results.Conflict(new { message = "Underlaget kan inte återställas. Uppdatera listan." });
+        }).RequireRateLimiting("profile-update");
     }
 }
