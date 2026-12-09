@@ -44,7 +44,7 @@ function ExpenseRow({row,category,busy,onSave,onCategory,onRemove,onLink,onRelea
     {edit&&<form className="taxora-expense-edit" onSubmit={e=>{e.preventDefault();save();}}>
       <label>Kategori<Category value={cat} onChange={setCat}/></label>
       {edit==='split'&&<label>Företagets del (kr)<input inputMode="decimal" value={partial} onChange={e=>setPartial(e.target.value)} required/></label>}
-      <div className="taxora-bank-choices"><button className="taxora-doc-primary" disabled={busy||!cat||(edit==='split'&&!(Number(partial.replace(',','.'))>0&&Number(partial.replace(',','.'))< -row.amount))}>{edit==='category'&&isProposedCost(row)?'Spara kategori':'Bekräfta kostnad'}</button><button type="button" className="taxora-bank-secondary" onClick={()=>setEdit(null)}>Avbryt</button></div>
+      <div className="taxora-bank-choices"><button className={'taxora-doc-primary'+(edit==='category'&&isProposedCost(row)?'':' taxora-doc-confirm')} disabled={busy||!cat||(edit==='split'&&!(Number(partial.replace(',','.'))>0&&Number(partial.replace(',','.'))< -row.amount))}>{edit==='category'&&isProposedCost(row)?'Spara kategori':'Bekräfta kostnad'}</button><button type="button" className="taxora-bank-secondary" onClick={()=>setEdit(null)}>Avbryt</button></div>
     </form>}
   </div>;
 }
@@ -157,15 +157,15 @@ export function BankWorkspace({documents,months,refreshVersion,onChanged}:{docum
               {doc&&<small>{doc.kind==='invoice'?'Faktura':'Kvitto'}{doc.documentDate?' · '+doc.documentDate:''}{doc.grossAmount!=null?' · '+money(doc.grossAmount):''}</small>}
               {match.matchBasis==='placement_month'&&<small>Samma leverantör och belopp i vald månad. Fakturadatum eller förfallodatum saknas eller är osäkert. Kontrollera originalet.</small>}
               {match.matchBasis==='due_date'&&<small>Fakturadatum och betalningsdatum kan skilja sig. Kontrollera att betalningen avser just detta underlag.</small>}
-              <div className="taxora-bank-choices"><a className="taxora-match-original" href={'/api/accounting-documents/'+encodeURIComponent(match.documentId!)+'/original'} download>Visa original</a><button type="button" className="taxora-doc-primary" disabled={disabled} onClick={()=>confirmLinks([r])}>Bekräfta koppling</button></div>
+              <div className="taxora-bank-choices"><a className="taxora-match-original" href={'/api/accounting-documents/'+encodeURIComponent(match.documentId!)+'/original'} download>Visa original</a><button type="button" className="taxora-doc-primary taxora-doc-confirm" disabled={disabled} onClick={()=>confirmLinks([r])}>Bekräfta koppling</button></div>
             </div>;
           })}
           {matchQueue.ready.length>matchLimit&&<button type="button" className="taxora-bank-secondary" onClick={()=>setMatchLimit(n=>n+10)}>Visa fler matchningar ({matchQueue.ready.length-matchLimit})</button>}
-          {matchQueue.bulk.length>1&&<button type="button" className="taxora-bank-secondary" disabled={disabled} onClick={()=>confirmLinks(matchQueue.bulk)}>Bekräfta {matchQueue.bulk.length} matchningar med direkt datummatch</button>}
+          {matchQueue.bulk.length>1&&<button type="button" className="taxora-doc-primary taxora-doc-confirm" disabled={disabled} onClick={()=>confirmLinks(matchQueue.bulk)}>Bekräfta {matchQueue.bulk.length} matchningar med direkt datummatch</button>}
         </section>}
         {groups.length===0&&<p>Inga föreslagna eller bekräftade kostnader för månaden.</p>}
         {groups.map(g=><CostGroup key={current+':'+g.key} title={categories[g.key]||g.key} rows={g.rows} total={g.total} category={g.key} busy={disabled} onSave={r=>saveReview([r],'Kostnaden har sparats.')} onCategory={(r,c)=>setOverrides(old=>({...old,[reviewKey(r)]:c}))} onRemove={remove} onLink={r=>confirmLinks([r])} onRelease={releaseLink}/>)}
-        {proposals.length>0&&<button type="button" className="taxora-doc-primary" disabled={disabled} onClick={()=>saveReview(proposals,'Kostnaderna har bekräftats.')}>Bekräfta samtliga kostnader ({proposals.length})</button>}
+        {proposals.length>0&&<button type="button" className="taxora-doc-primary taxora-doc-confirm" disabled={disabled} onClick={()=>saveReview(proposals,'Kostnaderna har bekräftats.')}>Bekräfta samtliga kostnader ({proposals.length})</button>}
         <small>Bekräftade bankbetalningar visas direkt i månadsöversikten. Taxora söker efter matchande kvitton och fakturor. Bekräfta matchande underlag för att skilja kopplade betalningar från betalningar som ännu inte är avstämda. Drivmedel behöver rätt bränsletyp och underlag för moms.</small>
       </>}
     </>:<p>Bifoga ett kontoutdrag ovan så hittar Taxora möjliga företagskostnader.</p>}

@@ -109,7 +109,7 @@ export function InvoiceAllocationCard({doc,busy,onSave}:{doc:DraftDocument;busy:
         </dl>
         {!summary&&<small role="alert">Kontrollera procent och belopp innan du fortsätter.</small>}
         <label className="taxora-expense-confirm"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>Jag har kontrollerat att markerade poster och andelar tillhör företaget och att resten är privat.</label>
-        <button type="button" className="taxora-doc-primary" disabled={!summary||!confirmed||!revision||pending||suggesting||busy} onClick={save}>{pending?'Sparar …':'Bekräfta fördelning'}</button>
+        <button type="button" className="taxora-doc-primary taxora-doc-confirm" disabled={!summary||!confirmed||!revision||pending||suggesting||busy} onClick={save}>{pending?'Sparar …':'Bekräfta fördelning'}</button>
       </fieldset>
       <small>Belopp inklusive eventuell moms. Fördelningen är inte en kontering.</small>
       {error&&<p role="alert">{error}</p>}
