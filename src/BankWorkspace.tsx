@@ -4,6 +4,7 @@ import type {BankCostMonth,BankRow,ReviewInput,ManualDraft,LinkInput} from './ba
 import type { DraftDocument } from './AccountingDocuments';
 import {displayedCost,isConfirmedCost,isProposedCost,proposedReviews,reviewKey,searchBankRows,suggestedCostCategory,visibleCostGroups,bankLinkInput,bankMatchQueue} from './bankCostView';
 import './bankWorkspace.css';
+import { CostCategoryIcon, TaxoraIcon } from './TaxoraIcon';
 
 const categories:Record<string,string>={fuel:'Drivmedel',petrol:'Bensin',diesel:'Diesel',charging:'Elbilsladdning',car_wash:'Biltvätt',tyres:'Däck och däckbyte',service:'Service och reparation',parking:'Parkering',inspection:'Besiktning',vehicle_tax_or_fee:'Fordonsskatt / avgift',insurance:'Försäkring',financing:'Finansiering',telephony:'Telefoni',reporting_centre:'Redovisningscentral',other:'Övrigt'};
 const money=(n:number)=>n.toLocaleString('sv-SE',{style:'currency',currency:'SEK'});
@@ -25,10 +26,10 @@ function ExpenseRow({row,category,busy,onSave,onCategory,onRemove,onLink,onRelea
     onSave({transactionId:row.id,version:row.review.version,decision:amount===-row.amount?'business':'mixed',category:cat,businessAmount:amount});setEdit(null);
   };
   return <div className="taxora-expense-row">
-    <div className="taxora-bank-rowhead"><div><strong>{row.description}</strong><small>{row.bookingDate}{isConfirmedCost(row)?' · Bekräftad':exception?' · Ej med i kostnaderna':''}</small></div>
+    <div className="taxora-bank-rowhead"><CostCategoryIcon category={exception ? null : category}/><div><strong>{row.description}</strong><small>{row.bookingDate}{isConfirmedCost(row)?' · Bekräftad':exception?' · Ej med i kostnaderna':''}</small></div>
       <strong>{money(exception?-row.amount:displayedCost(row))}</strong>
       {exception?<button type="button" className="taxora-bank-secondary" disabled={busy} onClick={()=>start('add')}>Lägg till</button>:
-        <button type="button" className="taxora-expense-more" aria-label={'Åtgärder för '+row.description} aria-expanded={menu} disabled={busy} onClick={()=>setMenu(!menu)}>⋮</button>}
+        <button type="button" className="taxora-expense-more" aria-label={'Åtgärder för '+row.description} aria-expanded={menu} disabled={busy} onClick={()=>setMenu(!menu)}><TaxoraIcon name="more"/></button>}
     </div>
     {!exception&&row.documentMatch?.state==='suggested'&&row.documentMatch.documentId&&<div className="taxora-bank-match"><small>{row.documentMatch.matchBasis==='placement_month'?'Möjlig matchning via vald månad – kontrollera originalet':row.documentMatch.matchBasis==='due_date'?'Möjlig fakturamatchning (även sen betalning) – kontrollera originalet':'Möjligt matchande underlag'}</small>{isConfirmedCost(row)&&<button type="button" className="taxora-bank-secondary" disabled={busy} onClick={()=>onLink(row)}>Koppla underlag</button>}<a href={'/api/accounting-documents/'+encodeURIComponent(row.documentMatch.documentId)+'/original'} download>Visa original</a></div>}
     {row.documentMatch?.state==='linked'&&<div className="taxora-bank-match"><small>✓ Underlag kopplat</small><a href={'/api/accounting-documents/'+encodeURIComponent(row.documentMatch.documentId!)+'/original'} download>Visa original</a><button type="button" className="taxora-bank-secondary" disabled={busy} onClick={()=>onRelease(row.documentMatch!.linkId!)}>Ta bort koppling</button></div>}
@@ -36,9 +37,9 @@ function ExpenseRow({row,category,busy,onSave,onCategory,onRemove,onLink,onRelea
     {!exception&&row.documentMatch?.state==='reserved'&&<small>Underlaget är kopplat till en annan betalning.</small>}
     {!exception&&row.documentMatch?.state==='ambiguous'&&<small>Flera möjliga matchningar – inte kopplat.</small>}
     {menu&&<div className="taxora-expense-menu">
-      <button type="button" disabled={busy} onClick={()=>start('category')}>Ändra kategori</button>
-      <button type="button" disabled={busy} onClick={()=>start('split')}>Dela upp kostnad</button>
-      <button type="button" className="taxora-expense-remove" disabled={busy} onClick={()=>{setMenu(false);onRemove();}}>Ta bort kostnad</button>
+      <button type="button" disabled={busy} onClick={()=>start('category')}><TaxoraIcon name="edit" size={18}/> Ändra kategori</button>
+      <button type="button" disabled={busy} onClick={()=>start('split')}><TaxoraIcon name="split" size={18}/> Dela upp kostnad</button>
+      <button type="button" className="taxora-expense-remove" disabled={busy} onClick={()=>{setMenu(false);onRemove();}}><TaxoraIcon name="remove" size={18}/> Ta bort kostnad</button>
     </div>}
     {edit&&<form className="taxora-expense-edit" onSubmit={e=>{e.preventDefault();save();}}>
       <label>Kategori<Category value={cat} onChange={setCat}/></label>
@@ -50,7 +51,7 @@ function ExpenseRow({row,category,busy,onSave,onCategory,onRemove,onLink,onRelea
 function CostGroup({title,rows,total,category,busy,onSave,onCategory,onRemove,onLink,onRelease}:{title:string;rows:BankRow[];total:number;category:string;busy:boolean;onSave:(r:ReviewInput)=>void;onCategory:(row:BankRow,category:string)=>void;onRemove:(row:BankRow)=>void;onLink:(row:BankRow)=>void;onRelease:(id:string)=>void}){
   const [open,setOpen]=useState(false);const [limit,setLimit]=useState(25);
   return <section className="taxora-bank-group"><button type="button" className="taxora-bank-group-toggle" aria-expanded={open} onClick={()=>setOpen(!open)}>
-    <span><strong>{title}</strong><small>{rows.length} köp</small></span><strong>{money(total)}</strong><span aria-hidden="true">{open?'−':'+'}</span>
+    <span className="taxora-cost-group-label"><CostCategoryIcon category={category}/><span><strong>{title}</strong><small>{rows.length} köp</small></span></span><strong>{money(total)}</strong><span aria-hidden="true">{open?'−':'+'}</span>
     </button>{open&&<div className="taxora-expense-list">{rows.slice(0,limit).map(r=><ExpenseRow key={reviewKey(r)} row={r} category={category} busy={busy} onSave={onSave} onCategory={c=>onCategory(r,c)} onRemove={()=>onRemove(r)} onLink={onLink} onRelease={onRelease}/>)}
     {rows.length>limit&&<button type="button" className="taxora-bank-secondary" onClick={()=>setLimit(n=>n+25)}>Visa fler ({rows.length-limit} kvar)</button>}</div>}</section>;
 }
@@ -133,9 +134,9 @@ export function BankWorkspace({documents,months,refreshVersion,onChanged}:{docum
   const exceptions=query.trim().length>=2?searchBankRows(activeRows.filter(r=>!isConfirmedCost(r)&&!isProposedCost(r)),query).slice(0,25):[];
   return <section className="taxora-doc-upload taxora-bank-workspace" aria-labelledby="taxora-bank-title">
     <span className="portal-step">STEG 2</span><h2 id="taxora-bank-title">Dina företagskostnader</h2>
-    <p>Taxora föreslår kostnader från kontoutdraget. Ta bort privata köp eller ändra kategori via trepunktsmenyn. Bekräfta sedan resten.</p>
+    <p>Kontrollera förslagen. Ändra eller ta bort vid behov.</p>
     {error&&<p role="alert" className="taxora-bank-error">{error}</p>}{notice&&<p role="status">{notice}</p>}
-    {undo&&undo.month===current&&<button type="button" className="taxora-bank-secondary" disabled={disabled} onClick={()=>saveReview([{transactionId:undo.row.id,version:undo.row.review.version+1,decision:undo.row.review.decision,category:undo.row.review.category,businessAmount:undo.row.review.businessAmount}],'Kostnaden har återställts.')}>Ångra borttagning</button>}
+    {undo&&undo.month===current&&<button type="button" className="taxora-bank-secondary" disabled={disabled} onClick={()=>saveReview([{transactionId:undo.row.id,version:undo.row.review.version+1,decision:undo.row.review.decision,category:undo.row.review.category,businessAmount:undo.row.review.businessAmount}],'Kostnaden har återställts.')}><TaxoraIcon name="undo" size={18}/> Ångra borttagning</button>}
     {months.length>0?<><label>Månad<select value={current} disabled={busy} onChange={e=>{setMonth(e.target.value);setQuery('');setUndo(null);setError('');setNotice('');}}>{months.map(m=><option key={m.month} value={m.month}>{monthLabel(m.month)}</option>)}</select></label>
       {analysis==='processing'&&<p role="status">Taxora analyserar kontoutdraget. Fler kostnadsförslag kan tillkomma.</p>}
       {analysis==='failed'&&<p role="status">Analysen kunde inte slutföras. Du kan fortfarande kontrollera betalningarna.</p>}

@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import type { DragEvent } from 'react';
 import { IncomeStatementCard } from './IncomeStatementCard';
-import { IncomeSourceIcon } from './IncomeSourceIcon';
+import { CostCategoryIcon, TaxoraIcon } from './TaxoraIcon';
 import { InvoiceAllocationCard } from './InvoiceAllocationCard';
 import { LeaseCard } from './LeaseCard';
 import { LoanFinancingCard } from './LoanFinancingCard';
@@ -56,18 +56,18 @@ export function DocumentUpload({ documents, onAdd, onUpdate, onRemove, onRetry, 
   return <section className="taxora-doc-upload" aria-labelledby="taxora-doc-title">
     <span className="portal-step">STEG 1</span>
     <h2 id="taxora-doc-title">Bifoga underlag</h2>
-    <p>Samla företagets kvitton, fakturor och månadsrapporter på ett ställe. Kontoutdrag sorteras automatiskt. Vi frågar bara om uppgifter som saknas.</p>
+    <p>Bifoga kvitton, fakturor, kontoutdrag och månadsrapporter.</p>
     <div className={'taxora-drop-area' + (dragging ? ' is-dragging' : '')}
       onDragOver={event => { event.preventDefault(); setDragging(true); }}
       onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false); }}
       onDrop={drop}>
-      <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M7 17H6a4 4 0 0 1-.8-7.9A6.5 6.5 0 0 1 17.8 8 4.5 4.5 0 0 1 18 17h-1M12 20V10m-4 4 4-4 4 4"/></svg>
+      <TaxoraIcon name="upload" size={34}/>
       <strong>Ladda upp dina underlag</strong>
       <span>Dra och släpp dina filer. Taxora sorterar dem åt dig.</span>
       <input ref={fileInput} type="file" hidden multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.xls,.xlsx,.csv" onChange={event => { add(event.target.files); event.target.value = ''; }} />
       <input ref={cameraInput} type="file" hidden accept="image/*" capture="environment" onChange={event => { add(event.target.files); event.target.value = ''; }} />
-      <button type="button" className="taxora-doc-primary" disabled={busy} onClick={() => fileInput.current?.click()}>＋ Välj filer</button>
-      <button type="button" className="taxora-doc-link" disabled={busy} onClick={() => cameraInput.current?.click()}>Fotografera kvitto</button>
+      <button type="button" className="taxora-doc-primary" disabled={busy} onClick={() => fileInput.current?.click()}><TaxoraIcon name="plus" size={18}/> Välj filer</button>
+      <button type="button" className="taxora-doc-link" disabled={busy} onClick={() => cameraInput.current?.click()}><TaxoraIcon name="camera" size={18}/> Fotografera kvitto</button>
       <small>PDF, bilder, Excel och CSV · Max 25 MB (kontoutdrag Excel 2 MB)</small>
     </div>
     <p className="taxora-doc-preview-note">Dina underlag sparas. Om du har en ansluten redovisningsbyrå delas de även med byrån.</p>
@@ -140,7 +140,7 @@ export function MonthlyDocuments({ documents, summary, months, onUpdate, onRemov
     return <div className="taxora-compact-report taxora-month-report" key={doc.id}>
       <div className="taxora-compact-report-row">
         <div className="taxora-cost-row">
-          <IncomeSourceIcon/>
+          <CostCategoryIcon category={doc.financing ? "financing" : doc.lease ? "vehicle_lease" : portal?.assessment.costCategory && portal.assessment.costCategory !== "unknown" ? portal.assessment.costCategory : portal?.assessment.supplierCategorySuggestion}/>
           <span className="taxora-report-name"><strong>{name}</strong><small>{[formatDocumentDate(doc.documentDate), doc.lease?'Leasing':doc.financing?'Låneavi':kindLabels[doc.kind]].filter(Boolean).join(' · ')}</small></span>
           {displayAmount != null && Number.isFinite(displayAmount) && <strong className="taxora-report-amount">{formatDocumentAmount(displayAmount, doc.currency)}</strong>}
         </div>

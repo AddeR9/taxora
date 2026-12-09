@@ -1,0 +1,7 @@
+.taxora-icon{display:inline-block;flex-shrink:0;vertical-align:middle}
+.taxora-cost-icon{display:inline-flex;align-items:center;justify-content:center;flex:0 0 40px;width:40px;height:40px;border-radius:8px;background:#eef1f5;color:#42546b}
+.taxora-cost-icon-fuel,.taxora-cost-icon-parking{background:#e8effb;color:#2457a5}
+.taxora-cost-icon-wash,.taxora-cost-icon-charging{background:#e2f2f5;color:#126575}
+.taxora-cost-icon-insurance{background:#e4f2e9;color:#226649}
+.taxora-cost-icon-phone{background:#eee9f8;color:#65449a}
+@media(max-width:480px){.taxora-cost-icon{flex-basis:34px;width:34px;height:34px}.taxora-cost-icon .taxora-icon{width:18px;height:18px}}
