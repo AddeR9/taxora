@@ -12,6 +12,7 @@ using static Taxora.Api.Accounting.DocumentReadModel;
 namespace Taxora.Api.Accounting;
 
 public sealed record AccountingDocumentUpdate(string? Month, string? Kind);
+public sealed record OwnerCategoryInput(Guid Revision, string? Category);
 public sealed record ExpensePreviewInput(string? ExpenseAccount, string? PaymentAccount,
     decimal? DeductibleVat, bool PaymentConfirmed, bool VatConfirmed);
 
@@ -80,7 +81,8 @@ public static class AccountingDocumentEndpoints
             expenseGuidance = assessment.Guidance, d.Revision, hasPosting = assessment.HasPosting,
             invoiceAllocation = allocation, financing, lease,
             costAssessment = portalAssessment.CostAssessment,
-            assessment, dates = portalAssessment.Dates, supplierIdentity = portalAssessment.SupplierIdentity, portalAssessment
+            assessment, dates = portalAssessment.Dates, supplierIdentity = portalAssessment.SupplierIdentity, portalAssessment,
+            categoryCorrection = OwnerCategoryOverride.Describe(d)
         };
     }
 
@@ -194,6 +196,40 @@ public static class AccountingDocumentEndpoints
             http.Response.Headers.CacheControl = "no-store";
             return Results.Created($"/api/accounting-documents/{id}/original", Dto(doc));
         }).WithMetadata(new RequestSizeLimitAttribute(MaxBytes + 1024 * 1024)).RequireRateLimiting("profile-update");
+
+        // Save the owner's classification separately from payment and posting decisions.
+        api.MapPut("/{id:guid}/category", async (Guid id, OwnerCategoryInput input, HttpContext http,
+            IAntiforgery antiforgery, TaxoraDb db, CancellationToken ct) =>
+        {
+            var owner = await Owner(http, db, ct);
+            if (owner is null) return Results.Forbid();
+            if (!await antiforgery.IsRequestValidAsync(http) || input.Revision == Guid.Empty ||
+                !OwnerCategoryPolicy.IsSupported(input.Category)) return Results.BadRequest();
+
+            var target = db.AccountingDocuments.Where(d => d.Id == id && d.OrganizationId == owner.Value.Organization &&
+                d.Revision == input.Revision && d.ExcludedAt == null && d.Status == "needs_review" &&
+                d.AnalysisState == "sorted" && d.PostingHintState == "done" && d.PostingJson == null &&
+                d.ReviewedAt == null && d.IncomeStatementJson == null &&
+                !db.BankDocumentLinks.Any(l => l.DocumentId == d.Id) &&
+                !db.SettlementDocuments.Any(s => s.OrganizationId == d.OrganizationId && s.DocumentId == d.Id) &&
+                !db.PaymentAllocations.Any(a => a.OrganizationId == d.OrganizationId && a.DocumentId == d.Id) &&
+                !db.AccountingEvents.Any(e => e.OrganizationId == d.OrganizationId && e.DocumentId == d.Id));
+            var doc = await target.AsNoTracking().SingleOrDefaultAsync(ct);
+            if (doc is null) return Results.Conflict(new { message = "Underlaget har ändrats eller är kopplat till en betalning." });
+            var hint = OwnerCategoryOverride.Apply(doc, input.Category, owner.Value.User, DateTimeOffset.UtcNow);
+            if (hint is null) return Results.Conflict(new { message = "Kostnadstypen behöver granskas separat." });
+
+            if (DocumentAssessment.ReadHint(doc)?.Category == input.Category) return Results.Ok(Dto(doc));
+            var json = System.Text.Json.JsonSerializer.Serialize(hint, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+            var next = Guid.NewGuid();
+            var changed = await target.ExecuteUpdateAsync(s => s.SetProperty(d => d.PostingHintsJson, json)
+                .SetProperty(d => d.Revision, next), ct);
+            if (changed != 1) return Results.Conflict(new { message = "Underlaget har ändrats. Uppdatera listan." });
+            doc.PostingHintsJson = json;
+            doc.Revision = next;
+            http.Response.Headers.CacheControl = "no-store";
+            return Results.Ok(Dto(doc));
+        }).RequireRateLimiting("profile-update");
 
         // Owner-only calculation: no changes to the document, review, or ledger.
         api.MapPost("/{id:guid}/expense-preview", async (Guid id, ExpensePreviewInput input,

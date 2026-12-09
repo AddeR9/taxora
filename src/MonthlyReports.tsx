@@ -12,7 +12,7 @@ import { currentMonthlyCost, formatDocumentAmount } from './costSummary';
 import type { MonthlyCostSnapshot } from './costSummary';
 import { DocumentUpload, MonthlyDocuments, isIncomeDocument } from './AccountingDocuments';
 import type { DraftDocument } from './AccountingDocuments';
-import { listDocuments, listMonthlyCostSummaries, uploadDocument, saveDocument, excludeDocument, retryIncomeDocument, DocumentRequestError, saveInvoiceAllocation, confirmLoan, confirmLease } from './accountingDocumentsApi';
+import { listDocuments, listMonthlyCostSummaries, uploadDocument, saveDocument, correctDocumentCategory, excludeDocument, retryIncomeDocument, DocumentRequestError, saveInvoiceAllocation, confirmLoan, confirmLease } from './accountingDocumentsApi';
 import type { LineAllocation } from './accountingDocumentsApi';
 import './accountingDocuments.css';
 import { getReportDetails, reportDownloadUrl } from './connectionApi';
@@ -251,6 +251,17 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
     await saveDocument(next); setDocuments(old => old.map(d => d.id === id ? next : d));
     setDocuments(await portalRequest(listDocuments));
   }); };
+  const correctCategory=async(id:string,documentRevision:string,category:string)=>{
+    if(locked.current)throw new Error('En annan ändring pågår.');
+    locked.current=true;revision.current++;setBusy(true);setError('');
+    try{
+      const next=await correctDocumentCategory(id,documentRevision,category);
+      setDocuments(old=>old.map(d=>d.id===id?next:d));
+    }finally{
+      locked.current=false;setBusy(false);
+      if(documentsLoading||!documentsReady)setDocumentReadAttempt(n=>n+1);
+    }
+  };
   const retryDocument = (id: string) => { void perform(async () => {
     const next = await retryIncomeDocument(id);
     setDocuments(old => old.map(d => d.id === id ? next : d));
@@ -415,7 +426,7 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
               </section>}
               {bankMonth&&<section className="taxora-income-section"><h4>Bekräftade bankbetalningar <span className="taxora-section-count">{bankMonth.confirmedCount} köp</span></h4><strong>{formatDocumentAmount(bankMonth.confirmedAmount,'SEK')}</strong><p>Med kopplat underlag: {bankMonth.linkedCount} köp · {formatDocumentAmount(bankMonth.linkedAmount,'SEK')}</p><p>Utan kopplat underlag: {bankMonth.confirmedCount-bankMonth.linkedCount} köp · {formatDocumentAmount(bankMonth.confirmedAmount-bankMonth.linkedAmount,'SEK')}</p><small>Bankbetalningar och underlagsutgifter visas separat för att undvika dubbelräkning.</small></section>}
               {!hasDocuments && <p className="taxora-doc-empty">Inga underlag ännu.</p>}
-              {hasDocuments && <MonthlyDocuments documents={otherDocuments} summary={costs} months={documentMonths} onUpdate={updateDocument} onRemove={removeDocument} busy={busy} onAllocate={allocateDocument} onConfirmLoan={confirmLoanDocument} onConfirmLease={confirmLeaseDocument}/>}
+              {hasDocuments && <MonthlyDocuments documents={otherDocuments} summary={costs} months={documentMonths} onUpdate={updateDocument} onRemove={removeDocument} busy={busy} onAllocate={allocateDocument} onConfirmLoan={confirmLoanDocument} onConfirmLease={confirmLeaseDocument} onCorrectCategory={correctCategory}/>}
             </>}
           </div>
         </article>;
