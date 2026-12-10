@@ -75,7 +75,7 @@ export function LoanFinancingCard({doc,busy,onConfirm}:{doc:DraftDocument;busy:b
       </div>}
       {financing.confirmed&&!(canRegister&&register)&&!canLink?<small role="status">Bekräftad fördelning · ej bokförd eller avstämd mot betalning.</small>:<>
         <label className="taxora-expense-confirm"><input type="checkbox" checked={checked} disabled={busy||pending} onChange={e=>setChecked(e.target.checked)}/>Jag har kontrollerat originalet. Lånet och samtliga avgifter tillhör företaget, beloppen stämmer och det finns ingen moms att dra av.</label>
-        <button type="button" className="taxora-doc-primary" disabled={!checked||!doc.revision||busy||pending||matching} onClick={()=>void save()}>{pending?'Sparar …':canLink?'Bekräfta och koppla till lån':canRegister&&register?'Bekräfta och registrera lån':'Bekräfta låneavi'}</button>
+        <button type="button" className="taxora-doc-primary taxora-doc-confirm" disabled={!checked||!doc.revision||busy||pending||matching} onClick={()=>void save()}>{pending?'Sparar …':canLink?'Bekräfta och koppla till lån':canRegister&&register?'Bekräfta och registrera lån':'Bekräfta låneavi'}</button>
         <small>Bekräfta inte om lånet är privat, blandat eller om avgifter eller moms är osäkra. Ingen kontering eller betalning görs här.</small>
       </>}
       {error&&<p role="alert">{error}</p>}

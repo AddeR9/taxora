@@ -8,3 +8,5 @@
 - Keep accounting rules in the domain, not in presentation or AI.
 
 The initial icon implementation is dependency-free, maps existing server categories to a shared visual vocabulary, and preserves current permissions and accounting behavior. Unknown and ambiguous categories use a generic document icon. Subsequent work should cover manual payment evidence and document-level override; this is not yet a complete implementation of these principles.
+
+Positive confirmation actions use the shared green `taxora-doc-confirm` variant (including future payment confirmation). Ordinary save/upload actions stay navy; destructive confirmations stay red. Keep visible action labels, disabled states and keyboard focus; never communicate meaning through color alone.
