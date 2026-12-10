@@ -7,6 +7,7 @@ import { LeaseCard } from './LeaseCard';
 import { LoanFinancingCard } from './LoanFinancingCard';
 import { ExpensePreviewCard } from './ExpensePreviewCard';
 import { CategoryOverrideEditor } from './CategoryOverrideEditor';
+import { PaymentDetailsPanel } from './PaymentDetailsPanel';
 import type { CategoryCorrectionView } from './CategoryOverrideEditor';
 import type { ExpenseValidation, ExpenseGuidance, InvoiceAllocationView, LineAllocation, SavedAllocation, FinancingView, LeaseView } from './accountingDocumentsApi';
 import { ReportActionsMenu } from './ReportActionsMenu';
@@ -122,6 +123,7 @@ export function MonthlyDocuments({ documents, summary, months, onUpdate, onRemov
 }) {
   const [filter, setFilter] = useState<'all' | 'receipt' | 'invoice'>('all');
   const [editing, setEditing] = useState<string | null>(null);
+  const [paymentDetails,setPaymentDetails] = useState<string|null>(null);
   const uploadedReports = documents.filter(manualReport);
   const ordinary = documents.filter(doc => !isIncomeDocument(doc) && !manualReport(doc));
   const financing = ordinary.filter(isFinancingDocument);
@@ -135,6 +137,8 @@ export function MonthlyDocuments({ documents, summary, months, onUpdate, onRemov
   const visible = costs.filter(doc => !showFilters || filter === 'all' || doc.kind === filter);
   const renderDocument = (doc: DraftDocument) => {
     const canEdit = doc.status === 'needs_review' && !['queued','processing'].includes(doc.analysisState);
+    const canViewPayment = !!doc.revision && (doc.kind==='receipt'||doc.kind==='invoice') &&
+      doc.currency==='SEK' && doc.analysisState==='sorted' && !doc.financing && !doc.lease && !doc.invoiceAllocation;
     const name = doc.supplier || doc.fileName;
     const portal = currentPortalAssessment(doc.portalAssessment,doc.revision);
     const labels = portal ? portalAssessmentLabels(portal) : null;
@@ -148,7 +152,8 @@ export function MonthlyDocuments({ documents, summary, months, onUpdate, onRemov
           {displayAmount != null && Number.isFinite(displayAmount) && <strong className="taxora-report-amount">{formatDocumentAmount(displayAmount, doc.currency)}</strong>}
         </div>
         <ReportActionsMenu name={name} downloadUrl={'/api/accounting-documents/' + encodeURIComponent(doc.id) + '/original'} busy={busy}
-          onEdit={canEdit ? () => setEditing(old => old === doc.id ? null : doc.id) : undefined}
+          onEdit={canEdit ? () => {setPaymentDetails(null);setEditing(old => old === doc.id ? null : doc.id);} : undefined}
+          onPaymentDetails={canViewPayment ? () => {setEditing(null);setPaymentDetails(old=>old===doc.id?null:doc.id);} : undefined}
           onRemove={doc.status === 'needs_review' ? () => onRemove(doc.id) : undefined}
           removalNote={doc.status === 'reviewed' ? 'Granskat underlag – kontakta byrån vid ändring.' : undefined}/>
       </div>
@@ -157,6 +162,8 @@ export function MonthlyDocuments({ documents, summary, months, onUpdate, onRemov
       {doc.financing && !doc.hasPosting && <LoanFinancingCard key={doc.id+':'+doc.revision} doc={doc} busy={busy} onConfirm={onConfirmLoan}/>}
       {doc.lease && !doc.hasPosting && <LeaseCard key={doc.id+':'+doc.revision} doc={doc} busy={busy} onConfirm={onConfirmLease}/>}
       {!doc.lease && !doc.financing && !doc.invoiceAllocation && doc.expenseValidation && !doc.hasPosting && <ExpensePreviewCard key={doc.id + ":" + (doc.revision ?? "")} doc={doc} busy={busy}/>}
+      {canViewPayment && paymentDetails===doc.id && <PaymentDetailsPanel key={doc.id+':'+doc.revision}
+        id={doc.id} revision={doc.revision!} onClose={()=>setPaymentDetails(null)}/>}
       {canEdit && editing === doc.id && <div className="taxora-doc-edit">
         {doc.categoryCorrection && doc.revision && <CategoryOverrideEditor key={doc.id+":"+doc.revision} value={doc.categoryCorrection} busy={busy} onSave={category=>onCorrectCategory(doc.id,doc.revision!,category)}/>}
         <label>Dokumenttyp<select disabled={busy} value={doc.kind} onChange={e => onUpdate(doc.id, {kind:e.target.value as DocumentKind})}>{Object.entries(kindLabels).map(([key,label]) => <option key={key} value={key}>{label}</option>)}</select></label>

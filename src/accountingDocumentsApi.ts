@@ -25,6 +25,12 @@ export async function listMonthlyCostSummaries(year:number): Promise<MonthlyCost
     { credentials:'include', cache:'no-store' }));
   return await response.json() as MonthlyCostSnapshot[];
 }
+export type DocumentPaymentDetails = {revision:string;kind:'none'|'suggested'|'recorded';paymentDate?:string|null;amount?:number|null};
+export async function getDocumentPaymentDetails(id:string,revision:string,signal?:AbortSignal):Promise<DocumentPaymentDetails> {
+  const response=await checked(await fetch(base+'/'+encodeURIComponent(id)+'/payment-details?revision='+encodeURIComponent(revision),
+    {credentials:'include',cache:'no-store',signal}));
+  return await response.json() as DocumentPaymentDetails;
+}
 export async function listDocuments(signal?: AbortSignal): Promise<DraftDocument[]> {
   const result: DraftDocument[] = [];
   for (let page = 0; page <= 10000; page++) {

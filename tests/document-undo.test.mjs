@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { excludeDocument, restoreDocument } from '../src/accountingDocumentsApi.ts';
+import { excludeDocument, restoreDocument, getDocumentPaymentDetails } from '../src/accountingDocumentsApi.ts';
 
 test('document undo uses server exclusion revision and CSRF', async () => {
   const original=globalThis.fetch;
@@ -32,5 +32,25 @@ test('unsupported exclusions have no undo token; conflicts surface to user',asyn
   try{
     assert.equal(await excludeDocument('doc'),null);
     await assert.rejects(restoreDocument('doc','stale'),/Underlaget kan inte återställas/);
+  }finally{globalThis.fetch=original;}
+});
+
+test('payment disclosure requests current revision without a write or csrf request',async()=>{
+  const original=globalThis.fetch;
+  const calls=[];
+  globalThis.fetch=async(url,options)=>{
+    calls.push({url,options});
+    return Response.json({revision:'r/1',kind:'suggested',paymentDate:'2026-12-05',amount:100});
+  };
+  try{
+    const controller=new AbortController();
+    const result=await getDocumentPaymentDetails('doc/1','r/1',controller.signal);
+    assert.equal(result.kind,'suggested');
+    assert.equal(calls.length,1);
+    assert.equal(calls[0].url,'/api/accounting-documents/doc%2F1/payment-details?revision=r%2F1');
+    assert.equal(calls[0].options.method,undefined);
+    assert.equal(calls[0].options.credentials,'include');
+    assert.equal(calls[0].options.cache,'no-store');
+    assert.equal(calls[0].options.signal,controller.signal);
   }finally{globalThis.fetch=original;}
 });

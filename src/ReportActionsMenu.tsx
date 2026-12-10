@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { TaxoraIcon } from './TaxoraIcon';
 
-export function ReportActionsMenu({ name, downloadUrl, onRemove, onEdit, busy, removalNote }: {
-  name: string; downloadUrl?: string; onRemove?: () => void; onEdit?: () => void; busy?: boolean; removalNote?: string;
+export function ReportActionsMenu({ name, downloadUrl, onRemove, onEdit, onPaymentDetails, busy, removalNote }: {
+  name: string; downloadUrl?: string; onRemove?: () => void; onEdit?: () => void; onPaymentDetails?: () => void; busy?: boolean; removalNote?: string;
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -24,6 +24,7 @@ export function ReportActionsMenu({ name, downloadUrl, onRemove, onEdit, busy, r
     {open && <div className="taxora-report-menu-popover">
       {downloadUrl ? <a href={downloadUrl} download onClick={() => setOpen(false)}><TaxoraIcon name="download" size={18}/>Ladda ned underlag</a> : <span className="taxora-report-menu-note">Inget original tillgängligt</span>}
       {onEdit && <button type="button" disabled={busy} onClick={() => {setOpen(false); onEdit();}}><TaxoraIcon name="edit" size={18}/>Korrigera uppgifter</button>}
+      {onPaymentDetails && <button type="button" disabled={busy} onClick={() => {setOpen(false); onPaymentDetails();}}><TaxoraIcon name="finance" size={18}/>Betalningsuppgifter</button>}
       {onRemove ? <button type="button" className="taxora-report-menu-remove" disabled={busy} onClick={() => {setOpen(false); dialog.current?.showModal();}}>
         <TaxoraIcon name="remove" size={18}/>Ta bort underlag</button> : removalNote && <span className="taxora-report-menu-note">{removalNote}</span>}
     </div>}

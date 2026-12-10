@@ -76,6 +76,13 @@ internal static class ManualPaymentChecks
             });
             await seed.SaveChangesAsync();
         }
+        async Task<DocumentPaymentDetails?> ReadDetails(Guid? organization = null)
+        {
+            await using var queryDb = new TaxoraDb(options);
+            return await DocumentPaymentDetailsQuery.ReadAsync(queryDb,organization ?? org,doc,Today,CancellationToken.None);
+        }
+        Check(await ReadDetails(Guid.NewGuid()) is null, "foreign organization cannot read payment details");
+        Check((await ReadDetails())?.Kind == "none", "absence of evidence is neutral");
         var useCase = new RegisterManualPayment(new EfManualPaymentStore(options), TimeProvider.System);
         var req = new RegisterManualPaymentRequest(org, owner, doc, revision, Guid.NewGuid(), Guid.NewGuid(), Today, 100m, true);
         Task<ManualPaymentResult> Register(RegisterManualPaymentRequest r) => useCase.ExecuteAsync(r,CancellationToken.None);
@@ -109,6 +116,8 @@ internal static class ManualPaymentChecks
             return assessment.Assessment?.Status;
         }
         Check(await ReadStatus() == PaymentStatus.Paid, "registered payment is paid");
+        Check(await ReadDetails() == new DocumentPaymentDetails(revision,"recorded",req.PaymentDate,100m),
+            "read model reflects registered payment");
         var undo = new UndoManualPayment(new EfManualPaymentStore(options), TimeProvider.System);
         var undoRequest = new UndoManualPaymentRequest(org, owner, doc, revision, req.AllocationId, true);
         Task<ManualPaymentResult> Undo(UndoManualPaymentRequest r) => undo.ExecuteAsync(r, CancellationToken.None);
@@ -136,12 +145,15 @@ internal static class ManualPaymentChecks
         Check((await read.Payments.AsNoTracking().SingleAsync(p => p.Id == winner.PaymentId)).PaymentDate == correction.PaymentDate,
             "replacement date persisted");
         Check(await ReadStatus() == PaymentStatus.Paid, "corrected payment stays paid");
+        Check(await ReadDetails() == new DocumentPaymentDetails(revision,"recorded",correction.PaymentDate,100m),
+            "read model shows corrected date only");
         var current = undoRequest with { AllocationId = winner.AllocationId!.Value };
         Check((await Undo(current)).Error == ManualPaymentError.None, "undo releases replacement");
         Check((await Undo(current)).Error == ManualPaymentError.SourceChanged, "repeat undo blocked");
         Check(!await read.PaymentAllocations.AnyAsync(a => a.OrganizationId == org && a.ReleasedAt == null),
             "no active payment after undo");
         Check(await ReadStatus() == PaymentStatus.Unknown, "undo returns to unknown, not unpaid");
+        Check((await ReadDetails())?.Kind == "none", "undo never shows prior date as confirmed");
         var again = req with { PaymentId = Guid.NewGuid(), AllocationId = Guid.NewGuid() };
         Check((await Register(again)).Error == ManualPaymentError.None, "register again after undo");
         Check(await ReadStatus() == PaymentStatus.Paid, "new payment after undo is paid");

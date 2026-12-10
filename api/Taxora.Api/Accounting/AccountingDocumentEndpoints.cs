@@ -7,6 +7,7 @@ using Npgsql;
 using Taxora.Api.Data;
 using Taxora.Api.Connections;
 using Taxora.Application.Documents;
+using Taxora.Infrastructure.Persistence.Payments;
 using static Taxora.Api.Accounting.DocumentReadModel;
 
 namespace Taxora.Api.Accounting;
@@ -123,6 +124,19 @@ public static class AccountingDocumentEndpoints
                 .Where(d => d.OrganizationId == owner.Value.Organization && d.ExcludedAt == null)
                 .OrderByDescending(d => d.CreatedAt).ThenBy(d => d.Id).Skip((page ?? 0) * 200).Take(200).ToListAsync(ct);
             return Results.Ok(docs.Select(Dto));
+        });
+
+        api.MapGet("/{id:guid}/payment-details", async (Guid id, Guid revision, HttpContext http, TaxoraDb db, CancellationToken ct) =>
+        {
+            var owner = await Owner(http, db, ct);
+            if (owner is null) return Results.Forbid();
+            if (revision == Guid.Empty) return Results.BadRequest();
+            http.Response.Headers.CacheControl = "no-store";
+            var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow,"Europe/Stockholm").DateTime);
+            var details = await DocumentPaymentDetailsQuery.ReadAsync(db, owner.Value.Organization, id, today, ct);
+            if (details is null) return Results.NotFound();
+            if (details.Revision != revision) return Results.Conflict(new { code = "stale_revision" });
+            return Results.Ok(details);
         });
 
         api.MapGet("/cost-months", async (int year, HttpContext http, TaxoraDb db,
