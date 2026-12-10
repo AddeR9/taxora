@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using Taxora.Api.Accounting;
 using Taxora.Api.Data;
 using Taxora.Application.Payments;
@@ -76,13 +77,15 @@ internal static class ManualPaymentChecks
             });
             await seed.SaveChangesAsync();
         }
-        async Task<DocumentPaymentDetails?> ReadDetails(Guid? organization = null)
+        async Task<DocumentPaymentDetails?> ReadDetails(Guid? organization = null, bool allowWrites = false)
         {
             await using var queryDb = new TaxoraDb(options);
-            return await DocumentPaymentDetailsQuery.ReadAsync(queryDb,organization ?? org,doc,Today,CancellationToken.None);
+            return await DocumentPaymentDetailsQuery.ReadAsync(queryDb,organization ?? org,doc,Today,CancellationToken.None,allowWrites);
         }
         Check(await ReadDetails(Guid.NewGuid()) is null, "foreign organization cannot read payment details");
         Check((await ReadDetails())?.Kind == "none", "absence of evidence is neutral");
+        Check((await ReadDetails())?.CanRegister == false, "writes disabled by default");
+        Check((await ReadDetails(allowWrites:true))?.CanRegister == true, "eligible pilot source can register");
         var useCase = new RegisterManualPayment(new EfManualPaymentStore(options), TimeProvider.System);
         var req = new RegisterManualPaymentRequest(org, owner, doc, revision, Guid.NewGuid(), Guid.NewGuid(), Today, 100m, true);
         Task<ManualPaymentResult> Register(RegisterManualPaymentRequest r) => useCase.ExecuteAsync(r,CancellationToken.None);
@@ -118,6 +121,18 @@ internal static class ManualPaymentChecks
         Check(await ReadStatus() == PaymentStatus.Paid, "registered payment is paid");
         Check(await ReadDetails() == new DocumentPaymentDetails(revision,"recorded",req.PaymentDate,100m),
             "read model reflects registered payment");
+        Check((await ReadDetails(allowWrites:true))?.EditableAllocationId == req.AllocationId,
+            "pilot exposes exact active allocation");
+        var protectedRevision = false;
+        try
+        {
+            await using var mutationDb = new TaxoraDb(options);
+            await mutationDb.AccountingDocuments.Where(d => d.Id == doc)
+                .ExecuteUpdateAsync(s => s.SetProperty(d => d.Revision,Guid.NewGuid()));
+        }
+        catch(PostgresException ex) when(ex.SqlState == "23514" && ex.ConstraintName == "CK_AccountingDocuments_ManualPaymentGuard")
+        { protectedRevision = true; }
+        Check(protectedRevision,"active manual payment prevents legacy document revision change");
         var undo = new UndoManualPayment(new EfManualPaymentStore(options), TimeProvider.System);
         var undoRequest = new UndoManualPaymentRequest(org, owner, doc, revision, req.AllocationId, true);
         Task<ManualPaymentResult> Undo(UndoManualPaymentRequest r) => undo.ExecuteAsync(r, CancellationToken.None);
@@ -154,6 +169,7 @@ internal static class ManualPaymentChecks
             "no active payment after undo");
         Check(await ReadStatus() == PaymentStatus.Unknown, "undo returns to unknown, not unpaid");
         Check((await ReadDetails())?.Kind == "none", "undo never shows prior date as confirmed");
+        Check((await ReadDetails(allowWrites:true))?.CanRegister == true, "undo permits new explicit registration on same revision");
         var again = req with { PaymentId = Guid.NewGuid(), AllocationId = Guid.NewGuid() };
         Check((await Register(again)).Error == ManualPaymentError.None, "register again after undo");
         Check(await ReadStatus() == PaymentStatus.Paid, "new payment after undo is paid");
@@ -163,6 +179,7 @@ internal static class ManualPaymentChecks
             CancellationToken.None)).Error == AccountingEventRegistrationError.None, "register economic event");
         Check((await Undo(undoRequest with { AllocationId = again.AllocationId })).Error == ManualPaymentError.EventRegistered,
             "event protects original evidence");
+        Check((await ReadDetails(allowWrites:true))?.EditableAllocationId is null, "registered event disables pilot correction");
         Check((await Register(again with { PaymentId = Guid.NewGuid(), AllocationId = Guid.NewGuid(),
             ReplaceAllocationId = again.AllocationId })).Error == ManualPaymentError.EventRegistered,
             "event blocks replacement until explicit correction workflow");

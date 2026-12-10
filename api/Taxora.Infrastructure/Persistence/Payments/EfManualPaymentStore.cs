@@ -78,6 +78,13 @@ public sealed class EfManualPaymentStore(DbContextOptions<TaxoraDb> options) : I
             d.OrganizationId == organizationId && d.Id == documentId, ct);
         if (document is null) return new(ManualPaymentError.NotFound);
         if (document.Revision != revision) return new(ManualPaymentError.SourceChanged);
+        // Serialize against all document writes and legacy bank-link insertion.
+        // The database trigger protects active manual evidence even from paths
+        // that do not use this application service.
+        var locked = await db.AccountingDocuments.Where(d => d.OrganizationId == organizationId &&
+            d.Id == documentId && d.Revision == revision)
+            .ExecuteUpdateAsync(s => s.SetProperty(d => d.Revision, d => d.Revision), ct);
+        if (locked != 1) return new(ManualPaymentError.SourceChanged);
 
         var hint = DocumentAssessment.ReadHint(document);
         if (document.Kind is not ("receipt" or "invoice") || document.Currency != "SEK" ||

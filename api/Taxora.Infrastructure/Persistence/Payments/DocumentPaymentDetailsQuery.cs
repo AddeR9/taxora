@@ -9,25 +9,26 @@ namespace Taxora.Infrastructure.Persistence.Payments;
 // Read-only curated projection. Internal status enums and outstanding-debt
 // assumptions never enter the portal. A suggestion is not a recorded payment.
 public sealed record DocumentPaymentDetails(Guid Revision, string Kind, DateOnly? PaymentDate = null,
-    decimal? Amount = null);
+    decimal? Amount = null, bool CanRegister = false, Guid? EditableAllocationId = null,
+    decimal? GrossAmount = null, DateOnly? EarliestPaymentDate = null, DateOnly? LatestPaymentDate = null);
 
 public static class DocumentPaymentDetailsQuery
 {
     // Null means not found in the authorized organization; caller authenticates.
     public static async Task<DocumentPaymentDetails?> ReadAsync(TaxoraDb db, Guid organizationId,
-        Guid documentId, DateOnly today, CancellationToken ct)
+        Guid documentId, DateOnly today, CancellationToken ct, bool allowWrites = false)
     {
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
         var doc = await db.AccountingDocuments.AsNoTracking().SingleOrDefaultAsync(d =>
             d.OrganizationId == organizationId && d.Id == documentId && d.ExcludedAt == null, ct);
         if (doc is null) return null;
-        var result = await DescribeAsync(db, doc, today, ct);
+        var result = await DescribeAsync(db, doc, today, ct, allowWrites);
         await tx.CommitAsync(ct);
         return result;
     }
 
     private static async Task<DocumentPaymentDetails> DescribeAsync(TaxoraDb db, AccountingDocument doc,
-        DateOnly today, CancellationToken ct)
+        DateOnly today, CancellationToken ct, bool allowWrites)
     {
         DocumentPaymentDetails Empty() => new(doc.Revision, "none");
         if (doc.Kind is not ("receipt" or "invoice") || doc.Currency != "SEK" ||
@@ -37,6 +38,13 @@ public static class DocumentPaymentDetailsQuery
             doc.GrossAmount is not decimal gross || gross <= 0m || gross > SekAmount.Maximum || decimal.Round(gross,2) != gross)
             return Empty();
 
+        var eligible = allowWrites && OwnerCategoryPolicy.IsSupported(hint.Category) &&
+            OwnerCategoryOverride.Describe(doc) is not null && doc.DocumentDate is DateOnly issue && issue <= today &&
+            !await db.BankDocumentLinks.AnyAsync(l => l.DocumentId == doc.Id, ct) &&
+            !await db.AccountingEvents.AnyAsync(e => e.OrganizationId == doc.OrganizationId && e.DocumentId == doc.Id, ct);
+        DocumentPaymentDetails Writable(DocumentPaymentDetails details, Guid? activeId = null) =>
+            details with { CanRegister = activeId is null, EditableAllocationId = activeId, GrossAmount = gross,
+                EarliestPaymentDate = doc.DocumentDate, LatestPaymentDate = today };
         var snapshots = await db.SettlementDocuments.AsNoTracking().Where(d =>
             d.OrganizationId == doc.OrganizationId && d.DocumentId == doc.Id).Take(2).ToListAsync(ct);
         var history = await db.PaymentAllocations.AsNoTracking().Where(a =>
@@ -49,7 +57,8 @@ public static class DocumentPaymentDetailsQuery
                 await db.AccountingEvents.AnyAsync(e => e.OrganizationId == doc.OrganizationId && e.DocumentId == doc.Id, ct))
                 return Empty();
             var proposal = DocumentAssessment.ProposePayment(doc,today);
-            return proposal is null ? Empty() : new(doc.Revision,"suggested",proposal.ProposedPaymentDate,proposal.ProposedAmount);
+            var details = proposal is null ? Empty() : new DocumentPaymentDetails(doc.Revision,"suggested",proposal.ProposedPaymentDate,proposal.ProposedAmount);
+            return eligible ? Writable(details) : details;
         }
 
         // Do not display stale, truncated or mixed-revision evidence as confirmed.
@@ -68,10 +77,25 @@ public static class DocumentPaymentDetailsQuery
                 return Empty();
             var allocations = history.Select(a => PaymentPersistenceMapper.ToDomain(a,payments[a.PaymentId],snapshot)).ToArray();
             var result = PaymentStatusPolicy.Assess(snapshot,allocations);
-            if (result.Error != PaymentStatusError.None || result.Assessment is not { Status: PaymentStatus.Paid } paid)
+            if (result.Error != PaymentStatusError.None || result.Assessment is not { } assessment)
                 return Empty();
-            var dates = allocations.Where(a => a.IsActive).Select(a => payments[a.PaymentId].PaymentDate).Distinct().ToArray();
-            return dates.Length == 1 ? new(doc.Revision,"recorded",dates[0],paid.ConfirmedAmount) : Empty();
+            var active = allocations.Where(a => a.IsActive).ToArray();
+            var editable = false;
+            if (eligible && active.Length <= 1 && allocations.All(a => a.Amount.Value == gross) &&
+                ids.Length == allocations.Length && payments.Values.All(p => p.EvidenceId == p.Id && p.Amount.Value == gross))
+            {
+                var manual = await db.ManualPaymentSources.AsNoTracking().Where(s => s.OrganizationId == doc.OrganizationId &&
+                    s.DocumentId == doc.Id).Select(s => new { s.PaymentId, s.DocumentRevision }).ToListAsync(ct);
+                editable = manual.Count == ids.Length && manual.All(s => ids.Contains(s.PaymentId) && s.DocumentRevision == doc.Revision) &&
+                    !await db.BankSettlementSources.AnyAsync(s => s.OrganizationId == doc.OrganizationId && ids.Contains(s.PaymentId),ct);
+            }
+            if (assessment.Status == PaymentStatus.Unknown)
+                return editable ? Writable(Empty()) : Empty();
+            if (assessment.Status != PaymentStatus.Paid) return Empty();
+            var dates = active.Select(a => payments[a.PaymentId].PaymentDate).Distinct().ToArray();
+            if (dates.Length != 1) return Empty();
+            var recorded = new DocumentPaymentDetails(doc.Revision,"recorded",dates[0],assessment.ConfirmedAmount);
+            return editable && active.Length == 1 ? Writable(recorded,active[0].Id) : recorded;
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or OverflowException)
         { return Empty(); }

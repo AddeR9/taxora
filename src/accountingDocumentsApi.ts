@@ -25,11 +25,23 @@ export async function listMonthlyCostSummaries(year:number): Promise<MonthlyCost
     { credentials:'include', cache:'no-store' }));
   return await response.json() as MonthlyCostSnapshot[];
 }
-export type DocumentPaymentDetails = {revision:string;kind:'none'|'suggested'|'recorded';paymentDate?:string|null;amount?:number|null};
+export type DocumentPaymentDetails = {revision:string;kind:'none'|'suggested'|'recorded';paymentDate?:string|null;amount?:number|null;canRegister?:boolean;editableAllocationId?:string|null;grossAmount?:number|null;earliestPaymentDate?:string|null;latestPaymentDate?:string|null};
 export async function getDocumentPaymentDetails(id:string,revision:string,signal?:AbortSignal):Promise<DocumentPaymentDetails> {
   const response=await checked(await fetch(base+'/'+encodeURIComponent(id)+'/payment-details?revision='+encodeURIComponent(revision),
     {credentials:'include',cache:'no-store',signal}));
   return await response.json() as DocumentPaymentDetails;
+}
+export async function saveDocumentPayment(id:string,input:{revision:string;paymentDate:string;amount:number;replaceAllocationId?:string|null}):Promise<void> {
+  await checked(await fetch(base+'/'+encodeURIComponent(id)+'/payment-details',{
+    method:'POST',credentials:'include',headers:{'X-Taxora-CSRF':await csrf(),'Content-Type':'application/json'},
+    body:JSON.stringify({...input,confirmed:true})
+  }));
+}
+export async function undoDocumentPayment(id:string,revision:string,allocationId:string):Promise<void> {
+  await checked(await fetch(base+'/'+encodeURIComponent(id)+'/payment-details/undo',{
+    method:'POST',credentials:'include',headers:{'X-Taxora-CSRF':await csrf(),'Content-Type':'application/json'},
+    body:JSON.stringify({revision,allocationId,confirmed:true})
+  }));
 }
 export async function listDocuments(signal?: AbortSignal): Promise<DraftDocument[]> {
   const result: DraftDocument[] = [];

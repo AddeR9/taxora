@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using Taxora.Api.Admin;
 using Taxora.Api.Auth;
 using Taxora.Api.Data;
@@ -9,6 +10,14 @@ namespace Taxora.Api.Composition;
 
 internal static class RequestPipeline
 {
+    private static bool IsManualPaymentGuard(Exception ex) => ex switch
+    {
+        PostgresException pg => pg.SqlState == "23514" && pg.ConstraintName is
+            ("CK_AccountingDocuments_ManualPaymentGuard" or "CK_BankDocumentLinks_ManualPaymentGuard"),
+        DbUpdateException db when db.InnerException is { } inner => IsManualPaymentGuard(inner),
+        _ => false
+    };
+
     internal static void UseTaxoraPipeline(this WebApplication app, RuntimeSettings settings)
     {
         var railwayProxy = settings.RailwayProxy;
@@ -42,6 +51,20 @@ internal static class RequestPipeline
         app.UseRateLimiter();
         app.UseAuthorization();
         app.UseAntiforgery();
+
+        // A shared database guard protects payment history across legacy routes.
+        // Translate only these specific invariant violations, never unrelated SQL errors.
+        app.Use(async (context, next) =>
+        {
+            try { await next(context); }
+            catch (Exception ex) when (!context.Response.HasStarted && IsManualPaymentGuard(ex))
+            {
+                context.Response.StatusCode = StatusCodes.Status409Conflict;
+                context.Response.Headers.CacheControl = "no-store";
+                await context.Response.WriteAsJsonAsync(new { code = "payment_history_protected",
+                    message = "Ändra eller ångra betalningen först." });
+            }
+        });
 
         // Authentication is not sufficient for access to business data. Keep only the
         // login, profile and minimal portal-role discovery endpoints available until complete.

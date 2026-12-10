@@ -75,5 +75,6 @@ public sealed class EfBankReconciliationStore(TaxoraDb db, EfBankMatchSource can
         return changed == 1;
     }
 
-    private static bool Retryable(PostgresException e) => e.SqlState is "23505" or "40001" or "40P01";
+    private static bool Retryable(PostgresException e) => e.SqlState is "23505" or "40001" or "40P01" ||
+        (e.SqlState == "23514" && e.ConstraintName == "CK_BankDocumentLinks_ManualPaymentGuard");
 }

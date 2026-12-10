@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { excludeDocument, restoreDocument, getDocumentPaymentDetails } from '../src/accountingDocumentsApi.ts';
+import { excludeDocument, restoreDocument, getDocumentPaymentDetails, saveDocumentPayment, undoDocumentPayment } from '../src/accountingDocumentsApi.ts';
 
 test('document undo uses server exclusion revision and CSRF', async () => {
   const original=globalThis.fetch;
@@ -52,5 +52,21 @@ test('payment disclosure requests current revision without a write or csrf reque
     assert.equal(calls[0].options.credentials,'include');
     assert.equal(calls[0].options.cache,'no-store');
     assert.equal(calls[0].options.signal,controller.signal);
+  }finally{globalThis.fetch=original;}
+});
+
+test('payment registration, replacement and undo use explicit intent, revision and CSRF',async()=>{
+  const original=globalThis.fetch; const calls=[];
+  globalThis.fetch=async(url,options)=>{calls.push({url,options});return url==='/api/auth/csrf'?Response.json({token:'csrf-token'}):new Response(null,{status:204});};
+  try{
+    await saveDocumentPayment('doc/1',{revision:'r1',paymentDate:'2026-12-05',amount:4500});
+    await saveDocumentPayment('doc/1',{revision:'r1',paymentDate:'2026-12-06',amount:4500,replaceAllocationId:'a1'});
+    await undoDocumentPayment('doc/1','r1','a2');
+    assert.equal(calls[1].url,'/api/accounting-documents/doc%2F1/payment-details');
+    assert.equal(calls[1].options.headers['X-Taxora-CSRF'],'csrf-token');
+    assert.deepEqual(JSON.parse(calls[1].options.body),{revision:'r1',paymentDate:'2026-12-05',amount:4500,confirmed:true});
+    assert.equal(JSON.parse(calls[3].options.body).replaceAllocationId,'a1');
+    assert.equal(calls[5].url,'/api/accounting-documents/doc%2F1/payment-details/undo');
+    assert.deepEqual(JSON.parse(calls[5].options.body),{revision:'r1',allocationId:'a2',confirmed:true});
   }finally{globalThis.fetch=original;}
 });
