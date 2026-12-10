@@ -1,12 +1,13 @@
 using System.Data;
 using Microsoft.EntityFrameworkCore;
 using Taxora.Api.Data;
+using Taxora.Api.Accounting;
 using Taxora.Application.Accounting;
 using Taxora.Domain.Accounting;
 
 namespace Taxora.Infrastructure.Persistence.Accounting;
 
-public sealed class EfAccountingWorkspaceStore(DbContextOptions<TaxoraDb> options) : IAccountingWorkspaceStore
+public sealed class EfAccountingWorkspaceStore(DbContextOptions<TaxoraDb> options) : IAccountingWorkspaceStore, ICashExpenseProposalStore
 {
     public Task<AccountingWorkspaceResult> OpenYearAsync(OpenFiscalYearRequest request, CancellationToken ct) =>
         WriteAsync(request.OrganizationId, request.ActorId, async db =>
@@ -54,6 +55,9 @@ public sealed class EfAccountingWorkspaceStore(DbContextOptions<TaxoraDb> option
         DateTimeOffset now, CancellationToken ct) =>
         WriteAsync(request.OrganizationId, request.ActorId, async db =>
         {
+            // This rule version is reserved for the derived cash use case.
+            if (request.RuleVersion == CashRecognitionPolicy.RuleVersion)
+                return new(AccountingWorkspaceError.InvalidProposal);
             var eventRow = await db.AccountingEvents.AsNoTracking().SingleOrDefaultAsync(e =>
                 e.OrganizationId == request.OrganizationId && e.Id == request.EventId, ct);
             var year = await ReadYear(db, request.OrganizationId, request.FiscalYearId, ct);
@@ -80,6 +84,64 @@ public sealed class EfAccountingWorkspaceStore(DbContextOptions<TaxoraDb> option
             var admitted = await db.FiscalPeriods.Where(p => p.OrganizationId == request.OrganizationId &&
                 p.FiscalYearId == request.FiscalYearId && p.Month == request.Month &&
                 p.Revision == request.ExpectedRevision && p.LockedAt == null)
+                .ExecuteUpdateAsync(set => set.SetProperty(p => p.Revision, p => p.Revision), ct);
+            if (admitted != 1) return new(AccountingWorkspaceError.Conflict);
+            var records = AccountingWorkspaceMapper.ToRecords(proposal.Confirm(request.ActorId, now), period);
+            db.PostingProposals.Add(records.Header);
+            db.PostingProposalLines.AddRange(records.Lines);
+            return new(AccountingWorkspaceError.None, proposal.Id, period.Revision);
+        }, ct);
+
+    public Task<AccountingWorkspaceResult> SaveCashExpenseAsync(SaveCashExpenseProposalRequest request,
+        DateTimeOffset now, CancellationToken ct) =>
+        WriteAsync(request.OrganizationId, request.ActorId, async db =>
+        {
+            var eventRow = await db.AccountingEvents.AsNoTracking().SingleOrDefaultAsync(e =>
+                e.OrganizationId == request.OrganizationId && e.Id == request.EventId, ct);
+            var year = await ReadYear(db, request.OrganizationId, request.FiscalYearId, ct);
+            var row = await ReadPeriod(db, request.OrganizationId, request.FiscalYearId, request.Month, ct);
+            if (eventRow is null || year is null || row is null) return new(AccountingWorkspaceError.NotFound);
+            if (row.Revision != request.ExpectedPeriodRevision) return new(AccountingWorkspaceError.StaleRevision);
+            if (row.LockedAt != null) return new(AccountingWorkspaceError.PeriodLocked);
+            var doc = await db.AccountingDocuments.AsNoTracking().SingleOrDefaultAsync(d =>
+                d.OrganizationId == request.OrganizationId && d.Id == eventRow.DocumentId, ct);
+            if (doc is null) return new(AccountingWorkspaceError.NotFound);
+            if (doc.Revision != request.DocumentRevision || doc.Revision != eventRow.DocumentRevision)
+                return new(AccountingWorkspaceError.StaleRevision);
+            var hint = DocumentAssessment.ReadHint(doc);
+            if (!request.Confirmed || !request.ConfirmedCashMethod || !request.ConfirmedOrdinaryDomesticExpense ||
+                !request.ConfirmedNoPriorRecognition || OwnerCategoryOverride.Describe(doc) is null ||
+                hint?.ExpenseAccount is not string expenseAccount || doc.GrossAmount is not decimal gross ||
+                doc.VatAmount is not decimal vat || DocumentAssessment.Evaluate(doc).Validation?.IsStructurallyValid != true)
+                return new(AccountingWorkspaceError.InvalidProposal);
+
+            // One ordinary full recognition per document in this limited path.
+            if (await db.AccountingEvents.AnyAsync(e => e.OrganizationId == request.OrganizationId &&
+                e.DocumentId == doc.Id && e.Id != eventRow.Id, ct) ||
+                await db.PostingProposals.AnyAsync(p => p.OrganizationId == request.OrganizationId &&
+                    p.EventId == eventRow.Id, ct))
+                return new(AccountingWorkspaceError.AlreadyExists);
+            // Do not promote generic/legacy or bank-linked events until their
+            // own source lifecycles have been reconciled.
+            if (!await db.ManualPaymentSources.AnyAsync(s => s.OrganizationId == request.OrganizationId &&
+                s.PaymentId == eventRow.PaymentId && s.DocumentId == doc.Id && s.DocumentRevision == doc.Revision, ct) ||
+                !await db.PaymentAllocations.AnyAsync(a => a.OrganizationId == request.OrganizationId &&
+                    a.Id == eventRow.AllocationId && a.ReleasedAt == null, ct) ||
+                await db.BankDocumentLinks.AnyAsync(l => l.DocumentId == doc.Id, ct))
+                return new(AccountingWorkspaceError.InvalidProposal);
+
+            var period = AccountingWorkspaceMapper.ToDomain(row, AccountingWorkspaceMapper.ToDomain(year));
+            var evidence = AccountingEventPersistenceMapper.ToDomain(eventRow);
+            var facts = new CashExpenseFacts(request.OrganizationId, doc.Id, doc.Revision, gross, vat,
+                request.DeductibleVat, expenseAccount, request.PaymentAccount,
+                request.ConfirmedOrdinaryDomesticExpense, request.ConfirmedNoPriorRecognition);
+            var result = CashRecognitionPolicy.ProposeExpense(request.PostingId, evidence, facts, period, request.ExpectedPeriodRevision);
+            if (result.Error != CashRecognitionError.None || result.Proposal is not { } proposal || now < eventRow.RegisteredAt)
+                return new(AccountingWorkspaceError.InvalidProposal);
+
+            var admitted = await db.FiscalPeriods.Where(p => p.OrganizationId == request.OrganizationId &&
+                p.FiscalYearId == request.FiscalYearId && p.Month == request.Month &&
+                p.Revision == request.ExpectedPeriodRevision && p.LockedAt == null)
                 .ExecuteUpdateAsync(set => set.SetProperty(p => p.Revision, p => p.Revision), ct);
             if (admitted != 1) return new(AccountingWorkspaceError.Conflict);
             var records = AccountingWorkspaceMapper.ToRecords(proposal.Confirm(request.ActorId, now), period);

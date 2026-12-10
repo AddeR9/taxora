@@ -146,7 +146,8 @@ internal static class ManualPaymentChecks
         Check((await Register(again)).Error == ManualPaymentError.None, "register again after undo");
         Check(await ReadStatus() == PaymentStatus.Paid, "new payment after undo is paid");
         var registerEvent = new RegisterSettlementEvent(new EfAccountingEventStore(options), TimeProvider.System);
-        Check((await registerEvent.ExecuteAsync(new(org, owner, again.AllocationId, revision, Guid.NewGuid(), true),
+        var eventId = Guid.NewGuid();
+        Check((await registerEvent.ExecuteAsync(new(org, owner, again.AllocationId, revision, eventId, true),
             CancellationToken.None)).Error == AccountingEventRegistrationError.None, "register economic event");
         Check((await Undo(undoRequest with { AllocationId = again.AllocationId })).Error == ManualPaymentError.EventRegistered,
             "event protects original evidence");
@@ -156,6 +157,30 @@ internal static class ManualPaymentChecks
         Check(await read.PaymentAllocations.CountAsync(a => a.OrganizationId == org) == 3 &&
             await read.PaymentAllocations.CountAsync(a => a.OrganizationId == org && a.ReleasedAt == null) == 1,
             "history preserved with exactly one active allocation");
+        var workspaceStore = new EfAccountingWorkspaceStore(options);
+        var workspace = new AccountingWorkspace(workspaceStore,TimeProvider.System);
+        var fiscalYearId = Guid.NewGuid();
+        Check((await workspace.OpenYearAsync(new(org,owner,fiscalYearId,again.PaymentDate.Year,true),
+            CancellationToken.None)).Error == AccountingWorkspaceError.None, "open cash fiscal year");
+        var cashPeriod = await read.FiscalPeriods.AsNoTracking().SingleAsync(p => p.FiscalYearId == fiscalYearId &&
+            p.Month == again.PaymentDate.Month);
+        var cashUseCase = new SaveCashExpenseProposal(workspaceStore,TimeProvider.System);
+        var cashReq = new SaveCashExpenseProposalRequest(org,owner,eventId,revision,Guid.NewGuid(),fiscalYearId,
+            cashPeriod.Month,cashPeriod.Revision,"1930",20m,true,true,true,true);
+        Task<AccountingWorkspaceResult> SaveCash(SaveCashExpenseProposalRequest r) =>
+            cashUseCase.ExecuteAsync(r,CancellationToken.None);
+        Check((await SaveCash(cashReq with { ActorId = viewer })).Error == AccountingWorkspaceError.NotAuthorized,
+            "viewer cannot save cash proposal");
+        Check((await SaveCash(cashReq with { DocumentRevision = Guid.NewGuid() })).Error == AccountingWorkspaceError.StaleRevision,
+            "cash proposal uses current source revision");
+        Check((await SaveCash(cashReq with { DeductibleVat = 21m })).Error == AccountingWorkspaceError.InvalidProposal,
+            "cash proposal cannot invent VAT");
+        Check((await SaveCash(cashReq)).Error == AccountingWorkspaceError.None, "cash expense proposal saved");
+        Check((await SaveCash(cashReq with { PostingId = Guid.NewGuid() })).Error == AccountingWorkspaceError.AlreadyExists,
+            "cash document cannot be recognized twice");
+        var cashPosting = await read.PostingProposals.AsNoTracking().SingleAsync(p => p.Id == cashReq.PostingId);
+        Check(cashPosting.AccountingDate == again.PaymentDate && cashPosting.RuleVersion ==
+            Taxora.Domain.Accounting.CashRecognitionPolicy.RuleVersion, "saved cash posting date comes from payment");
         var batchA = Guid.NewGuid();
         var batchB = Guid.NewGuid();
         var batchRevA = Guid.NewGuid();

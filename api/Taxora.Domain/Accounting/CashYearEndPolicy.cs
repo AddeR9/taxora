@@ -38,7 +38,7 @@ public static class CashYearEndPolicy
             return new(YearEndError.UnsupportedTreatment);
         var outgoing = facts.Direction == PaymentDirection.Outgoing;
         if (outgoing ? !Taxora.Api.Accounting.ExpensePostingPolicy.IsExpenseAccount(facts.NetAccount)
-            : facts.NetAccount != "3043")
+            : facts.NetAccount != "3043" || facts.Vat != decimal.Round(facts.Gross * 6m / 106m, 2, MidpointRounding.AwayFromZero))
             return new(YearEndError.UnsupportedTreatment);
         var lines = new List<PostingLine>();
         var recognitionSide = outgoing ? PostingSide.Debit : PostingSide.Credit;
