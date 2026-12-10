@@ -713,6 +713,8 @@ await DocumentPostingUseCaseChecks.RunAsync();
 
 PaymentDomainChecks.Run();
 
+PaymentStatusChecks.Run();
+
 PaymentPersistenceMappingChecks.Run();
 
 PostgresWriteConflictChecks.Run();

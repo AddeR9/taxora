@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Taxora.Api.Accounting;
 using Taxora.Api.Data;
 using Taxora.Application.Payments;
+using Taxora.Domain.Payments;
 using Taxora.Application.Accounting;
 using Taxora.Infrastructure.Persistence.Accounting;
 using Taxora.Infrastructure.Persistence.Payments;
@@ -93,6 +94,21 @@ internal static class ManualPaymentChecks
         Check(saved.PaymentDate == req.PaymentDate && saved.Amount == 100m && source.DocumentRevision == revision &&
             allocation.ConfirmedBy == owner && allocation.Amount == 100m, "payment evidence retained");
         Check(!await read.AccountingEvents.AnyAsync(e => e.OrganizationId == org), "no accounting event or posting created");
+        async Task<PaymentStatus?> ReadStatus()
+        {
+            await using var statusDb = new TaxoraDb(options);
+            var snapshot = PaymentPersistenceMapper.ToDomain(await statusDb.SettlementDocuments.AsNoTracking()
+                .SingleAsync(d => d.OrganizationId == org && d.DocumentId == doc));
+            var rows = await statusDb.PaymentAllocations.AsNoTracking().Where(a => a.OrganizationId == org &&
+                a.DocumentId == doc).ToListAsync();
+            var payments = (await statusDb.Payments.AsNoTracking().Where(p => p.OrganizationId == org).ToListAsync())
+                .ToDictionary(p => p.Id, PaymentPersistenceMapper.ToDomain);
+            var history = rows.Select(a => PaymentPersistenceMapper.ToDomain(a, payments[a.PaymentId], snapshot)).ToArray();
+            var assessment = PaymentStatusPolicy.Assess(snapshot, history);
+            Check(assessment.Error == PaymentStatusError.None, "persisted status snapshot valid");
+            return assessment.Assessment?.Status;
+        }
+        Check(await ReadStatus() == PaymentStatus.Paid, "registered payment is paid");
         var undo = new UndoManualPayment(new EfManualPaymentStore(options), TimeProvider.System);
         var undoRequest = new UndoManualPaymentRequest(org, owner, doc, revision, req.AllocationId, true);
         Task<ManualPaymentResult> Undo(UndoManualPaymentRequest r) => undo.ExecuteAsync(r, CancellationToken.None);
@@ -119,13 +135,16 @@ internal static class ManualPaymentChecks
             "original payment date unchanged");
         Check((await read.Payments.AsNoTracking().SingleAsync(p => p.Id == winner.PaymentId)).PaymentDate == correction.PaymentDate,
             "replacement date persisted");
+        Check(await ReadStatus() == PaymentStatus.Paid, "corrected payment stays paid");
         var current = undoRequest with { AllocationId = winner.AllocationId!.Value };
         Check((await Undo(current)).Error == ManualPaymentError.None, "undo releases replacement");
         Check((await Undo(current)).Error == ManualPaymentError.SourceChanged, "repeat undo blocked");
         Check(!await read.PaymentAllocations.AnyAsync(a => a.OrganizationId == org && a.ReleasedAt == null),
             "no active payment after undo");
+        Check(await ReadStatus() == PaymentStatus.Unknown, "undo returns to unknown, not unpaid");
         var again = req with { PaymentId = Guid.NewGuid(), AllocationId = Guid.NewGuid() };
         Check((await Register(again)).Error == ManualPaymentError.None, "register again after undo");
+        Check(await ReadStatus() == PaymentStatus.Paid, "new payment after undo is paid");
         var registerEvent = new RegisterSettlementEvent(new EfAccountingEventStore(options), TimeProvider.System);
         Check((await registerEvent.ExecuteAsync(new(org, owner, again.AllocationId, revision, Guid.NewGuid(), true),
             CancellationToken.None)).Error == AccountingEventRegistrationError.None, "register economic event");
