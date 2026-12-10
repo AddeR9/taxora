@@ -5,7 +5,7 @@ import { formatDocumentAmount, formatDocumentDate } from './costSummary';
 
 // Lazy disclosure behind the existing three-dot menu. Writes are available
 // only when the server explicitly enables this isolated pilot and source.
-export function PaymentDetailsPanel({id,revision,onClose}:{id:string;revision:string;onClose:()=>void}) {
+export function PaymentDetailsPanel({id,revision,onClose,refresh,onChanged}:{id:string;revision:string;onClose:()=>void;refresh?:number;onChanged?:()=>void}) {
   const [details,setDetails]=useState<DocumentPaymentDetails|null>(null);
   const [failed,setFailed]=useState(false);
   const [editing,setEditing]=useState(false);
@@ -23,7 +23,7 @@ export function PaymentDetailsPanel({id,revision,onClose}:{id:string;revision:st
       }
     }).catch(()=>{if(!controller.signal.aborted)setFailed(true);});
     return ()=>controller.abort();
-  },[id,revision,attempt]);
+  },[id,revision,attempt,refresh]);
 
   const hasDetails=details && (details.kind==='recorded'||details.kind==='suggested') &&
     !!details.paymentDate && typeof details.amount==='number' && Number.isFinite(details.amount);
@@ -42,6 +42,7 @@ export function PaymentDetailsPanel({id,revision,onClose}:{id:string;revision:st
       if(undo) await undoDocumentPayment(id,revision,details.editableAllocationId!);
       else await saveDocumentPayment(id,{revision,paymentDate:date,amount:details.grossAmount!,replaceAllocationId:details.editableAllocationId});
       setMessage(undo?'Betalningen är återställd.':'Betalningen är sparad.');
+      onChanged?.();
     }catch{
       setMessage('Kunde inte bekräfta ändringen. Kontrollera uppgifterna igen.');
     }finally{

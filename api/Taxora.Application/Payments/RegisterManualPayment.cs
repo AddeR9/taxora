@@ -4,7 +4,7 @@ namespace Taxora.Application.Payments;
 
 public enum ManualPaymentError { None, InvalidRequest, NotAuthorized, NotFound, SourceChanged, UnsupportedEvidence, AlreadyRegistered, Conflict, EventRegistered }
 public sealed record RegisterManualPaymentRequest(Guid OrganizationId, Guid ActorId, Guid DocumentId,
-    Guid DocumentRevision, Guid PaymentId, Guid AllocationId, DateOnly PaymentDate, decimal Amount, bool Confirmed, Guid? ReplaceAllocationId = null);
+    Guid DocumentRevision, Guid PaymentId, Guid AllocationId, DateOnly PaymentDate, decimal Amount, bool Confirmed, Guid? ReplaceAllocationId = null, bool RequireCurrentProposal = false);
 public sealed record ManualPaymentResult(ManualPaymentError Error, Guid? PaymentId = null, Guid? AllocationId = null);
 
 public sealed record UndoManualPaymentRequest(Guid OrganizationId, Guid ActorId, Guid DocumentId,
@@ -52,6 +52,7 @@ public sealed class RegisterManualPayment(IManualPaymentStore store, TimeProvide
             request.DocumentId == Guid.Empty || request.DocumentRevision == Guid.Empty ||
             request.PaymentId == Guid.Empty || request.AllocationId == Guid.Empty ||
             request.ReplaceAllocationId == Guid.Empty || request.ReplaceAllocationId == request.AllocationId ||
+            (request.RequireCurrentProposal && request.ReplaceAllocationId.HasValue) ||
             request.PaymentDate == default || now == default ||
             request.PaymentDate > DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(now, "Europe/Stockholm").DateTime))
             return false;

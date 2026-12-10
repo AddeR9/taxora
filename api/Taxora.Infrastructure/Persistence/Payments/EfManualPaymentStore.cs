@@ -105,6 +105,17 @@ public sealed class EfManualPaymentStore(DbContextOptions<TaxoraDb> options) : I
         var sources = await db.ManualPaymentSources.AsNoTracking().Where(s =>
             s.OrganizationId == organizationId && s.DocumentId == documentId).ToListAsync(ct);
 
+        if (registration is { RequireCurrentProposal: true })
+        {
+            // Bulk confirmation is not a way to invent or reinstate a payment.
+            // Revalidate the exact proposed date and amount inside the write transaction.
+            var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(now,"Europe/Stockholm").DateTime);
+            var proposal = DocumentAssessment.ProposePayment(document,today);
+            if (snapshots.Count != 0 || sources.Count != 0 || proposal is null ||
+                proposal.ProposedPaymentDate != registration.PaymentDate || proposal.ProposedAmount != registration.Amount)
+                return new(ManualPaymentError.SourceChanged);
+        }
+
         // Never mix this lifecycle with bank-backed or ambiguous historical settlements.
         if (snapshots.Count > 1 || (snapshots.Count == 1) != (sources.Count > 0) ||
             sources.Any(s => s.DocumentRevision != revision || s.Direction != (int)PaymentDirection.Outgoing))

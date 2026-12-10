@@ -244,6 +244,46 @@ internal static class ManualPaymentChecks
         Check(batchResult.Error == ManualPaymentError.None && batchResult.Count == 2 &&
             await read.Payments.CountAsync(p => p.Id == batchItemA.PaymentId || p.Id == batchItemB.PaymentId) == 2,
             "monthly confirmation saves both atomically");
+        var proposalId=Guid.NewGuid();
+        var proposalRev=Guid.NewGuid();
+        var missingId=Guid.NewGuid();
+        var missingRev=Guid.NewGuid();
+        await using(var seed=new TaxoraDb(options))
+        {
+            var proposed=BatchDoc(proposalId,proposalRev);
+            var priorMonth=month.AddMonths(-1);
+            proposed.DocumentDate=priorMonth;
+            proposed.Period=priorMonth;
+            var hint=DocumentAssessment.ReadHint(proposed)!;
+            proposed.PostingHintsJson=JsonSerializer.Serialize(hint with {
+                PaymentProposal=new DocumentPaymentProposal("invoice",priorMonth,100m,Today,100m,"invoice_paid_confirmation")
+            },new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            seed.AccountingDocuments.AddRange(proposed,BatchDoc(missingId,missingRev));
+            await seed.SaveChangesAsync();
+        }
+        async Task<MonthlyPaymentProposals> Proposals(Guid scope)
+        {
+            await using var q=new TaxoraDb(options);
+            return await MonthlyPaymentProposalQuery.ReadAsync(q,scope,month,Today,CancellationToken.None);
+        }
+        var proposals=await Proposals(org);
+        Check(proposals.Available && proposals.Items.Count==1 && proposals.Items[0].DocumentId==proposalId,
+            "monthly proposals follow payment date and omit absent/registered evidence");
+        Check((await Proposals(Guid.NewGuid())).Items.Count==0,"monthly proposals tenant scoped");
+        var selected=new MonthlyPaymentItem(proposalId,proposalRev,Guid.NewGuid(),Guid.NewGuid(),Today,100m);
+        var strict=batchReq with {Items=[selected],RequireCurrentProposal=true};
+        var invalidStrict=await batch.ExecuteAsync(strict with {Items=[selected,new MonthlyPaymentItem(missingId,
+            missingRev,Guid.NewGuid(),Guid.NewGuid(),Today,100m)]},CancellationToken.None);
+        Check(invalidStrict.Error==ManualPaymentError.SourceChanged && invalidStrict.FailedDocumentId==missingId &&
+            !await read.Payments.AnyAsync(p=>p.Id==selected.PaymentId),"missing proposal rolls back whole batch");
+        Check((await batch.ExecuteAsync(strict,CancellationToken.None)).Count==1 &&
+            (await Proposals(org)).Items.Count==0,"confirmed proposal removed");
+        Check((await Undo(new UndoManualPaymentRequest(org,owner,proposalId,proposalRev,selected.AllocationId,true))).Error==
+            ManualPaymentError.None,"undo selected proposal");
+        Check((await Proposals(org)).Items.Count==0,"undo never revives bulk AI proposal");
+        Check((await batch.ExecuteAsync(strict with {Items=[selected with {PaymentId=Guid.NewGuid(),
+            AllocationId=Guid.NewGuid()}]},CancellationToken.None)).Error==ManualPaymentError.SourceChanged,
+            "old proposal cannot be confirmed after undo");
         Console.WriteLine("Manual owner payment persistence, correction and batch checks passed.");
     }
 }

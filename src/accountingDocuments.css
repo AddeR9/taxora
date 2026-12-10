@@ -290,3 +290,9 @@
 .taxora-payment-fields{display:grid;gap:8px;min-width:0}
 .taxora-payment-fields input[type=date]{font:inherit;color:#0c2344;background:#fff;border:1px solid #9aa9bc;border-radius:5px;min-height:44px;padding:6px;max-width:100%;box-sizing:border-box}
 .taxora-payment-actions{display:flex;flex-wrap:wrap;gap:4px}
+
+.taxora-monthly-payments .taxora-monthly-payment-row{display:flex;align-items:center;gap:10px;min-height:44px;font-size:13px;color:inherit}
+.taxora-monthly-payment-row input{width:20px;height:20px;flex-shrink:0;accent-color:#166534}
+.taxora-monthly-payment-row span{flex:1;min-width:0;overflow-wrap:anywhere;display:grid;gap:2px}
+.taxora-monthly-payment-row small{color:#526174}
+.taxora-monthly-payment-total{display:flex;justify-content:space-between;gap:8px}

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { excludeDocument, restoreDocument, getDocumentPaymentDetails, saveDocumentPayment, undoDocumentPayment } from '../src/accountingDocumentsApi.ts';
+import { excludeDocument, restoreDocument, getDocumentPaymentDetails, saveDocumentPayment, undoDocumentPayment, getMonthlyPaymentProposals, confirmMonthlyPaymentProposals } from '../src/accountingDocumentsApi.ts';
 
 test('document undo uses server exclusion revision and CSRF', async () => {
   const original=globalThis.fetch;
@@ -69,4 +69,17 @@ test('payment registration, replacement and undo use explicit intent, revision a
     assert.equal(calls[5].url,'/api/accounting-documents/doc%2F1/payment-details/undo');
     assert.deepEqual(JSON.parse(calls[5].options.body),{revision:'r1',allocationId:'a2',confirmed:true});
   }finally{globalThis.fetch=original;}
+});
+
+test('monthly payment confirmation transmits only selected exact proposals and csrf',async()=>{
+ const original=globalThis.fetch; const calls=[];
+ const item={documentId:'d',revision:'r',name:'Workshop',paymentDate:'2026-12-05',amount:4500};
+ globalThis.fetch=async(url,options)=>{calls.push({url,options});return Response.json(url==='/api/auth/csrf'?{token:'csrf-token'}:options.method==='POST'?{count:1}:{available:true,items:[item]});};
+ try{
+  assert.deepEqual((await getMonthlyPaymentProposals('2026-12')).items,[item]);
+  assert.equal((await confirmMonthlyPaymentProposals('2026-12',[item])).count,1);
+  assert.equal(calls[0].url,'/api/accounting-documents/payment-proposals?month=2026-12-01');
+  assert.equal(calls[2].options.headers['X-Taxora-CSRF'],'csrf-token');
+  assert.deepEqual(JSON.parse(calls[2].options.body),{month:'2026-12-01',items:[{documentId:'d',revision:'r',paymentDate:'2026-12-05',amount:4500}],confirmed:true});
+ }finally{globalThis.fetch=original;}
 });

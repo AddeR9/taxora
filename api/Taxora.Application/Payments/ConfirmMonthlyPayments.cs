@@ -5,7 +5,7 @@ namespace Taxora.Application.Payments;
 public sealed record MonthlyPaymentItem(Guid DocumentId, Guid DocumentRevision, Guid PaymentId,
     Guid AllocationId, DateOnly PaymentDate, decimal Amount);
 public sealed record ConfirmMonthlyPaymentsRequest(Guid OrganizationId, Guid ActorId,
-    DateOnly Month, IReadOnlyList<MonthlyPaymentItem> Items, bool Confirmed);
+    DateOnly Month, IReadOnlyList<MonthlyPaymentItem> Items, bool Confirmed, bool RequireCurrentProposal = false);
 public sealed record MonthlyPaymentResult(ManualPaymentError Error, int Count = 0, Guid? FailedDocumentId = null);
 
 public interface IMonthlyPaymentStore
@@ -31,7 +31,7 @@ public sealed class ConfirmMonthlyPayments(IMonthlyPaymentStore store, TimeProvi
             items.Any(i => i.PaymentDate.Year != request.Month.Year || i.PaymentDate.Month != request.Month.Month))
             return Invalid();
         var commands = items.Select(i => new RegisterManualPaymentRequest(request.OrganizationId, request.ActorId,
-            i.DocumentId, i.DocumentRevision, i.PaymentId, i.AllocationId, i.PaymentDate, i.Amount, true)).ToArray();
+            i.DocumentId, i.DocumentRevision, i.PaymentId, i.AllocationId, i.PaymentDate, i.Amount, true, RequireCurrentProposal: request.RequireCurrentProposal)).ToArray();
         return commands.All(i => RegisterManualPayment.IsValid(i, now))
             ? store.ConfirmAsync(commands, now, ct) : Invalid();
     }

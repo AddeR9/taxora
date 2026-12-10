@@ -43,6 +43,19 @@ export async function undoDocumentPayment(id:string,revision:string,allocationId
     body:JSON.stringify({revision,allocationId,confirmed:true})
   }));
 }
+export type MonthlyPaymentProposal = {documentId:string;revision:string;name:string;paymentDate:string;amount:number};
+export async function getMonthlyPaymentProposals(month:string,signal?:AbortSignal):Promise<{available:boolean;items:MonthlyPaymentProposal[]}> {
+  const response=await checked(await fetch(base+'/payment-proposals?month='+encodeURIComponent(month+'-01'),
+    {credentials:'include',cache:'no-store',signal}));
+  return await response.json();
+}
+export async function confirmMonthlyPaymentProposals(month:string,items:MonthlyPaymentProposal[]):Promise<{count:number}> {
+  const response=await checked(await fetch(base+'/payment-proposals/confirm',{
+    method:'POST',credentials:'include',headers:{'X-Taxora-CSRF':await csrf(),'Content-Type':'application/json'},
+    body:JSON.stringify({month:month+'-01',items:items.map(({documentId,revision,paymentDate,amount})=>({documentId,revision,paymentDate,amount})),confirmed:true})
+  }));
+  return await response.json();
+}
 export async function listDocuments(signal?: AbortSignal): Promise<DraftDocument[]> {
   const result: DraftDocument[] = [];
   for (let page = 0; page <= 10000; page++) {

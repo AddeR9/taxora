@@ -112,8 +112,9 @@ function ManualReportRow({ doc, busy, onRemove }: { doc: DraftDocument; busy: bo
   </div>;
 }
 
-export function MonthlyDocuments({ documents, summary, months, onUpdate, onRemove, busy, onAllocate, onConfirmLoan, onConfirmLease, onCorrectCategory }: {
+export function MonthlyDocuments({ documents, summary, months, onUpdate, onRemove, busy, onAllocate, onConfirmLoan, onConfirmLease, onCorrectCategory, paymentRefresh, onPaymentChanged }: {
   documents: DraftDocument[]; summary: MonthlyCostSummary | null; months: string[]; busy: boolean;
+  paymentRefresh?:number; onPaymentChanged?:()=>void;
   onUpdate: (id: string, changes: Partial<Pick<DraftDocument, 'month' | 'kind'>>) => void;
   onRemove: (id: string) => void;
   onAllocate: (id: string, revision: string, choices: LineAllocation[]) => Promise<{revision: string; allocation: SavedAllocation}>;
@@ -163,7 +164,7 @@ export function MonthlyDocuments({ documents, summary, months, onUpdate, onRemov
       {doc.lease && !doc.hasPosting && <LeaseCard key={doc.id+':'+doc.revision} doc={doc} busy={busy} onConfirm={onConfirmLease}/>}
       {!doc.lease && !doc.financing && !doc.invoiceAllocation && doc.expenseValidation && !doc.hasPosting && <ExpensePreviewCard key={doc.id + ":" + (doc.revision ?? "")} doc={doc} busy={busy}/>}
       {canViewPayment && paymentDetails===doc.id && <PaymentDetailsPanel key={doc.id+':'+doc.revision}
-        id={doc.id} revision={doc.revision!} onClose={()=>setPaymentDetails(null)}/>}
+        id={doc.id} revision={doc.revision!} refresh={paymentRefresh} onChanged={onPaymentChanged} onClose={()=>setPaymentDetails(null)}/>}
       {canEdit && editing === doc.id && <div className="taxora-doc-edit">
         {doc.categoryCorrection && doc.revision && <CategoryOverrideEditor key={doc.id+":"+doc.revision} value={doc.categoryCorrection} busy={busy} onSave={category=>onCorrectCategory(doc.id,doc.revision!,category)}/>}
         <label>Dokumenttyp<select disabled={busy} value={doc.kind} onChange={e => onUpdate(doc.id, {kind:e.target.value as DocumentKind})}>{Object.entries(kindLabels).map(([key,label]) => <option key={key} value={key}>{label}</option>)}</select></label>
