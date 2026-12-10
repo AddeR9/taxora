@@ -717,6 +717,10 @@ PaymentStatusChecks.Run();
 
 DocumentPaymentProposalChecks.Run();
 
+CashAccountingPolicyChecks.Run();
+
+await MonthlyPaymentChecks.RunAsync();
+
 PaymentPersistenceMappingChecks.Run();
 
 PostgresWriteConflictChecks.Run();

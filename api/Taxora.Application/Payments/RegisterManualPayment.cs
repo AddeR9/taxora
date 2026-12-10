@@ -41,15 +41,22 @@ public sealed class RegisterManualPayment(IManualPaymentStore store, TimeProvide
     {
         ArgumentNullException.ThrowIfNull(request);
         var now = clock.GetUtcNow();
+        return IsValid(request, now)
+            ? store.RegisterAsync(request, now, ct)
+            : Task.FromResult(new ManualPaymentResult(ManualPaymentError.InvalidRequest));
+    }
+
+    internal static bool IsValid(RegisterManualPaymentRequest request, DateTimeOffset now)
+    {
         if (!request.Confirmed || request.OrganizationId == Guid.Empty || request.ActorId == Guid.Empty ||
             request.DocumentId == Guid.Empty || request.DocumentRevision == Guid.Empty ||
             request.PaymentId == Guid.Empty || request.AllocationId == Guid.Empty ||
             request.ReplaceAllocationId == Guid.Empty || request.ReplaceAllocationId == request.AllocationId ||
             request.PaymentDate == default || now == default ||
             request.PaymentDate > DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(now, "Europe/Stockholm").DateTime))
-            return Task.FromResult(new ManualPaymentResult(ManualPaymentError.InvalidRequest));
+            return false;
         try { _ = new SekAmount(request.Amount); }
-        catch (ArgumentOutOfRangeException) { return Task.FromResult(new ManualPaymentResult(ManualPaymentError.InvalidRequest)); }
-        return store.RegisterAsync(request, now, ct);
+        catch (ArgumentOutOfRangeException) { return false; }
+        return true;
     }
 }

@@ -30,6 +30,9 @@ public sealed class EfBankReconciliationStore(TaxoraDb db, EfBankMatchSource can
                 (ids.Contains(l.TransactionId) || docIds.Contains(l.DocumentId)), ct))
                 return BankLinkError.LinkChanged;
 
+            if (await db.SettlementDocuments.AnyAsync(d => d.OrganizationId == organizationId &&
+                docIds.Contains(d.DocumentId), ct))
+                return BankLinkError.LinkChanged;
             var matches = await candidates.ReadAsync(organizationId, start, end, ct);
             var reviews = latest.ToDictionary(pair => pair.Key, pair => new BankLinkReview(pair.Value.Version, pair.Value.Decision));
             var error = validate(new(reviews, matches));

@@ -156,6 +156,40 @@ internal static class ManualPaymentChecks
         Check(await read.PaymentAllocations.CountAsync(a => a.OrganizationId == org) == 3 &&
             await read.PaymentAllocations.CountAsync(a => a.OrganizationId == org && a.ReleasedAt == null) == 1,
             "history preserved with exactly one active allocation");
-        Console.WriteLine("Manual owner payment persistence and correction checks passed.");
+        var batchA = Guid.NewGuid();
+        var batchB = Guid.NewGuid();
+        var batchRevA = Guid.NewGuid();
+        var batchRevB = Guid.NewGuid();
+        AccountingDocument BatchDoc(Guid id, Guid rev) => new()
+        {
+            Id = id, OrganizationId = org, UploadedByUserId = owner, FileName = "batch.pdf",
+            ContentType = "application/pdf", ObjectKey = "fixture/" + id, Sha256 = id.ToString("N").PadRight(64,'0'),
+            ByteLength = 100, Kind = "invoice", AnalysisState = "sorted", PostingHintState = "done", Revision = rev,
+            DocumentDate = date, Period = new DateOnly(date.Year,date.Month,1), Supplier = "Workshop AB",
+            Currency = "SEK", GrossAmount = 100m, VatAmount = 20m, PostingHintsJson = JsonSerializer.Serialize(
+                new PostingHint("vehicle_repair","5613",null,"unknown","test","invoice",false),
+                new JsonSerializerOptions(JsonSerializerDefaults.Web))
+        };
+        await using (var seed = new TaxoraDb(options))
+        {
+            seed.AccountingDocuments.AddRange(BatchDoc(batchA,batchRevA),BatchDoc(batchB,batchRevB));
+            await seed.SaveChangesAsync();
+        }
+        var batch = new ConfirmMonthlyPayments(new EfManualPaymentStore(options),TimeProvider.System);
+        var batchItemA = new MonthlyPaymentItem(batchA,batchRevA,Guid.NewGuid(),Guid.NewGuid(),Today,100m);
+        var batchItemB = new MonthlyPaymentItem(batchB,batchRevB,Guid.NewGuid(),Guid.NewGuid(),Today,100m);
+        var month = new DateOnly(Today.Year,Today.Month,1);
+        var batchReq = new ConfirmMonthlyPaymentsRequest(org,owner,month,[batchItemA,batchItemB],true);
+        var failed = await batch.ExecuteAsync(batchReq with
+            { Items = [batchItemA,batchItemB with { DocumentRevision = Guid.NewGuid() }] }, CancellationToken.None);
+        Check(failed.Error == ManualPaymentError.SourceChanged && failed.FailedDocumentId == batchB,
+            "stale second item fails batch");
+        Check(!await read.Payments.AnyAsync(p => p.Id == batchItemA.PaymentId || p.Id == batchItemB.PaymentId),
+            "first item rolled back");
+        var batchResult = await batch.ExecuteAsync(batchReq,CancellationToken.None);
+        Check(batchResult.Error == ManualPaymentError.None && batchResult.Count == 2 &&
+            await read.Payments.CountAsync(p => p.Id == batchItemA.PaymentId || p.Id == batchItemB.PaymentId) == 2,
+            "monthly confirmation saves both atomically");
+        Console.WriteLine("Manual owner payment persistence, correction and batch checks passed.");
     }
 }
