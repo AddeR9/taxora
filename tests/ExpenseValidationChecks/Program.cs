@@ -715,6 +715,8 @@ PaymentDomainChecks.Run();
 
 PaymentStatusChecks.Run();
 
+DocumentPaymentProposalChecks.Run();
+
 PaymentPersistenceMappingChecks.Run();
 
 PostgresWriteConflictChecks.Run();

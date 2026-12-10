@@ -28,6 +28,20 @@ public static class DocumentAssessment
     public static string? SupplierIdentity(AccountingDocument d) =>
         MerchantIdentityPolicy.KnownIdentity(d.Supplier);
 
+    // Internal suggestion only. Never creates a Payment or changes booking periods.
+    public static DocumentPaymentProposal? ProposePayment(AccountingDocument d, DateOnly today)
+    {
+        if (d.Status != "needs_review" || d.AnalysisState != "sorted" || d.PostingHintState != "done" ||
+            d.ExcludedAt != null || d.ReviewedAt != null || d.PostingJson != null || d.IncomeStatementJson != null ||
+            d.Revision == Guid.Empty || OwnerCategoryOverride.Describe(d) is null)
+            return null;
+        var hint = ReadHint(d);
+        if (hint is null || hint.IsTestDocument || hint.DocumentKind != d.Kind)
+            return null;
+        return DocumentPaymentProposalPolicy.Validate(hint.PaymentProposal, d.Kind, d.Currency,
+            d.DocumentDate, d.GrossAmount, hint.PaymentEvidence, today);
+    }
+
     public static DocumentDateView DescribeDates(AccountingDocument d) =>
         DocumentDatePolicy.Describe(d.Kind, d.DocumentDate, d.Period, ReadHint(d)?.InvoiceDates);
 
