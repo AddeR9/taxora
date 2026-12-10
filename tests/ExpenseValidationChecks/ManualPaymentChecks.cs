@@ -1,0 +1,289 @@
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+using Taxora.Api.Accounting;
+using Taxora.Api.Data;
+using Taxora.Application.Payments;
+using Taxora.Domain.Payments;
+using Taxora.Application.Accounting;
+using Taxora.Infrastructure.Persistence.Accounting;
+using Taxora.Infrastructure.Persistence.Payments;
+
+internal static class ManualPaymentChecks
+{
+    private static void Check(bool value, string name)
+    { if (!value) throw new Exception("Failed: " + name); }
+
+    private sealed class Spy : IManualPaymentStore, IManualPaymentUndoStore
+    {
+        public int Calls;
+        public Task<ManualPaymentResult> RegisterAsync(RegisterManualPaymentRequest request, DateTimeOffset now, CancellationToken ct)
+        { Calls++; return Task.FromResult(new ManualPaymentResult(ManualPaymentError.None, request.PaymentId, request.AllocationId)); }
+        public Task<ManualPaymentResult> UndoAsync(UndoManualPaymentRequest request, DateTimeOffset now, CancellationToken ct)
+        { Calls++; return Task.FromResult(new ManualPaymentResult(ManualPaymentError.None)); }
+    }
+
+    private static DateOnly Today => DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow, "Europe/Stockholm").DateTime);
+
+    public static async Task RunAsync()
+    {
+        var spy = new Spy();
+        var useCase = new RegisterManualPayment(spy, TimeProvider.System);
+        var request = new RegisterManualPaymentRequest(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+            Guid.NewGuid(), Guid.NewGuid(), Today, 100m, true);
+        foreach (var invalid in new[] { request with { Confirmed = false }, request with { PaymentDate = default },
+            request with { PaymentDate = Today.AddDays(1) }, request with { Amount = 0m }, request with { Amount = 1.001m },
+            request with { DocumentRevision = Guid.Empty }, request with { ReplaceAllocationId = Guid.Empty },
+            request with { ReplaceAllocationId = request.AllocationId } })
+            Check((await useCase.ExecuteAsync(invalid, CancellationToken.None)).Error == ManualPaymentError.InvalidRequest,
+                "invalid owner evidence rejected");
+        Check(spy.Calls == 0, "invalid commands never reach store");
+        Check((await useCase.ExecuteAsync(request, CancellationToken.None)).Error == ManualPaymentError.None && spy.Calls == 1,
+            "explicit evidence passed to store");
+        var undo = new UndoManualPayment(spy, TimeProvider.System);
+        var undoRequest = new UndoManualPaymentRequest(request.OrganizationId, request.ActorId, request.DocumentId,
+            request.DocumentRevision, request.AllocationId, true);
+        Check((await undo.ExecuteAsync(undoRequest with { Confirmed = false }, CancellationToken.None)).Error ==
+            ManualPaymentError.InvalidRequest && spy.Calls == 1, "undo requires explicit intent");
+        Check((await undo.ExecuteAsync(undoRequest, CancellationToken.None)).Error == ManualPaymentError.None &&
+            spy.Calls == 2, "undo forwarded");
+    }
+
+    public static async Task RunPostgresAsync(string connection)
+    {
+        var options = new DbContextOptionsBuilder<TaxoraDb>().UseNpgsql(connection).Options;
+        var org = Guid.NewGuid();
+        var owner = Guid.NewGuid();
+        var viewer = Guid.NewGuid();
+        var doc = Guid.NewGuid();
+        var revision = Guid.NewGuid();
+        var date = Today.AddDays(-2);
+        await using (var seed = new TaxoraDb(options))
+        {
+            seed.Organizations.Add(new Organization { Id = org, DisplayName = "Manual payment CI" });
+            TaxoraUser User(Guid id) => new() { Id = id, Email = id + "@example.invalid", NormalizedEmail = (id + "@example.invalid").ToUpperInvariant() };
+            seed.Users.AddRange(User(owner), User(viewer));
+            seed.OrganizationMembers.AddRange(new OrganizationMember { OrganizationId = org, UserId = owner, Role = "owner" },
+                new OrganizationMember { OrganizationId = org, UserId = viewer, Role = "viewer" });
+            seed.AccountingDocuments.Add(new AccountingDocument
+            {
+                Id = doc, OrganizationId = org, UploadedByUserId = owner, FileName = "invoice.pdf", ContentType = "application/pdf",
+                ObjectKey = "fixture/" + doc, Sha256 = doc.ToString("N").PadRight(64,'0'), ByteLength = 100,
+                Kind = "invoice", AnalysisState = "sorted", PostingHintState = "done", Revision = revision,
+                DocumentDate = date, Period = new DateOnly(date.Year,date.Month,1), Supplier = "Workshop AB", Currency = "SEK",
+                GrossAmount = 100m, VatAmount = 20m, PostingHintsJson = JsonSerializer.Serialize(
+                    new PostingHint("vehicle_repair", "5613", null, "unknown", "test", "invoice", false),
+                    new JsonSerializerOptions(JsonSerializerDefaults.Web))
+            });
+            await seed.SaveChangesAsync();
+        }
+        async Task<DocumentPaymentDetails?> ReadDetails(Guid? organization = null, bool allowWrites = false)
+        {
+            await using var queryDb = new TaxoraDb(options);
+            return await DocumentPaymentDetailsQuery.ReadAsync(queryDb,organization ?? org,doc,Today,CancellationToken.None,allowWrites);
+        }
+        Check(await ReadDetails(Guid.NewGuid()) is null, "foreign organization cannot read payment details");
+        Check((await ReadDetails())?.Kind == "none", "absence of evidence is neutral");
+        Check((await ReadDetails())?.CanRegister == false, "writes disabled by default");
+        Check((await ReadDetails(allowWrites:true))?.CanRegister == true, "eligible pilot source can register");
+        var useCase = new RegisterManualPayment(new EfManualPaymentStore(options), TimeProvider.System);
+        var req = new RegisterManualPaymentRequest(org, owner, doc, revision, Guid.NewGuid(), Guid.NewGuid(), Today, 100m, true);
+        Task<ManualPaymentResult> Register(RegisterManualPaymentRequest r) => useCase.ExecuteAsync(r,CancellationToken.None);
+        Check((await Register(req with { ActorId = viewer })).Error == ManualPaymentError.NotAuthorized, "viewer rejected");
+        Check((await Register(req with { DocumentRevision = Guid.NewGuid() })).Error == ManualPaymentError.SourceChanged, "stale document");
+        Check((await Register(req with { Amount = 50m })).Error == ManualPaymentError.UnsupportedEvidence, "partial not yet supported");
+        Check((await Register(req with { PaymentDate = date.AddDays(-1) })).Error == ManualPaymentError.UnsupportedEvidence, "prepayment not yet supported");
+        var result = await Register(req);
+        Check(result.Error == ManualPaymentError.None, "manual payment without bank rows");
+        Check((await Register(req with { PaymentId = Guid.NewGuid(), AllocationId = Guid.NewGuid() })).Error == ManualPaymentError.AlreadyRegistered,
+            "duplicate document blocked");
+        await using var read = new TaxoraDb(options);
+        var saved = await read.Payments.SingleAsync(p => p.Id == req.PaymentId && p.OrganizationId == org);
+        var source = await read.ManualPaymentSources.SingleAsync(s => s.PaymentId == req.PaymentId && s.OrganizationId == org);
+        var allocation = await read.PaymentAllocations.SingleAsync(a => a.Id == req.AllocationId && a.OrganizationId == org);
+        Check(saved.PaymentDate == req.PaymentDate && saved.Amount == 100m && source.DocumentRevision == revision &&
+            allocation.ConfirmedBy == owner && allocation.Amount == 100m, "payment evidence retained");
+        Check(!await read.AccountingEvents.AnyAsync(e => e.OrganizationId == org), "no accounting event or posting created");
+        async Task<PaymentStatus?> ReadStatus()
+        {
+            await using var statusDb = new TaxoraDb(options);
+            var snapshot = PaymentPersistenceMapper.ToDomain(await statusDb.SettlementDocuments.AsNoTracking()
+                .SingleAsync(d => d.OrganizationId == org && d.DocumentId == doc));
+            var rows = await statusDb.PaymentAllocations.AsNoTracking().Where(a => a.OrganizationId == org &&
+                a.DocumentId == doc).ToListAsync();
+            var payments = (await statusDb.Payments.AsNoTracking().Where(p => p.OrganizationId == org).ToListAsync())
+                .ToDictionary(p => p.Id, PaymentPersistenceMapper.ToDomain);
+            var history = rows.Select(a => PaymentPersistenceMapper.ToDomain(a, payments[a.PaymentId], snapshot)).ToArray();
+            var assessment = PaymentStatusPolicy.Assess(snapshot, history);
+            Check(assessment.Error == PaymentStatusError.None, "persisted status snapshot valid");
+            return assessment.Assessment?.Status;
+        }
+        Check(await ReadStatus() == PaymentStatus.Paid, "registered payment is paid");
+        Check(await ReadDetails() == new DocumentPaymentDetails(revision,"recorded",req.PaymentDate,100m),
+            "read model reflects registered payment");
+        Check((await ReadDetails(allowWrites:true))?.EditableAllocationId == req.AllocationId,
+            "pilot exposes exact active allocation");
+        var protectedRevision = false;
+        try
+        {
+            await using var mutationDb = new TaxoraDb(options);
+            await mutationDb.AccountingDocuments.Where(d => d.Id == doc)
+                .ExecuteUpdateAsync(s => s.SetProperty(d => d.Revision,Guid.NewGuid()));
+        }
+        catch(PostgresException ex) when(ex.SqlState == "23514" && ex.ConstraintName == "CK_AccountingDocuments_ManualPaymentGuard")
+        { protectedRevision = true; }
+        Check(protectedRevision,"active manual payment prevents legacy document revision change");
+        var undo = new UndoManualPayment(new EfManualPaymentStore(options), TimeProvider.System);
+        var undoRequest = new UndoManualPaymentRequest(org, owner, doc, revision, req.AllocationId, true);
+        Task<ManualPaymentResult> Undo(UndoManualPaymentRequest r) => undo.ExecuteAsync(r, CancellationToken.None);
+        Check((await Undo(undoRequest with { ActorId = viewer })).Error == ManualPaymentError.NotAuthorized,
+            "viewer cannot undo");
+        var correction = req with { PaymentId = Guid.NewGuid(), AllocationId = Guid.NewGuid(),
+            PaymentDate = Today.AddDays(-1), ReplaceAllocationId = req.AllocationId };
+        Check((await Register(correction with { PaymentId = req.PaymentId })).Error == ManualPaymentError.AlreadyRegistered,
+            "failed replacement does not release original");
+        var general = new ReleasePaymentAllocation(new EfPaymentSettlementStore(options), TimeProvider.System);
+        Check((await general.ExecuteAsync(new(org, owner, req.AllocationId, true), CancellationToken.None)).Error ==
+            SettlementWriteError.Rejected, "generic release cannot bypass manual lifecycle");
+        var competing = correction with { PaymentId = Guid.NewGuid(), AllocationId = Guid.NewGuid() };
+        var results = await Task.WhenAll(Register(correction), Register(competing));
+        Check(results.Count(r => r.Error == ManualPaymentError.None) == 1 &&
+            results.All(r => r.Error is ManualPaymentError.None or ManualPaymentError.SourceChanged or ManualPaymentError.Conflict),
+            "concurrent replacements cannot both succeed");
+        var winner = results.Single(r => r.Error == ManualPaymentError.None);
+        Check((await Undo(undoRequest)).Error == ManualPaymentError.SourceChanged, "old menu state cannot undo replacement");
+        var original = await read.PaymentAllocations.AsNoTracking().SingleAsync(a => a.Id == req.AllocationId);
+        Check(original.ReleasedBy == owner && original.ReleasedAt != null && original.ConfirmedBy == owner &&
+            original.Amount == 100m, "original allocation retained with release audit");
+        Check((await read.Payments.AsNoTracking().SingleAsync(p => p.Id == req.PaymentId)).PaymentDate == req.PaymentDate,
+            "original payment date unchanged");
+        Check((await read.Payments.AsNoTracking().SingleAsync(p => p.Id == winner.PaymentId)).PaymentDate == correction.PaymentDate,
+            "replacement date persisted");
+        Check(await ReadStatus() == PaymentStatus.Paid, "corrected payment stays paid");
+        Check(await ReadDetails() == new DocumentPaymentDetails(revision,"recorded",correction.PaymentDate,100m),
+            "read model shows corrected date only");
+        var current = undoRequest with { AllocationId = winner.AllocationId!.Value };
+        Check((await Undo(current)).Error == ManualPaymentError.None, "undo releases replacement");
+        Check((await Undo(current)).Error == ManualPaymentError.SourceChanged, "repeat undo blocked");
+        Check(!await read.PaymentAllocations.AnyAsync(a => a.OrganizationId == org && a.ReleasedAt == null),
+            "no active payment after undo");
+        Check(await ReadStatus() == PaymentStatus.Unknown, "undo returns to unknown, not unpaid");
+        Check((await ReadDetails())?.Kind == "none", "undo never shows prior date as confirmed");
+        Check((await ReadDetails(allowWrites:true))?.CanRegister == true, "undo permits new explicit registration on same revision");
+        var again = req with { PaymentId = Guid.NewGuid(), AllocationId = Guid.NewGuid() };
+        Check((await Register(again)).Error == ManualPaymentError.None, "register again after undo");
+        Check(await ReadStatus() == PaymentStatus.Paid, "new payment after undo is paid");
+        var registerEvent = new RegisterSettlementEvent(new EfAccountingEventStore(options), TimeProvider.System);
+        var eventId = Guid.NewGuid();
+        Check((await registerEvent.ExecuteAsync(new(org, owner, again.AllocationId, revision, eventId, true),
+            CancellationToken.None)).Error == AccountingEventRegistrationError.None, "register economic event");
+        Check((await Undo(undoRequest with { AllocationId = again.AllocationId })).Error == ManualPaymentError.EventRegistered,
+            "event protects original evidence");
+        Check((await ReadDetails(allowWrites:true))?.EditableAllocationId is null, "registered event disables pilot correction");
+        Check((await Register(again with { PaymentId = Guid.NewGuid(), AllocationId = Guid.NewGuid(),
+            ReplaceAllocationId = again.AllocationId })).Error == ManualPaymentError.EventRegistered,
+            "event blocks replacement until explicit correction workflow");
+        Check(await read.PaymentAllocations.CountAsync(a => a.OrganizationId == org) == 3 &&
+            await read.PaymentAllocations.CountAsync(a => a.OrganizationId == org && a.ReleasedAt == null) == 1,
+            "history preserved with exactly one active allocation");
+        var workspaceStore = new EfAccountingWorkspaceStore(options);
+        var workspace = new AccountingWorkspace(workspaceStore,TimeProvider.System);
+        var fiscalYearId = Guid.NewGuid();
+        Check((await workspace.OpenYearAsync(new(org,owner,fiscalYearId,again.PaymentDate.Year,true),
+            CancellationToken.None)).Error == AccountingWorkspaceError.None, "open cash fiscal year");
+        var cashPeriod = await read.FiscalPeriods.AsNoTracking().SingleAsync(p => p.FiscalYearId == fiscalYearId &&
+            p.Month == again.PaymentDate.Month);
+        var cashUseCase = new SaveCashExpenseProposal(workspaceStore,TimeProvider.System);
+        var cashReq = new SaveCashExpenseProposalRequest(org,owner,eventId,revision,Guid.NewGuid(),fiscalYearId,
+            cashPeriod.Month,cashPeriod.Revision,"1930",20m,true,true,true,true);
+        Task<AccountingWorkspaceResult> SaveCash(SaveCashExpenseProposalRequest r) =>
+            cashUseCase.ExecuteAsync(r,CancellationToken.None);
+        Check((await SaveCash(cashReq with { ActorId = viewer })).Error == AccountingWorkspaceError.NotAuthorized,
+            "viewer cannot save cash proposal");
+        Check((await SaveCash(cashReq with { DocumentRevision = Guid.NewGuid() })).Error == AccountingWorkspaceError.StaleRevision,
+            "cash proposal uses current source revision");
+        Check((await SaveCash(cashReq with { DeductibleVat = 21m })).Error == AccountingWorkspaceError.InvalidProposal,
+            "cash proposal cannot invent VAT");
+        Check((await SaveCash(cashReq)).Error == AccountingWorkspaceError.None, "cash expense proposal saved");
+        Check((await SaveCash(cashReq with { PostingId = Guid.NewGuid() })).Error == AccountingWorkspaceError.AlreadyExists,
+            "cash document cannot be recognized twice");
+        var cashPosting = await read.PostingProposals.AsNoTracking().SingleAsync(p => p.Id == cashReq.PostingId);
+        Check(cashPosting.AccountingDate == again.PaymentDate && cashPosting.RuleVersion ==
+            Taxora.Domain.Accounting.CashRecognitionPolicy.RuleVersion, "saved cash posting date comes from payment");
+        var batchA = Guid.NewGuid();
+        var batchB = Guid.NewGuid();
+        var batchRevA = Guid.NewGuid();
+        var batchRevB = Guid.NewGuid();
+        AccountingDocument BatchDoc(Guid id, Guid rev) => new()
+        {
+            Id = id, OrganizationId = org, UploadedByUserId = owner, FileName = "batch.pdf",
+            ContentType = "application/pdf", ObjectKey = "fixture/" + id, Sha256 = id.ToString("N").PadRight(64,'0'),
+            ByteLength = 100, Kind = "invoice", AnalysisState = "sorted", PostingHintState = "done", Revision = rev,
+            DocumentDate = date, Period = new DateOnly(date.Year,date.Month,1), Supplier = "Workshop AB",
+            Currency = "SEK", GrossAmount = 100m, VatAmount = 20m, PostingHintsJson = JsonSerializer.Serialize(
+                new PostingHint("vehicle_repair","5613",null,"unknown","test","invoice",false),
+                new JsonSerializerOptions(JsonSerializerDefaults.Web))
+        };
+        await using (var seed = new TaxoraDb(options))
+        {
+            seed.AccountingDocuments.AddRange(BatchDoc(batchA,batchRevA),BatchDoc(batchB,batchRevB));
+            await seed.SaveChangesAsync();
+        }
+        var batch = new ConfirmMonthlyPayments(new EfManualPaymentStore(options),TimeProvider.System);
+        var batchItemA = new MonthlyPaymentItem(batchA,batchRevA,Guid.NewGuid(),Guid.NewGuid(),Today,100m);
+        var batchItemB = new MonthlyPaymentItem(batchB,batchRevB,Guid.NewGuid(),Guid.NewGuid(),Today,100m);
+        var month = new DateOnly(Today.Year,Today.Month,1);
+        var batchReq = new ConfirmMonthlyPaymentsRequest(org,owner,month,[batchItemA,batchItemB],true);
+        var failed = await batch.ExecuteAsync(batchReq with
+            { Items = [batchItemA,batchItemB with { DocumentRevision = Guid.NewGuid() }] }, CancellationToken.None);
+        Check(failed.Error == ManualPaymentError.SourceChanged && failed.FailedDocumentId == batchB,
+            "stale second item fails batch");
+        Check(!await read.Payments.AnyAsync(p => p.Id == batchItemA.PaymentId || p.Id == batchItemB.PaymentId),
+            "first item rolled back");
+        var batchResult = await batch.ExecuteAsync(batchReq,CancellationToken.None);
+        Check(batchResult.Error == ManualPaymentError.None && batchResult.Count == 2 &&
+            await read.Payments.CountAsync(p => p.Id == batchItemA.PaymentId || p.Id == batchItemB.PaymentId) == 2,
+            "monthly confirmation saves both atomically");
+        var proposalId=Guid.NewGuid();
+        var proposalRev=Guid.NewGuid();
+        var missingId=Guid.NewGuid();
+        var missingRev=Guid.NewGuid();
+        await using(var seed=new TaxoraDb(options))
+        {
+            var proposed=BatchDoc(proposalId,proposalRev);
+            var priorMonth=month.AddMonths(-1);
+            proposed.DocumentDate=priorMonth;
+            proposed.Period=priorMonth;
+            var hint=DocumentAssessment.ReadHint(proposed)!;
+            proposed.PostingHintsJson=JsonSerializer.Serialize(hint with {
+                PaymentProposal=new DocumentPaymentProposal("invoice",priorMonth,100m,Today,100m,"invoice_paid_confirmation")
+            },new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            seed.AccountingDocuments.AddRange(proposed,BatchDoc(missingId,missingRev));
+            await seed.SaveChangesAsync();
+        }
+        async Task<MonthlyPaymentProposals> Proposals(Guid scope)
+        {
+            await using var q=new TaxoraDb(options);
+            return await MonthlyPaymentProposalQuery.ReadAsync(q,scope,month,Today,CancellationToken.None);
+        }
+        var proposals=await Proposals(org);
+        Check(proposals.Available && proposals.Items.Count==1 && proposals.Items[0].DocumentId==proposalId,
+            "monthly proposals follow payment date and omit absent/registered evidence");
+        Check((await Proposals(Guid.NewGuid())).Items.Count==0,"monthly proposals tenant scoped");
+        var selected=new MonthlyPaymentItem(proposalId,proposalRev,Guid.NewGuid(),Guid.NewGuid(),Today,100m);
+        var strict=batchReq with {Items=[selected],RequireCurrentProposal=true};
+        var invalidStrict=await batch.ExecuteAsync(strict with {Items=[selected,new MonthlyPaymentItem(missingId,
+            missingRev,Guid.NewGuid(),Guid.NewGuid(),Today,100m)]},CancellationToken.None);
+        Check(invalidStrict.Error==ManualPaymentError.SourceChanged && invalidStrict.FailedDocumentId==missingId &&
+            !await read.Payments.AnyAsync(p=>p.Id==selected.PaymentId),"missing proposal rolls back whole batch");
+        Check((await batch.ExecuteAsync(strict,CancellationToken.None)).Count==1 &&
+            (await Proposals(org)).Items.Count==0,"confirmed proposal removed");
+        Check((await Undo(new UndoManualPaymentRequest(org,owner,proposalId,proposalRev,selected.AllocationId,true))).Error==
+            ManualPaymentError.None,"undo selected proposal");
+        Check((await Proposals(org)).Items.Count==0,"undo never revives bulk AI proposal");
+        Check((await batch.ExecuteAsync(strict with {Items=[selected with {PaymentId=Guid.NewGuid(),
+            AllocationId=Guid.NewGuid()}]},CancellationToken.None)).Error==ManualPaymentError.SourceChanged,
+            "old proposal cannot be confirmed after undo");
+        Console.WriteLine("Manual owner payment persistence, correction and batch checks passed.");
+    }
+}

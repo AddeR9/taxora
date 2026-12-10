@@ -20,6 +20,7 @@ public sealed class EfBankMatchSource(TaxoraDb db)
             .Select(t=>new BankMatchPayment(t.Id,t.BookingDate,t.Description,t.Amount)).Take(10001).ToListAsync(ct);
         // Never use a truncated candidate set to claim a unique match.
         var matchAvailable=documents.Count<=5000&&payments.Count<=10000;
+        var today=DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow,"Europe/Stockholm").DateTime);
         var matches=matchAvailable?BankDocumentMatching.Find(payments,documents.Select(d=>
         {
             // Only a current invoice-date proposal may extend the date window.
@@ -28,8 +29,20 @@ public sealed class EfBankMatchSource(TaxoraDb db)
             var hint=DocumentAssessment.ReadHint(d);
             // Do not match explicitly marked test originals.
             return new BankMatchDocument(d.Id,d.DocumentDate,d.Supplier!,hint?.IsTestDocument==true?0m:d.GrossAmount!.Value,due,
-                d.Kind=="invoice"&&d.PostingHintState is (null or "done")?d.Period:null);
+                d.Kind=="invoice"&&d.PostingHintState is (null or "done")?d.Period:null,
+                DocumentAssessment.ProposePayment(d,today)?.ProposedPaymentDate);
         })):new Dictionary<Guid,BankMatchHint>();
+        // Include existing settlements in ambiguity detection, then suppress their
+        // suggestions. Never propose a second link as if it were a new payment.
+        if (matchAvailable)
+        {
+            var ids = documents.Select(d => d.Id).ToArray();
+            var settled = (await db.SettlementDocuments.AsNoTracking().Where(d =>
+                d.OrganizationId == org && ids.Contains(d.DocumentId)).Select(d => d.DocumentId)
+                .ToListAsync(ct)).ToHashSet();
+            matches = matches.Where(m => m.Value.DocumentId is not Guid id || !settled.Contains(id))
+                .ToDictionary(m => m.Key,m => m.Value);
+        }
         return new(matches,documents.ToDictionary(d=>d.Id,d=>d.Revision),matchAvailable);
     }
 }

@@ -8,6 +8,7 @@ import type {PendingBankUpload} from './BankUpload';
 import { IncomeStatementCard, readIncome } from './IncomeStatementCard';
 import { IncomeSourceIcon } from './IncomeSourceIcon';
 import { ReportActionsMenu } from './ReportActionsMenu';
+import { MonthlyPaymentConfirmation } from './MonthlyPaymentConfirmation';
 import { currentMonthlyCost, formatDocumentAmount } from './costSummary';
 import type { MonthlyCostSnapshot } from './costSummary';
 import { DocumentUpload, MonthlyDocuments, isIncomeDocument } from './AccountingDocuments';
@@ -120,6 +121,8 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
   },[year,documents,busy,documentsReady]);
   const [pendingBanks,setPendingBanks]=useState<PendingBankUpload[]>([]);
   const [bankRevision,setBankRevision]=useState(0);
+  const [paymentRefresh,setPaymentRefresh]=useState(0);
+  const paymentChanged=()=>{setPaymentRefresh(n=>n+1);setBankRevision(n=>n+1);};
   const [bankMonths,setBankMonths]=useState<BankCostMonth[]>([]);
   const [bankError,setBankError]=useState('');
   useEffect(()=>{
@@ -444,7 +447,9 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
               </section>}
               {bankMonth&&<section className="taxora-income-section"><h4>Bekräftade bankbetalningar <span className="taxora-section-count">{bankMonth.confirmedCount} köp</span></h4><strong>{formatDocumentAmount(bankMonth.confirmedAmount,'SEK')}</strong><p>Med kopplat underlag: {bankMonth.linkedCount} köp · {formatDocumentAmount(bankMonth.linkedAmount,'SEK')}</p><p>Utan kopplat underlag: {bankMonth.confirmedCount-bankMonth.linkedCount} köp · {formatDocumentAmount(bankMonth.confirmedAmount-bankMonth.linkedAmount,'SEK')}</p><small>Bankbetalningar och underlagsutgifter visas separat för att undvika dubbelräkning.</small></section>}
               {!hasDocuments && <p className="taxora-doc-empty">Inga underlag ännu.</p>}
-              {hasDocuments && <MonthlyDocuments documents={otherDocuments} summary={costs} months={documentMonths} onUpdate={updateDocument} onRemove={removeDocument} busy={busy} onAllocate={allocateDocument} onConfirmLoan={confirmLoanDocument} onConfirmLease={confirmLeaseDocument} onCorrectCategory={correctCategory}/>}
+              <MonthlyPaymentConfirmation month={row.key} documents={documents} refresh={paymentRefresh+bankRevision}
+                busy={busy} onChanged={paymentChanged}/>
+              {hasDocuments && <MonthlyDocuments paymentRefresh={paymentRefresh} onPaymentChanged={paymentChanged} documents={otherDocuments} summary={costs} months={documentMonths} onUpdate={updateDocument} onRemove={removeDocument} busy={busy} onAllocate={allocateDocument} onConfirmLoan={confirmLoanDocument} onConfirmLease={confirmLeaseDocument} onCorrectCategory={correctCategory}/>}
             </>}
           </div>
         </article>;

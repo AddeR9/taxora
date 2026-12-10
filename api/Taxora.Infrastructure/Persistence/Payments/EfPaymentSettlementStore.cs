@@ -23,6 +23,10 @@ public sealed class EfPaymentSettlementStore(DbContextOptions<TaxoraDb> options)
             var paymentRow = await db.Payments.AsNoTracking().SingleOrDefaultAsync(p =>
                 p.OrganizationId == command.OrganizationId && p.Id == command.PaymentId, ct);
             if (paymentRow is null) return new(SettlementWriteError.NotFound);
+            // Owner-attested full payments are changed only through their source lifecycle.
+            if (await db.ManualPaymentSources.AnyAsync(s => s.OrganizationId == command.OrganizationId &&
+                (s.PaymentId == command.PaymentId || s.DocumentId == command.DocumentId), ct))
+                return new(SettlementWriteError.Rejected);
 
             // There is no authoritative current-revision pointer yet. Reject
             // ambiguous histories instead of guessing that any revision is current.
@@ -86,6 +90,9 @@ public sealed class EfPaymentSettlementStore(DbContextOptions<TaxoraDb> options)
             var row = await ReadHistory(db, command.OrganizationId).SingleOrDefaultAsync(
                 x => x.Allocation.Id == command.AllocationId, ct);
             if (row is null) return new(SettlementWriteError.NotFound);
+            if (await db.ManualPaymentSources.AnyAsync(s => s.OrganizationId == command.OrganizationId &&
+                (s.PaymentId == row.Allocation.PaymentId || s.DocumentId == row.Allocation.DocumentId), ct))
+                return new(SettlementWriteError.Rejected);
 
             PaymentAllocation allocation;
             PaymentAllocationRecord updated;

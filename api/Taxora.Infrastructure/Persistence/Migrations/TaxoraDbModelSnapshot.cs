@@ -36,6 +36,19 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
                 t.HasCheckConstraint("CK_BankSettlementSources_Review", "\"ReviewVersion\" > 0");
             });
         });
+        modelBuilder.Entity<ManualPaymentSourceRecord>(b =>
+        {
+            b.Property<Guid>("OrganizationId").HasColumnType("uuid");
+            b.Property<Guid>("PaymentId").HasColumnType("uuid");
+            b.Property<int>("Direction").HasColumnType("integer");
+            b.Property<Guid>("DocumentId").HasColumnType("uuid");
+            b.Property<Guid>("DocumentRevision").HasColumnType("uuid");
+            b.HasKey("OrganizationId", "PaymentId");
+            b.HasIndex("OrganizationId", "DocumentId");
+            b.HasIndex("OrganizationId", "PaymentId", "Direction").HasDatabaseName("IX_ManualPaymentSources_Payment");
+            b.HasIndex("OrganizationId", "DocumentId", "DocumentRevision", "Direction").HasDatabaseName("IX_ManualPaymentSources_Document");
+            b.ToTable("ManualPaymentSources", t => t.HasCheckConstraint("CK_ManualPaymentSources_Direction", "\"Direction\" = 0"));
+        });
         modelBuilder.Entity<FiscalYearRecord>(b =>
         {
             b.Property<Guid>("Id").ValueGeneratedNever().HasColumnType("uuid");
@@ -1300,6 +1313,11 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
         modelBuilder.Entity<PostingLineRecord>(b =>
         {
             b.HasOne<PostingRecord>().WithMany().HasForeignKey("OrganizationId", "PostingId").HasPrincipalKey("OrganizationId", "Id").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_PostingProposalLines_Proposals").IsRequired();
+        });
+        modelBuilder.Entity<ManualPaymentSourceRecord>(b =>
+        {
+            b.HasOne<PaymentRecord>().WithMany().HasForeignKey("OrganizationId", "PaymentId", "Direction").HasPrincipalKey("OrganizationId", "Id", "Direction").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_ManualPaymentSources_Payments").IsRequired();
+            b.HasOne<SettlementDocumentRecord>().WithMany().HasForeignKey("OrganizationId", "DocumentId", "DocumentRevision", "Direction").HasPrincipalKey("OrganizationId", "DocumentId", "Revision", "Direction").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_ManualPaymentSources_Documents").IsRequired();
         });
         modelBuilder.Entity<BankSettlementSourceRecord>(b =>
         {

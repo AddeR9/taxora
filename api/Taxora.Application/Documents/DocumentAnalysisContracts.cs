@@ -18,7 +18,10 @@ public sealed record DocumentReading(
     [property: JsonPropertyName("loan_identity")] LoanIdentityReading? LoanIdentity = null,
     [property: JsonPropertyName("due_date")] string? DueDate = null,
     [property: JsonPropertyName("service_period_start")] string? ServicePeriodStart = null,
-    [property: JsonPropertyName("service_period_end")] string? ServicePeriodEnd = null);
+    [property: JsonPropertyName("service_period_end")] string? ServicePeriodEnd = null,
+    [property: JsonPropertyName("completed_payment_date")] string? CompletedPaymentDate = null,
+    [property: JsonPropertyName("completed_payment_amount")] decimal? CompletedPaymentAmount = null,
+    [property: JsonPropertyName("completed_payment_basis")] string? CompletedPaymentBasis = null);
 public sealed record AnalysisResult(DocumentReading Reading, int? InputTokens, int? OutputTokens);
 
 public interface IAccountingAnalyzer

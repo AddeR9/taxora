@@ -7,6 +7,8 @@ using Npgsql;
 using Taxora.Api.Data;
 using Taxora.Api.Connections;
 using Taxora.Application.Documents;
+using Taxora.Application.Payments;
+using Taxora.Infrastructure.Persistence.Payments;
 using static Taxora.Api.Accounting.DocumentReadModel;
 
 namespace Taxora.Api.Accounting;
@@ -14,6 +16,11 @@ namespace Taxora.Api.Accounting;
 public sealed record AccountingDocumentUpdate(string? Month, string? Kind);
 public sealed record RestoreDocumentInput(Guid Revision);
 public sealed record OwnerCategoryInput(Guid Revision, string? Category);
+public sealed record DocumentPaymentInput(Guid Revision, DateOnly PaymentDate, decimal Amount,
+    Guid? ReplaceAllocationId, bool Confirmed);
+public sealed record DocumentPaymentUndoInput(Guid Revision, Guid AllocationId, bool Confirmed);
+public sealed record MonthlyPaymentSelection(Guid DocumentId, Guid Revision, DateOnly PaymentDate, decimal Amount);
+public sealed record MonthlyPaymentConfirmationInput(DateOnly Month, MonthlyPaymentSelection[]? Items, bool Confirmed);
 public sealed record ExpensePreviewInput(string? ExpenseAccount, string? PaymentAccount,
     decimal? DeductibleVat, bool PaymentConfirmed, bool VatConfirmed);
 
@@ -49,6 +56,22 @@ public static class AccountingDocumentEndpoints
             !db.SettlementDocuments.Any(s => s.OrganizationId == organization && s.DocumentId == d.Id) &&
             !db.PaymentAllocations.Any(a => a.OrganizationId == organization && a.DocumentId == d.Id) &&
             !db.AccountingEvents.Any(e => e.OrganizationId == organization && e.DocumentId == d.Id));
+
+    // Explicit isolated pilot only. Never expose the new write path merely
+    // because the application is running in production or has a preview password.
+    private static bool PaymentPreviewEnabled(IConfiguration config, Guid organization) =>
+        config.GetValue<bool>("CashAccounting:PaymentWritesEnabled") &&
+        !string.IsNullOrWhiteSpace(config["Staging:PreviewPassword"]) &&
+        Guid.TryParse(config["CashAccounting:PreviewOrganizationId"], out var pilot) && pilot == organization;
+
+    private static IResult PaymentResult(ManualPaymentResult result) => result.Error switch
+    {
+        ManualPaymentError.None => Results.NoContent(),
+        ManualPaymentError.NotAuthorized => Results.Forbid(),
+        ManualPaymentError.NotFound => Results.NotFound(),
+        ManualPaymentError.InvalidRequest => Results.BadRequest(new { message = "Kontrollera betalningsdatum och belopp." }),
+        _ => Results.Conflict(new { code = "payment_changed", message = "Betalningsuppgifterna kan inte ändras just nu. Öppna dem igen." })
+    };
 
     private static PostingHint? ReadHint(AccountingDocument d) => DocumentAssessment.ReadHint(d);
 
@@ -124,6 +147,82 @@ public static class AccountingDocumentEndpoints
                 .OrderByDescending(d => d.CreatedAt).ThenBy(d => d.Id).Skip((page ?? 0) * 200).Take(200).ToListAsync(ct);
             return Results.Ok(docs.Select(Dto));
         });
+
+        api.MapGet("/{id:guid}/payment-details", async (Guid id, Guid revision, HttpContext http, TaxoraDb db, IConfiguration config, CancellationToken ct) =>
+        {
+            var owner = await Owner(http, db, ct);
+            if (owner is null) return Results.Forbid();
+            if (revision == Guid.Empty) return Results.BadRequest();
+            http.Response.Headers.CacheControl = "no-store";
+            var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow,"Europe/Stockholm").DateTime);
+            var allowWrites = PaymentPreviewEnabled(config, owner.Value.Organization) &&
+                await db.OrganizationMembers.AnyAsync(m => m.OrganizationId == owner.Value.Organization &&
+                    m.UserId == owner.Value.User && m.Role == "owner", ct);
+            var details = await DocumentPaymentDetailsQuery.ReadAsync(db, owner.Value.Organization, id, today, ct, allowWrites);
+            if (details is null) return Results.NotFound();
+            if (details.Revision != revision) return Results.Conflict(new { code = "stale_revision" });
+            return Results.Ok(details);
+        });
+
+        api.MapPost("/{id:guid}/payment-details", async (Guid id, DocumentPaymentInput input, HttpContext http,
+            TaxoraDb db, DbContextOptions<TaxoraDb> options, IConfiguration config, IAntiforgery antiforgery, CancellationToken ct) =>
+        {
+            var owner = await Owner(http, db, ct);
+            if (owner is null) return Results.Forbid();
+            if (!PaymentPreviewEnabled(config, owner.Value.Organization)) return Results.NotFound();
+            if (!await antiforgery.IsRequestValidAsync(http)) return Results.BadRequest();
+            http.Response.Headers.CacheControl = "no-store";
+            var useCase = new RegisterManualPayment(new EfManualPaymentStore(options), TimeProvider.System);
+            var result = await useCase.ExecuteAsync(new(owner.Value.Organization, owner.Value.User, id, input.Revision,
+                Guid.NewGuid(), Guid.NewGuid(), input.PaymentDate, input.Amount, input.Confirmed, input.ReplaceAllocationId), ct);
+            return PaymentResult(result);
+        }).RequireRateLimiting("profile-update");
+
+        api.MapPost("/{id:guid}/payment-details/undo", async (Guid id, DocumentPaymentUndoInput input, HttpContext http,
+            TaxoraDb db, DbContextOptions<TaxoraDb> options, IConfiguration config, IAntiforgery antiforgery, CancellationToken ct) =>
+        {
+            var owner = await Owner(http, db, ct);
+            if (owner is null) return Results.Forbid();
+            if (!PaymentPreviewEnabled(config, owner.Value.Organization)) return Results.NotFound();
+            if (!await antiforgery.IsRequestValidAsync(http)) return Results.BadRequest();
+            http.Response.Headers.CacheControl = "no-store";
+            var useCase = new UndoManualPayment(new EfManualPaymentStore(options), TimeProvider.System);
+            return PaymentResult(await useCase.ExecuteAsync(new(owner.Value.Organization, owner.Value.User, id,
+                input.Revision, input.AllocationId, input.Confirmed), ct));
+        }).RequireRateLimiting("profile-update");
+
+        api.MapGet("/payment-proposals", async (DateOnly month, HttpContext http, TaxoraDb db,
+            IConfiguration config, CancellationToken ct) =>
+        {
+            var owner = await Owner(http,db,ct);
+            if (owner is null) return Results.Forbid();
+            http.Response.Headers.CacheControl = "no-store";
+            if (!PaymentPreviewEnabled(config,owner.Value.Organization) ||
+                !await db.OrganizationMembers.AnyAsync(m => m.OrganizationId == owner.Value.Organization &&
+                    m.UserId == owner.Value.User && m.Role == "owner",ct))
+                return Results.Ok(new MonthlyPaymentProposals(false,[]));
+            var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow,"Europe/Stockholm").DateTime);
+            return Results.Ok(await MonthlyPaymentProposalQuery.ReadAsync(db,owner.Value.Organization,month,today,ct));
+        });
+
+        api.MapPost("/payment-proposals/confirm", async (MonthlyPaymentConfirmationInput input, HttpContext http,
+            TaxoraDb db, DbContextOptions<TaxoraDb> options, IConfiguration config, IAntiforgery antiforgery, CancellationToken ct) =>
+        {
+            var owner = await Owner(http,db,ct);
+            if (owner is null) return Results.Forbid();
+            if (!PaymentPreviewEnabled(config,owner.Value.Organization)) return Results.NotFound();
+            if (!await antiforgery.IsRequestValidAsync(http) || input.Items is null ||
+                input.Items.Length is < 1 or > 200 || input.Items.Any(i => i is null))
+                return Results.BadRequest();
+            http.Response.Headers.CacheControl = "no-store";
+            var items = input.Items.Select(i => new MonthlyPaymentItem(i.DocumentId,i.Revision,Guid.NewGuid(),
+                Guid.NewGuid(),i.PaymentDate,i.Amount)).ToArray();
+            var useCase = new ConfirmMonthlyPayments(new EfManualPaymentStore(options),TimeProvider.System);
+            var result = await useCase.ExecuteAsync(new(owner.Value.Organization,owner.Value.User,input.Month,
+                items,input.Confirmed,RequireCurrentProposal:true),ct);
+            return result.Error == ManualPaymentError.None ? Results.Ok(new { result.Count })
+                : PaymentResult(new ManualPaymentResult(result.Error));
+        }).RequireRateLimiting("profile-update");
 
         api.MapGet("/cost-months", async (int year, HttpContext http, TaxoraDb db,
             MonthlyCostOverview overview, CancellationToken ct) =>

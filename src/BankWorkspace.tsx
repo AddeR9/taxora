@@ -157,6 +157,7 @@ export function BankWorkspace({documents,months,refreshVersion,onChanged}:{docum
               {doc&&<small>{doc.kind==='invoice'?'Faktura':'Kvitto'}{doc.documentDate?' · '+doc.documentDate:''}{doc.grossAmount!=null?' · '+money(doc.grossAmount):''}</small>}
               {match.matchBasis==='placement_month'&&<small>Samma leverantör och belopp i vald månad. Fakturadatum eller förfallodatum saknas eller är osäkert. Kontrollera originalet.</small>}
               {match.matchBasis==='due_date'&&<small>Fakturadatum och betalningsdatum kan skilja sig. Kontrollera att betalningen avser just detta underlag.</small>}
+              {match.matchBasis==='payment_date'&&<small>Matchar föreslaget betalningsdatum. Kontrollera originalet.</small>}
               <div className="taxora-bank-choices"><a className="taxora-match-original" href={'/api/accounting-documents/'+encodeURIComponent(match.documentId!)+'/original'} download>Visa original</a><button type="button" className="taxora-doc-primary taxora-doc-confirm" disabled={disabled} onClick={()=>confirmLinks([r])}>Bekräfta koppling</button></div>
             </div>;
           })}

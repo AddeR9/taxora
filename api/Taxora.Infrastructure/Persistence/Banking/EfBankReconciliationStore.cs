@@ -30,6 +30,9 @@ public sealed class EfBankReconciliationStore(TaxoraDb db, EfBankMatchSource can
                 (ids.Contains(l.TransactionId) || docIds.Contains(l.DocumentId)), ct))
                 return BankLinkError.LinkChanged;
 
+            if (await db.SettlementDocuments.AnyAsync(d => d.OrganizationId == organizationId &&
+                docIds.Contains(d.DocumentId), ct))
+                return BankLinkError.LinkChanged;
             var matches = await candidates.ReadAsync(organizationId, start, end, ct);
             var reviews = latest.ToDictionary(pair => pair.Key, pair => new BankLinkReview(pair.Value.Version, pair.Value.Decision));
             var error = validate(new(reviews, matches));
@@ -72,5 +75,6 @@ public sealed class EfBankReconciliationStore(TaxoraDb db, EfBankMatchSource can
         return changed == 1;
     }
 
-    private static bool Retryable(PostgresException e) => e.SqlState is "23505" or "40001" or "40P01";
+    private static bool Retryable(PostgresException e) => e.SqlState is "23505" or "40001" or "40P01" ||
+        (e.SqlState == "23514" && e.ConstraintName == "CK_BankDocumentLinks_ManualPaymentGuard");
 }
