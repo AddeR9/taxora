@@ -7,64 +7,127 @@ using Taxora.Domain.Payments;
 
 namespace Taxora.Infrastructure.Persistence.Payments;
 
-// Initial isolated adapter. Do not expose through the portal before manual corrections,
-// current-revision coordination and bank/manual evidence reconciliation are implemented.
-public sealed class EfManualPaymentStore(DbContextOptions<TaxoraDb> options) : IManualPaymentStore
+// Isolated owner-attested settlement lifecycle. Portal activation still requires
+// current-revision coordination, payment status and bank evidence reconciliation.
+public sealed class EfManualPaymentStore(DbContextOptions<TaxoraDb> options) : IManualPaymentStore, IManualPaymentUndoStore
 {
-    public async Task<ManualPaymentResult> RegisterAsync(RegisterManualPaymentRequest request, DateTimeOffset now, CancellationToken ct)
+    public Task<ManualPaymentResult> RegisterAsync(RegisterManualPaymentRequest request, DateTimeOffset now, CancellationToken ct) =>
+        MutateAsync(request.OrganizationId, request.ActorId, request.DocumentId, request.DocumentRevision,
+            request.ReplaceAllocationId, request, now, ct);
+
+    public Task<ManualPaymentResult> UndoAsync(UndoManualPaymentRequest request, DateTimeOffset now, CancellationToken ct) =>
+        MutateAsync(request.OrganizationId, request.ActorId, request.DocumentId, request.DocumentRevision,
+            request.AllocationId, null, now, ct);
+
+    private async Task<ManualPaymentResult> MutateAsync(Guid organizationId, Guid actorId, Guid documentId,
+        Guid revision, Guid? expectedAllocationId, RegisterManualPaymentRequest? registration,
+        DateTimeOffset now, CancellationToken ct)
     {
         await using var db = new TaxoraDb(options);
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         try
         {
-            if (!await db.OrganizationMembers.AnyAsync(m => m.OrganizationId == request.OrganizationId &&
-                m.UserId == request.ActorId && m.Role == "owner", ct))
+            if (!await db.OrganizationMembers.AnyAsync(m => m.OrganizationId == organizationId &&
+                m.UserId == actorId && m.Role == "owner", ct))
                 return new(ManualPaymentError.NotAuthorized);
 
             var document = await db.AccountingDocuments.AsNoTracking().SingleOrDefaultAsync(d =>
-                d.OrganizationId == request.OrganizationId && d.Id == request.DocumentId, ct);
+                d.OrganizationId == organizationId && d.Id == documentId, ct);
             if (document is null) return new(ManualPaymentError.NotFound);
-            if (document.Revision != request.DocumentRevision) return new(ManualPaymentError.SourceChanged);
+            if (document.Revision != revision) return new(ManualPaymentError.SourceChanged);
 
             var hint = DocumentAssessment.ReadHint(document);
             if (document.Kind is not ("receipt" or "invoice") || document.Currency != "SEK" ||
                 document.Status != "needs_review" || document.ExcludedAt != null || document.ReviewedAt != null ||
                 document.PostingJson != null || document.IncomeStatementJson != null ||
                 document.AnalysisState != "sorted" || document.PostingHintState != "done" ||
-                document.DocumentDate is not DateOnly date || request.PaymentDate < date ||
-                document.GrossAmount != request.Amount || hint is null ||
-                !OwnerCategoryPolicy.IsSupported(hint.Category) || OwnerCategoryOverride.Describe(document) is null)
+                document.DocumentDate is not DateOnly date || document.GrossAmount is not decimal gross ||
+                hint is null || !OwnerCategoryPolicy.IsSupported(hint.Category) ||
+                OwnerCategoryOverride.Describe(document) is null ||
+                (registration is not null && (registration.PaymentDate < date || gross != registration.Amount)))
                 return new(ManualPaymentError.UnsupportedEvidence);
 
-            // One full outgoing payment per ordinary document in this first adapter.
-            // Reject every existing settlement revision and even released legacy links:
-            // a later source-reconciliation workflow must resolve those histories.
-            if (await db.SettlementDocuments.AnyAsync(d => d.OrganizationId == request.OrganizationId &&
-                    d.DocumentId == document.Id, ct) ||
-                await db.BankDocumentLinks.AnyAsync(l => l.DocumentId == document.Id, ct) ||
-                await db.ManualPaymentSources.AnyAsync(s => s.OrganizationId == request.OrganizationId &&
-                    s.DocumentId == document.Id, ct) ||
-                await db.Payments.AnyAsync(p => p.OrganizationId == request.OrganizationId &&
-                    p.EvidenceId == request.PaymentId, ct))
+            if (await db.BankDocumentLinks.AnyAsync(l => l.DocumentId == documentId, ct))
                 return new(ManualPaymentError.AlreadyRegistered);
 
-            var amount = new SekAmount(request.Amount);
-            var payment = new Payment(request.PaymentId, request.OrganizationId, request.PaymentId,
-                PaymentDirection.Outgoing, amount, request.PaymentDate);
-            var settlement = new SettlementDocument(document.Id, request.OrganizationId, document.Revision,
-                payment.Direction, amount);
-            var decision = PaymentAllocationPolicy.Confirm(payment, settlement, document.Revision, amount,
-                request.AllocationId, request.ActorId, now, []);
+            var snapshots = await db.SettlementDocuments.AsNoTracking().Where(d =>
+                d.OrganizationId == organizationId && d.DocumentId == documentId).Take(2).ToListAsync(ct);
+            var sources = await db.ManualPaymentSources.AsNoTracking().Where(s =>
+                s.OrganizationId == organizationId && s.DocumentId == documentId).ToListAsync(ct);
+
+            // Never mix this lifecycle with bank-backed or ambiguous historical settlements.
+            if (snapshots.Count > 1 || (snapshots.Count == 1) != (sources.Count > 0) ||
+                sources.Any(s => s.DocumentRevision != revision || s.Direction != (int)PaymentDirection.Outgoing))
+                return new(ManualPaymentError.AlreadyRegistered);
+            var amount = new SekAmount(gross);
+            var settlement = snapshots.Count == 0
+                ? new SettlementDocument(documentId, organizationId, revision, PaymentDirection.Outgoing, amount)
+                : PaymentPersistenceMapper.ToDomain(snapshots[0]);
+            if (settlement.Revision != revision || settlement.Direction != PaymentDirection.Outgoing ||
+                settlement.GrossAmount.Value != gross)
+                return new(ManualPaymentError.SourceChanged);
+
+            var paymentIds = sources.Select(s => s.PaymentId).ToArray();
+            var payments = await db.Payments.AsNoTracking().Where(p => p.OrganizationId == organizationId &&
+                paymentIds.Contains(p.Id)).ToListAsync(ct);
+            var rows = await db.PaymentAllocations.Where(a => a.OrganizationId == organizationId &&
+                (a.DocumentId == documentId || paymentIds.Contains(a.PaymentId))).ToListAsync(ct);
+            if (payments.Count != sources.Count || rows.Count != sources.Count ||
+                rows.Select(r => r.PaymentId).Distinct().Count() != sources.Count ||
+                rows.Any(r => r.DocumentId != documentId || r.DocumentRevision != revision || !paymentIds.Contains(r.PaymentId)) ||
+                payments.Any(p => p.EvidenceId != p.Id || p.Amount != gross || p.Direction != (int)PaymentDirection.Outgoing) ||
+                await db.BankSettlementSources.AnyAsync(s => s.OrganizationId == organizationId && paymentIds.Contains(s.PaymentId), ct))
+                return new(ManualPaymentError.UnsupportedEvidence);
+            if (await db.AccountingEvents.AnyAsync(e => e.OrganizationId == organizationId &&
+                (e.DocumentId == documentId || paymentIds.Contains(e.PaymentId)), ct))
+                return new(ManualPaymentError.EventRegistered);
+
+            var byPayment = payments.ToDictionary(p => p.Id, PaymentPersistenceMapper.ToDomain);
+            var history = rows.Select(r => PaymentPersistenceMapper.ToDomain(r, byPayment[r.PaymentId], settlement)).ToList();
+            var active = history.Where(a => a.IsActive).ToArray();
+            if (history.Any(a => a.Amount.Value != gross) || active.Length > 1)
+                return new(ManualPaymentError.UnsupportedEvidence);
+
+            if (expectedAllocationId is Guid expected)
+            {
+                if (active.Length != 1 || active[0].Id != expected)
+                    return new(ManualPaymentError.SourceChanged);
+                var released = active[0].Release(actorId, now);
+                var row = rows.Single(r => r.Id == released.Id);
+                var mapped = PaymentPersistenceMapper.ToRecord(released, byPayment[released.PaymentId], settlement);
+                row.ReleasedBy = mapped.ReleasedBy;
+                row.ReleasedAt = mapped.ReleasedAt;
+                history[history.FindIndex(a => a.Id == released.Id)] = released;
+            }
+            else if (active.Length != 0)
+                return new(ManualPaymentError.AlreadyRegistered);
+
+            // Undo records a release; original evidence is not deleted or rewritten.
+            if (registration is null)
+            {
+                await db.SaveChangesAsync(ct);
+                await tx.CommitAsync(ct);
+                return new(ManualPaymentError.None);
+            }
+
+            if (await db.Payments.AnyAsync(p => p.OrganizationId == organizationId &&
+                (p.Id == registration.PaymentId || p.EvidenceId == registration.PaymentId), ct))
+                return new(ManualPaymentError.AlreadyRegistered);
+
+            var payment = new Payment(registration.PaymentId, organizationId, registration.PaymentId,
+                PaymentDirection.Outgoing, amount, registration.PaymentDate);
+            var decision = PaymentAllocationPolicy.Confirm(payment, settlement, revision, amount,
+                registration.AllocationId, actorId, now, history);
             if (decision.Error != PaymentAllocationError.None || decision.Allocation is null)
                 return new(ManualPaymentError.UnsupportedEvidence);
 
             db.Payments.Add(PaymentPersistenceMapper.ToRecord(payment));
-            db.SettlementDocuments.Add(PaymentPersistenceMapper.ToRecord(settlement));
+            if (snapshots.Count == 0) db.SettlementDocuments.Add(PaymentPersistenceMapper.ToRecord(settlement));
             db.PaymentAllocations.Add(PaymentPersistenceMapper.ToRecord(decision.Allocation, payment, settlement));
             db.ManualPaymentSources.Add(new ManualPaymentSourceRecord
             {
-                OrganizationId = request.OrganizationId, PaymentId = payment.Id, Direction = (int)payment.Direction,
-                DocumentId = document.Id, DocumentRevision = document.Revision
+                OrganizationId = organizationId, PaymentId = payment.Id, Direction = (int)payment.Direction,
+                DocumentId = documentId, DocumentRevision = revision
             });
             await db.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);

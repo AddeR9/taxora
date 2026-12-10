@@ -31,7 +31,7 @@ export function LeaseCard({doc,busy,onConfirm}:{doc:DraftDocument;busy:boolean;o
       <a href={'/api/accounting-documents/'+encodeURIComponent(doc.id)+'/original'} download>Öppna originalunderlag</a>
       {!periodic?<p>Förhöjd avgift, deposition, utköp, blandade eller oklara leasingunderlag behöver särskild kontroll. Taxora räknar inte automatiskt hela beloppet som en kostnad.</p>:lease.confirmed?<small role="status">Bekräftad löpande leasingutgift. Momsavdrag, bokföring och betalning är inte fastställda.</small>:<>
         <label className="taxora-expense-confirm"><input type="checkbox" checked={checked} disabled={busy||pending} onChange={e=>setChecked(e.target.checked)}/>Jag har kontrollerat avtalet och originalet. Detta är en vanlig löpande hyresavgift för företaget, inte förhöjd första avgift, deposition, utköp eller en avbetalning på ett köp.</label>
-        <button type="button" className="taxora-doc-primary" disabled={!checked||!doc.revision||busy||pending} onClick={()=>void save()}>{pending?'Sparar …':'Bekräfta leasingavi'}</button>
+        <button type="button" className="taxora-doc-primary taxora-doc-confirm" disabled={!checked||!doc.revision||busy||pending} onClick={()=>void save()}>{pending?'Sparar …':'Bekräfta leasingavi'}</button>
         <small>Beloppet visas inklusive moms. Ingen avdragsrätt eller bokföringsmässig klassificering fastställs här.</small>
       </>}
       {error&&<p role="alert">{error}</p>}

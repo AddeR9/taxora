@@ -2,10 +2,32 @@ using Taxora.Domain.Payments;
 
 namespace Taxora.Application.Payments;
 
-public enum ManualPaymentError { None, InvalidRequest, NotAuthorized, NotFound, SourceChanged, UnsupportedEvidence, AlreadyRegistered, Conflict }
+public enum ManualPaymentError { None, InvalidRequest, NotAuthorized, NotFound, SourceChanged, UnsupportedEvidence, AlreadyRegistered, Conflict, EventRegistered }
 public sealed record RegisterManualPaymentRequest(Guid OrganizationId, Guid ActorId, Guid DocumentId,
-    Guid DocumentRevision, Guid PaymentId, Guid AllocationId, DateOnly PaymentDate, decimal Amount, bool Confirmed);
+    Guid DocumentRevision, Guid PaymentId, Guid AllocationId, DateOnly PaymentDate, decimal Amount, bool Confirmed, Guid? ReplaceAllocationId = null);
 public sealed record ManualPaymentResult(ManualPaymentError Error, Guid? PaymentId = null, Guid? AllocationId = null);
+
+public sealed record UndoManualPaymentRequest(Guid OrganizationId, Guid ActorId, Guid DocumentId,
+    Guid DocumentRevision, Guid AllocationId, bool Confirmed);
+
+public interface IManualPaymentUndoStore
+{
+    Task<ManualPaymentResult> UndoAsync(UndoManualPaymentRequest request, DateTimeOffset now, CancellationToken ct);
+}
+
+public sealed class UndoManualPayment(IManualPaymentUndoStore store, TimeProvider clock)
+{
+    public Task<ManualPaymentResult> ExecuteAsync(UndoManualPaymentRequest request, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var now = clock.GetUtcNow();
+        if (!request.Confirmed || request.OrganizationId == Guid.Empty || request.ActorId == Guid.Empty ||
+            request.DocumentId == Guid.Empty || request.DocumentRevision == Guid.Empty ||
+            request.AllocationId == Guid.Empty || now == default)
+            return Task.FromResult(new ManualPaymentResult(ManualPaymentError.InvalidRequest));
+        return store.UndoAsync(request, now, ct);
+    }
+}
 
 public interface IManualPaymentStore
 {
@@ -22,6 +44,7 @@ public sealed class RegisterManualPayment(IManualPaymentStore store, TimeProvide
         if (!request.Confirmed || request.OrganizationId == Guid.Empty || request.ActorId == Guid.Empty ||
             request.DocumentId == Guid.Empty || request.DocumentRevision == Guid.Empty ||
             request.PaymentId == Guid.Empty || request.AllocationId == Guid.Empty ||
+            request.ReplaceAllocationId == Guid.Empty || request.ReplaceAllocationId == request.AllocationId ||
             request.PaymentDate == default || now == default ||
             request.PaymentDate > DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(now, "Europe/Stockholm").DateTime))
             return Task.FromResult(new ManualPaymentResult(ManualPaymentError.InvalidRequest));

@@ -9,7 +9,7 @@ internal sealed class ManualPaymentSourceRecordConfiguration : IEntityTypeConfig
     public void Configure(EntityTypeBuilder<ManualPaymentSourceRecord> entity)
     {
         entity.HasKey(x => new { x.OrganizationId, x.PaymentId });
-        entity.HasIndex(x => new { x.OrganizationId, x.DocumentId }).IsUnique();
+        entity.HasIndex(x => new { x.OrganizationId, x.DocumentId });
         entity.HasIndex(x => new { x.OrganizationId, x.PaymentId, x.Direction }).HasDatabaseName("IX_ManualPaymentSources_Payment");
         entity.HasIndex(x => new { x.OrganizationId, x.DocumentId, x.DocumentRevision, x.Direction }).HasDatabaseName("IX_ManualPaymentSources_Document");
         entity.ToTable("ManualPaymentSources", t => t.HasCheckConstraint("CK_ManualPaymentSources_Direction", "\"Direction\" = 0"));

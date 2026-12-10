@@ -44,7 +44,7 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
             b.Property<Guid>("DocumentId").HasColumnType("uuid");
             b.Property<Guid>("DocumentRevision").HasColumnType("uuid");
             b.HasKey("OrganizationId", "PaymentId");
-            b.HasIndex("OrganizationId", "DocumentId").IsUnique();
+            b.HasIndex("OrganizationId", "DocumentId");
             b.HasIndex("OrganizationId", "PaymentId", "Direction").HasDatabaseName("IX_ManualPaymentSources_Payment");
             b.HasIndex("OrganizationId", "DocumentId", "DocumentRevision", "Direction").HasDatabaseName("IX_ManualPaymentSources_Document");
             b.ToTable("ManualPaymentSources", t => t.HasCheckConstraint("CK_ManualPaymentSources_Direction", "\"Direction\" = 0"));

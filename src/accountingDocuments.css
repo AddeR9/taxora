@@ -279,3 +279,9 @@
 .taxora-document-undo{position:sticky;top:8px;z-index:5;display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:12px;border:1px solid #b5c5d6;border-radius:8px;background:#fff;color:#0c2344;box-shadow:0 2px 8px #0c234415}
 .taxora-document-undo>span{flex:1;min-width:120px;overflow-wrap:anywhere;font-size:14px}
 .taxora-document-undo button{min-height:44px}
+
+/* Positive confirmation only. Ordinary primary actions remain navy; destructive actions remain red. */
+.taxora-doc-primary.taxora-doc-confirm{background:#166534;border-color:#166534;color:#fff}
+.taxora-doc-primary.taxora-doc-confirm:hover:not(:disabled){background:#14532d;border-color:#14532d}
+.taxora-doc-primary.taxora-doc-confirm:focus-visible{outline:2px solid #166534;outline-offset:3px}
+.taxora-doc-primary.taxora-doc-confirm:disabled{opacity:.55;cursor:not-allowed}

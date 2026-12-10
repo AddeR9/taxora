@@ -3,6 +3,8 @@ using Microsoft.EntityFrameworkCore;
 using Taxora.Api.Accounting;
 using Taxora.Api.Data;
 using Taxora.Application.Payments;
+using Taxora.Application.Accounting;
+using Taxora.Infrastructure.Persistence.Accounting;
 using Taxora.Infrastructure.Persistence.Payments;
 
 internal static class ManualPaymentChecks
@@ -10,11 +12,13 @@ internal static class ManualPaymentChecks
     private static void Check(bool value, string name)
     { if (!value) throw new Exception("Failed: " + name); }
 
-    private sealed class Spy : IManualPaymentStore
+    private sealed class Spy : IManualPaymentStore, IManualPaymentUndoStore
     {
         public int Calls;
         public Task<ManualPaymentResult> RegisterAsync(RegisterManualPaymentRequest request, DateTimeOffset now, CancellationToken ct)
         { Calls++; return Task.FromResult(new ManualPaymentResult(ManualPaymentError.None, request.PaymentId, request.AllocationId)); }
+        public Task<ManualPaymentResult> UndoAsync(UndoManualPaymentRequest request, DateTimeOffset now, CancellationToken ct)
+        { Calls++; return Task.FromResult(new ManualPaymentResult(ManualPaymentError.None)); }
     }
 
     private static DateOnly Today => DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow, "Europe/Stockholm").DateTime);
@@ -27,12 +31,20 @@ internal static class ManualPaymentChecks
             Guid.NewGuid(), Guid.NewGuid(), Today, 100m, true);
         foreach (var invalid in new[] { request with { Confirmed = false }, request with { PaymentDate = default },
             request with { PaymentDate = Today.AddDays(1) }, request with { Amount = 0m }, request with { Amount = 1.001m },
-            request with { DocumentRevision = Guid.Empty } })
+            request with { DocumentRevision = Guid.Empty }, request with { ReplaceAllocationId = Guid.Empty },
+            request with { ReplaceAllocationId = request.AllocationId } })
             Check((await useCase.ExecuteAsync(invalid, CancellationToken.None)).Error == ManualPaymentError.InvalidRequest,
                 "invalid owner evidence rejected");
         Check(spy.Calls == 0, "invalid commands never reach store");
         Check((await useCase.ExecuteAsync(request, CancellationToken.None)).Error == ManualPaymentError.None && spy.Calls == 1,
             "explicit evidence passed to store");
+        var undo = new UndoManualPayment(spy, TimeProvider.System);
+        var undoRequest = new UndoManualPaymentRequest(request.OrganizationId, request.ActorId, request.DocumentId,
+            request.DocumentRevision, request.AllocationId, true);
+        Check((await undo.ExecuteAsync(undoRequest with { Confirmed = false }, CancellationToken.None)).Error ==
+            ManualPaymentError.InvalidRequest && spy.Calls == 1, "undo requires explicit intent");
+        Check((await undo.ExecuteAsync(undoRequest, CancellationToken.None)).Error == ManualPaymentError.None &&
+            spy.Calls == 2, "undo forwarded");
     }
 
     public static async Task RunPostgresAsync(string connection)
@@ -81,6 +93,50 @@ internal static class ManualPaymentChecks
         Check(saved.PaymentDate == req.PaymentDate && saved.Amount == 100m && source.DocumentRevision == revision &&
             allocation.ConfirmedBy == owner && allocation.Amount == 100m, "payment evidence retained");
         Check(!await read.AccountingEvents.AnyAsync(e => e.OrganizationId == org), "no accounting event or posting created");
-        Console.WriteLine("Manual owner payment persistence checks passed.");
+        var undo = new UndoManualPayment(new EfManualPaymentStore(options), TimeProvider.System);
+        var undoRequest = new UndoManualPaymentRequest(org, owner, doc, revision, req.AllocationId, true);
+        Task<ManualPaymentResult> Undo(UndoManualPaymentRequest r) => undo.ExecuteAsync(r, CancellationToken.None);
+        Check((await Undo(undoRequest with { ActorId = viewer })).Error == ManualPaymentError.NotAuthorized,
+            "viewer cannot undo");
+        var correction = req with { PaymentId = Guid.NewGuid(), AllocationId = Guid.NewGuid(),
+            PaymentDate = Today.AddDays(-1), ReplaceAllocationId = req.AllocationId };
+        Check((await Register(correction with { PaymentId = req.PaymentId })).Error == ManualPaymentError.AlreadyRegistered,
+            "failed replacement does not release original");
+        var general = new ReleasePaymentAllocation(new EfPaymentSettlementStore(options), TimeProvider.System);
+        Check((await general.ExecuteAsync(new(org, owner, req.AllocationId, true), CancellationToken.None)).Error ==
+            SettlementWriteError.Rejected, "generic release cannot bypass manual lifecycle");
+        var competing = correction with { PaymentId = Guid.NewGuid(), AllocationId = Guid.NewGuid() };
+        var results = await Task.WhenAll(Register(correction), Register(competing));
+        Check(results.Count(r => r.Error == ManualPaymentError.None) == 1 &&
+            results.All(r => r.Error is ManualPaymentError.None or ManualPaymentError.SourceChanged or ManualPaymentError.Conflict),
+            "concurrent replacements cannot both succeed");
+        var winner = results.Single(r => r.Error == ManualPaymentError.None);
+        Check((await Undo(undoRequest)).Error == ManualPaymentError.SourceChanged, "old menu state cannot undo replacement");
+        var original = await read.PaymentAllocations.AsNoTracking().SingleAsync(a => a.Id == req.AllocationId);
+        Check(original.ReleasedBy == owner && original.ReleasedAt != null && original.ConfirmedBy == owner &&
+            original.Amount == 100m, "original allocation retained with release audit");
+        Check((await read.Payments.AsNoTracking().SingleAsync(p => p.Id == req.PaymentId)).PaymentDate == req.PaymentDate,
+            "original payment date unchanged");
+        Check((await read.Payments.AsNoTracking().SingleAsync(p => p.Id == winner.PaymentId)).PaymentDate == correction.PaymentDate,
+            "replacement date persisted");
+        var current = undoRequest with { AllocationId = winner.AllocationId!.Value };
+        Check((await Undo(current)).Error == ManualPaymentError.None, "undo releases replacement");
+        Check((await Undo(current)).Error == ManualPaymentError.SourceChanged, "repeat undo blocked");
+        Check(!await read.PaymentAllocations.AnyAsync(a => a.OrganizationId == org && a.ReleasedAt == null),
+            "no active payment after undo");
+        var again = req with { PaymentId = Guid.NewGuid(), AllocationId = Guid.NewGuid() };
+        Check((await Register(again)).Error == ManualPaymentError.None, "register again after undo");
+        var registerEvent = new RegisterSettlementEvent(new EfAccountingEventStore(options), TimeProvider.System);
+        Check((await registerEvent.ExecuteAsync(new(org, owner, again.AllocationId, revision, Guid.NewGuid(), true),
+            CancellationToken.None)).Error == AccountingEventRegistrationError.None, "register economic event");
+        Check((await Undo(undoRequest with { AllocationId = again.AllocationId })).Error == ManualPaymentError.EventRegistered,
+            "event protects original evidence");
+        Check((await Register(again with { PaymentId = Guid.NewGuid(), AllocationId = Guid.NewGuid(),
+            ReplaceAllocationId = again.AllocationId })).Error == ManualPaymentError.EventRegistered,
+            "event blocks replacement until explicit correction workflow");
+        Check(await read.PaymentAllocations.CountAsync(a => a.OrganizationId == org) == 3 &&
+            await read.PaymentAllocations.CountAsync(a => a.OrganizationId == org && a.ReleasedAt == null) == 1,
+            "history preserved with exactly one active allocation");
+        Console.WriteLine("Manual owner payment persistence and correction checks passed.");
     }
 }
