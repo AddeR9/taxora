@@ -1,0 +1,22 @@
+{
+  "appHost": {
+    "path": "apphost.cs"
+  },
+  "profiles": {
+    "https": {
+      "applicationUrl": "https://localhost:17133;http://localhost:15216",
+      "environmentVariables": {
+        "ASPIRE_DASHBOARD_OTLP_ENDPOINT_URL": "https://localhost:21294",
+        "ASPIRE_RESOURCE_SERVICE_ENDPOINT_URL": "https://localhost:22070"
+      }
+    },
+    "http": {
+      "applicationUrl": "http://localhost:15216",
+      "environmentVariables": {
+        "ASPIRE_DASHBOARD_OTLP_ENDPOINT_URL": "http://localhost:19176",
+        "ASPIRE_RESOURCE_SERVICE_ENDPOINT_URL": "http://localhost:20122",
+        "ASPIRE_ALLOW_UNSECURED_TRANSPORT": "true"
+      }
+    }
+  }
+}
