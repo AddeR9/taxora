@@ -393,6 +393,38 @@ internal static class ManualPaymentChecks
         Check((await batch.ExecuteAsync(strict with {Items=[selected with {PaymentId=Guid.NewGuid(),
             AllocationId=Guid.NewGuid()}]},CancellationToken.None)).Error==ManualPaymentError.SourceChanged,
             "old proposal cannot be confirmed after undo");
+        // Reverse order: existing bank link, then explicit payment registration.
+        var reverseDoc=Guid.NewGuid();var reverseRev=Guid.NewGuid();
+        var reverseBank=new BankImportTransaction {BatchId=bankBatch.Id,RowNumber=2,BookingDate=Today,Description="Workshop AB",Amount=-100m};
+        var legacy=new BankDocumentLink {TransactionId=reverseBank.Id,DocumentId=reverseDoc,DocumentRevision=reverseRev,
+            ReviewVersion=1,ConfirmedByUserId=owner};
+        await using(var seed=new TaxoraDb(options))
+        {
+            seed.AccountingDocuments.Add(BatchDoc(reverseDoc,reverseRev));
+            seed.BankImportTransactions.Add(reverseBank);
+            await seed.SaveChangesAsync();
+            seed.BankTransactionReviews.Add(new BankTransactionReview {TransactionId=reverseBank.Id,Version=1,Decision="business",
+                Category="service",BusinessAmount=100m,ReviewedByUserId=owner});
+            seed.BankDocumentLinks.Add(legacy);
+            await seed.SaveChangesAsync();
+        }
+        var reverse=req with {DocumentId=reverseDoc,DocumentRevision=reverseRev,PaymentId=Guid.NewGuid(),AllocationId=Guid.NewGuid()};
+        await using(var q=new TaxoraDb(options))
+        {
+            var details=await DocumentPaymentDetailsQuery.ReadAsync(q,org,reverseDoc,Today,CancellationToken.None,true);
+            Check(details?.ExpectedBankLinkId==legacy.Id && details.CanRegister,"bank-first confirmation offered");
+        }
+        Check((await Register(reverse)).Error==ManualPaymentError.AlreadyRegistered,"bank-first requires explicit source identity");
+        Check((await Register(reverse with {ExpectedBankLinkId=Guid.NewGuid()})).Error==ManualPaymentError.SourceChanged,"stale bank link rejected");
+        Check((await Register(reverse with {ExpectedBankLinkId=legacy.Id})).Error==ManualPaymentError.None,"bank-first payment registered");
+        var reverseLinks=await read.BankDocumentLinks.AsNoTracking().Where(l=>l.DocumentId==reverseDoc).ToListAsync();
+        Check(reverseLinks.Count==2 && reverseLinks.Single(l=>l.Id==legacy.Id).ReleasedAt!=null &&
+            reverseLinks.Single(l=>l.ReleasedAt==null).SupplementalPaymentId==reverse.PaymentId &&
+            await read.PaymentAllocations.CountAsync(a=>a.DocumentId==reverseDoc && a.ReleasedAt==null)==1,
+            "bank-first conversion preserves original link and creates one active payment");
+        Check((await Undo(new(org,owner,reverseDoc,reverseRev,reverse.AllocationId,true))).Error==ManualPaymentError.None,
+            "bank-first payment can be undone");
+        Check(!await read.BankDocumentLinks.AnyAsync(l=>l.DocumentId==reverseDoc && l.ReleasedAt==null),"bank-first undo releases supplemental link");
         Console.WriteLine("Manual owner payment persistence, correction and batch checks passed.");
     }
 }

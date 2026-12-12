@@ -1,3 +1,4 @@
+using Taxora.Infrastructure.Persistence.Payments;
 using System.Data;
 using Microsoft.EntityFrameworkCore;
 using Taxora.Api.Data;
@@ -127,9 +128,9 @@ public sealed class EfAccountingWorkspaceStore(DbContextOptions<TaxoraDb> option
                 s.PaymentId == eventRow.PaymentId && s.DocumentId == doc.Id && s.DocumentRevision == doc.Revision, ct) ||
                 !await db.PaymentAllocations.AnyAsync(a => a.OrganizationId == request.OrganizationId &&
                     a.Id == eventRow.AllocationId && a.ReleasedAt == null, ct) ||
-                await db.BankDocumentLinks.AnyAsync(l => l.DocumentId == doc.Id &&
-                    (l.SupplementalPaymentId == null ||
-                     (l.ReleasedAt == null && l.SupplementalPaymentId != eventRow.PaymentId)), ct))
+                await BankFirstPaymentEvidence.Unconverted(db,doc.Id).AnyAsync(ct) ||
+                await db.BankDocumentLinks.AnyAsync(l=>l.DocumentId==doc.Id && l.ReleasedAt==null &&
+                    l.SupplementalPaymentId!=eventRow.PaymentId,ct))
                 return new(AccountingWorkspaceError.InvalidProposal);
 
             var period = AccountingWorkspaceMapper.ToDomain(row, AccountingWorkspaceMapper.ToDomain(year));

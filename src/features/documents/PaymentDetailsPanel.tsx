@@ -40,7 +40,7 @@ export function PaymentDetailsPanel({id,revision,onClose,refresh,onChanged}:{id:
     pending.current=true;setBusy(true);setMessage('');
     try {
       if(undo) await undoDocumentPayment(id,revision,details.editableAllocationId!);
-      else await saveDocumentPayment(id,{revision,paymentDate:date,amount:details.grossAmount!,replaceAllocationId:details.editableAllocationId});
+      else await saveDocumentPayment(id,{revision,paymentDate:date,amount:details.grossAmount!,replaceAllocationId:details.editableAllocationId,expectedBankLinkId:details.expectedBankLinkId});
       setMessage(undo?'Betalningen är återställd.':'Betalningen är sparad.');
       onChanged?.();
     }catch{
@@ -57,11 +57,12 @@ export function PaymentDetailsPanel({id,revision,onClose,refresh,onChanged}:{id:
         <><div>{details.kind==='suggested'?'Föreslaget betalningsdatum':'Registrerat betalningsdatum'}: {formatDocumentDate(details.paymentDate)}</div>
           <div>{details.kind==='suggested'?'Föreslaget belopp':'Registrerat belopp'}: {formatDocumentAmount(details.amount!,'SEK')}</div></>:
         canWrite?'': 'Inga betalningsuppgifter att visa.'}
+      {details?.expectedBankLinkId&&<div>Bankunderlaget är redan kopplat. Bekräfta att betalningsdatumet stämmer.</div>}
       {message&&<div>{message}</div>}
     </div>
     {canWrite && (details!.canRegister || editing) && <div className="taxora-payment-fields">
       <label>När betalades den?<input type="date" value={date} min={details!.earliestPaymentDate!}
-        max={details!.latestPaymentDate!} disabled={busy} onChange={e=>setDate(e.target.value)}/></label>
+        max={details!.latestPaymentDate!} disabled={busy||!!details!.expectedBankLinkId} onChange={e=>setDate(e.target.value)}/></label>
       <span>{formatDocumentAmount(details!.grossAmount!,'SEK')}</span>
       <button type="button" className="taxora-doc-primary taxora-doc-confirm" disabled={busy||!validDate}
         onClick={()=>void submit()}>{details!.editableAllocationId?'Spara betalning':'Bekräfta betalning'}</button>

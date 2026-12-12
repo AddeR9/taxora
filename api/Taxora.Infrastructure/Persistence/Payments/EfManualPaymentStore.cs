@@ -1,5 +1,6 @@
 using System.Data;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using Taxora.Api.Accounting;
 using Taxora.Api.Data;
 using Taxora.Application.Payments;
@@ -36,7 +37,8 @@ public sealed class EfManualPaymentStore(DbContextOptions<TaxoraDb> options) : I
             }
             return result;
         }
-        catch (Exception ex) when (PostgresWriteConflict.IsConflict(ex))
+        catch (Exception ex) when (PostgresWriteConflict.IsConflict(ex) ||
+            ex is DbUpdateException { InnerException: PostgresException { SqlState: "23514", ConstraintName: "CK_BankDocumentLinks_ManualPaymentGuard" } })
         { return new(ManualPaymentError.Conflict); }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or OverflowException)
         { return new(ManualPaymentError.UnsupportedEvidence); }
@@ -97,13 +99,24 @@ public sealed class EfManualPaymentStore(DbContextOptions<TaxoraDb> options) : I
             (registration is not null && (registration.PaymentDate < date || gross != registration.Amount)))
             return new(ManualPaymentError.UnsupportedEvidence);
 
-        if (await db.BankDocumentLinks.AnyAsync(l => l.DocumentId == documentId && l.SupplementalPaymentId == null, ct))
+        BankFirstPaymentEvidence.Candidate? bankFirst = null;
+        if (registration?.ExpectedBankLinkId is Guid expectedLink)
+        {
+            bankFirst = await BankFirstPaymentEvidence.ReadAsync(db,document,ct);
+            if (bankFirst is null || bankFirst.Link.Id != expectedLink ||
+                bankFirst.BookingDate != registration.PaymentDate || bankFirst.Link.ConfirmedAt > now)
+                return new(ManualPaymentError.SourceChanged);
+        }
+        else if (await BankFirstPaymentEvidence.Unconverted(db,documentId).AnyAsync(ct))
             return new(ManualPaymentError.AlreadyRegistered);
 
         var snapshots = await db.SettlementDocuments.AsNoTracking().Where(d =>
             d.OrganizationId == organizationId && d.DocumentId == documentId).Take(2).ToListAsync(ct);
         var sources = await db.ManualPaymentSources.AsNoTracking().Where(s =>
             s.OrganizationId == organizationId && s.DocumentId == documentId).ToListAsync(ct);
+
+        if (bankFirst is not null && (snapshots.Count != 0 || sources.Count != 0))
+            return new(ManualPaymentError.AlreadyRegistered);
 
         if (registration is { RequireCurrentProposal: true })
         {
@@ -196,6 +209,23 @@ public sealed class EfManualPaymentStore(DbContextOptions<TaxoraDb> options) : I
             OrganizationId = organizationId, PaymentId = payment.Id, Direction = (int)payment.Direction,
             DocumentId = documentId, DocumentRevision = revision
         });
+        if (bankFirst is not null)
+        {
+            // Save the payment first so the supplemental insert trigger can
+            // validate it. All writes still share the outer serializable transaction.
+            await db.SaveChangesAsync(ct);
+            var prior = bankFirst.Link;
+            var changed = await db.BankDocumentLinks.Where(l=>l.Id==prior.Id && l.ReleasedAt==null)
+                .ExecuteUpdateAsync(s=>s.SetProperty(l=>l.ReleasedAt,(DateTimeOffset?)now)
+                    .SetProperty(l=>l.ReleasedByUserId,(Guid?)actorId),ct);
+            if (changed!=1) return new(ManualPaymentError.SourceChanged);
+            db.BankDocumentLinks.Add(new BankDocumentLink
+            {
+                TransactionId=prior.TransactionId, DocumentId=documentId, DocumentRevision=revision,
+                ReviewVersion=prior.ReviewVersion, SupplementalPaymentId=payment.Id,
+                ConfirmedByUserId=actorId, ConfirmedAt=now
+            });
+        }
         return new(ManualPaymentError.None, payment.Id, decision.Allocation.Id);
     }
 }

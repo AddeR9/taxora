@@ -10,7 +10,7 @@ namespace Taxora.Infrastructure.Persistence.Payments;
 // assumptions never enter the portal. A suggestion is not a recorded payment.
 public sealed record DocumentPaymentDetails(Guid Revision, string Kind, DateOnly? PaymentDate = null,
     decimal? Amount = null, bool CanRegister = false, Guid? EditableAllocationId = null,
-    decimal? GrossAmount = null, DateOnly? EarliestPaymentDate = null, DateOnly? LatestPaymentDate = null);
+    decimal? GrossAmount = null, DateOnly? EarliestPaymentDate = null, DateOnly? LatestPaymentDate = null, Guid? ExpectedBankLinkId = null);
 
 public static class DocumentPaymentDetailsQuery
 {
@@ -40,7 +40,7 @@ public static class DocumentPaymentDetailsQuery
 
         var eligible = allowWrites && OwnerCategoryPolicy.IsSupported(hint.Category) &&
             OwnerCategoryOverride.Describe(doc) is not null && doc.DocumentDate is DateOnly issue && issue <= today &&
-            !await db.BankDocumentLinks.AnyAsync(l => l.DocumentId == doc.Id && l.SupplementalPaymentId == null, ct) &&
+            !await BankFirstPaymentEvidence.Unconverted(db,doc.Id).AnyAsync(ct) &&
             !await db.AccountingEvents.AnyAsync(e => e.OrganizationId == doc.OrganizationId && e.DocumentId == doc.Id, ct);
         DocumentPaymentDetails Writable(DocumentPaymentDetails details, Guid? activeId = null) =>
             details with { CanRegister = activeId is null, EditableAllocationId = activeId, GrossAmount = gross,
@@ -51,6 +51,17 @@ public static class DocumentPaymentDetailsQuery
             a.OrganizationId == doc.OrganizationId && a.DocumentId == doc.Id).Take(201).ToListAsync(ct);
         if (snapshots.Count == 0 && history.Count == 0)
         {
+            // Bank-first confirmation is explicit: the booking date is only a
+            // candidate and the owner confirms the actual payment date.
+            if (allowWrites && OwnerCategoryPolicy.IsSupported(hint.Category) &&
+                OwnerCategoryOverride.Describe(doc) is not null && doc.Status=="needs_review" &&
+                doc.PostingJson==null && doc.ReviewedAt==null &&
+                !await db.AccountingEvents.AnyAsync(e=>e.OrganizationId==doc.OrganizationId && e.DocumentId==doc.Id,ct))
+            {
+                var bank = await BankFirstPaymentEvidence.ReadAsync(db,doc,ct);
+                if (bank is not null && bank.BookingDate<=today)
+                    return Writable(new(doc.Revision,"none",bank.BookingDate,gross,ExpectedBankLinkId:bank.Link.Id));
+            }
             // A legacy link is not evidence of a current payment date. Don't offer
             // another suggestion when this document already has a bank-link history.
             if (await db.BankDocumentLinks.AnyAsync(l => l.DocumentId == doc.Id, ct) ||

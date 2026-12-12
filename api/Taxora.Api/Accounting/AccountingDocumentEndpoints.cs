@@ -17,7 +17,7 @@ public sealed record AccountingDocumentUpdate(string? Month, string? Kind);
 public sealed record RestoreDocumentInput(Guid Revision);
 public sealed record OwnerCategoryInput(Guid Revision, string? Category);
 public sealed record DocumentPaymentInput(Guid Revision, DateOnly PaymentDate, decimal Amount,
-    Guid? ReplaceAllocationId, bool Confirmed);
+    Guid? ReplaceAllocationId, bool Confirmed, Guid? ExpectedBankLinkId = null);
 public sealed record DocumentPaymentUndoInput(Guid Revision, Guid AllocationId, bool Confirmed);
 public sealed record MonthlyPaymentSelection(Guid DocumentId, Guid Revision, DateOnly PaymentDate, decimal Amount);
 public sealed record MonthlyPaymentConfirmationInput(DateOnly Month, MonthlyPaymentSelection[]? Items, bool Confirmed);
@@ -174,7 +174,7 @@ public static class AccountingDocumentEndpoints
             http.Response.Headers.CacheControl = "no-store";
             var useCase = new RegisterManualPayment(new EfManualPaymentStore(options), TimeProvider.System);
             var result = await useCase.ExecuteAsync(new(owner.Value.Organization, owner.Value.User, id, input.Revision,
-                Guid.NewGuid(), Guid.NewGuid(), input.PaymentDate, input.Amount, input.Confirmed, input.ReplaceAllocationId), ct);
+                Guid.NewGuid(), Guid.NewGuid(), input.PaymentDate, input.Amount, input.Confirmed, input.ReplaceAllocationId, ExpectedBankLinkId:input.ExpectedBankLinkId), ct);
             return PaymentResult(result);
         }).RequireRateLimiting("profile-update");
 
