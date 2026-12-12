@@ -45,7 +45,8 @@ internal static class JournalEntryChecks
             entry.RegistrationNumber == 1, "journal identity and period");
         Check(entry.PostingId == posting.Id && entry.EventId == ev.Id &&
             entry.DocumentId == ev.DocumentId && entry.DocumentRevision == ev.DocumentRevision &&
-            entry.PaymentId == ev.PaymentId && entry.AllocationId == ev.AllocationId,
+            entry.PaymentId == ev.PaymentId && entry.PaymentEvidenceId == ev.PaymentEvidenceId &&
+            entry.AllocationId == ev.AllocationId,
             "exact source provenance");
         Check(entry.AccountingDate == accountingDate && entry.EconomicDate == economicDate &&
             entry.ConfirmedBy == owner && entry.ConfirmedAt == time.AddMinutes(1) &&
