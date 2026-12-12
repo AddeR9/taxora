@@ -729,6 +729,8 @@ AccountingEventDomainChecks.Run();
 
 FiscalPeriodDomainChecks.Run();
 
+JournalEntryChecks.Run();
+
 await ManualPaymentChecks.RunAsync();
 
 if (Environment.GetEnvironmentVariable("TAXORA_PAYMENT_TEST_DB") is { Length: > 0 } paymentTestConnection)
