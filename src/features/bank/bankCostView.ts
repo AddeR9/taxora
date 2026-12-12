@@ -57,7 +57,7 @@ export function proposedReviews(rows:readonly BankRow[],overrides:Record<string,
 export function bankLinkInput(row:BankRow):LinkInput|null {
   const match=row.documentMatch;
   return isConfirmedCost(row)&&match?.state==='suggested'&&match.documentId&&match.documentRevision
-    ?{transactionId:row.id,reviewVersion:row.review.version,documentId:match.documentId,documentRevision:match.documentRevision}:null;
+    ?{transactionId:row.id,reviewVersion:row.review.version,documentId:match.documentId,documentRevision:match.documentRevision,...(match.paymentId?{paymentId:match.paymentId}:{})}:null;
 }
 export function bankMatchQueue(rows:readonly BankRow[]){
   const ready:BankRow[]=[], pending:BankRow[]=[];

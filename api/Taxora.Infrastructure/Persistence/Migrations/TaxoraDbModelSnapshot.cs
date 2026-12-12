@@ -230,6 +230,7 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
             b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
             b.Property<Guid>("TransactionId").HasColumnType("uuid");
             b.Property<Guid>("DocumentId").HasColumnType("uuid");
+            b.Property<Guid?>("SupplementalPaymentId").HasColumnType("uuid");
             b.Property<int>("ReviewVersion").HasColumnType("integer");
             b.Property<Guid>("DocumentRevision").HasColumnType("uuid");
             b.Property<Guid>("ConfirmedByUserId").HasColumnType("uuid");
@@ -241,6 +242,7 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
             b.HasIndex("DocumentId").IsUnique().HasFilter("\"ReleasedAt\" IS NULL");
             b.HasIndex("ConfirmedByUserId");
             b.HasIndex("ReleasedByUserId");
+            b.HasIndex("SupplementalPaymentId");
             b.ToTable("BankDocumentLinks");
         });
         modelBuilder.Entity<BankTransactionReview>(b =>
@@ -1225,6 +1227,7 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
 
         modelBuilder.Entity<BankDocumentLink>(b =>
         {
+            b.HasOne<PaymentRecord>().WithMany().HasForeignKey("SupplementalPaymentId").OnDelete(DeleteBehavior.Restrict);
             b.HasOne<BankImportTransaction>().WithMany().HasForeignKey("TransactionId").OnDelete(DeleteBehavior.Restrict).IsRequired();
             b.HasOne<AccountingDocument>().WithMany().HasForeignKey("DocumentId").OnDelete(DeleteBehavior.Restrict).IsRequired();
             b.HasOne<TaxoraUser>().WithMany().HasForeignKey("ConfirmedByUserId").OnDelete(DeleteBehavior.Restrict).IsRequired();

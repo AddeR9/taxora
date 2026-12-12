@@ -40,7 +40,7 @@ public static class DocumentPaymentDetailsQuery
 
         var eligible = allowWrites && OwnerCategoryPolicy.IsSupported(hint.Category) &&
             OwnerCategoryOverride.Describe(doc) is not null && doc.DocumentDate is DateOnly issue && issue <= today &&
-            !await db.BankDocumentLinks.AnyAsync(l => l.DocumentId == doc.Id, ct) &&
+            !await db.BankDocumentLinks.AnyAsync(l => l.DocumentId == doc.Id && l.SupplementalPaymentId == null, ct) &&
             !await db.AccountingEvents.AnyAsync(e => e.OrganizationId == doc.OrganizationId && e.DocumentId == doc.Id, ct);
         DocumentPaymentDetails Writable(DocumentPaymentDetails details, Guid? activeId = null) =>
             details with { CanRegister = activeId is null, EditableAllocationId = activeId, GrossAmount = gross,

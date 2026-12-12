@@ -59,7 +59,7 @@ public static class AccountingDocumentEndpoints
 
     // Explicit isolated pilot only. Never expose the new write path merely
     // because the application is running in production or has a preview password.
-    private static bool PaymentPreviewEnabled(IConfiguration config, Guid organization) =>
+    internal static bool PaymentPreviewEnabled(IConfiguration config, Guid organization) =>
         config.GetValue<bool>("CashAccounting:PaymentWritesEnabled") &&
         !string.IsNullOrWhiteSpace(config["Staging:PreviewPassword"]) &&
         Guid.TryParse(config["CashAccounting:PreviewOrganizationId"], out var pilot) && pilot == organization;

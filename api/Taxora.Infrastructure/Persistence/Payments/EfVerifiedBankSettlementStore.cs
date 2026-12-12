@@ -34,7 +34,7 @@ public sealed class EfVerifiedBankSettlementStore(DbContextOptions<TaxoraDb> opt
                 l.Id == request.LinkId && l.TransactionId == bank.Id && l.DocumentId == document.Id, ct);
             var review = await db.BankTransactionReviews.AsNoTracking().Where(r => r.TransactionId == bank.Id)
                 .OrderByDescending(r => r.Version).FirstOrDefaultAsync(ct);
-            if (link is null || link.ReleasedAt != null || link.DocumentRevision != request.DocumentRevision ||
+            if (link is null || link.SupplementalPaymentId != null || link.ReleasedAt != null || link.DocumentRevision != request.DocumentRevision ||
                 document.Revision != request.DocumentRevision || link.ReviewVersion != request.ReviewVersion ||
                 review is null || review.Version != request.ReviewVersion)
                 return new(BankSettlementImportError.SourceChanged);

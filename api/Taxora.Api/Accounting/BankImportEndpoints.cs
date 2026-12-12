@@ -5,6 +5,8 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Taxora.Api.Data;
 using Taxora.Application.Banking;
+using Taxora.Application.Payments;
+using Taxora.Infrastructure.Persistence.Payments;
 using Taxora.Infrastructure.Persistence.Banking;
 using static Taxora.Api.Accounting.BankTransactionQueries;
 
@@ -30,6 +32,7 @@ public static class BankImportEndpoints
     public sealed record LinkInput(Guid TransactionId,int ReviewVersion,Guid DocumentId,Guid DocumentRevision);
     public sealed record LinkRequest(LinkInput[]? Links,bool Confirmed);
     public sealed record ReleaseInput(Guid LinkId,bool Confirmed);
+    public sealed record AttachPaymentInput(Guid TransactionId,int ReviewVersion,Guid DocumentId,Guid DocumentRevision,Guid PaymentId,bool Confirmed);
     public sealed record ReviewRequest(ReviewInput[]? Rows, bool Confirmed);
     public sealed record ManualInput(Guid Id, DateOnly ExpenseDate, string? Merchant, decimal Amount, string? Category, string? Payment, Guid? DocumentId, string? Note, bool Confirmed);
     private static BankReviewInput[]? ReviewRows(ReviewRequest input) =>
@@ -330,7 +333,7 @@ public static class BankImportEndpoints
             if (owner is null) return Results.StatusCode(403);
             return Results.Ok(await overview.ExecuteAsync(owner.Value.Organization, ct));
         });
-        api.MapGet("/costs/{month}",async (string month,HttpContext http,TaxoraDb db,EfBankMatchSource matchSource,CancellationToken ct)=>
+        api.MapGet("/costs/{month}",async (string month,HttpContext http,TaxoraDb db,EfBankMatchSource matchSource,IConfiguration config,CancellationToken ct)=>
         {
             http.Response.Headers.CacheControl="no-store";
             var owner=await Owner(http,db,ct);
@@ -345,7 +348,9 @@ public static class BankImportEndpoints
                 .Where(r=>!db.BankTransactionReviews.Any(o=>o.TransactionId==r.TransactionId&&o.Version>r.Version)).ToDictionaryAsync(r=>r.TransactionId,ct);
             var learned=await LearnedSuggestions(db,owner.Value.Organization,ct);
             var cached=await db.BankAiSuggestions.AsNoTracking().Where(s=>ids.Contains(s.TransactionId)).ToDictionaryAsync(s=>s.TransactionId,ct);
-            var (matches,revisions,matchAvailable)=await matchSource.ReadAsync(owner.Value.Organization,start,end,ct);
+            var candidates=await matchSource.ReadAsync(owner.Value.Organization,start,end,ct,
+                AccountingDocumentEndpoints.PaymentPreviewEnabled(config,owner.Value.Organization));
+            var (matches,revisions,matchAvailable)=candidates;
             var active=await db.BankDocumentLinks.AsNoTracking().Where(l=>ids.Contains(l.TransactionId)&&l.ReleasedAt==null).ToDictionaryAsync(l=>l.TransactionId,ct);
             var linkedIds=active.Values.Select(l=>l.DocumentId).Concat(matches.Values.Where(m=>m.DocumentId.HasValue).Select(m=>m.DocumentId!.Value)).Distinct().ToArray();
             var reserved=await db.BankDocumentLinks.AsNoTracking().Where(l=>l.ReleasedAt==null&&linkedIds.Contains(l.DocumentId)).Select(l=>l.DocumentId).ToListAsync(ct);
@@ -363,6 +368,8 @@ public static class BankImportEndpoints
                 var hint=matches.GetValueOrDefault(row.Id)??new BankMatchHint(matchAvailable?"none":"unavailable");
                 var id=hint.DocumentId;
                 if(id.HasValue&&reservedSet.Contains(id.Value))return new {state="reserved",documentId=(Guid?)null,documentRevision=(Guid?)null,linkId=(Guid?)null};
+                if (hint.MatchBasis=="manual_payment" && id is Guid docId && candidates.SupplementalPayments.TryGetValue(docId,out var paymentId))
+                    return new {state=hint.State,documentId=id,documentRevision=(Guid?)revisions[docId],linkId=(Guid?)null,matchBasis=hint.MatchBasis,paymentId=(Guid?)paymentId};
                 return new {state=hint.State,documentId=id,documentRevision=id.HasValue&&revisions.TryGetValue(id.Value,out var revision)?(Guid?)revision:null,linkId=(Guid?)null,matchBasis=hint.MatchBasis};
             }
             return Results.Ok(rows.Select(r=>new {r.Id,r.RowNumber,r.BookingDate,r.Description,r.Amount,currency="SEK",
@@ -395,6 +402,27 @@ public static class BankImportEndpoints
                 new BankLinkInput(link.TransactionId, link.ReviewVersion, link.DocumentId, link.DocumentRevision)).ToArray();
             return LinkResult(await confirmLinks.ExecuteAsync(owner.Value.Organization, owner.Value.User,
                 start, input.Confirmed, links, ct));
+        }).RequireRateLimiting("bank-review");
+
+        api.MapPut("/links/attach-payment", async (AttachPaymentInput input,HttpContext http,TaxoraDb db,
+            DbContextOptions<TaxoraDb> options,IConfiguration config,IAntiforgery csrf,CancellationToken ct) =>
+        {
+            http.Response.Headers.CacheControl = "no-store";
+            var owner = await Owner(http,db,ct);
+            if (owner is null) return Results.StatusCode(403);
+            if (!AccountingDocumentEndpoints.PaymentPreviewEnabled(config,owner.Value.Organization)) return Results.NotFound();
+            if (!await csrf.IsRequestValidAsync(http)) return Results.BadRequest();
+            var useCase = new AttachBankPaymentEvidence(new EfBankPaymentEvidenceStore(options),TimeProvider.System);
+            var result = await useCase.ExecuteAsync(new(owner.Value.Organization,owner.Value.User,input.TransactionId,
+                input.ReviewVersion,input.DocumentId,input.DocumentRevision,input.PaymentId,Guid.NewGuid(),input.Confirmed),ct);
+            return result switch
+            {
+                AttachBankEvidenceError.None => Results.Ok(new {count=1}),
+                AttachBankEvidenceError.NotAuthorized => Results.Forbid(),
+                AttachBankEvidenceError.NotFound => Results.NotFound(),
+                AttachBankEvidenceError.InvalidRequest => Results.BadRequest(),
+                _ => Results.Conflict(new {code="link_changed"})
+            };
         }).RequireRateLimiting("bank-review");
 
         api.MapPut("/links/release", async (ReleaseInput input, HttpContext http, TaxoraDb db,

@@ -8,6 +8,8 @@ using Taxora.Domain.Payments;
 using Taxora.Application.Accounting;
 using Taxora.Infrastructure.Persistence.Accounting;
 using Taxora.Infrastructure.Persistence.Payments;
+using Taxora.Infrastructure.Persistence.Banking;
+using Taxora.Application.Banking;
 
 internal static class ManualPaymentChecks
 {
@@ -167,6 +169,60 @@ internal static class ManualPaymentChecks
             "read model reflects registered payment");
         Check((await ReadDetails(allowWrites:true))?.EditableAllocationId == req.AllocationId,
             "pilot exposes exact active allocation");
+        // A later bank row supplements the already confirmed payment; the
+        // original payment and allocation IDs must remain unchanged.
+        var bankAccount = new BankImportAccount { OrganizationId = org, CreatedByUserId = owner,
+            Label = "Bank fixture", NormalizedLabel = "BANK FIXTURE", Kind = "business" };
+        var bankBatch = new BankImportBatch { AccountId = bankAccount.Id, CreatedByUserId = owner,
+            PeriodStart = Today, PeriodEnd = Today, Fingerprint = Guid.NewGuid().ToString("N"), RowCount = 1 };
+        var bankRow = new BankImportTransaction { BatchId = bankBatch.Id, RowNumber = 1,
+            BookingDate = Today, Description = "Workshop AB", Amount = -100m };
+        await using (var seed = new TaxoraDb(options))
+        {
+            seed.BankImportAccounts.Add(bankAccount);
+            seed.BankImportBatches.Add(bankBatch);
+            seed.BankImportTransactions.Add(bankRow);
+            await seed.SaveChangesAsync();
+            seed.BankTransactionReviews.Add(new BankTransactionReview { TransactionId = bankRow.Id, Version = 1,
+                Decision = "business", Category = "service", BusinessAmount = 100m, ReviewedByUserId = owner });
+            await seed.SaveChangesAsync();
+        }
+        var attach = new AttachBankPaymentEvidence(new EfBankPaymentEvidenceStore(options),TimeProvider.System);
+        var attachRequest = new AttachBankEvidenceRequest(org,owner,bankRow.Id,1,doc,revision,req.PaymentId,Guid.NewGuid(),true);
+        Task<AttachBankEvidenceError> Attach(AttachBankEvidenceRequest r) => attach.ExecuteAsync(r,CancellationToken.None);
+        Check(await Attach(attachRequest with { Confirmed = false }) == AttachBankEvidenceError.InvalidRequest,
+            "explicit evidence attachment required");
+        Check(await Attach(attachRequest with { ActorId = viewer }) == AttachBankEvidenceError.NotAuthorized,
+            "viewer cannot attach evidence");
+        Check(await Attach(attachRequest with { PaymentId = Guid.NewGuid() }) == AttachBankEvidenceError.SourceChanged,
+            "stale payment identity rejected");
+        Check(await Attach(attachRequest with { ReviewVersion = 2 }) == AttachBankEvidenceError.SourceChanged,
+            "stale bank review rejected");
+        Check(await Attach(attachRequest) == AttachBankEvidenceError.None, "bank evidence attached");
+        Check(await Attach(attachRequest with { LinkId = Guid.NewGuid() }) == AttachBankEvidenceError.SourceChanged,
+            "second attachment blocked");
+        Check(await read.Payments.CountAsync(p=>p.OrganizationId==org)==1 &&
+            await read.PaymentAllocations.CountAsync(a=>a.OrganizationId==org)==1 &&
+            !await read.AccountingEvents.AnyAsync(e=>e.OrganizationId==org), "attachment never creates financial records");
+        var link = await read.BankDocumentLinks.AsNoTracking().SingleAsync(l=>l.Id==attachRequest.LinkId);
+        Check(link.SupplementalPaymentId==req.PaymentId && link.ReleasedAt==null, "canonical payment ID retained");
+        var totals = await new BankCostOverview(new EfBankCostSource(read)).ExecuteAsync(org,CancellationToken.None);
+        Check(totals.Single().LinkedAmount==100m, "supplemental evidence counted as linked, not an extra cost");
+        Check((await ReadDetails(allowWrites:true))?.EditableAllocationId == req.AllocationId,
+            "attached evidence does not disable correction");
+        await using (var bankDb = new TaxoraDb(options))
+        {
+            Check(!await new EfBankReviewStore(bankDb).AppendAsync(owner,
+                [new BankReviewDecision(bankRow.Id,2,"private",null,0m)],CancellationToken.None),
+                "review cannot invalidate an active attachment");
+            var release = new EfBankReconciliationStore(bankDb,new EfBankMatchSource(bankDb));
+            Check(await release.ReleaseAsync(org,owner,attachRequest.LinkId,CancellationToken.None),
+                "bank attachment can be undone independently");
+        }
+        Check(await ReadStatus() == PaymentStatus.Paid, "unlink does not undo payment");
+        var secondAttachment = attachRequest with { LinkId = Guid.NewGuid() };
+        Check(await Attach(secondAttachment) == AttachBankEvidenceError.None, "released evidence can be attached again");
+
         var protectedRevision = false;
         try
         {
@@ -196,6 +252,11 @@ internal static class ManualPaymentChecks
             "concurrent replacements cannot both succeed");
         var winner = results.Single(r => r.Error == ManualPaymentError.None);
         Check((await Undo(undoRequest)).Error == ManualPaymentError.SourceChanged, "old menu state cannot undo replacement");
+        var releasedLink = await read.BankDocumentLinks.AsNoTracking().SingleAsync(l => l.Id == secondAttachment.LinkId);
+        Check(releasedLink.ReleasedAt != null && releasedLink.ReleasedByUserId == owner &&
+            releasedLink.SupplementalPaymentId == req.PaymentId, "correction atomically releases and preserves old bank evidence");
+        Check(await Attach(attachRequest with { LinkId = Guid.NewGuid(), PaymentId = winner.PaymentId!.Value }) ==
+            AttachBankEvidenceError.SourceChanged, "different recorded payment date cannot reuse bank evidence");
         var original = await read.PaymentAllocations.AsNoTracking().SingleAsync(a => a.Id == req.AllocationId);
         Check(original.ReleasedBy == owner && original.ReleasedAt != null && original.ConfirmedBy == owner &&
             original.Amount == 100m, "original allocation retained with release audit");

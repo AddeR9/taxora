@@ -113,7 +113,9 @@ export function BankWorkspace({documents,months,refreshVersion,onChanged}:{docum
   const confirmLinks=(rows:BankRow[])=>void run(async()=>{
     const links=rows.map(bankLinkInput).filter((l):l is LinkInput=>l!==null);
     if(!links.length)return;
-    const result=await bankApi.confirmLinks(current,links);
+    const supplemental=links.filter(l=>l.paymentId);
+    if(supplemental.length&&links.length!==1)throw new Error('Bekräfta kopplingen till en registrerad betalning separat.');
+    const result=supplemental.length?await bankApi.attachPayment(supplemental[0]):await bankApi.confirmLinks(current,links);
     // Do not keep actionable suggestions on screen after a successful write.
     setRows(old=>old.filter(r=>!links.some(l=>l.transactionId===r.id)));
     setLoadedMonth('');
@@ -158,6 +160,7 @@ export function BankWorkspace({documents,months,refreshVersion,onChanged}:{docum
               {match.matchBasis==='placement_month'&&<small>Samma leverantör och belopp i vald månad. Fakturadatum eller förfallodatum saknas eller är osäkert. Kontrollera originalet.</small>}
               {match.matchBasis==='due_date'&&<small>Fakturadatum och betalningsdatum kan skilja sig. Kontrollera att betalningen avser just detta underlag.</small>}
               {match.matchBasis==='payment_date'&&<small>Matchar föreslaget betalningsdatum. Kontrollera originalet.</small>}
+              {match.matchBasis==='manual_payment'&&<small>Betalningen är redan registrerad. Koppla bankunderlaget utan att skapa en ny betalning.</small>}
               <div className="taxora-bank-choices"><a className="taxora-match-original" href={'/api/accounting-documents/'+encodeURIComponent(match.documentId!)+'/original'} download>Visa original</a><button type="button" className="taxora-doc-primary taxora-doc-confirm" disabled={disabled} onClick={()=>confirmLinks([r])}>Bekräfta koppling</button></div>
             </div>;
           })}

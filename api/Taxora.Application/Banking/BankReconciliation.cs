@@ -5,7 +5,10 @@ namespace Taxora.Application.Banking;
 public sealed record BankLinkInput(Guid TransactionId, int ReviewVersion, Guid DocumentId, Guid DocumentRevision);
 public sealed record BankLinkReview(int Version, string Decision);
 public sealed record BankMatchCandidates(IReadOnlyDictionary<Guid, BankMatchHint> Matches,
-    IReadOnlyDictionary<Guid, Guid> Revisions, bool Available);
+    IReadOnlyDictionary<Guid, Guid> Revisions, bool Available)
+{
+    public IReadOnlyDictionary<Guid, Guid> SupplementalPayments { get; init; } = new Dictionary<Guid, Guid>();
+}
 public sealed record BankLinkEvidence(IReadOnlyDictionary<Guid, BankLinkReview> Reviews, BankMatchCandidates Candidates);
 public enum BankLinkError { None, InvalidRequest, NotFound, LinkChanged, IndividualReviewRequired }
 public sealed record BankLinkResult(BankLinkError Error, int Count = 0);

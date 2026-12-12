@@ -97,7 +97,7 @@ public sealed class EfManualPaymentStore(DbContextOptions<TaxoraDb> options) : I
             (registration is not null && (registration.PaymentDate < date || gross != registration.Amount)))
             return new(ManualPaymentError.UnsupportedEvidence);
 
-        if (await db.BankDocumentLinks.AnyAsync(l => l.DocumentId == documentId, ct))
+        if (await db.BankDocumentLinks.AnyAsync(l => l.DocumentId == documentId && l.SupplementalPaymentId == null, ct))
             return new(ManualPaymentError.AlreadyRegistered);
 
         var snapshots = await db.SettlementDocuments.AsNoTracking().Where(d =>
@@ -153,6 +153,12 @@ public sealed class EfManualPaymentStore(DbContextOptions<TaxoraDb> options) : I
         {
             if (active.Length != 1 || active[0].Id != expected)
                 return new(ManualPaymentError.SourceChanged);
+            // The old bank evidence remains in history, but no longer supports a
+            // corrected or undone payment. Both changes commit or roll back together.
+            await db.BankDocumentLinks.Where(l => l.DocumentId == documentId &&
+                l.SupplementalPaymentId == active[0].PaymentId && l.ReleasedAt == null)
+                .ExecuteUpdateAsync(s => s.SetProperty(l => l.ReleasedAt, (DateTimeOffset?)now)
+                    .SetProperty(l => l.ReleasedByUserId, (Guid?)actorId), ct);
             var released = active[0].Release(actorId, now);
             var row = rows.Single(r => r.Id == released.Id);
             var mapped = PaymentPersistenceMapper.ToRecord(released, byPayment[released.PaymentId], settlement);
