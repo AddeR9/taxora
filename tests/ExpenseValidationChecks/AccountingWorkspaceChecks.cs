@@ -109,6 +109,7 @@ internal static class AccountingWorkspaceChecks
         Check((await Save(proposal)).Error == AccountingWorkspaceError.None, "confirmed proposal saved");
         Check((await Save(proposal with { PostingId = Guid.NewGuid() })).Error ==
             AccountingWorkspaceError.AlreadyExists, "one confirmed proposal per event");
+        await JournalPersistenceChecks.RunAsync(options, org, proposal.PostingId, owner, viewer);
         var locking = new LockFiscalPeriodRequest(org, owner, yearId, 10, october.Revision, Guid.NewGuid(), true);
         Check((await workspace.LockPeriodAsync(locking with { ExpectedRevision = Guid.NewGuid() }, ct)).Error ==
             AccountingWorkspaceError.StaleRevision, "stale lock revision rejected");
