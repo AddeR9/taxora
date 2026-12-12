@@ -26,3 +26,14 @@
 .taxora-document-assessment summary,.taxora-bank-summary-compact summary{cursor:pointer}
 .taxora-bank-summary-compact>small{display:block;margin:4px 0}
 .taxora-bank-summary-compact details{font-size:12px;color:#617286}
+
+.taxora-bank-match-text{display:grid;gap:2px;min-width:0;line-height:1.25}
+.taxora-bank-match-text>small{font-weight:400;color:#617286;font-size:11px}
+.taxora-document-evidence{display:grid;gap:6px;margin-top:4px}
+.taxora-evidence-row{display:grid;gap:5px}
+.taxora-document-match-toggle{border-radius:7px;background:#f4f7fa;padding:9px 7px;min-height:44px;gap:6px}
+.taxora-document-match-toggle .taxora-bank-match-icon{flex:1;min-width:0;flex-wrap:nowrap}
+.taxora-evidence-chevron{flex:none;color:#617286}
+.taxora-evidence-chevron.is-open{transform:rotate(180deg)}
+.taxora-evidence-amount{font-size:12px;white-space:nowrap}
+.taxora-compact-report .taxora-match-confirm{width:100%;justify-self:stretch;min-height:44px}

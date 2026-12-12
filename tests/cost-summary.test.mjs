@@ -134,3 +134,13 @@ test('document match read model uses current revision and retains stale links ac
     row('d','suggested','current'),row('e','linked','current','other'),row('f','stale','old')],doc);
   assert.deepEqual(found.map(r=>[r.id,r.documentMatch.state]),[['a','linked'],['b','stale'],['d','suggested'],['f','stale']]);
 });
+
+import {bankReconciliationSources,linkedProgress} from '../src/features/bank/bankReconciliationView.ts';
+test('bank reconciliation keeps separate source counts and neutral fallback',()=>{
+  const month={month:'2024-05',transactionCount:4,confirmedCount:3,confirmedAmount:100,linkedCount:2,linkedAmount:75,banks:[
+    {bankSource:'skandia',transactionCount:2,confirmedCount:2,confirmedAmount:75,linkedCount:2,linkedAmount:75},
+    {bankSource:'unknown',transactionCount:2,confirmedCount:1,confirmedAmount:25,linkedCount:0,linkedAmount:0}]};
+  assert.equal(bankReconciliationSources(month).length,2);
+  assert.equal(bankReconciliationSources({...month,banks:null})[0].bankSource,'unknown');
+  assert.equal(linkedProgress(4,3),75);assert.equal(linkedProgress(0,0),0);assert.equal(linkedProgress(1,2),100);
+});

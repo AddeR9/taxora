@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { portalRequest } from '@/features/customer-portal/portalRequest';
 import { BankWorkspace } from '@/features/bank/BankWorkspace';
 import {bankApi} from '@/features/bank/bankApi';
+import {BankReconciliationSummary} from '@/features/bank/BankReconciliationSummary';
 import type {BankCostMonth} from '@/features/bank/bankApi';
 import {BankUpload,inspectBankUpload} from '@/features/bank/BankUpload';
 import type {PendingBankUpload} from '@/features/bank/BankUpload';
@@ -413,7 +414,7 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
         const incomeText = unresolvedIncome ? 'Ej avstämt' : incomeAmount;
         const costs = !busy && costSnapshots?.year===year && costSnapshots.source===documents
           ? currentMonthlyCost(costSnapshots.rows.find(m=>m.month===row.key),monthDocuments) : null;
-        const costText = costs?.total == null ? '–' : formatDocumentAmount(costs.total, 'SEK');
+        const costText = bankMonth?formatDocumentAmount(bankMonth.confirmedAmount,'SEK'):costs?.total == null ? '–' : formatDocumentAmount(costs.total, 'SEK');
         const costIncomplete = costs?.incomplete ?? false;
         return <article key={row.key} className="taxora-month-item">
           <h3 className="taxora-month-heading">
@@ -430,7 +431,7 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
                   <strong className={incomeText === '–' || unresolvedIncome ? 'taxora-overview-muted' : undefined} title={incomeText}>{incomeText}</strong>
                 </span>
                 <span className="taxora-month-overview-value">
-                  <small>{bankMonth?'Underlagsutgifter':'Utgifter'}{!costs && hasDocuments ? <span className="taxora-overview-qualifier"> · ej aktuell</span> : costIncomplete ? <span className="taxora-overview-qualifier"> · ofullständigt</span> : null}</small>
+                  <small>{bankMonth?'Bekräftat från bank':'Underlagsutgifter'}{!bankMonth&&(!costs && hasDocuments ? <span className="taxora-overview-qualifier"> · ej aktuell</span> : costIncomplete ? <span className="taxora-overview-qualifier"> · ofullständigt</span> : null)}</small>
                   <strong className={costText === '–' ? 'taxora-overview-muted' : undefined} title={costText}>{costText}</strong>
                   
                 </span>
@@ -464,7 +465,7 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
                 {incomeDocuments.map(doc => <IncomeStatementCard key={doc.id} json={doc.incomeStatementJson} fileName={doc.fileName} originalUrl={'/api/accounting-documents/' + encodeURIComponent(doc.id) + '/original'} busy={busy} onRetry={doc.status === "needs_review" ? () => retryDocument(doc.id) : undefined} onRemove={doc.status === "needs_review" ? () => removeDocument(doc.id) : undefined}/>)}
                 {possibleOverlap && <small className="taxora-overlap-note">Intäkter visas separat tills eventuella överlappningar har kontrollerats.</small>}
               </section>}
-              {bankMonth&&<section className="taxora-income-section taxora-bank-summary-compact"><h4>Bankbetalningar <span className="taxora-section-count">{bankMonth.confirmedCount} köp</span></h4><strong>{formatDocumentAmount(bankMonth.confirmedAmount,'SEK')}</strong><small>{bankMonth.linkedCount} kopplade · {bankMonth.confirmedCount-bankMonth.linkedCount} utan koppling</small><details><summary>Visa detaljer</summary><p>Kopplat: {formatDocumentAmount(bankMonth.linkedAmount,'SEK')}</p><p>Utan koppling: {formatDocumentAmount(bankMonth.confirmedAmount-bankMonth.linkedAmount,'SEK')}</p><small>Bankbetalningar och underlagsutgifter är separata belopp. Lägg inte ihop dem.</small></details></section>}
+              {bankMonth&&<BankReconciliationSummary month={bankMonth}/>}
               {!hasDocuments && <p className="taxora-doc-empty">Inga underlag ännu.</p>}
               <MonthlyPaymentConfirmation month={row.key} documents={documents} refresh={paymentRefresh+bankRevision}
                 busy={busy} onChanged={paymentChanged}/>
@@ -478,7 +479,7 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
       {showAll ? 'Visa färre månader' : `Visa alla månader (${rows.length})`} <span aria-hidden="true">›</span>
     </button>}
     </>}
-    <p className="taxora-report-hint">Preliminära belopp inkl. moms från mottagna underlag, inte bokförda. Intäkter avser rapporterat inkört; utgifter avser företagets andel av mottagna underlag inklusive eventuell moms, inte fastställda bokföringskostnader. Bankbetalningar utan verifierad koppling är inte extra kostnader att addera till underlagsutgifterna. Streck betyder att belopp saknas.</p>
+    <p className="taxora-report-hint">Preliminära belopp, inte bokförda. Bekräftat från bank omfattar endast bekräftade företagsköp i kontoutdraget. Underlagsutgifter visas separat och ska inte adderas till bankbeloppet.</p>
     </section>
   </div>;
 }
