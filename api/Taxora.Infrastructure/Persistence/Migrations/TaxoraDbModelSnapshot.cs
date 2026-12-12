@@ -82,6 +82,68 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
                 t.HasCheckConstraint("CK_FiscalPeriods_Lock", "(\"LockedBy\" IS NULL AND \"LockedAt\" IS NULL AND \"Revision\" = \"OpenRevision\") OR (\"LockedBy\" IS NOT NULL AND \"LockedAt\" IS NOT NULL AND \"Revision\" <> \"OpenRevision\")");
             });
         });
+        modelBuilder.Entity<JournalEntryRecord>(b =>
+        {
+            b.Property<Guid>("Id").ValueGeneratedNever().HasColumnType("uuid");
+            b.Property<Guid>("OrganizationId").HasColumnType("uuid");
+            b.Property<Guid>("FiscalYearId").HasColumnType("uuid");
+            b.Property<int>("FiscalYear").HasColumnType("integer");
+            b.Property<int>("Month").HasColumnType("integer");
+            b.Property<Guid>("PeriodRevision").HasColumnType("uuid");
+            b.Property<long>("RegistrationNumber").ValueGeneratedOnAdd().HasColumnType("bigint").HasDefaultValue(0L);
+            b.Property<Guid>("PostingId").HasColumnType("uuid");
+            b.Property<Guid>("EventId").HasColumnType("uuid");
+            b.Property<Guid>("DocumentId").HasColumnType("uuid");
+            b.Property<Guid>("DocumentRevision").HasColumnType("uuid");
+            b.Property<Guid>("PaymentId").HasColumnType("uuid");
+            b.Property<Guid>("PaymentEvidenceId").HasColumnType("uuid");
+            b.Property<Guid>("AllocationId").HasColumnType("uuid");
+            b.Property<DateOnly>("AccountingDate").HasColumnType("date");
+            b.Property<DateOnly>("EconomicDate").HasColumnType("date");
+            b.Property<string>("Description").IsRequired().HasMaxLength(500).HasColumnType("character varying(500)");
+            b.Property<string>("RuleVersion").IsRequired().HasMaxLength(100).HasColumnType("character varying(100)");
+            b.Property<Guid>("ConfirmedBy").HasColumnType("uuid");
+            b.Property<DateTimeOffset>("ConfirmedAt").HasColumnType("timestamp with time zone");
+            b.Property<Guid>("RegisteredBy").HasColumnType("uuid");
+            b.Property<DateTimeOffset>("RegisteredAt").HasColumnType("timestamp with time zone");
+            b.Property<decimal>("TotalDebit").HasColumnType("numeric");
+            b.Property<decimal>("TotalCredit").HasColumnType("numeric");
+            b.HasKey("Id");
+            b.HasAlternateKey("OrganizationId", "Id").HasName("AK_JournalEntries_TenantId");
+            b.HasIndex("OrganizationId", "FiscalYearId", "RegistrationNumber").IsUnique().HasDatabaseName("IX_JournalEntries_Registration");
+            b.HasIndex("OrganizationId", "PostingId").IsUnique();
+            b.HasIndex("OrganizationId", "EventId").IsUnique();
+            b.HasIndex("OrganizationId", "FiscalYearId", "Month", "PeriodRevision").HasDatabaseName("IX_JournalEntries_Period");
+            b.HasIndex("ConfirmedBy");
+            b.HasIndex("RegisteredBy");
+            b.ToTable("JournalEntries", t =>
+            {
+                t.HasCheckConstraint("CK_JournalEntries_Identity", "\"Id\" <> '00000000-0000-0000-0000-000000000000'");
+                t.HasCheckConstraint("CK_JournalEntries_RegistrationNumber", "\"RegistrationNumber\" > 0");
+                t.HasCheckConstraint("CK_JournalEntries_Period", "\"FiscalYear\" BETWEEN 1 AND 9999 AND \"Month\" BETWEEN 1 AND 12 AND EXTRACT(YEAR FROM \"AccountingDate\") = \"FiscalYear\" AND EXTRACT(MONTH FROM \"AccountingDate\") = \"Month\"");
+                t.HasCheckConstraint("CK_JournalEntries_Dates", "\"AccountingDate\" > DATE '0001-01-01' AND \"EconomicDate\" > DATE '0001-01-01' AND \"RegisteredAt\" >= \"ConfirmedAt\"");
+                t.HasCheckConstraint("CK_JournalEntries_Description", "length(btrim(\"Description\")) > 0 AND \"Description\" = btrim(\"Description\")");
+                t.HasCheckConstraint("CK_JournalEntries_RuleVersion", "length(btrim(\"RuleVersion\")) > 0 AND \"RuleVersion\" = btrim(\"RuleVersion\")");
+                t.HasCheckConstraint("CK_JournalEntries_Totals", "\"TotalDebit\" > 0 AND \"TotalDebit\" <= 9999999999999999.99 AND \"TotalDebit\" = trunc(\"TotalDebit\", 2) AND \"TotalDebit\" = \"TotalCredit\"");
+            });
+        });
+        modelBuilder.Entity<JournalEntryLineRecord>(b =>
+        {
+            b.Property<Guid>("OrganizationId").ValueGeneratedNever().HasColumnType("uuid");
+            b.Property<Guid>("JournalEntryId").ValueGeneratedNever().HasColumnType("uuid");
+            b.Property<int>("LineNumber").ValueGeneratedNever().HasColumnType("integer");
+            b.Property<string>("Account").IsRequired().HasMaxLength(4).HasColumnType("character varying(4)");
+            b.Property<int>("Side").HasColumnType("integer");
+            b.Property<decimal>("Amount").HasColumnType("numeric");
+            b.HasKey("OrganizationId", "JournalEntryId", "LineNumber");
+            b.ToTable("JournalEntryLines", t =>
+            {
+                t.HasCheckConstraint("CK_JournalEntryLines_Amount", "\"Amount\" > 0 AND \"Amount\" <= 9999999999999999.99 AND \"Amount\" = trunc(\"Amount\", 2)");
+                t.HasCheckConstraint("CK_JournalEntryLines_Side", "\"Side\" IN (0, 1)");
+                t.HasCheckConstraint("CK_JournalEntryLines_Account", "\"Account\" ~ '^[1-9][0-9]{3}$'");
+                t.HasCheckConstraint("CK_JournalEntryLines_Number", "\"LineNumber\" BETWEEN 1 AND 1000");
+            });
+        });
         modelBuilder.Entity<PostingRecord>(b =>
         {
             b.Property<Guid>("Id").ValueGeneratedNever().HasColumnType("uuid");
@@ -1329,6 +1391,18 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
         {
             b.HasOne<FiscalYearRecord>().WithMany().HasForeignKey("OrganizationId", "FiscalYearId").HasPrincipalKey("OrganizationId", "Id").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_FiscalPeriods_FiscalYears").IsRequired();
             b.HasOne<TaxoraUser>().WithMany().HasForeignKey("LockedBy").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_FiscalPeriods_LockedBy");
+        });
+        modelBuilder.Entity<JournalEntryRecord>(b =>
+        {
+            b.HasOne<PostingRecord>().WithMany().HasForeignKey("OrganizationId", "PostingId").HasPrincipalKey("OrganizationId", "Id").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_JournalEntries_Postings").IsRequired();
+            b.HasOne<AccountingEventRecord>().WithMany().HasForeignKey("OrganizationId", "EventId").HasPrincipalKey("OrganizationId", "Id").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_JournalEntries_Events").IsRequired();
+            b.HasOne<FiscalPeriodRecord>().WithMany().HasForeignKey("OrganizationId", "FiscalYearId", "Month", "PeriodRevision").HasPrincipalKey("OrganizationId", "FiscalYearId", "Month", "OpenRevision").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_JournalEntries_Periods").IsRequired();
+            b.HasOne<TaxoraUser>().WithMany().HasForeignKey("ConfirmedBy").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_JournalEntries_ConfirmedBy").IsRequired();
+            b.HasOne<TaxoraUser>().WithMany().HasForeignKey("RegisteredBy").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_JournalEntries_RegisteredBy").IsRequired();
+        });
+        modelBuilder.Entity<JournalEntryLineRecord>(b =>
+        {
+            b.HasOne<JournalEntryRecord>().WithMany().HasForeignKey("OrganizationId", "JournalEntryId").HasPrincipalKey("OrganizationId", "Id").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_JournalEntryLines_Entries").IsRequired();
         });
         modelBuilder.Entity<PostingRecord>(b =>
         {
