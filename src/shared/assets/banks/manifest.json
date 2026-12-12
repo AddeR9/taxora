@@ -178,5 +178,27 @@
     "blobSha": "0c8eb5bc11be1729ec8d94b8263ee6af29b3fa2d",
     "usageReview": "pending",
     "retrieved": "2026-12-12"
+  },
+  {
+    "bank": "revolut",
+    "file": "revolut.png",
+    "sourceType": "official-brand-package",
+    "source": "https://developer.revolut.com/assets/oba/Main%28Retail%29-Logo-package.zip",
+    "archiveMember": "Main(Retail) Logo package/Main - PNG/Revolut-01-retail-appicon-FINAL.png",
+    "transformation": "proportional downsample to at most 128px, PNG; no crop or recolor",
+    "blobSha": "c79891958ad24912cb660cdcfbfef5fc027db924",
+    "usageReview": "pending",
+    "retrieved": "2026-12-12"
+  },
+  {
+    "bank": "swedbank",
+    "file": "swedbank-symbol.png",
+    "sourceType": "official-brand-package",
+    "source": "https://www.swedbank.com/content/dam/swedbank/brand-manager/downloads/logotypes/The-Symbol-our-collaboration-logotype/The-Symbol_Collaboration-logotype.zip",
+    "archiveMember": "The-Symbol_Collaboration-logotype/PNG/Symbol.png",
+    "transformation": "proportional downsample to at most 128px, PNG; no crop or recolor",
+    "blobSha": "3377550e7e32955e6f00e1a0e1e4ef4e2d1496dc",
+    "usageReview": "pending",
+    "retrieved": "2026-12-12"
   }
 ]
