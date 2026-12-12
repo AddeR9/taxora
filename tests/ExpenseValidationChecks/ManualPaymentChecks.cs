@@ -452,6 +452,24 @@ internal static class ManualPaymentChecks
             var details=await DocumentPaymentDetailsQuery.ReadAsync(q,org,partialDoc,Today,CancellationToken.None,true);
             Check(details?.Amount==100m && details.Payments?.Count==2 && details.RemainingAmount==0m,"partial payments projected individually");
         }
+        var debitA=new BankImportTransaction {BatchId=bankBatch.Id,RowNumber=3,BookingDate=Today,Description="Workshop AB",Amount=-40m};
+        var debitB=new BankImportTransaction {BatchId=bankBatch.Id,RowNumber=4,BookingDate=Today,Description="Workshop AB",Amount=-60m};
+        await using(var seed=new TaxoraDb(options))
+        {
+            seed.BankImportTransactions.AddRange(debitA,debitB);
+            await seed.SaveChangesAsync();
+            seed.BankTransactionReviews.AddRange(
+                new BankTransactionReview {TransactionId=debitA.Id,Version=1,Decision="business",Category="service",BusinessAmount=40m,ReviewedByUserId=owner},
+                new BankTransactionReview {TransactionId=debitB.Id,Version=1,Decision="business",Category="service",BusinessAmount=60m,ReviewedByUserId=owner});
+            await seed.SaveChangesAsync();
+        }
+        Check(await Attach(new(org,owner,debitA.Id,1,partialDoc,partialRev,part.PaymentId,Guid.NewGuid(),true))==AttachBankEvidenceError.None,
+            "first partial bank evidence attaches");
+        Check(await Attach(new(org,owner,debitB.Id,1,partialDoc,partialRev,remainder.PaymentId,Guid.NewGuid(),true))==AttachBankEvidenceError.None,
+            "second partial bank evidence attaches to same document");
+        Check(await read.BankDocumentLinks.CountAsync(l=>l.DocumentId==partialDoc && l.ReleasedAt==null)==2 &&
+            await read.PaymentAllocations.CountAsync(a=>a.DocumentId==partialDoc && a.ReleasedAt==null)==2,
+            "multiple evidence links do not create extra payments");
         var partialEventId=Guid.NewGuid();
         Check((await registerEvent.ExecuteAsync(new(org,owner,part.AllocationId,partialRev,partialEventId,true),
             CancellationToken.None)).Error==AccountingEventRegistrationError.None,"unposted partial event registered");

@@ -353,8 +353,11 @@ public static class BankImportEndpoints
             var (matches,revisions,matchAvailable)=candidates;
             var active=await db.BankDocumentLinks.AsNoTracking().Where(l=>ids.Contains(l.TransactionId)&&l.ReleasedAt==null).ToDictionaryAsync(l=>l.TransactionId,ct);
             var linkedIds=active.Values.Select(l=>l.DocumentId).Concat(matches.Values.Where(m=>m.DocumentId.HasValue).Select(m=>m.DocumentId!.Value)).Distinct().ToArray();
-            var reserved=await db.BankDocumentLinks.AsNoTracking().Where(l=>l.ReleasedAt==null&&linkedIds.Contains(l.DocumentId)).Select(l=>l.DocumentId).ToListAsync(ct);
-            var reservedSet=reserved.ToHashSet();
+            var reservations=await db.BankDocumentLinks.AsNoTracking().Where(l=>l.ReleasedAt==null&&linkedIds.Contains(l.DocumentId))
+                .Select(l=>new {l.DocumentId,l.SupplementalPaymentId}).ToListAsync(ct);
+            var reservedSet=reservations.Select(l=>l.DocumentId).ToHashSet();
+            var legacyReserved=reservations.Where(l=>l.SupplementalPaymentId==null).Select(l=>l.DocumentId).ToHashSet();
+            var paymentReserved=reservations.Where(l=>l.SupplementalPaymentId!=null).Select(l=>l.SupplementalPaymentId!.Value).ToHashSet();
             var docState=await db.AccountingDocuments.AsNoTracking().Where(d=>d.OrganizationId==owner.Value.Organization&&linkedIds.Contains(d.Id)&&d.ExcludedAt==null&&d.IncomeStatementJson==null&&(d.AnalysisState=="sorted"||d.AnalysisState=="manual"||d.AnalysisState=="review"))
                 .Select(d=>new {d.Id,d.Revision}).ToDictionaryAsync(d=>d.Id,d=>d.Revision,ct);
             object MatchDto(BankImportTransaction row)
@@ -369,14 +372,16 @@ public static class BankImportEndpoints
                 }
                 var hint=matches.GetValueOrDefault(row.Id)??new BankMatchHint(matchAvailable?"none":"unavailable");
                 var id=hint.DocumentId;
-                if(id.HasValue&&reservedSet.Contains(id.Value))return new {state="reserved",documentId=(Guid?)null,documentRevision=(Guid?)null,linkId=(Guid?)null};
-                if (hint.MatchBasis=="manual_payment" && id is Guid docId && candidates.SupplementalPayments.TryGetValue(docId,out var paymentId))
+                if (hint.MatchBasis=="manual_payment" && id is Guid docId && candidates.SupplementalPayments.TryGetValue(row.Id,out var paymentId))
                 {
+                    if(legacyReserved.Contains(docId)||paymentReserved.Contains(paymentId))
+                        return new {state="reserved",documentId=(Guid?)null,documentRevision=(Guid?)null,linkId=(Guid?)null};
                     var r=latest.GetValueOrDefault(row.Id);
                     if(r!=null && r.Decision!="unreviewed" && (r.Decision!="business" || r.BusinessAmount!=-row.Amount))
                         return new {state="none",documentId=(Guid?)null,documentRevision=(Guid?)null,linkId=(Guid?)null};
-                    return new {state=hint.State,documentId=id,documentRevision=(Guid?)revisions[docId],linkId=(Guid?)null,matchBasis=hint.MatchBasis,paymentId=(Guid?)paymentId,confirmedPaymentDate=candidates.SupplementalPaymentDates[docId]};
+                    return new {state=hint.State,documentId=id,documentRevision=(Guid?)revisions[docId],linkId=(Guid?)null,matchBasis=hint.MatchBasis,paymentId=(Guid?)paymentId,confirmedPaymentDate=candidates.SupplementalPaymentDates[row.Id]};
                 }
+                if(id.HasValue&&reservedSet.Contains(id.Value))return new {state="reserved",documentId=(Guid?)null,documentRevision=(Guid?)null,linkId=(Guid?)null};
                 return new {state=hint.State,documentId=id,documentRevision=id.HasValue&&revisions.TryGetValue(id.Value,out var revision)?(Guid?)revision:null,linkId=(Guid?)null,matchBasis=hint.MatchBasis};
             }
             return Results.Ok(rows.Select(r=>new {r.Id,r.RowNumber,r.BookingDate,r.Description,r.Amount,currency="SEK",

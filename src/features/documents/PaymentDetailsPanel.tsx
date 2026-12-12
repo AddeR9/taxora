@@ -38,7 +38,7 @@ export function PaymentDetailsPanel({id,revision,onClose,refresh,onChanged}:{id:
   const limit=details?.expectedBankLinkId?details.grossAmount!:editing?(selectedPayment?.amount??details?.grossAmount??0)+(details?.remainingAmount??0):details?.remainingAmount??details?.grossAmount??0;
   const numericAmount=Number(amount.replace(',','.'));
   const dayDifference=details?.expectedBankLinkId&&details.paymentDate&&date?Math.abs(Date.parse(date)-Date.parse(details.paymentDate))/86400000:0;
-  const validDate=canWrite && !!date && date>=details!.earliestPaymentDate! && date<=details!.latestPaymentDate! && dayDifference<=3;
+  const validDate=canWrite && !!date && date>=details!.earliestPaymentDate! && date<=details!.latestPaymentDate! && dayDifference<=30;
   const validAmount=Number.isFinite(numericAmount)&&numericAmount>0&&numericAmount<=limit&&Math.abs(numericAmount*100-Math.round(numericAmount*100))<0.000001;
 
   const reload=()=>{
@@ -67,7 +67,7 @@ export function PaymentDetailsPanel({id,revision,onClose,refresh,onChanged}:{id:
         <><div>{details.kind==='suggested'?'Föreslaget betalningsdatum':'Registrerat betalningsdatum'}: {formatDocumentDate(details.paymentDate)}</div>
           <div>{details.kind==='suggested'?'Föreslaget belopp':'Registrerat belopp'}: {formatDocumentAmount(details.amount!,'SEK')}</div></>:
         details.kind==='recorded'&&typeof details.amount==='number'?<div>Registrerat belopp: {formatDocumentAmount(details.amount,'SEK')}</div>:canWrite?'': 'Inga betalningsuppgifter att visa.'}
-      {details?.expectedBankLinkId&&<div>Bankunderlaget är redan kopplat. Bankens bokföringsdatum: {formatDocumentDate(details.paymentDate)}. Bekräfta faktiskt betalningsdatum (högst tre dagars skillnad).</div>}
+      {details?.expectedBankLinkId&&<div>Bankunderlaget är redan kopplat. Bankens bokföringsdatum: {formatDocumentDate(details.paymentDate)}. Bekräfta faktiskt betalningsdatum (högst 30 dagars skillnad; kontrollera originalet).</div>}
       {message&&<div>{message}</div>}
     </div>
     {details?.remainingAmount!=null&&<div>Återstår att registrera: {formatDocumentAmount(details.remainingAmount,'SEK')}</div>}

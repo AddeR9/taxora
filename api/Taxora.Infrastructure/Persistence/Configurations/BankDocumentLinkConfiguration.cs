@@ -10,8 +10,8 @@ internal sealed class BankDocumentLinkConfiguration : IEntityTypeConfiguration<B
     {
         entity.HasKey(x=>x.Id);
         entity.HasIndex(x=>x.TransactionId).IsUnique().HasFilter("\"ReleasedAt\" IS NULL");
-        entity.HasIndex(x=>x.DocumentId).IsUnique().HasFilter("\"ReleasedAt\" IS NULL");
-        entity.HasIndex(x=>x.SupplementalPaymentId);
+        entity.HasIndex(x=>x.DocumentId).IsUnique().HasFilter("\"ReleasedAt\" IS NULL AND \"SupplementalPaymentId\" IS NULL");
+        entity.HasIndex(x=>x.SupplementalPaymentId).IsUnique().HasFilter("\"ReleasedAt\" IS NULL AND \"SupplementalPaymentId\" IS NOT NULL");
         entity.HasOne<PaymentRecord>().WithMany().HasForeignKey(x=>x.SupplementalPaymentId).OnDelete(DeleteBehavior.Restrict);
         entity.HasIndex(x=>x.ConfirmedByUserId);
         entity.HasIndex(x=>x.ReleasedByUserId);

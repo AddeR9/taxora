@@ -7,6 +7,7 @@ public sealed record BankLinkReview(int Version, string Decision);
 public sealed record BankMatchCandidates(IReadOnlyDictionary<Guid, BankMatchHint> Matches,
     IReadOnlyDictionary<Guid, Guid> Revisions, bool Available)
 {
+    // Keyed by bank transaction ID, not document ID: a document can have multiple payments.
     public IReadOnlyDictionary<Guid, Guid> SupplementalPayments { get; init; } = new Dictionary<Guid, Guid>();
     public IReadOnlyDictionary<Guid, DateOnly> SupplementalPaymentDates { get; init; } = new Dictionary<Guid, DateOnly>();
 }

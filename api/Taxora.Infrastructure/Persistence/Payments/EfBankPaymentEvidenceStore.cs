@@ -35,7 +35,8 @@ public sealed class EfBankPaymentEvidenceStore(DbContextOptions<TaxoraDb> option
             if (bank.Amount >= 0m || review is null || review.Version != request.ReviewVersion ||
                 review.Decision != "business" || review.BusinessAmount != -bank.Amount ||
                 await db.BankDocumentLinks.AnyAsync(l => l.ReleasedAt == null &&
-                    (l.DocumentId == request.DocumentId || l.TransactionId == bank.Id),ct) ||
+                    (l.TransactionId == bank.Id || l.SupplementalPaymentId == request.PaymentId ||
+                     (l.DocumentId==request.DocumentId && l.SupplementalPaymentId==null)),ct) ||
                 await db.BankSettlementSources.AnyAsync(s => s.TransactionId == bank.Id,ct) ||
                 await db.BankDocumentLinks.AnyAsync(l => l.TransactionId == bank.Id &&
                     l.SupplementalPaymentId != null && l.SupplementalPaymentId != request.PaymentId &&
@@ -48,9 +49,9 @@ public sealed class EfBankPaymentEvidenceStore(DbContextOptions<TaxoraDb> option
             var candidates = await new EfBankMatchSource(db).ReadAsync(request.OrganizationId,start,start.AddMonths(1),ct,true);
             if (!candidates.Available || !candidates.Matches.TryGetValue(bank.Id,out var match) ||
                 match.State != "suggested" || match.MatchBasis != "manual_payment" || match.DocumentId != request.DocumentId ||
-                !candidates.SupplementalPayments.TryGetValue(request.DocumentId,out var paymentId) ||
+                !candidates.SupplementalPayments.TryGetValue(bank.Id,out var paymentId) ||
                 paymentId != request.PaymentId ||
-                !candidates.SupplementalPaymentDates.TryGetValue(request.DocumentId,out var actualDate) ||
+                !candidates.SupplementalPaymentDates.TryGetValue(bank.Id,out var actualDate) ||
                 (request.ConfirmedPaymentDate ?? bank.BookingDate) != actualDate)
                 return AttachBankEvidenceError.SourceChanged;
             db.BankDocumentLinks.Add(new BankDocumentLink

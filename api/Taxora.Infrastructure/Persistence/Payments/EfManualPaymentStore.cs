@@ -106,7 +106,7 @@ public sealed class EfManualPaymentStore(DbContextOptions<TaxoraDb> options) : I
         {
             bankFirst = await BankFirstPaymentEvidence.ReadAsync(db,document,ct);
             if (bankFirst is null || bankFirst.Link.Id != expectedLink ||
-                Math.Abs(bankFirst.BookingDate.DayNumber - registration.PaymentDate.DayNumber) > 3 || bankFirst.Link.ConfirmedAt > now)
+                Math.Abs(bankFirst.BookingDate.DayNumber - registration.PaymentDate.DayNumber) > RecordedPaymentMatching.ReviewWindowDays || bankFirst.Link.ConfirmedAt > now)
                 return new(ManualPaymentError.SourceChanged);
         }
         else if (await BankFirstPaymentEvidence.Unconverted(db,documentId).AnyAsync(ct))

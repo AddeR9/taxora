@@ -239,10 +239,10 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
             b.Property<DateTimeOffset?>("ReleasedAt").HasColumnType("timestamp with time zone");
             b.HasKey("Id");
             b.HasIndex("TransactionId").IsUnique().HasFilter("\"ReleasedAt\" IS NULL");
-            b.HasIndex("DocumentId").IsUnique().HasFilter("\"ReleasedAt\" IS NULL");
+            b.HasIndex("DocumentId").IsUnique().HasFilter("\"ReleasedAt\" IS NULL AND \"SupplementalPaymentId\" IS NULL");
             b.HasIndex("ConfirmedByUserId");
             b.HasIndex("ReleasedByUserId");
-            b.HasIndex("SupplementalPaymentId");
+            b.HasIndex("SupplementalPaymentId").IsUnique().HasFilter("\"ReleasedAt\" IS NULL AND \"SupplementalPaymentId\" IS NOT NULL");
             b.ToTable("BankDocumentLinks");
         });
         modelBuilder.Entity<BankTransactionReview>(b =>

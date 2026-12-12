@@ -22,7 +22,7 @@ public sealed class EfBankMatchSource(TaxoraDb db)
         // Never use a truncated candidate set to claim a unique match.
         var matchAvailable=documents.Count<=5000&&payments.Count<=10000;
         var today=DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow,"Europe/Stockholm").DateTime);
-        var manual = new Dictionary<Guid, (Guid PaymentId, DateOnly PaymentDate)>();
+        var manual = new List<RecordedPaymentCandidate>();
         if (matchAvailable && includeManualPayments)
         {
             var ids = documents.Select(d => d.Id).ToArray();
@@ -44,16 +44,14 @@ public sealed class EfBankMatchSource(TaxoraDb db)
                 .Take(5001).ToListAsync(ct);
             if (active.Count > 5000) return new(new Dictionary<Guid,BankMatchHint>(),new Dictionary<Guid,Guid>(),false);
             var byId = documents.ToDictionary(d => d.Id);
-            foreach (var group in active.GroupBy(a => a.DocumentId))
+            foreach (var a in active)
             {
-                if (group.Count() != 1) continue;
-                var a = group.Single();
                 var d = byId[a.DocumentId];
-                if (d.Revision == a.DocumentRevision && d.GrossAmount == a.Amount &&
+                if (d.Revision == a.DocumentRevision && a.Amount>0m && d.GrossAmount >= a.Amount &&
                     d.Status == "needs_review" && d.PostingJson == null && d.ReviewedAt == null &&
                     d.AnalysisState == "sorted" && d.PostingHintState == "done" &&
                     DocumentAssessment.ReadHint(d) is { IsTestDocument: false } && a.PaymentDate <= today)
-                    manual.Add(d.Id, (a.PaymentId, a.PaymentDate));
+                    manual.Add(new(a.PaymentId,d.Id,d.Supplier!,a.PaymentDate,a.Amount));
             }
         }
         var matches=matchAvailable?BankDocumentMatching.Find(payments,documents.Select(d=>
@@ -65,26 +63,36 @@ public sealed class EfBankMatchSource(TaxoraDb db)
             // Do not match explicitly marked test originals.
             return new BankMatchDocument(d.Id,d.DocumentDate,d.Supplier!,hint?.IsTestDocument==true?0m:d.GrossAmount!.Value,due,
                 d.Kind=="invoice"&&d.PostingHintState is (null or "done")?d.Period:null,
-                manual.TryGetValue(d.Id,out var recorded)?recorded.PaymentDate:DocumentAssessment.ProposePayment(d,today)?.ProposedPaymentDate);
+                DocumentAssessment.ProposePayment(d,today)?.ProposedPaymentDate);
         })):new Dictionary<Guid,BankMatchHint>();
+        var supplemental = new Dictionary<Guid,RecordedPaymentMatch>();
         // Include existing settlements in ambiguity detection, then suppress their
-        // suggestions. Never propose a second link as if it were a new payment.
+        // legacy suggestions. Match recorded allocations by payment identity.
         if (matchAvailable)
         {
             var ids = documents.Select(d => d.Id).ToArray();
             var settled = (await db.SettlementDocuments.AsNoTracking().Where(d =>
                 d.OrganizationId == org && ids.Contains(d.DocumentId)).Select(d => d.DocumentId)
                 .ToListAsync(ct)).ToHashSet();
-            var bankDates = payments.ToDictionary(p => p.Id, p => p.BookingDate);
-            matches = matches.Where(m => m.Value.DocumentId is not Guid id || !settled.Contains(id) ||
-                    (manual.TryGetValue(id,out var p) && Math.Abs(bankDates[m.Key].DayNumber-p.PaymentDate.DayNumber)<=BankDocumentMatching.WindowDays))
-                .ToDictionary(m => m.Key,m => m.Value.DocumentId is Guid id && manual.ContainsKey(id)
-                    ? m.Value with { MatchBasis = "manual_payment" } : m.Value);
+            var legacy = matches;
+            matches = legacy.Where(m=>m.Value.DocumentId is not Guid id || !settled.Contains(id))
+                .ToDictionary(m=>m.Key,m=>m.Value);
+            foreach(var (bankId,match) in RecordedPaymentMatching.Find(payments,manual))
+            {
+                if(match is null || (legacy.TryGetValue(bankId,out var prior) &&
+                    (prior.State!="suggested" || prior.DocumentId!=match.DocumentId)))
+                {
+                    matches[bankId]=new("ambiguous");
+                    continue;
+                }
+                matches[bankId]=new("suggested",match.DocumentId,"manual_payment");
+                supplemental.Add(bankId,match);
+            }
         }
         return new(matches,documents.ToDictionary(d=>d.Id,d=>d.Revision),matchAvailable)
         {
-            SupplementalPayments = manual.ToDictionary(p=>p.Key,p=>p.Value.PaymentId),
-            SupplementalPaymentDates = manual.ToDictionary(p=>p.Key,p=>p.Value.PaymentDate)
+            SupplementalPayments = supplemental.ToDictionary(p=>p.Key,p=>p.Value.PaymentId),
+            SupplementalPaymentDates = supplemental.ToDictionary(p=>p.Key,p=>p.Value.PaymentDate)
         };
     }
 }
