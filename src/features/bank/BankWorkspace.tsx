@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { bankApi } from '@/features/bank/bankApi';
-import type {BankCostMonth,BankRow,ReviewInput,ManualDraft,LinkInput,BankInstallmentGroup} from '@/features/bank/bankApi';
+import type {BankCostMonth,BankRow,ReviewInput,ManualDraft,LinkInput,BankInstallmentGroup,ManualBankPaymentCandidate} from '@/features/bank/bankApi';
 import type { DraftDocument } from '@/features/documents/AccountingDocuments';
 import {displayedCost,isConfirmedCost,isProposedCost,proposedReviews,reviewKey,searchBankRows,suggestedCostCategory,visibleCostGroups,bankLinkInput,bankMatchQueue} from '@/features/bank/bankCostView';
 import '@/features/bank/bankWorkspace.css';
@@ -64,6 +64,8 @@ export function BankWorkspace({documents,months,refreshVersion,onChanged}:{docum
   const [rows,setRows]=useState<BankRow[]>([]);
   const [loadedMonth,setLoadedMonth]=useState('');
   const [loading,setLoading]=useState(false);
+  const [manualBankId,setManualBankId]=useState('');
+  const [manualCandidates,setManualCandidates]=useState<ManualBankPaymentCandidate[]|null>(null);
   const [installments,setInstallments]=useState<BankInstallmentGroup[]>([]);
   const [installmentDates,setInstallmentDates]=useState<Record<string,string>>({});
   const [analysis,setAnalysis]=useState('');
@@ -86,7 +88,7 @@ export function BankWorkspace({documents,months,refreshVersion,onChanged}:{docum
   const [note,setNote]=useState('');
   const current=months.some(m=>m.month===month)?month:months[0]?.month||'';
   useEffect(()=>{
-    let active=true;setLoadedMonth('');setRows([]);setInstallments([]);setInstallmentDates({});setLoading(!!current);
+    let active=true;setLoadedMonth('');setRows([]);setManualBankId('');setManualCandidates(null);setInstallments([]);setInstallmentDates({});setLoading(!!current);
     if(!current)return;
     bankApi.installments(current).then(result=>{if(active)setInstallments(result.groups);}).catch(()=>{if(active)setInstallments([]);});
     bankApi.monthCosts(current).then(result=>{if(active){setRows(result);setLoadedMonth(current);}}).catch(e=>{if(active)setError(message(e));}).finally(()=>{if(active)setLoading(false);});
@@ -133,6 +135,18 @@ export function BankWorkspace({documents,months,refreshVersion,onChanged}:{docum
     await bankApi.confirmInstallments(group,installmentDates);setInstallments([]);setLoadedMonth('');
     setNotice('Delbetalningarna har registrerats och kopplats.');onChanged();
   });
+  const searchManualPayment=()=>void run(async()=>{
+    const row=rows.find(r=>r.id===manualBankId);if(!row)return;
+    setManualCandidates(await bankApi.manualPaymentCandidates(row));
+  });
+  const attachManualPayment=(candidate:ManualBankPaymentCandidate)=>void run(async()=>{
+    const row=rows.find(r=>r.id===manualBankId);if(!row)return;
+    await bankApi.attachPayment({transactionId:row.id,reviewVersion:row.review.version,
+      documentId:candidate.documentId,documentRevision:candidate.documentRevision,paymentId:candidate.paymentId,
+      confirmedPaymentDate:candidate.paymentDate,explicitSelection:true});
+    setManualCandidates(null);setManualBankId('');setLoadedMonth('');
+    setNotice('Bankunderlaget har kopplats till betalningen.');onChanged();
+  });
   const releaseLink=(id:string)=>void run(async()=>{await bankApi.releaseLink(id);setNotice('Kopplingen har tagits bort.');onChanged();});
   const activeRows=loadedMonth===current?rows:[];
   const matchQueue=bankMatchQueue(activeRows);
@@ -157,6 +171,15 @@ export function BankWorkspace({documents,months,refreshVersion,onChanged}:{docum
       {analysis==='done'&&<small>Automatisk analys avslutad. Kontrollera kostnadsförslagen.</small>}
       {loading?<p role="status">Läser kostnader …</p>:loadedMonth===current&&<>
         <div className="taxora-bank-overview"><small>Föreslagna företagskostnader</small><strong className="taxora-bank-total">{money(proposedAmount)}</strong><small>{proposals.length} köp att bekräfta</small>{confirmed.length>0&&<small>Bekräftat från banken: {money(confirmedAmount)}</small>}</div>
+        <details className="taxora-match-queue"><summary>Välj registrerad betalning manuellt</summary>
+          <small>För flera möjliga matchningar eller större datumskillnad. Samma belopp och leverantör krävs.</small>
+          <label>Bankrad<select value={manualBankId} disabled={disabled} onChange={e=>{setManualBankId(e.target.value);setManualCandidates(null);}}>
+            <option value="">Välj bankrad</option>{confirmed.filter(r=>r.review.decision==='business'&&r.review.businessAmount===-r.amount&&!['linked','stale'].includes(r.documentMatch?.state??'')).map(r=><option key={r.id} value={r.id}>{r.bookingDate} · {r.description} · {money(-r.amount)}</option>)}
+          </select></label>
+          <button type="button" className="taxora-bank-secondary" disabled={disabled||!manualBankId} onClick={searchManualPayment}>Hitta betalningar</button>
+          {manualCandidates?.length===0&&<small>Inga valbara registrerade betalningar.</small>}
+          {manualCandidates?.map(c=><div key={c.paymentId} className="taxora-match-candidate"><strong>{c.supplier} · {money(c.amount)}</strong><small>Registrerat betalningsdatum {c.paymentDate}</small><a href={'/api/accounting-documents/'+encodeURIComponent(c.documentId)+'/original'} download>Visa original</a><button type="button" className="taxora-doc-primary taxora-doc-confirm" disabled={disabled} onClick={()=>attachManualPayment(c)}>Bekräfta samma betalning</button></div>)}
+        </details>
         {installments.length>0&&<section className="taxora-match-queue" aria-label="Matchande delbetalningar">
           <h3>Matchande delbetalningar</h3>
           {installments.map(group=><div key={group.documentId} className="taxora-match-candidate">

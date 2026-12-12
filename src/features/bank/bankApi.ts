@@ -6,7 +6,8 @@ export type BankRow={id:string;rowNumber:number;bookingDate:string;description:s
 export type ReviewInput=Review&{transactionId:string};
 export type ManualDraft={id:string;expenseDate:string;merchant:string;amount:number;category:string;payment:string;documentId:string|null;note:string|null};
 export type BankCostMonth={month:string;transactionCount:number;confirmedCount:number;confirmedAmount:number;linkedCount:number;linkedAmount:number};
-export type LinkInput={transactionId:string;reviewVersion:number;documentId:string;documentRevision:string;paymentId?:string;confirmedPaymentDate?:string|null};
+export type LinkInput={transactionId:string;reviewVersion:number;documentId:string;documentRevision:string;paymentId?:string;confirmedPaymentDate?:string|null;explicitSelection?:boolean};
+export type ManualBankPaymentCandidate={documentId:string;documentRevision:string;paymentId:string;supplier:string;paymentDate:string;amount:number};
 export type BankInstallmentGroup={documentId:string;documentRevision:string;supplier:string;documentDate:string;latestPaymentDate:string;rows:{transactionId:string;reviewVersion:number;bookingDate:string;amount:number}[]};
 export type BankInspection={format:string;periodStart:string;periodEnd:string;rowCount:number;accountId:string|null;accountLabel:string|null;accountSuffix:string|null};
 export const workbookFile=(file:File)=>/\.(xls|xlsx)$/i.test(file.name);
@@ -29,6 +30,7 @@ export const bankApi={
   confirmLinks:(month:string,links:LinkInput[])=>request<{count:number}>('/costs/'+encodeURIComponent(month)+'/links','PUT',{links,confirmed:true}),
   installments:(month:string)=>request<{available:boolean;groups:BankInstallmentGroup[]}>('/costs/'+encodeURIComponent(month)+'/installments'),
   confirmInstallments:(group:BankInstallmentGroup,dates:Record<string,string>)=>request<{count:number}>('/links/confirm-installments','PUT',{documentId:group.documentId,documentRevision:group.documentRevision,items:group.rows.map(r=>({transactionId:r.transactionId,reviewVersion:r.reviewVersion,paymentDate:dates[r.transactionId]??r.bookingDate})),confirmed:true}),
+  manualPaymentCandidates:(row:BankRow)=>request<ManualBankPaymentCandidate[]>('/links/manual-payment-candidates/'+encodeURIComponent(row.id)+'?reviewVersion='+row.review.version),
   attachPayment:(link:LinkInput)=>request<{count:number}>('/links/attach-payment','PUT',{...link,confirmed:true}),
   releaseLink:(linkId:string)=>request<{count:number}>('/links/release','PUT',{linkId,confirmed:true}),
   analysisStatus:(month:string)=>request<{state:string}>('/analysis/'+encodeURIComponent(month)),

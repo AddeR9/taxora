@@ -8,6 +8,7 @@ public sealed class BankDocumentLink
     public Guid DocumentId { get; set; }
     // Supplemental bank evidence for an existing owner-attested payment, not a second payment.
     public Guid? SupplementalPaymentId { get; set; }
+    public bool ExplicitSelection { get; set; }
     public int ReviewVersion { get; set; }
     public Guid DocumentRevision { get; set; }
     public Guid ConfirmedByUserId { get; set; }

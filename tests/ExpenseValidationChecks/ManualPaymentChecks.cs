@@ -473,7 +473,8 @@ internal static class ManualPaymentChecks
         }
         Check(await Attach(new(org,owner,debitA.Id,1,partialDoc,partialRev,part.PaymentId,Guid.NewGuid(),true))==AttachBankEvidenceError.None,
             "first partial bank evidence attaches");
-        Check(await Attach(new(org,owner,debitB.Id,1,partialDoc,partialRev,remainder.PaymentId,Guid.NewGuid(),true))==AttachBankEvidenceError.None,
+        Check(await Attach(new(org,owner,debitB.Id,1,partialDoc,partialRev,remainder.PaymentId,Guid.NewGuid(),true,
+            Today,ExplicitSelection:true))==AttachBankEvidenceError.None,
             "second partial bank evidence attaches to same document");
         Check(await read.BankDocumentLinks.CountAsync(l=>l.DocumentId==partialDoc && l.ReleasedAt==null)==2 &&
             await read.PaymentAllocations.CountAsync(a=>a.DocumentId==partialDoc && a.ReleasedAt==null)==2,

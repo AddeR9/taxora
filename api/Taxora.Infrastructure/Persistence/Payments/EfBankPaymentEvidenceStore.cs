@@ -42,23 +42,32 @@ public sealed class EfBankPaymentEvidenceStore(DbContextOptions<TaxoraDb> option
                     l.SupplementalPaymentId != null && l.SupplementalPaymentId != request.PaymentId &&
                     db.PaymentAllocations.Any(a => a.PaymentId == l.SupplementalPaymentId && a.ReleasedAt == null),ct))
                 return AttachBankEvidenceError.SourceChanged;
-            // Full, unambiguous candidates within a bounded date window only. The previously confirmed
-            // payment date is not inferred or changed from the bank booking date.
-            var start = new DateOnly(bank.BookingDate.Year,bank.BookingDate.Month,1);
-            if (start.Year < 2000 || start.Year >= 9999) return AttachBankEvidenceError.SourceChanged;
-            var candidates = await new EfBankMatchSource(db).ReadAsync(request.OrganizationId,start,start.AddMonths(1),ct,true);
-            if (!candidates.Available || !candidates.Matches.TryGetValue(bank.Id,out var match) ||
-                match.State != "suggested" || match.MatchBasis != "manual_payment" || match.DocumentId != request.DocumentId ||
-                !candidates.SupplementalPayments.TryGetValue(bank.Id,out var paymentId) ||
-                paymentId != request.PaymentId ||
-                !candidates.SupplementalPaymentDates.TryGetValue(bank.Id,out var actualDate) ||
-                (request.ConfirmedPaymentDate ?? bank.BookingDate) != actualDate)
-                return AttachBankEvidenceError.SourceChanged;
+            var paymentId=request.PaymentId;
+            if(request.ExplicitSelection)
+            {
+                var today=DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(now,"Europe/Stockholm").DateTime);
+                var choices=await new EfManualBankPaymentSource(db).ReadAsync(request.OrganizationId,bank.Id,request.ReviewVersion,today,ct);
+                if(!choices.Any(c=>c.DocumentId==request.DocumentId && c.DocumentRevision==request.DocumentRevision &&
+                    c.PaymentId==paymentId && c.PaymentDate==request.ConfirmedPaymentDate))
+                    return AttachBankEvidenceError.SourceChanged;
+            }
+            else
+            {
+                var start = new DateOnly(bank.BookingDate.Year,bank.BookingDate.Month,1);
+                if (start.Year < 2000 || start.Year >= 9999) return AttachBankEvidenceError.SourceChanged;
+                var candidates = await new EfBankMatchSource(db).ReadAsync(request.OrganizationId,start,start.AddMonths(1),ct,true);
+                if (!candidates.Available || !candidates.Matches.TryGetValue(bank.Id,out var match) ||
+                    match.State != "suggested" || match.MatchBasis != "manual_payment" || match.DocumentId != request.DocumentId ||
+                    !candidates.SupplementalPayments.TryGetValue(bank.Id,out var candidateId) || candidateId != paymentId ||
+                    !candidates.SupplementalPaymentDates.TryGetValue(bank.Id,out var actualDate) ||
+                    (request.ConfirmedPaymentDate ?? bank.BookingDate) != actualDate)
+                    return AttachBankEvidenceError.SourceChanged;
+            }
             db.BankDocumentLinks.Add(new BankDocumentLink
             {
                 Id = request.LinkId, TransactionId = bank.Id, DocumentId = request.DocumentId,
                 DocumentRevision = request.DocumentRevision, ReviewVersion = request.ReviewVersion,
-                SupplementalPaymentId = paymentId, ConfirmedByUserId = request.ActorId, ConfirmedAt = now
+                SupplementalPaymentId = paymentId, ExplicitSelection=request.ExplicitSelection, ConfirmedByUserId = request.ActorId, ConfirmedAt = now
             });
             await db.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);

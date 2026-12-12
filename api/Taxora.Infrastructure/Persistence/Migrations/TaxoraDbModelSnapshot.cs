@@ -249,6 +249,7 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
             b.Property<Guid>("TransactionId").HasColumnType("uuid");
             b.Property<Guid>("DocumentId").HasColumnType("uuid");
             b.Property<Guid?>("SupplementalPaymentId").HasColumnType("uuid");
+            b.Property<bool>("ExplicitSelection").HasColumnType("boolean");
             b.Property<int>("ReviewVersion").HasColumnType("integer");
             b.Property<Guid>("DocumentRevision").HasColumnType("uuid");
             b.Property<Guid>("ConfirmedByUserId").HasColumnType("uuid");

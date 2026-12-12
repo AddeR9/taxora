@@ -33,7 +33,7 @@ public static class BankImportEndpoints
     public sealed record LinkRequest(LinkInput[]? Links,bool Confirmed);
     public sealed record ReleaseInput(Guid LinkId,bool Confirmed);
     public sealed record InstallmentInput(Guid DocumentId,Guid DocumentRevision,BankInstallmentItem[]? Items,bool Confirmed);
-    public sealed record AttachPaymentInput(Guid TransactionId,int ReviewVersion,Guid DocumentId,Guid DocumentRevision,Guid PaymentId,bool Confirmed,DateOnly? ConfirmedPaymentDate = null);
+    public sealed record AttachPaymentInput(Guid TransactionId,int ReviewVersion,Guid DocumentId,Guid DocumentRevision,Guid PaymentId,bool Confirmed,DateOnly? ConfirmedPaymentDate = null,bool ExplicitSelection = false);
     public sealed record ReviewRequest(ReviewInput[]? Rows, bool Confirmed);
     public sealed record ManualInput(Guid Id, DateOnly ExpenseDate, string? Merchant, decimal Amount, string? Category, string? Payment, Guid? DocumentId, string? Note, bool Confirmed);
     private static BankReviewInput[]? ReviewRows(ReviewRequest input) =>
@@ -417,6 +417,21 @@ public static class BankImportEndpoints
                 start, input.Confirmed, links, ct));
         }).RequireRateLimiting("bank-review");
 
+        api.MapGet("/links/manual-payment-candidates/{transactionId:guid}",async (Guid transactionId,int reviewVersion,
+            HttpContext http,TaxoraDb db,IConfiguration config,CancellationToken ct)=>
+        {
+            http.Response.Headers.CacheControl="no-store";
+            var owner=await Owner(http,db,ct);
+            if(owner is null) return Results.Forbid();
+            if(!AccountingDocumentEndpoints.PaymentPreviewEnabled(config,owner.Value.Organization)) return Results.NotFound();
+            if(!await db.OrganizationMembers.AnyAsync(m=>m.OrganizationId==owner.Value.Organization &&
+                m.UserId==owner.Value.User && m.Role=="owner",ct)) return Results.Forbid();
+            var today=DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow,"Europe/Stockholm").DateTime);
+            await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead,ct);
+            var choices=await new EfManualBankPaymentSource(db).ReadAsync(owner.Value.Organization,transactionId,reviewVersion,today,ct);
+            await tx.CommitAsync(ct);
+            return Results.Ok(choices);
+        });
         api.MapPut("/links/attach-payment", async (AttachPaymentInput input,HttpContext http,TaxoraDb db,
             DbContextOptions<TaxoraDb> options,IConfiguration config,IAntiforgery csrf,CancellationToken ct) =>
         {
@@ -427,7 +442,7 @@ public static class BankImportEndpoints
             if (!await csrf.IsRequestValidAsync(http)) return Results.BadRequest();
             var useCase = new AttachBankPaymentEvidence(new EfBankPaymentEvidenceStore(options),TimeProvider.System);
             var result = await useCase.ExecuteAsync(new(owner.Value.Organization,owner.Value.User,input.TransactionId,
-                input.ReviewVersion,input.DocumentId,input.DocumentRevision,input.PaymentId,Guid.NewGuid(),input.Confirmed,input.ConfirmedPaymentDate),ct);
+                input.ReviewVersion,input.DocumentId,input.DocumentRevision,input.PaymentId,Guid.NewGuid(),input.Confirmed,input.ConfirmedPaymentDate,input.ExplicitSelection),ct);
             return result switch
             {
                 AttachBankEvidenceError.None => Results.Ok(new {count=1}),
