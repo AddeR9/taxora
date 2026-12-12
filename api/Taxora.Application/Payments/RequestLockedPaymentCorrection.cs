@@ -36,3 +36,26 @@ public sealed class RequestLockedPaymentCorrection(ILockedPaymentCorrectionStore
         return store.RequestAsync(request,now,ct);
     }
 }
+
+
+public sealed record WithdrawLockedPaymentCorrectionRequest(Guid OrganizationId,Guid ActorId,Guid DocumentId,
+    Guid DocumentRevision,Guid EventId,Guid RequestId,bool Confirmed);
+
+public interface IWithdrawLockedPaymentCorrectionStore
+{
+    Task<LockedPaymentCorrectionError> WithdrawAsync(WithdrawLockedPaymentCorrectionRequest request,DateTimeOffset now,CancellationToken ct);
+}
+
+public sealed class WithdrawLockedPaymentCorrection(IWithdrawLockedPaymentCorrectionStore store,TimeProvider clock)
+{
+    public Task<LockedPaymentCorrectionError> ExecuteAsync(WithdrawLockedPaymentCorrectionRequest request,CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var now=clock.GetUtcNow();
+        if(!request.Confirmed || request.OrganizationId==Guid.Empty || request.ActorId==Guid.Empty ||
+            request.DocumentId==Guid.Empty || request.DocumentRevision==Guid.Empty || request.EventId==Guid.Empty ||
+            request.RequestId==Guid.Empty || now==default)
+            return Task.FromResult(LockedPaymentCorrectionError.InvalidRequest);
+        return store.WithdrawAsync(request,now,ct);
+    }
+}

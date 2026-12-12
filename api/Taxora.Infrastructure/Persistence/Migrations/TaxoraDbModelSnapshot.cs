@@ -120,8 +120,12 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
             b.Property<DateOnly?>("ReplacementPaymentDate").HasColumnType("date");
             b.Property<decimal?>("ReplacementAmount").HasColumnType("numeric");
             b.HasKey("Id");
-            b.HasIndex("OrganizationId","EventId").IsUnique();
+            b.Property<Guid?>("WithdrawnBy").HasColumnType("uuid");
+            b.Property<DateTimeOffset?>("WithdrawnAt").HasColumnType("timestamp with time zone");
+            b.HasIndex("OrganizationId","EventId").IsUnique().HasFilter("\"WithdrawnAt\" IS NULL");
             b.HasIndex("RequestedBy");
+            b.HasIndex("WithdrawnBy");
+            b.ToTable("LockedPaymentCorrections", t=>t.HasCheckConstraint("CK_LockedPaymentCorrections_Withdrawal", "(\"WithdrawnAt\" IS NULL AND \"WithdrawnBy\" IS NULL) OR (\"WithdrawnAt\" IS NOT NULL AND \"WithdrawnBy\" IS NOT NULL AND \"WithdrawnAt\" >= \"RequestedAt\")"));
             b.ToTable("LockedPaymentCorrections", t=>t.HasCheckConstraint("CK_LockedPaymentCorrections_Replacement", "(\"ReplacementPaymentDate\" IS NULL AND \"ReplacementAmount\" IS NULL) OR (\"ReplacementPaymentDate\" IS NOT NULL AND \"ReplacementPaymentDate\" > DATE '0001-01-01' AND \"ReplacementAmount\" IS NOT NULL AND \"ReplacementAmount\" > 0 AND \"ReplacementAmount\" <= 9999999999999999.99 AND \"ReplacementAmount\" = trunc(\"ReplacementAmount\", 2))"));
         });
         modelBuilder.Entity<PostingLineRecord>(b =>
@@ -1339,6 +1343,8 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
                 .HasPrincipalKey("OrganizationId","Id").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_LockedPaymentCorrections_Events").IsRequired();
             b.HasOne<TaxoraUser>().WithMany().HasForeignKey("RequestedBy").OnDelete(DeleteBehavior.Restrict)
                 .HasConstraintName("FK_LockedPaymentCorrections_RequestedBy").IsRequired();
+            b.HasOne<TaxoraUser>().WithMany().HasForeignKey("WithdrawnBy").OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_LockedPaymentCorrections_WithdrawnBy");
         });
         modelBuilder.Entity<PostingLineRecord>(b =>
         {

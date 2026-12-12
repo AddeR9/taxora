@@ -10,4 +10,6 @@ public sealed class LockedPaymentCorrectionRecord
     public DateTimeOffset RequestedAt { get; set; }
     public DateOnly? ReplacementPaymentDate { get; set; }
     public decimal? ReplacementAmount { get; set; }
+    public Guid? WithdrawnBy { get; set; }
+    public DateTimeOffset? WithdrawnAt { get; set; }
 }

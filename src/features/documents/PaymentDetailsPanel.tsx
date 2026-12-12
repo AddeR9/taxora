@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { getDocumentPaymentDetails, saveDocumentPayment, undoDocumentPayment, requestLockedPaymentCorrection } from '@/features/documents/accountingDocumentsApi';
+import { getDocumentPaymentDetails, saveDocumentPayment, undoDocumentPayment, requestLockedPaymentCorrection, withdrawLockedPaymentCorrection } from '@/features/documents/accountingDocumentsApi';
 import type { DocumentPaymentDetails } from '@/features/documents/accountingDocumentsApi';
 import { formatDocumentAmount, formatDocumentDate } from '@/features/documents/costSummary';
 
@@ -74,6 +74,15 @@ export function PaymentDetailsPanel({id,revision,onClose,refresh,onChanged}:{id:
     }catch{setMessage('Kunde inte spara rättelsebegäran. Kontrollera uppgifterna igen.');}
     finally{reload();pending.current=false;setBusy(false);}
   };
+  const withdrawCorrection=async(item:NonNullable<DocumentPaymentDetails['payments']>[number])=>{
+    if(!details||failed||pending.current||!item.lockedEventId||!item.pendingCorrection)return;
+    pending.current=true;setBusy(true);setMessage('');
+    try {
+      await withdrawLockedPaymentCorrection(id,{revision,eventId:item.lockedEventId,requestId:item.pendingCorrection.requestId});
+      setMessage('Rättelsebegäran är återkallad. Betalningen är oförändrad.');onChanged?.();
+    }catch{setMessage('Kunde inte återkalla begäran. Kontrollera uppgifterna igen.');}
+    finally{reload();pending.current=false;setBusy(false);}
+  };
   return <section className="taxora-doc-edit" aria-label="Betalningsuppgifter">
     <strong>Betalningsuppgifter</strong>
     <div aria-live="polite">
@@ -85,7 +94,7 @@ export function PaymentDetailsPanel({id,revision,onClose,refresh,onChanged}:{id:
       {message&&<div>{message}</div>}
     </div>
     {details?.remainingAmount!=null&&<div>Återstår att registrera: {formatDocumentAmount(details.remainingAmount,'SEK')}</div>}
-    {details?.payments?.map(p=><div key={p.allocationId} className="taxora-payment-actions"><span>{formatDocumentDate(p.paymentDate)} · {formatDocumentAmount(p.amount,'SEK')}</span>{p.requiresLockedPeriodCorrection&&<small>{p.correctionRequested?'Rättelse begärd – ännu inte genomförd.':'Perioden är låst – rättelsen måste ske separat.'}</small>}{p.lockedEventId&&!p.correctionRequested&&!editing&&!lockedEdit&&<><button type="button" className="taxora-doc-link" disabled={busy||failed} onClick={()=>{setSelected(p.allocationId);setDate(p.paymentDate);setAmount(String(p.amount));setLockedEdit(true);}}>Begär rättelse</button><button type="button" className="taxora-doc-link" disabled={busy||failed} onClick={()=>void requestCorrection(p,true)}>Begär återkallelse</button></>}{p.correctableProposalId&&<small>Ändring eller ångring återkallar även konteringsförslaget.</small>}{p.canEdit&&!editing&&!lockedEdit&&<><button type="button" className="taxora-doc-link" disabled={busy} onClick={()=>{setSelected(p.allocationId);setDate(p.paymentDate);setAmount(String(p.amount));setEditing(true);}}>Ändra</button><button type="button" className="taxora-doc-link" disabled={busy} onClick={()=>void submit(true,p)}>Ångra</button></>}</div>)}
+    {details?.payments?.map(p=><div key={p.allocationId} className="taxora-payment-actions"><span>{formatDocumentDate(p.paymentDate)} · {formatDocumentAmount(p.amount,'SEK')}</span>{p.requiresLockedPeriodCorrection&&<small>{p.correctionRequested?'Rättelse begärd – ännu inte genomförd.':'Perioden är låst – rättelsen måste ske separat.'}</small>}{p.pendingCorrection&&<><small>{p.pendingCorrection.replacementAmount!=null?'Begärt belopp '+formatDocumentAmount(p.pendingCorrection.replacementAmount,'SEK')+' · '+formatDocumentDate(p.pendingCorrection.replacementPaymentDate):'Begärt att återkalla betalningen.'}</small><button type="button" className="taxora-doc-link" disabled={busy||failed||editing||lockedEdit} onClick={()=>void withdrawCorrection(p)}>Återkalla begäran</button></>}{p.lockedEventId&&!p.correctionRequested&&!editing&&!lockedEdit&&<><button type="button" className="taxora-doc-link" disabled={busy||failed} onClick={()=>{setSelected(p.allocationId);setDate(p.paymentDate);setAmount(String(p.amount));setLockedEdit(true);}}>Begär rättelse</button><button type="button" className="taxora-doc-link" disabled={busy||failed} onClick={()=>void requestCorrection(p,true)}>Begär återkallelse</button></>}{p.correctableProposalId&&<small>Ändring eller ångring återkallar även konteringsförslaget.</small>}{p.canEdit&&!editing&&!lockedEdit&&<><button type="button" className="taxora-doc-link" disabled={busy} onClick={()=>{setSelected(p.allocationId);setDate(p.paymentDate);setAmount(String(p.amount));setEditing(true);}}>Ändra</button><button type="button" className="taxora-doc-link" disabled={busy} onClick={()=>void submit(true,p)}>Ångra</button></>}</div>)}
     {lockedEdit&&selectedPayment&&<div className="taxora-payment-fields">
       <small>Ändringen sparas som en begäran. Inget bokförs eller ändras i den låsta perioden.</small>
       <label>Korrekt betalningsdatum<input type="date" value={date} min={details?.earliestPaymentDate??undefined} max={details?.latestPaymentDate??undefined} disabled={busy} onChange={e=>setDate(e.target.value)}/></label>

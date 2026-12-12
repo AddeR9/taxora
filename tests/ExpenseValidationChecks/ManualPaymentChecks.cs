@@ -517,6 +517,21 @@ internal static class ManualPaymentChecks
         Check(await read.LockedPaymentCorrections.AnyAsync(c=>c.Id==lockedRequest.RequestId) &&
             await read.PaymentAllocations.AnyAsync(a=>a.Id==remainder.AllocationId && a.ReleasedAt==null),
             "request preserves original payment and locked period");
+        var withdrawUseCase=new WithdrawLockedPaymentCorrection(new EfLockedPaymentCorrectionStore(options),TimeProvider.System);
+        var withdrawRequest=new WithdrawLockedPaymentCorrectionRequest(org,owner,partialDoc,partialRev,
+            lockedEvent,lockedRequest.RequestId,true);
+        Check(await withdrawUseCase.ExecuteAsync(withdrawRequest with {ActorId=viewer},CancellationToken.None)==
+            LockedPaymentCorrectionError.NotAuthorized,"viewer cannot withdraw");
+        Check(await withdrawUseCase.ExecuteAsync(withdrawRequest,CancellationToken.None)==LockedPaymentCorrectionError.None,
+            "owner withdraws pending request");
+        Check(await withdrawUseCase.ExecuteAsync(withdrawRequest,CancellationToken.None)==LockedPaymentCorrectionError.SourceChanged,
+            "withdrawal cannot repeat");
+        Check(await correctionUseCase.ExecuteAsync(lockedRequest with {RequestId=Guid.NewGuid(),ReplacementAmount=55m,
+            ReplacementPaymentDate=Today},CancellationToken.None)==LockedPaymentCorrectionError.None,"replacement request allowed");
+        Check(await read.LockedPaymentCorrections.CountAsync(c=>c.EventId==lockedEvent)==2 &&
+            await read.LockedPaymentCorrections.CountAsync(c=>c.EventId==lockedEvent && c.WithdrawnAt==null)==1 &&
+            await read.PaymentAllocations.AnyAsync(a=>a.Id==remainder.AllocationId && a.ReleasedAt==null),
+            "withdrawal and replacement history retained; original untouched");
         var groupDoc=Guid.NewGuid();var groupRev=Guid.NewGuid();
         var groupA=new BankImportTransaction {BatchId=bankBatch.Id,RowNumber=5,BookingDate=Today,Description="INSTALLMENT FIXTURE AB",Amount=-110m};
         var groupB=new BankImportTransaction {BatchId=bankBatch.Id,RowNumber=6,BookingDate=Today,Description="INSTALLMENT FIXTURE AB",Amount=-190m};
