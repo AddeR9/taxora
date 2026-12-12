@@ -50,7 +50,7 @@ export function DocumentBankEvidence({doc,evidence,category,displayAmount,busy,o
         {expanded&&<div className="taxora-document-match-details">
           <small>{row.description} · {formatDocumentAmount(-row.amount,'SEK')}{row.review.businessAmount!=null&&row.review.businessAmount!==-row.amount?' · Företagets andel '+formatDocumentAmount(row.review.businessAmount,'SEK'):''}</small>
           {row.documentMatch?.confirmedPaymentDate&&<small>Registrerat betalningsdatum: {row.documentMatch.confirmedPaymentDate}</small>}
-          {(state==='linked'||state==='stale')&&row.documentMatch?.linkId&&<button type="button" className="taxora-doc-link" disabled={saving||busy} onClick={()=>void act(row,true)}>Ta bort koppling</button>}
+          {(state==='linked'||state==='stale')&&row.documentMatch?.linkId&&<button type="button" className="taxora-doc-primary taxora-doc-danger taxora-match-remove" disabled={saving||busy} onClick={()=>void act(row,true)}>Ta bort koppling</button>}
         </div>}
         {state==='suggested'&&(bankLinkInput(row)
           ?<button className="taxora-doc-primary taxora-doc-confirm taxora-match-confirm" type="button" disabled={saving||busy} onClick={()=>void act(row)}>Bekräfta matchning</button>

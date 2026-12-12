@@ -144,3 +144,11 @@ test('bank reconciliation keeps separate source counts and neutral fallback',()=
   assert.equal(bankReconciliationSources({...month,banks:null})[0].bankSource,'unknown');
   assert.equal(linkedProgress(4,3),75);assert.equal(linkedProgress(0,0),0);assert.equal(linkedProgress(1,2),100);
 });
+
+test('removing a document bank link uses a distinct destructive action',()=>{
+  const view=readFileSync(new URL('../src/features/documents/DocumentBankEvidence.tsx',import.meta.url),'utf8');
+  const css=readFileSync(new URL('../src/features/documents/accountingDocuments.css',import.meta.url),'utf8');
+  assert.ok(view.includes('className="taxora-doc-primary taxora-doc-danger taxora-match-remove"'));
+  assert.ok(view.includes('onClick={()=>void act(row,true)}>Ta bort koppling'));
+  assert.match(css,/\.taxora-doc-primary\.taxora-doc-danger\{background:#b91c1c;border-color:#b91c1c;color:#fff\}/);
+});

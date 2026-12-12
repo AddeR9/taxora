@@ -320,3 +320,10 @@
 .taxora-bank-source-detail{display:flex;gap:8px;align-items:flex-start}
 .taxora-bank-source-detail>div{flex:1;min-width:0;display:grid;gap:4px;font-size:13px}
 .taxora-bank-source-detail small,.taxora-bank-source-details>small{font-size:12px;color:#617286}
+
+/* Removing evidence is destructive to the association only, not its sources. */
+.taxora-doc-primary.taxora-doc-danger{background:#b91c1c;border-color:#b91c1c;color:#fff}
+.taxora-doc-primary.taxora-doc-danger:hover:not(:disabled){background:#991b1b;border-color:#991b1b}
+.taxora-doc-primary.taxora-doc-danger:focus-visible{outline:2px solid #b91c1c;outline-offset:3px}
+.taxora-doc-primary.taxora-doc-danger:disabled{opacity:.55;cursor:not-allowed}
+.taxora-compact-report .taxora-match-remove{width:100%;justify-self:stretch;min-height:44px}
