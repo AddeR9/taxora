@@ -5,3 +5,10 @@
 .taxora-cost-icon-insurance{background:#e4f2e9;color:#226649}
 .taxora-cost-icon-phone{background:#eee9f8;color:#65449a}
 @media(max-width:480px){.taxora-cost-icon{flex-basis:34px;width:34px;height:34px}.taxora-cost-icon .taxora-icon{width:18px;height:18px}}
+
+.taxora-bank-source-icon{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;border-radius:6px;vertical-align:middle;font-weight:750;line-height:1;letter-spacing:-.03em}
+.taxora-bank-source-icon>span{display:block;white-space:nowrap}
+.taxora-bank-match-icon{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;font-weight:650;color:#617286}
+.taxora-bank-match-icon-linked{color:#226649}
+.taxora-bank-match-icon-suggested,.taxora-bank-match-icon-stale{color:#946200}
+.taxora-bank-source-label{display:flex;align-items:center;gap:8px;min-width:0}

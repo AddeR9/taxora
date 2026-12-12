@@ -345,6 +345,11 @@ public static class BankImportEndpoints
                 .OrderBy(t=>t.BookingDate).ThenBy(t=>t.Id).Take(5001).ToListAsync(ct);
             if(rows.Count>5000)return Results.BadRequest(new {code="bank_month_limit"});
             var ids=rows.Select(t=>t.Id).ToArray();
+            var batchIds=rows.Select(t=>t.BatchId).Distinct().ToArray();
+            var formats=await (from b in db.BankImportBatches.AsNoTracking()
+                join a in db.BankImportAccounts.AsNoTracking() on b.AccountId equals a.Id
+                where a.OrganizationId==owner.Value.Organization && batchIds.Contains(b.Id)
+                select new {b.Id,b.WorkbookFormat}).ToDictionaryAsync(b=>b.Id,b=>b.WorkbookFormat,ct);
             var latest=await db.BankTransactionReviews.AsNoTracking().Where(r=>ids.Contains(r.TransactionId))
                 .Where(r=>!db.BankTransactionReviews.Any(o=>o.TransactionId==r.TransactionId&&o.Version>r.Version)).ToDictionaryAsync(r=>r.TransactionId,ct);
             var learned=await LearnedSuggestions(db,owner.Value.Organization,ct);
@@ -386,6 +391,7 @@ public static class BankImportEndpoints
                 return new {state=hint.State,documentId=id,documentRevision=id.HasValue&&revisions.TryGetValue(id.Value,out var revision)?(Guid?)revision:null,linkId=(Guid?)null,matchBasis=hint.MatchBasis};
             }
             return Results.Ok(rows.Select(r=>new {r.Id,r.RowNumber,r.BookingDate,r.Description,r.Amount,currency="SEK",
+                bankSource=formats.GetValueOrDefault(r.BatchId)=="skandia-v1"?"skandia":"unknown",
                 suggestion=EffectiveSuggestion(r,cached,learned),review=ReviewDto(latest.GetValueOrDefault(r.Id)),
                 documentMatch=MatchDto(r)}));
         });

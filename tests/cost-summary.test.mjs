@@ -102,3 +102,12 @@ test('match queue exposes ready and pending matches but keeps invoice review ind
   assert.equal(bankLinkInput(pending),null);
   assert.equal(bankLinkInput(stale),null);
 });
+
+import {bankIdentity,bankFromWorkbookFormat,bankIdentities} from '../src/shared/ui/bankIdentity.ts';
+test('bank badges use an allowlisted code and only approved import formats',()=>{
+  assert.equal(bankFromWorkbookFormat('skandia-v1'),'skandia');
+  for(const value of ['swedbank-v1','nordea-v1','Skandia.xlsx',null,undefined])assert.equal(bankFromWorkbookFormat(value),'unknown');
+  assert.equal(bankIdentity('swedbank'),'swedbank');
+  for(const value of ['constructor','__proto__','Skandia','Swedbank AB',null,undefined])assert.equal(bankIdentity(value),'unknown');
+  assert.ok(Object.keys(bankIdentities).length>=19);
+});
