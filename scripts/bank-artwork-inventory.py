@@ -94,10 +94,18 @@ for key,url in packages.items():
             for i in sorted(files,key=lambda i:('icon' not in i.filename.lower() if key=='revolut' else 'symbol' not in i.filename.lower(),'white' in i.filename.lower() or 'negative' in i.filename.lower(),not i.filename.lower().endswith('.svg'),i.file_size)):
                 if key=='revolut' and 'icon' not in i.filename.lower():continue
                 try:
-                    ext,data=normalize(z.read(i))
+                    raw_image=z.read(i)
+                    if i.filename.lower().endswith('.png'):
+                        im=Image.open(io.BytesIO(raw_image))
+                        if im.width*im.height>25000000:raise ValueError('image too large')
+                        im=im.convert('RGBA');im.thumbnail((128,128),Image.Resampling.LANCZOS)
+                        out=io.BytesIO();im.save(out,format='PNG',optimize=True)
+                        ext,data='png',out.getvalue()
+                    else:
+                        ext,data=normalize(raw_image)
                     if len(data)>60000:continue
                     print('BANK_ASSET '+json.dumps(dict(key=key,site=url,source=final,member=i.filename,ext=ext,data=base64.b64encode(data).decode()),separators=(',',':'),ensure_ascii=True),flush=True)
                     selected+=1
                     if selected==2:break
-                except Exception:continue
+                except Exception as e:print('PACKAGE_SKIP '+key+' '+i.filename+' '+str(e),flush=True)
     except Exception as e:print('BANK_ASSET '+json.dumps(dict(key=key,error=str(e))),flush=True)
