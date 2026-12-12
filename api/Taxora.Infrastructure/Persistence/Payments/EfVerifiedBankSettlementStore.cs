@@ -54,7 +54,9 @@ public sealed class EfVerifiedBankSettlementStore(DbContextOptions<TaxoraDb> opt
                     p.EvidenceId == bank.Id, ct) ||
                 await db.SettlementDocuments.AnyAsync(d => d.OrganizationId == request.OrganizationId &&
                     d.DocumentId == document.Id, ct) ||
-                await db.BankSettlementSources.AnyAsync(s => s.LinkId == link.Id || s.TransactionId == bank.Id, ct))
+                await db.BankSettlementSources.AnyAsync(s => s.LinkId == link.Id || s.TransactionId == bank.Id, ct) ||
+                await db.BankDocumentLinks.AnyAsync(l => l.TransactionId == bank.Id && l.SupplementalPaymentId != null &&
+                    db.PaymentAllocations.Any(a => a.PaymentId == l.SupplementalPaymentId && a.ReleasedAt == null),ct))
                 return new(BankSettlementImportError.AlreadyImported);
 
             var amount = new SekAmount(-bank.Amount);

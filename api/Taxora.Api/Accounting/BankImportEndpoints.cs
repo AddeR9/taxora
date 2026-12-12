@@ -363,13 +363,20 @@ public static class BankImportEndpoints
                 {
                     var r=latest.GetValueOrDefault(row.Id);
                     var valid=r!=null&&(r.Decision=="business"||r.Decision=="mixed")&&r.Version==link.ReviewVersion&&docState.TryGetValue(link.DocumentId,out var rev)&&rev==link.DocumentRevision;
+                    if(link.SupplementalPaymentId is Guid existingPayment)
+                        return new {state=valid?"linked":"stale",documentId=link.DocumentId,documentRevision=link.DocumentRevision,linkId=(Guid?)link.Id,paymentId=(Guid?)existingPayment};
                     return new {state=valid?"linked":"stale",documentId=link.DocumentId,documentRevision=link.DocumentRevision,linkId=(Guid?)link.Id};
                 }
                 var hint=matches.GetValueOrDefault(row.Id)??new BankMatchHint(matchAvailable?"none":"unavailable");
                 var id=hint.DocumentId;
                 if(id.HasValue&&reservedSet.Contains(id.Value))return new {state="reserved",documentId=(Guid?)null,documentRevision=(Guid?)null,linkId=(Guid?)null};
                 if (hint.MatchBasis=="manual_payment" && id is Guid docId && candidates.SupplementalPayments.TryGetValue(docId,out var paymentId))
+                {
+                    var r=latest.GetValueOrDefault(row.Id);
+                    if(r!=null && r.Decision!="unreviewed" && (r.Decision!="business" || r.BusinessAmount!=-row.Amount))
+                        return new {state="none",documentId=(Guid?)null,documentRevision=(Guid?)null,linkId=(Guid?)null};
                     return new {state=hint.State,documentId=id,documentRevision=(Guid?)revisions[docId],linkId=(Guid?)null,matchBasis=hint.MatchBasis,paymentId=(Guid?)paymentId};
+                }
                 return new {state=hint.State,documentId=id,documentRevision=id.HasValue&&revisions.TryGetValue(id.Value,out var revision)?(Guid?)revision:null,linkId=(Guid?)null,matchBasis=hint.MatchBasis};
             }
             return Results.Ok(rows.Select(r=>new {r.Id,r.RowNumber,r.BookingDate,r.Description,r.Amount,currency="SEK",

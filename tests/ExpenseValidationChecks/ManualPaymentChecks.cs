@@ -220,8 +220,12 @@ internal static class ManualPaymentChecks
                 "bank attachment can be undone independently");
         }
         Check(await ReadStatus() == PaymentStatus.Paid, "unlink does not undo payment");
-        var secondAttachment = attachRequest with { LinkId = Guid.NewGuid() };
-        Check(await Attach(secondAttachment) == AttachBankEvidenceError.None, "released evidence can be attached again");
+        var contenders = new[] { attachRequest with { LinkId = Guid.NewGuid() }, attachRequest with { LinkId = Guid.NewGuid() } };
+        var attachmentResults = await Task.WhenAll(contenders.Select(Attach));
+        Check(attachmentResults.Count(r=>r==AttachBankEvidenceError.None)==1 &&
+            attachmentResults.All(r=>r is AttachBankEvidenceError.None or AttachBankEvidenceError.SourceChanged or AttachBankEvidenceError.Conflict),
+            "competing reattachments cannot both succeed");
+        var secondAttachment = contenders[Array.IndexOf(attachmentResults,AttachBankEvidenceError.None)];
 
         var protectedRevision = false;
         try

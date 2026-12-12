@@ -36,7 +36,10 @@ public sealed class EfBankPaymentEvidenceStore(DbContextOptions<TaxoraDb> option
                 review.Decision != "business" || review.BusinessAmount != -bank.Amount ||
                 await db.BankDocumentLinks.AnyAsync(l => l.ReleasedAt == null &&
                     (l.DocumentId == request.DocumentId || l.TransactionId == bank.Id),ct) ||
-                await db.BankSettlementSources.AnyAsync(s => s.TransactionId == bank.Id,ct))
+                await db.BankSettlementSources.AnyAsync(s => s.TransactionId == bank.Id,ct) ||
+                await db.BankDocumentLinks.AnyAsync(l => l.TransactionId == bank.Id &&
+                    l.SupplementalPaymentId != null && l.SupplementalPaymentId != request.PaymentId &&
+                    db.PaymentAllocations.Any(a => a.PaymentId == l.SupplementalPaymentId && a.ReleasedAt == null),ct))
                 return AttachBankEvidenceError.SourceChanged;
             // Full, unambiguous exact-date candidates only. The previously confirmed
             // payment date is not inferred or changed from the bank booking date.

@@ -9,13 +9,26 @@ namespace Taxora.Api.Migrations;
 public sealed class SupplementalBankPaymentEvidence : Migration
 {
     protected override void Up(MigrationBuilder migrationBuilder) => migrationBuilder.Sql("""
-        ALTER TABLE "BankDocumentLinks" ADD COLUMN "SupplementalPaymentId" uuid NULL
-          REFERENCES "Payments" ("Id") ON DELETE RESTRICT;
+        ALTER TABLE "BankDocumentLinks" ADD COLUMN "SupplementalPaymentId" uuid NULL;
+        ALTER TABLE "BankDocumentLinks" ADD CONSTRAINT "FK_BankDocumentLinks_Payments_SupplementalPaymentId"
+          FOREIGN KEY ("SupplementalPaymentId") REFERENCES "Payments" ("Id") ON DELETE RESTRICT;
         CREATE INDEX "IX_BankDocumentLinks_SupplementalPaymentId" ON "BankDocumentLinks" ("SupplementalPaymentId");
 
         CREATE OR REPLACE FUNCTION taxora_guard_bank_link_manual_history() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
           UPDATE "AccountingDocuments" SET "Revision" = "Revision" WHERE "Id" = NEW."DocumentId";
+          -- A released link is not permission to spend the same bank row
+          -- on another still-active payment. Reattachment to the same ID is fine.
+          UPDATE "BankImportTransactions" SET "RowNumber" = "RowNumber" WHERE "Id" = NEW."TransactionId";
+          IF EXISTS (
+            SELECT 1 FROM "BankDocumentLinks" prior
+            JOIN "PaymentAllocations" a ON a."PaymentId" = prior."SupplementalPaymentId" AND a."ReleasedAt" IS NULL
+            WHERE prior."TransactionId" = NEW."TransactionId"
+              AND prior."SupplementalPaymentId" IS DISTINCT FROM NEW."SupplementalPaymentId"
+          ) THEN
+            RAISE EXCEPTION 'Bank evidence is reserved by an active payment'
+              USING ERRCODE = '23514', CONSTRAINT = 'CK_BankDocumentLinks_ManualPaymentGuard';
+          END IF;
           IF NEW."SupplementalPaymentId" IS NULL THEN
             IF EXISTS (SELECT 1 FROM "ManualPaymentSources" s WHERE s."DocumentId" = NEW."DocumentId") THEN
               RAISE EXCEPTION 'Manual payment history requires source reconciliation'
@@ -24,7 +37,6 @@ public sealed class SupplementalBankPaymentEvidence : Migration
             RETURN NEW;
           END IF;
 
-          UPDATE "BankImportTransactions" SET "RowNumber" = "RowNumber" WHERE "Id" = NEW."TransactionId";
           IF NEW."ReleasedAt" IS NOT NULL OR NOT EXISTS (
             SELECT 1 FROM "AccountingDocuments" d
             JOIN "ManualPaymentSources" s ON s."OrganizationId" = d."OrganizationId"
