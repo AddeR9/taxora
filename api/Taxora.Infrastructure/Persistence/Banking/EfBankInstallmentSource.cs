@@ -50,7 +50,7 @@ public sealed class EfBankInstallmentSource(TaxoraDb db)
                 !OwnerCategoryPolicy.IsSupported(hint.Category) || OwnerCategoryOverride.Describe(doc) is null ||
                 match.TransactionIds.Any(id=>reservedRows.Contains(id) || !reviews.TryGetValue(id,out var r) ||
                     r.Decision!="business" || r.BusinessAmount!=-bank[id].Amount)) continue;
-            result.Add(new(doc.Id,doc.Revision,doc.Supplier!,match.TransactionIds.Select(id=>
+            result.Add(new(doc.Id,doc.Revision,doc.Supplier!,doc.DocumentDate!.Value,today,match.TransactionIds.Select(id=>
                 new BankInstallmentRow(id,reviews[id].Version,bank[id].BookingDate,-bank[id].Amount)).ToArray()));
         }
         return new(true,result);

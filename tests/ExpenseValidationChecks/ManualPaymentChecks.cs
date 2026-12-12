@@ -521,7 +521,7 @@ internal static class ManualPaymentChecks
         var groupB=new BankImportTransaction {BatchId=bankBatch.Id,RowNumber=6,BookingDate=Today,Description="INSTALLMENT FIXTURE AB",Amount=-190m};
         await using(var seed=new TaxoraDb(options))
         {
-            var invoice=BatchDoc(groupDoc,groupRev);invoice.Supplier="INSTALLMENT FIXTURE AB";invoice.GrossAmount=300m;invoice.VatAmount=60m;
+            var invoice=BatchDoc(groupDoc,groupRev);invoice.Supplier="INSTALLMENT FIXTURE AB";invoice.GrossAmount=300m;invoice.VatAmount=60m;invoice.DocumentDate=Today.AddDays(-20);
             seed.AccountingDocuments.Add(invoice);seed.BankImportTransactions.AddRange(groupA,groupB);
             await seed.SaveChangesAsync();
             seed.BankTransactionReviews.AddRange(
@@ -535,7 +535,14 @@ internal static class ManualPaymentChecks
         Check(await installmentUseCase.ExecuteAsync(groupRequest with {Items=[new(groupA.Id,1,Today),new(groupB.Id,2,Today)]},CancellationToken.None)==
             ManualPaymentError.SourceChanged,"stale installment review rejected");
         Check(!await read.PaymentAllocations.AnyAsync(p=>p.DocumentId==groupDoc),"failed group creates no allocations");
+        Check(await installmentUseCase.ExecuteAsync(groupRequest with {Items=[new(groupA.Id,1,Today),new(groupB.Id,1,Today.AddDays(-21))]},CancellationToken.None)==
+            ManualPaymentError.UnsupportedEvidence,"second installment invalid before invoice");
+        Check(!await read.PaymentAllocations.AnyAsync(p=>p.DocumentId==groupDoc) &&
+            !await read.BankDocumentLinks.AnyAsync(p=>p.DocumentId==groupDoc),"late group failure rolls back first installment");
+        groupRequest=groupRequest with {Items=[new(groupA.Id,1,Today.AddDays(-10)),new(groupB.Id,1,Today)]};
         Check(await installmentUseCase.ExecuteAsync(groupRequest,CancellationToken.None)==ManualPaymentError.None,"bank-first group confirmed");
+        Check(await read.Payments.AnyAsync(p=>p.OrganizationId==org && p.Amount==110m && p.PaymentDate==Today.AddDays(-10)),
+            "bank-first group keeps explicitly confirmed date beyond old three-day window");
         Check(await read.PaymentAllocations.CountAsync(p=>p.DocumentId==groupDoc && p.ReleasedAt==null)==2 &&
             await read.BankDocumentLinks.CountAsync(l=>l.DocumentId==groupDoc && l.ReleasedAt==null)==2,
             "bank-first group creates exactly two linked payment identities");

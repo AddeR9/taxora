@@ -65,6 +65,7 @@ export function BankWorkspace({documents,months,refreshVersion,onChanged}:{docum
   const [loadedMonth,setLoadedMonth]=useState('');
   const [loading,setLoading]=useState(false);
   const [installments,setInstallments]=useState<BankInstallmentGroup[]>([]);
+  const [installmentDates,setInstallmentDates]=useState<Record<string,string>>({});
   const [analysis,setAnalysis]=useState('');
   const [overrides,setOverrides]=useState<Record<string,string>>({});
   const [undo,setUndo]=useState<{row:BankRow;month:string}|null>(null);
@@ -85,7 +86,7 @@ export function BankWorkspace({documents,months,refreshVersion,onChanged}:{docum
   const [note,setNote]=useState('');
   const current=months.some(m=>m.month===month)?month:months[0]?.month||'';
   useEffect(()=>{
-    let active=true;setLoadedMonth('');setRows([]);setInstallments([]);setLoading(!!current);
+    let active=true;setLoadedMonth('');setRows([]);setInstallments([]);setInstallmentDates({});setLoading(!!current);
     if(!current)return;
     bankApi.installments(current).then(result=>{if(active)setInstallments(result.groups);}).catch(()=>{if(active)setInstallments([]);});
     bankApi.monthCosts(current).then(result=>{if(active){setRows(result);setLoadedMonth(current);}}).catch(e=>{if(active)setError(message(e));}).finally(()=>{if(active)setLoading(false);});
@@ -129,7 +130,7 @@ export function BankWorkspace({documents,months,refreshVersion,onChanged}:{docum
     onChanged();
   });
   const confirmInstallments=(group:BankInstallmentGroup)=>void run(async()=>{
-    await bankApi.confirmInstallments(group);setInstallments([]);setLoadedMonth('');
+    await bankApi.confirmInstallments(group,installmentDates);setInstallments([]);setLoadedMonth('');
     setNotice('Delbetalningarna har registrerats och kopplats.');onChanged();
   });
   const releaseLink=(id:string)=>void run(async()=>{await bankApi.releaseLink(id);setNotice('Kopplingen har tagits bort.');onChanged();});
@@ -160,9 +161,9 @@ export function BankWorkspace({documents,months,refreshVersion,onChanged}:{docum
           <h3>Matchande delbetalningar</h3>
           {installments.map(group=><div key={group.documentId} className="taxora-match-candidate">
             <div className="taxora-bank-rowhead"><strong>{group.supplier}</strong><strong>{money(group.rows.reduce((sum,r)=>sum+Math.round(r.amount*100),0)/100)}</strong></div>
-            {group.rows.map(r=><div key={r.transactionId}>{r.bookingDate} · {money(r.amount)}</div>)}
-            <small>Kontrollera att alla rader avser fakturan och att bankdatumen är faktiska betalningsdatum.</small>
-            <div className="taxora-bank-choices"><a href={'/api/accounting-documents/'+encodeURIComponent(group.documentId)+'/original'} download>Visa original</a><button type="button" className="taxora-doc-primary taxora-doc-confirm" disabled={disabled} onClick={()=>confirmInstallments(group)}>Bekräfta {group.rows.length} delbetalningar</button></div>
+            {group.rows.map(r=><div key={r.transactionId}><small>Bankdatum {r.bookingDate} · {money(r.amount)}</small><label>Betalningsdatum<input type="date" min={group.documentDate} max={group.latestPaymentDate} value={installmentDates[r.transactionId]??r.bookingDate} disabled={disabled} onChange={e=>setInstallmentDates(old=>({...old,[r.transactionId]:e.target.value}))}/></label></div>)}
+            <small>Kontrollera att alla rader avser fakturan. Du kan ändra faktiskt betalningsdatum (högst 30 dagar från bankdatumet).</small>
+            <div className="taxora-bank-choices"><a href={'/api/accounting-documents/'+encodeURIComponent(group.documentId)+'/original'} download>Visa original</a><button type="button" className="taxora-doc-primary taxora-doc-confirm" disabled={disabled||group.rows.some(r=>{const d=installmentDates[r.transactionId]??r.bookingDate;return !d||d<group.documentDate||d>group.latestPaymentDate||Math.abs(Date.parse(d)-Date.parse(r.bookingDate))>30*86400000;})} onClick={()=>confirmInstallments(group)}>Bekräfta {group.rows.length} delbetalningar</button></div>
           </div>)}
         </section>}
         {(matchQueue.ready.length>0||matchQueue.pending.length>0)&&<section className="taxora-match-queue" aria-label="Matchande underlag">
