@@ -121,13 +121,15 @@ public sealed class EfAccountingWorkspaceStore(DbContextOptions<TaxoraDb> option
                 await db.PostingProposals.AnyAsync(p => p.OrganizationId == request.OrganizationId &&
                     p.EventId == eventRow.Id, ct))
                 return new(AccountingWorkspaceError.AlreadyExists);
-            // Do not promote generic/legacy or bank-linked events until their
-            // own source lifecycles have been reconciled.
+            // Legacy bank links are a different source lifecycle. Supplemental
+            // links may support this exact payment; released evidence is history.
             if (!await db.ManualPaymentSources.AnyAsync(s => s.OrganizationId == request.OrganizationId &&
                 s.PaymentId == eventRow.PaymentId && s.DocumentId == doc.Id && s.DocumentRevision == doc.Revision, ct) ||
                 !await db.PaymentAllocations.AnyAsync(a => a.OrganizationId == request.OrganizationId &&
                     a.Id == eventRow.AllocationId && a.ReleasedAt == null, ct) ||
-                await db.BankDocumentLinks.AnyAsync(l => l.DocumentId == doc.Id, ct))
+                await db.BankDocumentLinks.AnyAsync(l => l.DocumentId == doc.Id &&
+                    (l.SupplementalPaymentId == null ||
+                     (l.ReleasedAt == null && l.SupplementalPaymentId != eventRow.PaymentId)), ct))
                 return new(AccountingWorkspaceError.InvalidProposal);
 
             var period = AccountingWorkspaceMapper.ToDomain(row, AccountingWorkspaceMapper.ToDomain(year));
