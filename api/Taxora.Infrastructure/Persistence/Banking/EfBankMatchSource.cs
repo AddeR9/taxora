@@ -64,7 +64,7 @@ public sealed class EfBankMatchSource(TaxoraDb db)
             return new BankMatchDocument(d.Id,d.DocumentDate,d.Supplier!,hint?.IsTestDocument==true?0m:d.GrossAmount!.Value,due,
                 d.Kind=="invoice"&&d.PostingHintState is (null or "done")?d.Period:null,
                 DocumentAssessment.ProposePayment(d,today)?.ProposedPaymentDate);
-        })):new Dictionary<Guid,BankMatchHint>();
+        })).ToDictionary(x=>x.Key,x=>x.Value):new Dictionary<Guid,BankMatchHint>();
         var supplemental = new Dictionary<Guid,RecordedPaymentMatch>();
         // Include existing settlements in ambiguity detection, then suppress their
         // legacy suggestions. Match recorded allocations by payment identity.
