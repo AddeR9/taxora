@@ -32,7 +32,7 @@ public static class BankImportEndpoints
     public sealed record LinkInput(Guid TransactionId,int ReviewVersion,Guid DocumentId,Guid DocumentRevision);
     public sealed record LinkRequest(LinkInput[]? Links,bool Confirmed);
     public sealed record ReleaseInput(Guid LinkId,bool Confirmed);
-    public sealed record AttachPaymentInput(Guid TransactionId,int ReviewVersion,Guid DocumentId,Guid DocumentRevision,Guid PaymentId,bool Confirmed);
+    public sealed record AttachPaymentInput(Guid TransactionId,int ReviewVersion,Guid DocumentId,Guid DocumentRevision,Guid PaymentId,bool Confirmed,DateOnly? ConfirmedPaymentDate = null);
     public sealed record ReviewRequest(ReviewInput[]? Rows, bool Confirmed);
     public sealed record ManualInput(Guid Id, DateOnly ExpenseDate, string? Merchant, decimal Amount, string? Category, string? Payment, Guid? DocumentId, string? Note, bool Confirmed);
     private static BankReviewInput[]? ReviewRows(ReviewRequest input) =>
@@ -375,7 +375,7 @@ public static class BankImportEndpoints
                     var r=latest.GetValueOrDefault(row.Id);
                     if(r!=null && r.Decision!="unreviewed" && (r.Decision!="business" || r.BusinessAmount!=-row.Amount))
                         return new {state="none",documentId=(Guid?)null,documentRevision=(Guid?)null,linkId=(Guid?)null};
-                    return new {state=hint.State,documentId=id,documentRevision=(Guid?)revisions[docId],linkId=(Guid?)null,matchBasis=hint.MatchBasis,paymentId=(Guid?)paymentId};
+                    return new {state=hint.State,documentId=id,documentRevision=(Guid?)revisions[docId],linkId=(Guid?)null,matchBasis=hint.MatchBasis,paymentId=(Guid?)paymentId,confirmedPaymentDate=candidates.SupplementalPaymentDates[docId]};
                 }
                 return new {state=hint.State,documentId=id,documentRevision=id.HasValue&&revisions.TryGetValue(id.Value,out var revision)?(Guid?)revision:null,linkId=(Guid?)null,matchBasis=hint.MatchBasis};
             }
@@ -421,7 +421,7 @@ public static class BankImportEndpoints
             if (!await csrf.IsRequestValidAsync(http)) return Results.BadRequest();
             var useCase = new AttachBankPaymentEvidence(new EfBankPaymentEvidenceStore(options),TimeProvider.System);
             var result = await useCase.ExecuteAsync(new(owner.Value.Organization,owner.Value.User,input.TransactionId,
-                input.ReviewVersion,input.DocumentId,input.DocumentRevision,input.PaymentId,Guid.NewGuid(),input.Confirmed),ct);
+                input.ReviewVersion,input.DocumentId,input.DocumentRevision,input.PaymentId,Guid.NewGuid(),input.Confirmed,input.ConfirmedPaymentDate),ct);
             return result switch
             {
                 AttachBankEvidenceError.None => Results.Ok(new {count=1}),

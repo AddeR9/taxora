@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Taxora.Api.Accounting;
 using Taxora.Api.Data;
 using Taxora.Application.Banking;
+using Taxora.Infrastructure.Persistence.Payments;
 using static Taxora.Api.Accounting.BankTransactionQueries;
 
 namespace Taxora.Infrastructure.Persistence.Banking;
@@ -33,8 +34,12 @@ public sealed class EfBankMatchSource(TaxoraDb db)
                 where a.OrganizationId == org && p.OrganizationId == org && ids.Contains(a.DocumentId) &&
                     a.ReleasedAt == null && a.Direction == 0 && p.Direction == 0 &&
                     p.EvidenceId == p.Id && a.Amount == p.Amount &&
-                    !db.AccountingEvents.Any(e => e.OrganizationId == org && e.DocumentId == a.DocumentId) &&
-                    !db.BankDocumentLinks.Any(l => l.DocumentId == a.DocumentId && l.SupplementalPaymentId == null)
+                    !db.AccountingEvents.Any(e => e.OrganizationId == org && e.DocumentId == a.DocumentId &&
+                        db.PaymentAllocations.Any(x=>x.OrganizationId==org && x.Id==e.AllocationId && x.ReleasedAt==null)) &&
+                    !db.BankDocumentLinks.Any(l => l.DocumentId == a.DocumentId && l.SupplementalPaymentId == null &&
+                        (l.ReleasedAt==null || !db.BankDocumentLinks.Any(s=>s.DocumentId==l.DocumentId &&
+                            s.TransactionId==l.TransactionId && s.DocumentRevision==l.DocumentRevision &&
+                            s.ReviewVersion==l.ReviewVersion && s.SupplementalPaymentId!=null && s.ConfirmedAt>=l.ReleasedAt)))
                 select new { a.DocumentId, a.DocumentRevision, a.PaymentId, p.PaymentDate, a.Amount })
                 .Take(5001).ToListAsync(ct);
             if (active.Count > 5000) return new(new Dictionary<Guid,BankMatchHint>(),new Dictionary<Guid,Guid>(),false);
@@ -72,13 +77,14 @@ public sealed class EfBankMatchSource(TaxoraDb db)
                 .ToListAsync(ct)).ToHashSet();
             var bankDates = payments.ToDictionary(p => p.Id, p => p.BookingDate);
             matches = matches.Where(m => m.Value.DocumentId is not Guid id || !settled.Contains(id) ||
-                    (manual.TryGetValue(id,out var p) && bankDates[m.Key] == p.PaymentDate))
+                    (manual.TryGetValue(id,out var p) && Math.Abs(bankDates[m.Key].DayNumber-p.PaymentDate.DayNumber)<=BankDocumentMatching.WindowDays))
                 .ToDictionary(m => m.Key,m => m.Value.DocumentId is Guid id && manual.ContainsKey(id)
                     ? m.Value with { MatchBasis = "manual_payment" } : m.Value);
         }
         return new(matches,documents.ToDictionary(d=>d.Id,d=>d.Revision),matchAvailable)
         {
-            SupplementalPayments = manual.ToDictionary(p=>p.Key,p=>p.Value.PaymentId)
+            SupplementalPayments = manual.ToDictionary(p=>p.Key,p=>p.Value.PaymentId),
+            SupplementalPaymentDates = manual.ToDictionary(p=>p.Key,p=>p.Value.PaymentDate)
         };
     }
 }

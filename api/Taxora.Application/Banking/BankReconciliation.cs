@@ -8,6 +8,7 @@ public sealed record BankMatchCandidates(IReadOnlyDictionary<Guid, BankMatchHint
     IReadOnlyDictionary<Guid, Guid> Revisions, bool Available)
 {
     public IReadOnlyDictionary<Guid, Guid> SupplementalPayments { get; init; } = new Dictionary<Guid, Guid>();
+    public IReadOnlyDictionary<Guid, DateOnly> SupplementalPaymentDates { get; init; } = new Dictionary<Guid, DateOnly>();
 }
 public sealed record BankLinkEvidence(IReadOnlyDictionary<Guid, BankLinkReview> Reviews, BankMatchCandidates Candidates);
 public enum BankLinkError { None, InvalidRequest, NotFound, LinkChanged, IndividualReviewRequired }

@@ -52,3 +52,5 @@ Bank-first pilot: an existing current full-business legacy link can be explicitl
 
 
 Extended pilot: explicit active-allocation snapshots permit owner-confirmed partial amounts without over-allocation or replay from stale UI. Bank-first confirmation permits a bounded three-day difference between actual payment and booking date, retaining both dates. Explicit cancellation of a single unposted internal event is represented by its allocation release audit; original event remains stored, new proposals cannot use released allocations. Existing proposals, locked periods and multiple active events require a separate correction workflow. Partial bank reconciliation and statutory journal reversal remain outside this increment.
+
+Manual-first attachment also allows up to three days' difference when the owner explicitly confirms the previously recorded payment date. Without that date, an exact booking-date match remains mandatory. Neither evidence date is overwritten.

@@ -2,7 +2,7 @@ namespace Taxora.Application.Payments;
 
 public enum AttachBankEvidenceError { None, InvalidRequest, NotAuthorized, NotFound, SourceChanged, Conflict }
 public sealed record AttachBankEvidenceRequest(Guid OrganizationId, Guid ActorId, Guid TransactionId,
-    int ReviewVersion, Guid DocumentId, Guid DocumentRevision, Guid PaymentId, Guid LinkId, bool Confirmed);
+    int ReviewVersion, Guid DocumentId, Guid DocumentRevision, Guid PaymentId, Guid LinkId, bool Confirmed, DateOnly? ConfirmedPaymentDate = null);
 
 public interface IBankPaymentEvidenceStore
 {
@@ -19,7 +19,8 @@ public sealed class AttachBankPaymentEvidence(IBankPaymentEvidenceStore store, T
         if (!request.Confirmed || request.OrganizationId == Guid.Empty || request.ActorId == Guid.Empty ||
             request.TransactionId == Guid.Empty || request.DocumentId == Guid.Empty ||
             request.DocumentRevision == Guid.Empty || request.PaymentId == Guid.Empty ||
-            request.LinkId == Guid.Empty || request.ReviewVersion <= 0 || now == default)
+            request.LinkId == Guid.Empty || request.ReviewVersion <= 0 || now == default ||
+            (request.ConfirmedPaymentDate is DateOnly date && !PaymentEvidenceDate.IsValid(date,now)))
             return Task.FromResult(AttachBankEvidenceError.InvalidRequest);
         return store.AttachAsync(request, now, ct);
     }

@@ -41,7 +41,7 @@ public sealed class EfBankPaymentEvidenceStore(DbContextOptions<TaxoraDb> option
                     l.SupplementalPaymentId != null && l.SupplementalPaymentId != request.PaymentId &&
                     db.PaymentAllocations.Any(a => a.PaymentId == l.SupplementalPaymentId && a.ReleasedAt == null),ct))
                 return AttachBankEvidenceError.SourceChanged;
-            // Full, unambiguous exact-date candidates only. The previously confirmed
+            // Full, unambiguous candidates within a bounded date window only. The previously confirmed
             // payment date is not inferred or changed from the bank booking date.
             var start = new DateOnly(bank.BookingDate.Year,bank.BookingDate.Month,1);
             if (start.Year < 2000 || start.Year >= 9999) return AttachBankEvidenceError.SourceChanged;
@@ -49,7 +49,9 @@ public sealed class EfBankPaymentEvidenceStore(DbContextOptions<TaxoraDb> option
             if (!candidates.Available || !candidates.Matches.TryGetValue(bank.Id,out var match) ||
                 match.State != "suggested" || match.MatchBasis != "manual_payment" || match.DocumentId != request.DocumentId ||
                 !candidates.SupplementalPayments.TryGetValue(request.DocumentId,out var paymentId) ||
-                paymentId != request.PaymentId)
+                paymentId != request.PaymentId ||
+                !candidates.SupplementalPaymentDates.TryGetValue(request.DocumentId,out var actualDate) ||
+                (request.ConfirmedPaymentDate ?? bank.BookingDate) != actualDate)
                 return AttachBankEvidenceError.SourceChanged;
             db.BankDocumentLinks.Add(new BankDocumentLink
             {

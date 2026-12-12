@@ -260,7 +260,10 @@ internal static class ManualPaymentChecks
         Check(releasedLink.ReleasedAt != null && releasedLink.ReleasedByUserId == owner &&
             releasedLink.SupplementalPaymentId == req.PaymentId, "correction atomically releases and preserves old bank evidence");
         Check(await Attach(attachRequest with { LinkId = Guid.NewGuid(), PaymentId = winner.PaymentId!.Value }) ==
-            AttachBankEvidenceError.SourceChanged, "different recorded payment date cannot reuse bank evidence");
+            AttachBankEvidenceError.SourceChanged, "different recorded payment date requires explicit confirmation");
+        Check(await Attach(attachRequest with { LinkId=Guid.NewGuid(), PaymentId=winner.PaymentId!.Value,
+            ConfirmedPaymentDate=correction.PaymentDate })==AttachBankEvidenceError.None,
+            "explicit bounded date difference supplements corrected payment");
         var original = await read.PaymentAllocations.AsNoTracking().SingleAsync(a => a.Id == req.AllocationId);
         Check(original.ReleasedBy == owner && original.ReleasedAt != null && original.ConfirmedBy == owner &&
             original.Amount == 100m, "original allocation retained with release audit");
@@ -314,6 +317,8 @@ internal static class ManualPaymentChecks
         Check((await SaveCash(cashReq with { DeductibleVat = 21m })).Error == AccountingWorkspaceError.InvalidProposal,
             "cash proposal cannot invent VAT");
         Check((await SaveCash(cashReq)).Error == AccountingWorkspaceError.None, "cash expense proposal saved");
+        Check((await Undo(undoRequest with {AllocationId=again.AllocationId,ExpectedEventId=eventId})).Error==ManualPaymentError.EventRegistered,
+            "confirmed proposal cannot be cancelled by payment correction");
         Check((await SaveCash(cashReq with { PostingId = Guid.NewGuid() })).Error == AccountingWorkspaceError.AlreadyExists,
             "cash document cannot be recognized twice");
         var cashPosting = await read.PostingProposals.AsNoTracking().SingleAsync(p => p.Id == cashReq.PostingId);
@@ -416,7 +421,9 @@ internal static class ManualPaymentChecks
         }
         Check((await Register(reverse)).Error==ManualPaymentError.AlreadyRegistered,"bank-first requires explicit source identity");
         Check((await Register(reverse with {ExpectedBankLinkId=Guid.NewGuid()})).Error==ManualPaymentError.SourceChanged,"stale bank link rejected");
-        Check((await Register(reverse with {ExpectedBankLinkId=legacy.Id})).Error==ManualPaymentError.None,"bank-first payment registered");
+        Check((await Register(reverse with {ExpectedBankLinkId=legacy.Id,PaymentDate=Today.AddDays(-1)})).Error==ManualPaymentError.None,"bank-first payment registered with explicit differing date");
+        Check((await read.Payments.AsNoTracking().SingleAsync(p=>p.Id==reverse.PaymentId)).PaymentDate==Today.AddDays(-1),
+            "actual payment date is not overwritten by booking date");
         var reverseLinks=await read.BankDocumentLinks.AsNoTracking().Where(l=>l.DocumentId==reverseDoc).ToListAsync();
         Check(reverseLinks.Count==2 && reverseLinks.Single(l=>l.Id==legacy.Id).ReleasedAt!=null &&
             reverseLinks.Single(l=>l.ReleasedAt==null).SupplementalPaymentId==reverse.PaymentId &&
