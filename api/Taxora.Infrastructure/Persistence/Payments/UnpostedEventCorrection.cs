@@ -12,6 +12,10 @@ internal static class UnpostedEventCorrection
         if (now < value.RegisteredAt) return new(false,null,false);
         var proposal = await db.PostingProposals.AsNoTracking().SingleOrDefaultAsync(p=>
             p.OrganizationId==value.OrganizationId && p.EventId==value.Id,ct);
+        // Definitive journal entries must use a correction voucher, not draft cancellation.
+        if (await db.JournalEntries.AnyAsync(j => j.OrganizationId == value.OrganizationId &&
+            j.EventId == value.Id, ct))
+            return new(false, proposal?.Id, false);
         var eventLocked = await (from y in db.FiscalYears
             join p in db.FiscalPeriods on y.Id equals p.FiscalYearId
             where y.OrganizationId==value.OrganizationId && p.OrganizationId==value.OrganizationId &&
@@ -39,6 +43,9 @@ internal static class UnpostedEventCorrection
             p.Revision==proposal.PeriodRevision && p.LockedAt==null)
             .ExecuteUpdateAsync(s=>s.SetProperty(p=>p.Revision,p=>p.Revision),ct);
         if(admitted!=1) return false;
+        // Registration and cancellation coordinate on the same period row.
+        if (await db.JournalEntries.AnyAsync(j => j.OrganizationId == value.OrganizationId &&
+            j.EventId == value.Id, ct)) return false;
         return await db.PostingProposals.Where(p=>p.OrganizationId==value.OrganizationId &&
             p.Id==id && p.CancelledAt==null)
             .ExecuteUpdateAsync(s=>s.SetProperty(p=>p.CancelledAt,(DateTimeOffset?)now)
