@@ -64,6 +64,8 @@ public sealed class EfAccountingWorkspaceStore(DbContextOptions<TaxoraDb> option
             var year = await ReadYear(db, request.OrganizationId, request.FiscalYearId, ct);
             var row = await ReadPeriod(db, request.OrganizationId, request.FiscalYearId, request.Month, ct);
             if (eventRow is null || year is null || row is null) return new(AccountingWorkspaceError.NotFound);
+            if (!await db.PaymentAllocations.AnyAsync(a=>a.OrganizationId==request.OrganizationId &&
+                a.Id==eventRow.AllocationId && a.ReleasedAt==null,ct)) return new(AccountingWorkspaceError.InvalidProposal);
             if (await db.PostingProposals.AnyAsync(p => p.OrganizationId == request.OrganizationId &&
                 p.EventId == request.EventId, ct)) return new(AccountingWorkspaceError.AlreadyExists);
 
@@ -118,7 +120,8 @@ public sealed class EfAccountingWorkspaceStore(DbContextOptions<TaxoraDb> option
 
             // One ordinary full recognition per document in this limited path.
             if (await db.AccountingEvents.AnyAsync(e => e.OrganizationId == request.OrganizationId &&
-                e.DocumentId == doc.Id && e.Id != eventRow.Id, ct) ||
+                e.DocumentId == doc.Id && e.Id != eventRow.Id &&
+                db.PaymentAllocations.Any(a=>a.OrganizationId==request.OrganizationId && a.Id==e.AllocationId && a.ReleasedAt==null), ct) ||
                 await db.PostingProposals.AnyAsync(p => p.OrganizationId == request.OrganizationId &&
                     p.EventId == eventRow.Id, ct))
                 return new(AccountingWorkspaceError.AlreadyExists);

@@ -10,7 +10,8 @@ namespace Taxora.Infrastructure.Persistence.Payments;
 // assumptions never enter the portal. A suggestion is not a recorded payment.
 public sealed record DocumentPaymentDetails(Guid Revision, string Kind, DateOnly? PaymentDate = null,
     decimal? Amount = null, bool CanRegister = false, Guid? EditableAllocationId = null,
-    decimal? GrossAmount = null, DateOnly? EarliestPaymentDate = null, DateOnly? LatestPaymentDate = null, Guid? ExpectedBankLinkId = null);
+    decimal? GrossAmount = null, DateOnly? EarliestPaymentDate = null, DateOnly? LatestPaymentDate = null, Guid? ExpectedBankLinkId = null, IReadOnlyList<RecordedPaymentItem>? Payments = null, decimal? RemainingAmount = null);
+public sealed record RecordedPaymentItem(Guid AllocationId, DateOnly PaymentDate, decimal Amount, Guid? CorrectableEventId = null, bool CanEdit = true);
 
 public static class DocumentPaymentDetailsQuery
 {
@@ -41,7 +42,7 @@ public static class DocumentPaymentDetailsQuery
         var eligible = allowWrites && OwnerCategoryPolicy.IsSupported(hint.Category) &&
             OwnerCategoryOverride.Describe(doc) is not null && doc.DocumentDate is DateOnly issue && issue <= today &&
             !await BankFirstPaymentEvidence.Unconverted(db,doc.Id).AnyAsync(ct) &&
-            !await db.AccountingEvents.AnyAsync(e => e.OrganizationId == doc.OrganizationId && e.DocumentId == doc.Id, ct);
+            doc.Status=="needs_review" && doc.PostingJson==null && doc.ReviewedAt==null;
         DocumentPaymentDetails Writable(DocumentPaymentDetails details, Guid? activeId = null) =>
             details with { CanRegister = activeId is null, EditableAllocationId = activeId, GrossAmount = gross,
                 EarliestPaymentDate = doc.DocumentDate, LatestPaymentDate = today };
@@ -92,8 +93,8 @@ public static class DocumentPaymentDetailsQuery
                 return Empty();
             var active = allocations.Where(a => a.IsActive).ToArray();
             var editable = false;
-            if (eligible && active.Length <= 1 && allocations.All(a => a.Amount.Value == gross) &&
-                ids.Length == allocations.Length && payments.Values.All(p => p.EvidenceId == p.Id && p.Amount.Value == gross))
+            if (eligible && allocations.All(a => a.Amount.Value == payments[a.PaymentId].Amount.Value) &&
+                ids.Length == allocations.Length && payments.Values.All(p => p.EvidenceId == p.Id && p.Amount.Value <= gross))
             {
                 var manual = await db.ManualPaymentSources.AsNoTracking().Where(s => s.OrganizationId == doc.OrganizationId &&
                     s.DocumentId == doc.Id).Select(s => new { s.PaymentId, s.DocumentRevision }).ToListAsync(ct);
@@ -102,11 +103,31 @@ public static class DocumentPaymentDetailsQuery
             }
             if (assessment.Status == PaymentStatus.Unknown)
                 return editable ? Writable(Empty()) : Empty();
-            if (assessment.Status != PaymentStatus.Paid) return Empty();
+            if (assessment.Status is not (PaymentStatus.Paid or PaymentStatus.PartiallyPaid)) return Empty();
             var dates = active.Select(a => payments[a.PaymentId].PaymentDate).Distinct().ToArray();
-            if (dates.Length != 1) return Empty();
-            var recorded = new DocumentPaymentDetails(doc.Revision,"recorded",dates[0],assessment.ConfirmedAmount);
-            return editable && active.Length == 1 ? Writable(recorded,active[0].Id) : recorded;
+            var recorded = new DocumentPaymentDetails(doc.Revision,"recorded",
+                dates.Length==1?dates[0]:null,assessment.ConfirmedAmount);
+            var activeEvents = await db.AccountingEvents.AsNoTracking().Where(e=>e.OrganizationId==doc.OrganizationId &&
+                e.DocumentId==doc.Id && db.PaymentAllocations.Any(a=>a.OrganizationId==doc.OrganizationId &&
+                    a.Id==e.AllocationId && a.ReleasedAt==null)).ToListAsync(ct);
+            if (!editable)
+                return active.Length==1 && assessment.Status==PaymentStatus.Paid ? recorded :
+                    recorded with {RemainingAmount=assessment.UnallocatedAmount};
+            // Existing full-payment clients keep their single-allocation view.
+            if (activeEvents.Count==0 && active.Length==1 && assessment.Status==PaymentStatus.Paid)
+                return Writable(recorded,active[0].Id);
+            var items = new List<RecordedPaymentItem>();
+            foreach (var allocation in active)
+            {
+                var value=activeEvents.SingleOrDefault(e=>e.AllocationId==allocation.Id);
+                var correctable=activeEvents.Count==0 || (activeEvents.Count==1 && value!=null &&
+                    await UnpostedEventCorrection.CanCorrectAsync(db,value,DateTimeOffset.UtcNow,ct));
+                items.Add(new(allocation.Id,payments[allocation.PaymentId].PaymentDate,allocation.Amount.Value,
+                    correctable?value?.Id:null,correctable));
+            }
+            return Writable(recorded) with {CanRegister=assessment.UnallocatedAmount>0 && activeEvents.Count==0 && history.Count<200,
+                Payments=items.OrderBy(i=>i.PaymentDate).ThenBy(i=>i.AllocationId).ToArray(),
+                RemainingAmount=assessment.UnallocatedAmount};
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or OverflowException)
         { return Empty(); }

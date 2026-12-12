@@ -425,6 +425,36 @@ internal static class ManualPaymentChecks
         Check((await Undo(new(org,owner,reverseDoc,reverseRev,reverse.AllocationId,true))).Error==ManualPaymentError.None,
             "bank-first payment can be undone");
         Check(!await read.BankDocumentLinks.AnyAsync(l=>l.DocumentId==reverseDoc && l.ReleasedAt==null),"bank-first undo releases supplemental link");
+        var partialDoc=Guid.NewGuid();var partialRev=Guid.NewGuid();
+        await using(var seed=new TaxoraDb(options))
+        {
+            seed.AccountingDocuments.Add(BatchDoc(partialDoc,partialRev));
+            await seed.SaveChangesAsync();
+        }
+        var part=req with {DocumentId=partialDoc,DocumentRevision=partialRev,PaymentId=Guid.NewGuid(),
+            AllocationId=Guid.NewGuid(),Amount=40m,ExpectedActiveAllocationIds=[]};
+        Check((await Register(part)).Error==ManualPaymentError.None,"explicit partial payment");
+        var remainder=part with {PaymentId=Guid.NewGuid(),AllocationId=Guid.NewGuid(),Amount=60m,
+            ExpectedActiveAllocationIds=[part.AllocationId]};
+        Check((await Register(remainder with {ExpectedActiveAllocationIds=[]})).Error==ManualPaymentError.SourceChanged,
+            "stale partial snapshot rejected");
+        Check((await Register(remainder with {Amount=61m})).Error==ManualPaymentError.UnsupportedEvidence,"overpayment rejected");
+        Check((await Register(remainder)).Error==ManualPaymentError.None,"remaining partial payment");
+        await using(var q=new TaxoraDb(options))
+        {
+            var details=await DocumentPaymentDetailsQuery.ReadAsync(q,org,partialDoc,Today,CancellationToken.None,true);
+            Check(details?.Amount==100m && details.Payments?.Count==2 && details.RemainingAmount==0m,"partial payments projected individually");
+        }
+        var partialEventId=Guid.NewGuid();
+        Check((await registerEvent.ExecuteAsync(new(org,owner,part.AllocationId,partialRev,partialEventId,true),
+            CancellationToken.None)).Error==AccountingEventRegistrationError.None,"unposted partial event registered");
+        Check((await Undo(new(org,owner,partialDoc,partialRev,part.AllocationId,true,partialEventId))).Error==ManualPaymentError.None,
+            "explicit correction cancels unposted event via allocation release");
+        Check(await read.AccountingEvents.AnyAsync(e=>e.Id==partialEventId) &&
+            await read.PaymentAllocations.AnyAsync(a=>a.Id==part.AllocationId && a.ReleasedAt!=null),
+            "event and correction history preserved");
+        Check((await Undo(new(org,owner,partialDoc,partialRev,part.AllocationId,true,partialEventId))).Error!=ManualPaymentError.None,
+            "event cannot be corrected twice");
         Console.WriteLine("Manual owner payment persistence, correction and batch checks passed.");
     }
 }

@@ -49,3 +49,6 @@ A unique full business bank debit may be linked to an already registered manual 
 
 
 Bank-first pilot: an existing current full-business legacy link can be explicitly confirmed from payment details using its exact link ID and booking date. Registration atomically creates one owner-attested payment, releases the old link and appends supplemental evidence. The booking date is not automatically recognized. Undo preserves both link records. Other dates, stale/ambiguous links and already imported settlements remain blocked.
+
+
+Extended pilot: explicit active-allocation snapshots permit owner-confirmed partial amounts without over-allocation or replay from stale UI. Bank-first confirmation permits a bounded three-day difference between actual payment and booking date, retaining both dates. Explicit cancellation of a single unposted internal event is represented by its allocation release audit; original event remains stored, new proposals cannot use released allocations. Existing proposals, locked periods and multiple active events require a separate correction workflow. Partial bank reconciliation and statutory journal reversal remain outside this increment.
