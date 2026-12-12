@@ -37,7 +37,8 @@ export function PaymentDetailsPanel({id,revision,onClose,refresh,onChanged}:{id:
     !!details.earliestPaymentDate && !!details.latestPaymentDate;
   const limit=details?.expectedBankLinkId?details.grossAmount!:editing?(selectedPayment?.amount??details?.grossAmount??0)+(details?.remainingAmount??0):details?.remainingAmount??details?.grossAmount??0;
   const numericAmount=Number(amount.replace(',','.'));
-  const validDate=canWrite && !!date && date>=details!.earliestPaymentDate! && date<=details!.latestPaymentDate!;
+  const dayDifference=details?.expectedBankLinkId&&details.paymentDate&&date?Math.abs(Date.parse(date)-Date.parse(details.paymentDate))/86400000:0;
+  const validDate=canWrite && !!date && date>=details!.earliestPaymentDate! && date<=details!.latestPaymentDate! && dayDifference<=3;
   const validAmount=Number.isFinite(numericAmount)&&numericAmount>0&&numericAmount<=limit&&Math.abs(numericAmount*100-Math.round(numericAmount*100))<0.000001;
 
   const reload=()=>{
@@ -45,7 +46,7 @@ export function PaymentDetailsPanel({id,revision,onClose,refresh,onChanged}:{id:
   };
   const submit=async(undo=false, item?:NonNullable<DocumentPaymentDetails['payments']>[number])=>{
     const undoId=item?.allocationId??targetId;
-    if(!details || pending.current || (undo ? !undoId||!(item?.canEdit??canWrite) : !canWrite||!validDate||!validAmount))return;
+    if(!details || failed || pending.current || (undo ? !undoId||!(item?.canEdit??canWrite) : !canWrite||!validDate||!validAmount))return;
     pending.current=true;setBusy(true);setMessage('');
     try {
       if(undo) await undoDocumentPayment(id,revision,undoId!,item?.correctableEventId??selectedPayment?.correctableEventId);

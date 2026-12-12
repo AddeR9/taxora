@@ -462,6 +462,15 @@ internal static class ManualPaymentChecks
             "event and correction history preserved");
         Check((await Undo(new(org,owner,partialDoc,partialRev,part.AllocationId,true,partialEventId))).Error!=ManualPaymentError.None,
             "event cannot be corrected twice");
+        var replacementPart=part with {PaymentId=Guid.NewGuid(),AllocationId=Guid.NewGuid(),
+            ExpectedActiveAllocationIds=[remainder.AllocationId]};
+        Check((await Register(replacementPart)).Error==ManualPaymentError.None,"cancelled event does not block replacement payment");
+        var cancelledProposal = new SavePostingProposalRequest(org,owner,partialEventId,Guid.NewGuid(),fiscalYearId,
+            cashPeriod.Month,cashPeriod.Revision,Today,"test-cancelled-event",[
+                new Taxora.Domain.Accounting.PostingLine("5613",Taxora.Domain.Accounting.PostingSide.Debit,new SekAmount(40m)),
+                new Taxora.Domain.Accounting.PostingLine("1930",Taxora.Domain.Accounting.PostingSide.Credit,new SekAmount(40m))],true);
+        Check((await workspace.SaveProposalAsync(cancelledProposal,CancellationToken.None)).Error==AccountingWorkspaceError.InvalidProposal,
+            "cancelled event cannot create a posting proposal");
         Console.WriteLine("Manual owner payment persistence, correction and batch checks passed.");
     }
 }

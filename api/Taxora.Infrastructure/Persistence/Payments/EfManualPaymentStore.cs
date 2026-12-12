@@ -160,13 +160,15 @@ public sealed class EfManualPaymentStore(DbContextOptions<TaxoraDb> options) : I
             .ToListAsync(ct);
         // Only an explicitly targeted unposted event may be cancelled. Its
         // immutable snapshot remains; the allocation's release is its audit marker.
-        if (events.Count != 0)
+        var targetEvent = events.SingleOrDefault(e=>e.AllocationId==expectedAllocationId);
+        if (targetEvent is not null)
         {
-            if (events.Count != 1 || events[0].Id != expectedEventId || events[0].AllocationId != expectedAllocationId ||
-                !await UnpostedEventCorrection.CanCorrectAsync(db,events[0],now,ct))
+            if (targetEvent.Id != expectedEventId || !await UnpostedEventCorrection.CanCorrectAsync(db,targetEvent,now,ct))
                 return new(ManualPaymentError.EventRegistered);
         }
         else if (expectedEventId.HasValue) return new(ManualPaymentError.SourceChanged);
+        else if (events.Count != 0 && expectedAllocationId is null && registration?.ExpectedActiveAllocationIds is null)
+            return new(ManualPaymentError.EventRegistered);
 
         var byPayment = payments.ToDictionary(p => p.Id, PaymentPersistenceMapper.ToDomain);
         var history = rows.Select(r => PaymentPersistenceMapper.ToDomain(r, byPayment[r.PaymentId], settlement)).ToList();

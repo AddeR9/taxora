@@ -120,12 +120,12 @@ public static class DocumentPaymentDetailsQuery
             foreach (var allocation in active)
             {
                 var value=activeEvents.SingleOrDefault(e=>e.AllocationId==allocation.Id);
-                var correctable=activeEvents.Count==0 || (activeEvents.Count==1 && value!=null &&
-                    await UnpostedEventCorrection.CanCorrectAsync(db,value,DateTimeOffset.UtcNow,ct));
+                var correctable=value==null ||
+                    await UnpostedEventCorrection.CanCorrectAsync(db,value,DateTimeOffset.UtcNow,ct);
                 items.Add(new(allocation.Id,payments[allocation.PaymentId].PaymentDate,allocation.Amount.Value,
                     correctable?value?.Id:null,correctable));
             }
-            return Writable(recorded) with {CanRegister=assessment.UnallocatedAmount>0 && activeEvents.Count==0 && history.Count<200,
+            return Writable(recorded) with {CanRegister=assessment.UnallocatedAmount>0 && history.Count<200,
                 Payments=items.OrderBy(i=>i.PaymentDate).ThenBy(i=>i.AllocationId).ToArray(),
                 RemainingAmount=assessment.UnallocatedAmount};
         }
