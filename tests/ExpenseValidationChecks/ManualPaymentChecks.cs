@@ -516,6 +516,30 @@ internal static class ManualPaymentChecks
         Check(await read.LockedPaymentCorrections.AnyAsync(c=>c.Id==lockedRequest.RequestId) &&
             await read.PaymentAllocations.AnyAsync(a=>a.Id==remainder.AllocationId && a.ReleasedAt==null),
             "request preserves original payment and locked period");
+        var groupDoc=Guid.NewGuid();var groupRev=Guid.NewGuid();
+        var groupA=new BankImportTransaction {BatchId=bankBatch.Id,RowNumber=5,BookingDate=Today,Description="INSTALLMENT FIXTURE AB",Amount=-110m};
+        var groupB=new BankImportTransaction {BatchId=bankBatch.Id,RowNumber=6,BookingDate=Today,Description="INSTALLMENT FIXTURE AB",Amount=-190m};
+        await using(var seed=new TaxoraDb(options))
+        {
+            var invoice=BatchDoc(groupDoc,groupRev);invoice.Supplier="INSTALLMENT FIXTURE AB";invoice.GrossAmount=300m;invoice.VatAmount=60m;
+            seed.AccountingDocuments.Add(invoice);seed.BankImportTransactions.AddRange(groupA,groupB);
+            await seed.SaveChangesAsync();
+            seed.BankTransactionReviews.AddRange(
+                new BankTransactionReview {TransactionId=groupA.Id,Version=1,Decision="business",Category="service",BusinessAmount=110m,ReviewedByUserId=owner},
+                new BankTransactionReview {TransactionId=groupB.Id,Version=1,Decision="business",Category="service",BusinessAmount=190m,ReviewedByUserId=owner});
+            await seed.SaveChangesAsync();
+        }
+        var installmentUseCase=new ConfirmBankInstallments(new EfBankInstallmentStore(options),TimeProvider.System);
+        var groupRequest=new BankInstallmentRequest(org,owner,groupDoc,groupRev,
+            [new(groupA.Id,1,Today),new(groupB.Id,1,Today)],true);
+        Check(await installmentUseCase.ExecuteAsync(groupRequest with {Items=[new(groupA.Id,1,Today),new(groupB.Id,2,Today)]},CancellationToken.None)==
+            ManualPaymentError.SourceChanged,"stale installment review rejected");
+        Check(!await read.PaymentAllocations.AnyAsync(p=>p.DocumentId==groupDoc),"failed group creates no allocations");
+        Check(await installmentUseCase.ExecuteAsync(groupRequest,CancellationToken.None)==ManualPaymentError.None,"bank-first group confirmed");
+        Check(await read.PaymentAllocations.CountAsync(p=>p.DocumentId==groupDoc && p.ReleasedAt==null)==2 &&
+            await read.BankDocumentLinks.CountAsync(l=>l.DocumentId==groupDoc && l.ReleasedAt==null)==2,
+            "bank-first group creates exactly two linked payment identities");
+        Check(await installmentUseCase.ExecuteAsync(groupRequest,CancellationToken.None)==ManualPaymentError.SourceChanged,"bank-first group cannot be repeated");
         Console.WriteLine("Manual owner payment persistence, correction and batch checks passed.");
     }
 }

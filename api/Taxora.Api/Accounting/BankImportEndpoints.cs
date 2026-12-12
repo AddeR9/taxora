@@ -32,6 +32,7 @@ public static class BankImportEndpoints
     public sealed record LinkInput(Guid TransactionId,int ReviewVersion,Guid DocumentId,Guid DocumentRevision);
     public sealed record LinkRequest(LinkInput[]? Links,bool Confirmed);
     public sealed record ReleaseInput(Guid LinkId,bool Confirmed);
+    public sealed record InstallmentInput(Guid DocumentId,Guid DocumentRevision,BankInstallmentItem[]? Items,bool Confirmed);
     public sealed record AttachPaymentInput(Guid TransactionId,int ReviewVersion,Guid DocumentId,Guid DocumentRevision,Guid PaymentId,bool Confirmed,DateOnly? ConfirmedPaymentDate = null);
     public sealed record ReviewRequest(ReviewInput[]? Rows, bool Confirmed);
     public sealed record ManualInput(Guid Id, DateOnly ExpenseDate, string? Merchant, decimal Amount, string? Category, string? Payment, Guid? DocumentId, string? Note, bool Confirmed);
@@ -433,6 +434,42 @@ public static class BankImportEndpoints
                 AttachBankEvidenceError.NotAuthorized => Results.Forbid(),
                 AttachBankEvidenceError.NotFound => Results.NotFound(),
                 AttachBankEvidenceError.InvalidRequest => Results.BadRequest(),
+                _ => Results.Conflict(new {code="link_changed"})
+            };
+        }).RequireRateLimiting("bank-review");
+
+        api.MapGet("/costs/{month}/installments",async (string month,HttpContext http,TaxoraDb db,IConfiguration config,CancellationToken ct)=>
+        {
+            http.Response.Headers.CacheControl="no-store";
+            var owner=await Owner(http,db,ct);
+            if(owner is null) return Results.Forbid();
+            if(!TryMonth(month,out var start)) return Results.BadRequest();
+            if(!AccountingDocumentEndpoints.PaymentPreviewEnabled(config,owner.Value.Organization) ||
+                !await db.OrganizationMembers.AnyAsync(m=>m.OrganizationId==owner.Value.Organization &&
+                    m.UserId==owner.Value.User && m.Role=="owner",ct)) return Results.Ok(new BankInstallmentSuggestions(false,[]));
+            var today=DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow,"Europe/Stockholm").DateTime);
+            await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead,ct);
+            var found=await new EfBankInstallmentSource(db).ReadAsync(owner.Value.Organization,today,ct);
+            var end=start.AddMonths(1);
+            await tx.CommitAsync(ct);
+            return Results.Ok(found with {Groups=found.Groups.Where(g=>g.Rows.Any(r=>r.BookingDate>=start && r.BookingDate<end)).ToArray()});
+        });
+        api.MapPut("/links/confirm-installments",async (InstallmentInput input,HttpContext http,TaxoraDb db,
+            DbContextOptions<TaxoraDb> options,IConfiguration config,IAntiforgery csrf,CancellationToken ct)=>
+        {
+            http.Response.Headers.CacheControl="no-store";
+            var owner=await Owner(http,db,ct);
+            if(owner is null) return Results.Forbid();
+            if(!AccountingDocumentEndpoints.PaymentPreviewEnabled(config,owner.Value.Organization)) return Results.NotFound();
+            if(!await csrf.IsRequestValidAsync(http) || input.Items is null) return Results.BadRequest();
+            var useCase=new ConfirmBankInstallments(new EfBankInstallmentStore(options),TimeProvider.System);
+            var result=await useCase.ExecuteAsync(new(owner.Value.Organization,owner.Value.User,input.DocumentId,
+                input.DocumentRevision,input.Items,input.Confirmed),ct);
+            return result switch
+            {
+                ManualPaymentError.None => Results.Ok(new {count=input.Items.Length}),
+                ManualPaymentError.NotAuthorized => Results.Forbid(),
+                ManualPaymentError.InvalidRequest => Results.BadRequest(),
                 _ => Results.Conflict(new {code="link_changed"})
             };
         }).RequireRateLimiting("bank-review");

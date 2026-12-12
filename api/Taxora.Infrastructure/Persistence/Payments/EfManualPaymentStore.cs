@@ -68,7 +68,7 @@ public sealed class EfManualPaymentStore(DbContextOptions<TaxoraDb> options) : I
         { return new(ManualPaymentError.UnsupportedEvidence); }
     }
 
-    private static async Task<ManualPaymentResult> MutateInTransactionAsync(TaxoraDb db, Guid organizationId,
+    internal static async Task<ManualPaymentResult> MutateInTransactionAsync(TaxoraDb db, Guid organizationId,
         Guid actorId, Guid documentId, Guid revision, Guid? expectedAllocationId,
         RegisterManualPaymentRequest? registration, Guid? expectedEventId, Guid? expectedProposalId, DateTimeOffset now, CancellationToken ct)
     {

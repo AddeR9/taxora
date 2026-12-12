@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { bankApi } from '@/features/bank/bankApi';
-import type {BankCostMonth,BankRow,ReviewInput,ManualDraft,LinkInput} from '@/features/bank/bankApi';
+import type {BankCostMonth,BankRow,ReviewInput,ManualDraft,LinkInput,BankInstallmentGroup} from '@/features/bank/bankApi';
 import type { DraftDocument } from '@/features/documents/AccountingDocuments';
 import {displayedCost,isConfirmedCost,isProposedCost,proposedReviews,reviewKey,searchBankRows,suggestedCostCategory,visibleCostGroups,bankLinkInput,bankMatchQueue} from '@/features/bank/bankCostView';
 import '@/features/bank/bankWorkspace.css';
@@ -64,6 +64,7 @@ export function BankWorkspace({documents,months,refreshVersion,onChanged}:{docum
   const [rows,setRows]=useState<BankRow[]>([]);
   const [loadedMonth,setLoadedMonth]=useState('');
   const [loading,setLoading]=useState(false);
+  const [installments,setInstallments]=useState<BankInstallmentGroup[]>([]);
   const [analysis,setAnalysis]=useState('');
   const [overrides,setOverrides]=useState<Record<string,string>>({});
   const [undo,setUndo]=useState<{row:BankRow;month:string}|null>(null);
@@ -84,8 +85,9 @@ export function BankWorkspace({documents,months,refreshVersion,onChanged}:{docum
   const [note,setNote]=useState('');
   const current=months.some(m=>m.month===month)?month:months[0]?.month||'';
   useEffect(()=>{
-    let active=true;setLoadedMonth('');setRows([]);setLoading(!!current);
+    let active=true;setLoadedMonth('');setRows([]);setInstallments([]);setLoading(!!current);
     if(!current)return;
+    bankApi.installments(current).then(result=>{if(active)setInstallments(result.groups);}).catch(()=>{if(active)setInstallments([]);});
     bankApi.monthCosts(current).then(result=>{if(active){setRows(result);setLoadedMonth(current);}}).catch(e=>{if(active)setError(message(e));}).finally(()=>{if(active)setLoading(false);});
     return ()=>{active=false;};
   },[current,refreshVersion,documents]);
@@ -126,6 +128,10 @@ export function BankWorkspace({documents,months,refreshVersion,onChanged}:{docum
     setNotice(result.count===1?'Underlaget har kopplats.':result.count+' underlag har kopplats.');
     onChanged();
   });
+  const confirmInstallments=(group:BankInstallmentGroup)=>void run(async()=>{
+    await bankApi.confirmInstallments(group);setInstallments([]);setLoadedMonth('');
+    setNotice('Delbetalningarna har registrerats och kopplats.');onChanged();
+  });
   const releaseLink=(id:string)=>void run(async()=>{await bankApi.releaseLink(id);setNotice('Kopplingen har tagits bort.');onChanged();});
   const activeRows=loadedMonth===current?rows:[];
   const matchQueue=bankMatchQueue(activeRows);
@@ -150,6 +156,15 @@ export function BankWorkspace({documents,months,refreshVersion,onChanged}:{docum
       {analysis==='done'&&<small>Automatisk analys avslutad. Kontrollera kostnadsförslagen.</small>}
       {loading?<p role="status">Läser kostnader …</p>:loadedMonth===current&&<>
         <div className="taxora-bank-overview"><small>Föreslagna företagskostnader</small><strong className="taxora-bank-total">{money(proposedAmount)}</strong><small>{proposals.length} köp att bekräfta</small>{confirmed.length>0&&<small>Bekräftat från banken: {money(confirmedAmount)}</small>}</div>
+        {installments.length>0&&<section className="taxora-match-queue" aria-label="Matchande delbetalningar">
+          <h3>Matchande delbetalningar</h3>
+          {installments.map(group=><div key={group.documentId} className="taxora-match-candidate">
+            <div className="taxora-bank-rowhead"><strong>{group.supplier}</strong><strong>{money(group.rows.reduce((sum,r)=>sum+Math.round(r.amount*100),0)/100)}</strong></div>
+            {group.rows.map(r=><div key={r.transactionId}>{r.bookingDate} · {money(r.amount)}</div>)}
+            <small>Kontrollera att alla rader avser fakturan och att bankdatumen är faktiska betalningsdatum.</small>
+            <div className="taxora-bank-choices"><a href={'/api/accounting-documents/'+encodeURIComponent(group.documentId)+'/original'} download>Visa original</a><button type="button" className="taxora-doc-primary taxora-doc-confirm" disabled={disabled} onClick={()=>confirmInstallments(group)}>Bekräfta {group.rows.length} delbetalningar</button></div>
+          </div>)}
+        </section>}
         {(matchQueue.ready.length>0||matchQueue.pending.length>0)&&<section className="taxora-match-queue" aria-label="Matchande underlag">
           <h3>Matchande underlag <span>({matchQueue.ready.length+matchQueue.pending.length})</span></h3>
           <p>Taxora har hittat möjliga kopplingar mellan betalningar och dina uppladdade underlag.</p>
