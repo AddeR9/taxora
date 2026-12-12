@@ -30,8 +30,19 @@ internal static class BankCostOverviewChecks
         }), "bank overview ordering and separate confirmed/linked totals");
         using var json = JsonDocument.Parse(JsonSerializer.Serialize(result, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
         var names = json.RootElement[0].EnumerateObject().Select(p => p.Name).ToHashSet();
-        Check(names.SetEquals(new[] { "month", "transactionCount", "confirmedCount", "confirmedAmount", "linkedCount", "linkedAmount" }),
+        Check(names.SetEquals(new[] { "month", "transactionCount", "confirmedCount", "confirmedAmount", "linkedCount", "linkedAmount", "banks" }),
             "bank overview response field names unchanged");
+        source.Facts=facts with {Sources=[
+            new(2026,10,"skandia",2,1,200.25m,1,200.25m),
+            new(2026,10,"unknown",2,1,210m,0,0m),
+            new(2026,9,"skandia",3,0,0m,0,0m),
+            new(2025,12,"unknown",1,1,50m,0,0m)]};
+        var grouped=await overview.ExecuteAsync(org,cts.Token);
+        Check(grouped[0].Banks is {Count:2} banks && banks.Sum(b=>b.ConfirmedCount)==grouped[0].ConfirmedCount &&
+            banks.Sum(b=>b.LinkedAmount)==grouped[0].LinkedAmount && banks[0].BankSource=="skandia",
+            "per bank amounts and counts reconcile to month");
+        Check(grouped[1].Banks is {Count:1} unreviewed && unreviewed[0].ConfirmedCount==0,
+            "bank with no confirmed costs is visible");
         source.Facts = new([], [], []);
         Check((await overview.ExecuteAsync(org, cts.Token)).Count == 0, "empty bank overview");
         Check(typeof(BankCsvImport).Assembly.GetName().Name == "Taxora.Infrastructure" &&

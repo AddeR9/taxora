@@ -1,4 +1,7 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { bankApi } from '@/features/bank/bankApi';
+import type {BankRow} from '@/features/bank/bankApi';
+import { DocumentBankEvidence } from '@/features/documents/DocumentBankEvidence';
 import type { DragEvent } from 'react';
 import { IncomeStatementCard } from '@/features/documents/IncomeStatementCard';
 import { CostCategoryIcon, TaxoraIcon } from '@/shared/ui/TaxoraIcon';
@@ -108,7 +111,7 @@ function ManualReportRow({ doc, busy, onRemove }: { doc: DraftDocument; busy: bo
   </div>;
 }
 
-export function MonthlyDocuments({ documents, summary, months, onUpdate, onRemove, busy, onAllocate, onConfirmLoan, onConfirmLease, onCorrectCategory, paymentRefresh, onPaymentChanged }: {
+export function MonthlyDocuments({ documents, summary, months, onUpdate, onRemove, busy, onAllocate, onConfirmLoan, onConfirmLease, onCorrectCategory, bankMonth, bankRefresh, onBankChanged, paymentRefresh, onPaymentChanged }: {
   documents: DraftDocument[]; summary: MonthlyCostSummary | null; months: string[]; busy: boolean;
   paymentRefresh?:number; onPaymentChanged?:()=>void;
   onUpdate: (id: string, changes: Partial<Pick<DraftDocument, 'month' | 'kind'>>) => void;
@@ -116,9 +119,20 @@ export function MonthlyDocuments({ documents, summary, months, onUpdate, onRemov
   onAllocate: (id: string, revision: string, choices: LineAllocation[]) => Promise<{revision: string; allocation: SavedAllocation}>;
   onConfirmLease:(id:string,revision:string)=>Promise<{revision:string;lease:LeaseView}>;
   onCorrectCategory:(id:string,revision:string,category:string)=>Promise<void>;
+  bankMonth?:string; bankRefresh?:number; onBankChanged?:()=>void;
   onConfirmLoan: (id:string, revision:string,registerLoan?:boolean,registerVehicle?:boolean,existingLoanId?:string,existingLoanRevision?:string)=>Promise<{revision:string;financing:FinancingView}>;
 }) {
   const [filter, setFilter] = useState<'all' | 'receipt' | 'invoice'>('all');
+  const signature=JSON.stringify([bankMonth,bankRefresh,documents.map(d=>[d.id,d.revision,d.analysisState])]);
+  const [bankEvidence,setBankEvidence]=useState<{signature:string;available:boolean;rows:BankRow[]}|null>(null);
+  useEffect(()=>{
+    if(!bankMonth||busy)return;
+    let active=true;
+    bankApi.documentMatches(bankMonth).then(result=>{if(active)setBankEvidence({signature,...result});})
+      .catch(()=>{if(active)setBankEvidence({signature,available:false,rows:[]});});
+    return()=>{active=false;};
+  },[signature,busy]);
+  const currentEvidence=bankEvidence?.signature===signature?bankEvidence:null;
   const [editing, setEditing] = useState<string | null>(null);
   const [paymentDetails,setPaymentDetails] = useState<string|null>(null);
   const uploadedReports = documents.filter(manualReport);
@@ -145,7 +159,7 @@ export function MonthlyDocuments({ documents, summary, months, onUpdate, onRemov
       <div className="taxora-compact-report-row">
         <div className="taxora-cost-row">
           <CostCategoryIcon category={doc.financing ? "financing" : doc.lease ? "vehicle_lease" : portal?.assessment.costCategory && portal.assessment.costCategory !== "unknown" ? portal.assessment.costCategory : portal?.assessment.supplierCategorySuggestion}/>
-          <span className="taxora-report-name"><strong>{name}</strong><small>{[formatDocumentDate(doc.documentDate), doc.lease?'Leasing':doc.financing?'Låneavi':kindLabels[doc.kind]].filter(Boolean).join(' · ')}</small></span>
+          <span className="taxora-report-name"><strong>{name}</strong><small>{[formatDocumentDate(doc.documentDate), doc.lease?'Leasing':doc.financing?'Låneavi':portal?.assessment.costCategory&&portal.assessment.costCategory!=='unknown'?labels?.category:kindLabels[doc.kind]].filter(Boolean).join(' · ')}</small></span>
           {displayAmount != null && Number.isFinite(displayAmount) && <strong className="taxora-report-amount">{formatDocumentAmount(displayAmount, doc.currency)}</strong>}
         </div>
         <ReportActionsMenu name={name} downloadUrl={'/api/accounting-documents/' + encodeURIComponent(doc.id) + '/original'} busy={busy}
@@ -154,11 +168,14 @@ export function MonthlyDocuments({ documents, summary, months, onUpdate, onRemov
           onRemove={doc.status === 'needs_review' ? () => onRemove(doc.id) : undefined}
           removalNote={doc.status === 'reviewed' ? 'Granskat underlag – kontakta byrån vid ändring.' : undefined}/>
       </div>
-      {labels&&portal&&<small className="taxora-cost-caption">{labels.category} · {labels.classification} · {labels.review}{portal.dates.dueDate?' · Föreslaget förfallodatum '+portal.dates.dueDate:''}</small>}
+      {bankMonth&&!isPrivateDocument(doc)&&doc.revision&&<DocumentBankEvidence doc={doc} evidence={currentEvidence} category={portal?.assessment.costCategory??portal?.assessment.supplierCategorySuggestion} displayAmount={displayAmount} busy={busy} onChanged={onBankChanged}/>}
+      {(portal||doc.invoiceAllocation||doc.financing||doc.lease||doc.expenseValidation)&&<details className="taxora-document-assessment taxora-underlag-details"><summary>Visa underlagsdetaljer</summary>
+      {labels&&portal&&<small>{labels.category} · {labels.review} · {labels.classification}{portal.dates.dueDate?' · Förfallodatum '+portal.dates.dueDate:''}</small>}
       {doc.invoiceAllocation && !doc.hasPosting && <InvoiceAllocationCard key={doc.id + ':' + doc.revision} doc={doc} busy={busy} onSave={onAllocate}/>}
       {doc.financing && !doc.hasPosting && <LoanFinancingCard key={doc.id+':'+doc.revision} doc={doc} busy={busy} onConfirm={onConfirmLoan}/>}
       {doc.lease && !doc.hasPosting && <LeaseCard key={doc.id+':'+doc.revision} doc={doc} busy={busy} onConfirm={onConfirmLease}/>}
       {!doc.lease && !doc.financing && !doc.invoiceAllocation && doc.expenseValidation && !doc.hasPosting && <ExpensePreviewCard key={doc.id + ":" + (doc.revision ?? "")} doc={doc} busy={busy}/>}
+      </details>}
       {canViewPayment && paymentDetails===doc.id && <PaymentDetailsPanel key={doc.id+':'+doc.revision}
         id={doc.id} revision={doc.revision!} refresh={paymentRefresh} onChanged={onPaymentChanged} onClose={()=>setPaymentDetails(null)}/>}
       {canEdit && editing === doc.id && <div className="taxora-doc-edit">
@@ -171,10 +188,8 @@ export function MonthlyDocuments({ documents, summary, months, onUpdate, onRemov
   };
   return <div className="taxora-month-documents">
     {uploadedReports.length > 0 && <><h3>Uppladdade Åkarnet-rapporter</h3>{uploadedReports.map(doc => <ManualReportRow key={doc.id} doc={doc} busy={busy} onRemove={onRemove}/>)}</>}
-    <h3>Kostnadsunderlag <span className="taxora-section-total">{summary?.total == null ? '–' : formatDocumentAmount(summary.total,'SEK')}</span></h3>
-    {(costs.length > 0 || financing.some(d=>d.financing?.confirmed) || leases.some(d=>d.lease?.confirmed)) && <small className="taxora-cost-caption">Företagets andel inkl. eventuell moms och bekräftade finansieringsutgifter · ej avstämd</small>}
-    {!summary && <small className="taxora-cost-caption">Kostnadssumman är inte aktuell. Uppdatera underlagen för en ny bedömning.</small>}
-    {summary?.incomplete && <small className="taxora-cost-caption">Ofullständig summa – underlag kan sakna belopp, ha annan valuta eller behöva kontrolleras.</small>}
+    <h3>Underlag <span className="taxora-section-count">{ordinary.length} st</span></h3>
+    <details className="taxora-underlag-total"><summary>Underlagsutgifter{summary?.incomplete?' · ofullständigt':''}</summary><small>{summary?.total==null?'Summa saknas':formatDocumentAmount(summary.total,'SEK')} · preliminärt, ej bokfört</small>{!summary&&<small>Uppdatera för aktuell summa.</small>}</details>
     {showFilters && <div className="taxora-doc-filters" aria-label="Filtrera kostnadsunderlag">
       {([['all','Alla'],['receipt','Kvitton'],['invoice','Fakturor']] as const).map(([key,label]) => <button type="button" key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>{label}</button>)}
     </div>}

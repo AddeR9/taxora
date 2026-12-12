@@ -1,5 +1,6 @@
 using System.Data;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using Taxora.Api.Accounting;
 using Taxora.Api.Data;
 using Taxora.Application.Payments;
@@ -13,14 +14,14 @@ public sealed class EfManualPaymentStore(DbContextOptions<TaxoraDb> options) : I
 {
     public Task<ManualPaymentResult> RegisterAsync(RegisterManualPaymentRequest request, DateTimeOffset now, CancellationToken ct) =>
         MutateAsync(request.OrganizationId, request.ActorId, request.DocumentId, request.DocumentRevision,
-            request.ReplaceAllocationId, request, now, ct);
+            request.ReplaceAllocationId, request, request.ExpectedEventId, request.ExpectedProposalId, now, ct);
 
     public Task<ManualPaymentResult> UndoAsync(UndoManualPaymentRequest request, DateTimeOffset now, CancellationToken ct) =>
         MutateAsync(request.OrganizationId, request.ActorId, request.DocumentId, request.DocumentRevision,
-            request.AllocationId, null, now, ct);
+            request.AllocationId, null, request.ExpectedEventId, request.ExpectedProposalId, now, ct);
 
     private async Task<ManualPaymentResult> MutateAsync(Guid organizationId, Guid actorId, Guid documentId,
-        Guid revision, Guid? expectedAllocationId, RegisterManualPaymentRequest? registration,
+        Guid revision, Guid? expectedAllocationId, RegisterManualPaymentRequest? registration, Guid? expectedEventId, Guid? expectedProposalId,
         DateTimeOffset now, CancellationToken ct)
     {
         await using var db = new TaxoraDb(options);
@@ -28,7 +29,7 @@ public sealed class EfManualPaymentStore(DbContextOptions<TaxoraDb> options) : I
         try
         {
             var result = await MutateInTransactionAsync(db, organizationId, actorId, documentId, revision,
-                expectedAllocationId, registration, now, ct);
+                expectedAllocationId, registration, expectedEventId, expectedProposalId, now, ct);
             if (result.Error == ManualPaymentError.None)
             {
                 await db.SaveChangesAsync(ct);
@@ -36,7 +37,8 @@ public sealed class EfManualPaymentStore(DbContextOptions<TaxoraDb> options) : I
             }
             return result;
         }
-        catch (Exception ex) when (PostgresWriteConflict.IsConflict(ex))
+        catch (Exception ex) when (PostgresWriteConflict.IsConflict(ex) ||
+            ex is DbUpdateException { InnerException: PostgresException { SqlState: "23514", ConstraintName: "CK_BankDocumentLinks_ManualPaymentGuard" } })
         { return new(ManualPaymentError.Conflict); }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or OverflowException)
         { return new(ManualPaymentError.UnsupportedEvidence); }
@@ -52,7 +54,7 @@ public sealed class EfManualPaymentStore(DbContextOptions<TaxoraDb> options) : I
             foreach (var request in requests)
             {
                 var result = await MutateInTransactionAsync(db, request.OrganizationId, request.ActorId,
-                    request.DocumentId, request.DocumentRevision, null, request, now, ct);
+                    request.DocumentId, request.DocumentRevision, null, request, null, null, now, ct);
                 if (result.Error != ManualPaymentError.None)
                     return new(result.Error, FailedDocumentId: request.DocumentId);
                 await db.SaveChangesAsync(ct);
@@ -66,9 +68,9 @@ public sealed class EfManualPaymentStore(DbContextOptions<TaxoraDb> options) : I
         { return new(ManualPaymentError.UnsupportedEvidence); }
     }
 
-    private static async Task<ManualPaymentResult> MutateInTransactionAsync(TaxoraDb db, Guid organizationId,
+    internal static async Task<ManualPaymentResult> MutateInTransactionAsync(TaxoraDb db, Guid organizationId,
         Guid actorId, Guid documentId, Guid revision, Guid? expectedAllocationId,
-        RegisterManualPaymentRequest? registration, DateTimeOffset now, CancellationToken ct)
+        RegisterManualPaymentRequest? registration, Guid? expectedEventId, Guid? expectedProposalId, DateTimeOffset now, CancellationToken ct)
     {
         if (!await db.OrganizationMembers.AnyAsync(m => m.OrganizationId == organizationId &&
             m.UserId == actorId && m.Role == "owner", ct))
@@ -94,16 +96,29 @@ public sealed class EfManualPaymentStore(DbContextOptions<TaxoraDb> options) : I
             document.DocumentDate is not DateOnly date || document.GrossAmount is not decimal gross ||
             hint is null || !OwnerCategoryPolicy.IsSupported(hint.Category) ||
             OwnerCategoryOverride.Describe(document) is null ||
-            (registration is not null && (registration.PaymentDate < date || gross != registration.Amount)))
+            (registration is not null && (registration.PaymentDate < date || registration.Amount > gross ||
+                (registration.ExpectedActiveAllocationIds is null && gross != registration.Amount) ||
+                (registration.ExpectedBankLinkId.HasValue && gross != registration.Amount))))
             return new(ManualPaymentError.UnsupportedEvidence);
 
-        if (await db.BankDocumentLinks.AnyAsync(l => l.DocumentId == documentId, ct))
+        BankFirstPaymentEvidence.Candidate? bankFirst = null;
+        if (registration?.ExpectedBankLinkId is Guid expectedLink)
+        {
+            bankFirst = await BankFirstPaymentEvidence.ReadAsync(db,document,ct);
+            if (bankFirst is null || bankFirst.Link.Id != expectedLink ||
+                Math.Abs(bankFirst.BookingDate.DayNumber - registration.PaymentDate.DayNumber) > RecordedPaymentMatching.ReviewWindowDays || bankFirst.Link.ConfirmedAt > now)
+                return new(ManualPaymentError.SourceChanged);
+        }
+        else if (await BankFirstPaymentEvidence.Unconverted(db,documentId).AnyAsync(ct))
             return new(ManualPaymentError.AlreadyRegistered);
 
         var snapshots = await db.SettlementDocuments.AsNoTracking().Where(d =>
             d.OrganizationId == organizationId && d.DocumentId == documentId).Take(2).ToListAsync(ct);
         var sources = await db.ManualPaymentSources.AsNoTracking().Where(s =>
             s.OrganizationId == organizationId && s.DocumentId == documentId).ToListAsync(ct);
+
+        if (bankFirst is not null && (snapshots.Count != 0 || sources.Count != 0))
+            return new(ManualPaymentError.AlreadyRegistered);
 
         if (registration is { RequireCurrentProposal: true })
         {
@@ -136,31 +151,56 @@ public sealed class EfManualPaymentStore(DbContextOptions<TaxoraDb> options) : I
         if (payments.Count != sources.Count || rows.Count != sources.Count ||
             rows.Select(r => r.PaymentId).Distinct().Count() != sources.Count ||
             rows.Any(r => r.DocumentId != documentId || r.DocumentRevision != revision || !paymentIds.Contains(r.PaymentId)) ||
-            payments.Any(p => p.EvidenceId != p.Id || p.Amount != gross || p.Direction != (int)PaymentDirection.Outgoing) ||
+            payments.Any(p => p.EvidenceId != p.Id || p.Amount > gross || p.Direction != (int)PaymentDirection.Outgoing) ||
             await db.BankSettlementSources.AnyAsync(s => s.OrganizationId == organizationId && paymentIds.Contains(s.PaymentId), ct))
             return new(ManualPaymentError.UnsupportedEvidence);
-        if (await db.AccountingEvents.AnyAsync(e => e.OrganizationId == organizationId &&
-            (e.DocumentId == documentId || paymentIds.Contains(e.PaymentId)), ct))
+        var events = await db.AccountingEvents.AsNoTracking().Where(e => e.OrganizationId == organizationId &&
+            (e.DocumentId == documentId || paymentIds.Contains(e.PaymentId)) &&
+            db.PaymentAllocations.Any(a=>a.OrganizationId==organizationId && a.Id==e.AllocationId && a.ReleasedAt==null))
+            .ToListAsync(ct);
+        // Only an explicitly targeted unposted event may be cancelled. Its
+        // immutable snapshot remains; the allocation's release is its audit marker.
+        var targetEvent = events.SingleOrDefault(e=>e.AllocationId==expectedAllocationId);
+        if (targetEvent is not null)
+        {
+            if (targetEvent.Id != expectedEventId ||
+                !await UnpostedEventCorrection.TryCancelAsync(db,targetEvent,expectedProposalId,actorId,now,ct))
+                return new(ManualPaymentError.EventRegistered);
+        }
+        else if (expectedEventId.HasValue || expectedProposalId.HasValue) return new(ManualPaymentError.SourceChanged);
+        else if (events.Count != 0 && expectedAllocationId is null && registration?.ExpectedActiveAllocationIds is null)
             return new(ManualPaymentError.EventRegistered);
 
         var byPayment = payments.ToDictionary(p => p.Id, PaymentPersistenceMapper.ToDomain);
         var history = rows.Select(r => PaymentPersistenceMapper.ToDomain(r, byPayment[r.PaymentId], settlement)).ToList();
         var active = history.Where(a => a.IsActive).ToArray();
-        if (history.Any(a => a.Amount.Value != gross) || active.Length > 1)
+        if (history.Any(a => a.Amount.Value != byPayment[a.PaymentId].Amount.Value) ||
+            active.Sum(a=>a.Amount.Value)>gross || history.Count>=200 && registration is not null)
             return new(ManualPaymentError.UnsupportedEvidence);
+        if (registration?.ExpectedActiveAllocationIds is { } expectedIds &&
+            !active.Select(a=>a.Id).ToHashSet().SetEquals(expectedIds))
+            return new(ManualPaymentError.SourceChanged);
 
         if (expectedAllocationId is Guid expected)
         {
-            if (active.Length != 1 || active[0].Id != expected)
+            if (active.SingleOrDefault(a=>a.Id==expected) is not { } target)
                 return new(ManualPaymentError.SourceChanged);
-            var released = active[0].Release(actorId, now);
+            // The old bank evidence remains in history, but no longer supports a
+            // corrected or undone payment. Both changes commit or roll back together.
+            var bankEvidence = db.BankDocumentLinks.Where(l => l.DocumentId == documentId &&
+                l.SupplementalPaymentId == target.PaymentId && l.ReleasedAt == null);
+            if (await bankEvidence.AnyAsync(l => l.ConfirmedAt > now,ct))
+                return new(ManualPaymentError.SourceChanged);
+            await bankEvidence.ExecuteUpdateAsync(s => s.SetProperty(l => l.ReleasedAt, (DateTimeOffset?)now)
+                    .SetProperty(l => l.ReleasedByUserId, (Guid?)actorId), ct);
+            var released = target.Release(actorId, now);
             var row = rows.Single(r => r.Id == released.Id);
             var mapped = PaymentPersistenceMapper.ToRecord(released, byPayment[released.PaymentId], settlement);
             row.ReleasedBy = mapped.ReleasedBy;
             row.ReleasedAt = mapped.ReleasedAt;
             history[history.FindIndex(a => a.Id == released.Id)] = released;
         }
-        else if (active.Length != 0)
+        else if (active.Length != 0 && registration?.ExpectedActiveAllocationIds is null)
             return new(ManualPaymentError.AlreadyRegistered);
 
         // Undo records a release; original evidence is not deleted or rewritten.
@@ -174,8 +214,8 @@ public sealed class EfManualPaymentStore(DbContextOptions<TaxoraDb> options) : I
             return new(ManualPaymentError.AlreadyRegistered);
 
         var payment = new Payment(registration.PaymentId, organizationId, registration.PaymentId,
-            PaymentDirection.Outgoing, amount, registration.PaymentDate);
-        var decision = PaymentAllocationPolicy.Confirm(payment, settlement, revision, amount,
+            PaymentDirection.Outgoing, new SekAmount(registration.Amount), registration.PaymentDate);
+        var decision = PaymentAllocationPolicy.Confirm(payment, settlement, revision, payment.Amount,
             registration.AllocationId, actorId, now, history);
         if (decision.Error != PaymentAllocationError.None || decision.Allocation is null)
             return new(ManualPaymentError.UnsupportedEvidence);
@@ -188,6 +228,23 @@ public sealed class EfManualPaymentStore(DbContextOptions<TaxoraDb> options) : I
             OrganizationId = organizationId, PaymentId = payment.Id, Direction = (int)payment.Direction,
             DocumentId = documentId, DocumentRevision = revision
         });
+        if (bankFirst is not null)
+        {
+            // Save the payment first so the supplemental insert trigger can
+            // validate it. All writes still share the outer serializable transaction.
+            await db.SaveChangesAsync(ct);
+            var prior = bankFirst.Link;
+            var changed = await db.BankDocumentLinks.Where(l=>l.Id==prior.Id && l.ReleasedAt==null)
+                .ExecuteUpdateAsync(s=>s.SetProperty(l=>l.ReleasedAt,(DateTimeOffset?)now)
+                    .SetProperty(l=>l.ReleasedByUserId,(Guid?)actorId),ct);
+            if (changed!=1) return new(ManualPaymentError.SourceChanged);
+            db.BankDocumentLinks.Add(new BankDocumentLink
+            {
+                TransactionId=prior.TransactionId, DocumentId=documentId, DocumentRevision=revision,
+                ReviewVersion=prior.ReviewVersion, SupplementalPaymentId=payment.Id,
+                ConfirmedByUserId=actorId, ConfirmedAt=now
+            });
+        }
         return new(ManualPaymentError.None, payment.Id, decision.Allocation.Id);
     }
 }

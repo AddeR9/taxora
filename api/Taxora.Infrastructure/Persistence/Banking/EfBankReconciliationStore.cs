@@ -69,7 +69,8 @@ public sealed class EfBankReconciliationStore(TaxoraDb db, EfBankMatchSource can
     {
         var owned = OwnedTransactions(db, organizationId);
         var changed = await db.BankDocumentLinks.Where(l => l.Id == linkId && l.ReleasedAt == null &&
-            owned.Any(t => t.Id == l.TransactionId))
+            owned.Any(t => t.Id == l.TransactionId) &&
+            !db.BankSettlementSources.Any(s => s.LinkId == l.Id))
             .ExecuteUpdateAsync(set => set.SetProperty(l => l.ReleasedAt, (DateTimeOffset?)DateTimeOffset.UtcNow)
                 .SetProperty(l => l.ReleasedByUserId, (Guid?)userId), ct);
         return changed == 1;

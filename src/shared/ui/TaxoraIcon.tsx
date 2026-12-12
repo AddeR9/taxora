@@ -9,9 +9,13 @@ const glyphs = {
   insurance: <><path d="M12 3 4 6v6c0 5 4 8 8 10 4-2 8-5 8-10V6l-8-3Z"/><path d="m8 12 3 3 5-6"/></>,
   phone: <><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M10 18h4"/></>,
   parking: <><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M9 17V7h4a3 3 0 0 1 0 6H9"/></>,
+  vehicleTax: <><path d="m3 13 2-5h14l2 5v6H3v-6Zm0 0h18M6 16h2m8 0h2M6 19v2m12-2v2"/></>,
   finance: <><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="12" cy="12" r="3"/><path d="M6 12h.01M18 12h.01"/></>,
   charging: <path d="m13 2-9 12h7l-1 8 10-12h-7l1-8Z"/>,
   inspection: <><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V2h6v2m-6 9 2 2 4-5"/></>,
+  bank: <><path d="M3 9 12 3l9 6H3ZM3 21h18M5 10v8m5-8v8m4-8v8m5-8v8M3 18h18"/></>,
+  match: <path d="M3 8h17m-4-4 4 4-4 4M21 16H4m4-4-4 4 4 4"/>,
+  unlinked: <path d="M3 8h7m4 0h6m-4-4 4 4-4 4M21 16h-7m-4 0H4m4-4-4 4 4 4M12 5v14"/>,
   document: <><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 13h6m-6 4h6"/></>,
   upload: <><path d="M7 17H6a4 4 0 0 1-.8-7.9A6.5 6.5 0 0 1 17.8 8 4.5 4.5 0 0 1 18 17h-1M12 20V10m-4 4 4-4 4 4"/></>,
   camera: <><path d="M4 6h4l2-3h4l2 3h4a2 2 0 0 1 2 2v11H2V8a2 2 0 0 1 2-2Z"/><circle cx="12" cy="12" r="4"/></>,
@@ -32,7 +36,7 @@ export function TaxoraIcon({name,size=20}:{name:TaxoraIconName;size?:number}) {
 // Both server read models use different identifiers for the same visual category.
 // Ambiguous and unknown categories deliberately use a neutral document glyph.
 const categoryIcons: Partial<Record<string,TaxoraIconName>> = {
-  fuel:'fuel',petrol:'fuel',diesel:'fuel',charging:'charging',
+  vehicle_tax_or_fee:'vehicleTax',fuel:'fuel',petrol:'fuel',diesel:'fuel',charging:'charging',
   service:'repair',vehicle_repair:'repair',service_or_parts:'repair',
   car_wash:'wash',vehicle_wash:'wash',tyres:'tyre',
   insurance:'insurance',vehicle_insurance:'insurance',telephony:'phone',mobile_phone:'phone',

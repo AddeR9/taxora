@@ -296,3 +296,34 @@
 .taxora-monthly-payment-row span{flex:1;min-width:0;overflow-wrap:anywhere;display:grid;gap:2px}
 .taxora-monthly-payment-row small{color:#526174}
 .taxora-monthly-payment-total{display:flex;justify-content:space-between;gap:8px}
+
+/* Compact monthly document cards. Review actions remain reachable in one disclosure. */
+.taxora-month-documents .taxora-compact-report{border:1px solid #e0e6eb;border-radius:10px;padding:12px;margin:10px 0;gap:6px;min-width:0;background:#fff}
+.taxora-underlag-details,.taxora-underlag-total{font-size:12px;color:#617286}
+.taxora-underlag-details>summary,.taxora-underlag-total>summary{cursor:pointer;padding:9px 0}
+.taxora-underlag-details>small,.taxora-underlag-total>small{display:block;margin-bottom:6px}
+.taxora-underlag-details:not([open])>:not(summary),.taxora-underlag-total:not([open])>:not(summary){display:none!important}
+.taxora-underlag-details .taxora-review-action{margin:6px 0;min-height:44px}
+.taxora-underlag-details [hidden]{display:none!important}
+.taxora-month-documents .taxora-cost-row{padding:0;min-height:40px}
+.taxora-bank-reconciliation summary{list-style:none;cursor:pointer;display:grid;gap:8px;padding:4px 0}
+.taxora-bank-reconciliation summary::-webkit-details-marker{display:none}
+.taxora-bank-summary-heading,.taxora-bank-summary-status{display:flex;align-items:center;gap:8px;min-width:0}
+.taxora-bank-logo-stack{display:flex;gap:4px;flex-wrap:wrap;flex:0 1 auto}
+.taxora-bank-summary-heading>strong{flex:1;font-size:14px}
+.taxora-bank-summary-chevron{flex:none}
+.taxora-bank-reconciliation details[open] .taxora-bank-summary-chevron{transform:rotate(180deg)}
+.taxora-bank-summary-status{justify-content:space-between;font-size:12px;color:#617286;flex-wrap:wrap}
+.taxora-bank-progress{height:6px;background:#e4e9ee;border-radius:99px;overflow:hidden}
+.taxora-bank-progress>span{display:block;height:100%;border-radius:99px;background:#218653}
+.taxora-bank-source-details{display:grid;gap:10px;background:#f4f7fa;border-radius:8px;padding:10px;margin-top:8px}
+.taxora-bank-source-detail{display:flex;gap:8px;align-items:flex-start}
+.taxora-bank-source-detail>div{flex:1;min-width:0;display:grid;gap:4px;font-size:13px}
+.taxora-bank-source-detail small,.taxora-bank-source-details>small{font-size:12px;color:#617286}
+
+/* Removing evidence is destructive to the association only, not its sources. */
+.taxora-doc-primary.taxora-doc-danger{background:#b91c1c;border-color:#b91c1c;color:#fff}
+.taxora-doc-primary.taxora-doc-danger:hover:not(:disabled){background:#991b1b;border-color:#991b1b}
+.taxora-doc-primary.taxora-doc-danger:focus-visible{outline:2px solid #b91c1c;outline-offset:3px}
+.taxora-doc-primary.taxora-doc-danger:disabled{opacity:.55;cursor:not-allowed}
+.taxora-compact-report .taxora-match-remove{width:100%;justify-self:stretch;min-height:44px}

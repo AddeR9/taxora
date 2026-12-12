@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { BankSourceIcon } from '@/shared/ui/BankSourceIcon';
+import { bankFromWorkbookFormat,bankIdentities } from '@/shared/ui/bankIdentity';
 import {bankApi,workbookFile} from '@/features/bank/bankApi';
 import type {BankAccount,BankInspection,BankBatch} from '@/features/bank/bankApi';
 
@@ -33,7 +35,7 @@ export function BankUpload({item,onComplete,onCancel,disabled}:{item:PendingBank
   };
   return <form className="taxora-bank-inline" onSubmit={e=>{e.preventDefault();void save();}}>
     <h3>{item.inspection?'Kontoutdrag identifierat':'Kontoutdrag – komplettera'}</h3>
-    <strong>{item.inspection?'Skandia'+(item.inspection.accountSuffix?' · •••• '+item.inspection.accountSuffix:''):item.file.name}</strong>
+    <strong className="taxora-bank-source-label"><BankSourceIcon bank={bankFromWorkbookFormat(item.inspection?.format)} size={30}/>{item.inspection?bankIdentities[bankFromWorkbookFormat(item.inspection.format)].name+(item.inspection.accountSuffix?' · •••• '+item.inspection.accountSuffix:''):item.file.name}</strong>
     {item.inspection?<small>{start} – {end} · {item.inspection.rowCount} transaktioner</small>:<p>CSV-filen saknar konto och uppgift om hela utdragsperioden. Bekräfta dessa uppgifter.</p>}
     {needsChoice&&<label>Vilket konto gäller utdraget?<select required value={account} onChange={e=>setAccount(e.target.value)} disabled={busy||disabled}><option value="">Välj konto</option>{eligible.map(a=><option key={a.id} value={a.id}>{a.label}</option>)}<option value="new">Ett nytt konto</option></select></label>}
     {create&&<fieldset><legend>Vilken typ av konto är detta?</legend>{[['business','Företagskonto'],['private','Privat konto'],['mixed','Både företag och privat']].map(([value,label])=><label key={value} className="taxora-bank-check"><input type="radio" name={'kind-'+item.id} required checked={kind===value} onChange={()=>setKind(value)} disabled={busy||disabled}/>{label}</label>)}</fieldset>}

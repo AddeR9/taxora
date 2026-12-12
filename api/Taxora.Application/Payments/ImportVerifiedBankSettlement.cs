@@ -31,8 +31,8 @@ public sealed class ImportVerifiedBankSettlement(IVerifiedBankSettlementStore st
         if (!request.Confirmed || request.OrganizationId == Guid.Empty || request.ActorId == Guid.Empty ||
             request.LinkId == Guid.Empty || request.TransactionId == Guid.Empty || request.DocumentId == Guid.Empty ||
             request.DocumentRevision == Guid.Empty || request.ReviewVersion <= 0 ||
-            request.VerifiedPaymentDate == default || request.PaymentId == Guid.Empty ||
-            request.AllocationId == Guid.Empty || request.EventId == Guid.Empty || now == default)
+            !PaymentEvidenceDate.IsValid(request.VerifiedPaymentDate, now) || request.PaymentId == Guid.Empty ||
+            request.AllocationId == Guid.Empty || request.EventId == Guid.Empty)
             return Task.FromResult(new BankSettlementImportResult(BankSettlementImportError.InvalidRequest));
         return store.ImportAsync(request, now, ct);
     }

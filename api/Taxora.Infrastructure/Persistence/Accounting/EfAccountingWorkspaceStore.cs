@@ -1,3 +1,4 @@
+using Taxora.Infrastructure.Persistence.Payments;
 using System.Data;
 using Microsoft.EntityFrameworkCore;
 using Taxora.Api.Data;
@@ -63,6 +64,8 @@ public sealed class EfAccountingWorkspaceStore(DbContextOptions<TaxoraDb> option
             var year = await ReadYear(db, request.OrganizationId, request.FiscalYearId, ct);
             var row = await ReadPeriod(db, request.OrganizationId, request.FiscalYearId, request.Month, ct);
             if (eventRow is null || year is null || row is null) return new(AccountingWorkspaceError.NotFound);
+            if (!await db.PaymentAllocations.AnyAsync(a=>a.OrganizationId==request.OrganizationId &&
+                a.Id==eventRow.AllocationId && a.ReleasedAt==null,ct)) return new(AccountingWorkspaceError.InvalidProposal);
             if (await db.PostingProposals.AnyAsync(p => p.OrganizationId == request.OrganizationId &&
                 p.EventId == request.EventId, ct)) return new(AccountingWorkspaceError.AlreadyExists);
 
@@ -117,17 +120,20 @@ public sealed class EfAccountingWorkspaceStore(DbContextOptions<TaxoraDb> option
 
             // One ordinary full recognition per document in this limited path.
             if (await db.AccountingEvents.AnyAsync(e => e.OrganizationId == request.OrganizationId &&
-                e.DocumentId == doc.Id && e.Id != eventRow.Id, ct) ||
+                e.DocumentId == doc.Id && e.Id != eventRow.Id &&
+                db.PaymentAllocations.Any(a=>a.OrganizationId==request.OrganizationId && a.Id==e.AllocationId && a.ReleasedAt==null), ct) ||
                 await db.PostingProposals.AnyAsync(p => p.OrganizationId == request.OrganizationId &&
                     p.EventId == eventRow.Id, ct))
                 return new(AccountingWorkspaceError.AlreadyExists);
-            // Do not promote generic/legacy or bank-linked events until their
-            // own source lifecycles have been reconciled.
+            // Legacy bank links are a different source lifecycle. Supplemental
+            // links may support this exact payment; released evidence is history.
             if (!await db.ManualPaymentSources.AnyAsync(s => s.OrganizationId == request.OrganizationId &&
                 s.PaymentId == eventRow.PaymentId && s.DocumentId == doc.Id && s.DocumentRevision == doc.Revision, ct) ||
                 !await db.PaymentAllocations.AnyAsync(a => a.OrganizationId == request.OrganizationId &&
                     a.Id == eventRow.AllocationId && a.ReleasedAt == null, ct) ||
-                await db.BankDocumentLinks.AnyAsync(l => l.DocumentId == doc.Id, ct))
+                await BankFirstPaymentEvidence.Unconverted(db,doc.Id).AnyAsync(ct) ||
+                await db.BankDocumentLinks.AnyAsync(l=>l.DocumentId==doc.Id && l.ReleasedAt==null &&
+                    l.SupplementalPaymentId!=eventRow.PaymentId,ct))
                 return new(AccountingWorkspaceError.InvalidProposal);
 
             var period = AccountingWorkspaceMapper.ToDomain(row, AccountingWorkspaceMapper.ToDomain(year));

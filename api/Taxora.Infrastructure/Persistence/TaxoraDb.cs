@@ -23,6 +23,7 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
     public DbSet<ManualPaymentSourceRecord> ManualPaymentSources => Set<ManualPaymentSourceRecord>();
     public DbSet<FiscalYearRecord> FiscalYears => Set<FiscalYearRecord>();
     public DbSet<FiscalPeriodRecord> FiscalPeriods => Set<FiscalPeriodRecord>();
+    public DbSet<LockedPaymentCorrectionRecord> LockedPaymentCorrections => Set<LockedPaymentCorrectionRecord>();
     public DbSet<PostingRecord> PostingProposals => Set<PostingRecord>();
     public DbSet<PostingLineRecord> PostingProposalLines => Set<PostingLineRecord>();
     public DbSet<AccountingEventRecord> AccountingEvents => Set<AccountingEventRecord>();
@@ -88,6 +89,7 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
         modelBuilder.ApplyConfiguration(new FiscalYearRecordConfiguration());
         modelBuilder.ApplyConfiguration(new FiscalPeriodRecordConfiguration());
         modelBuilder.ApplyConfiguration(new PostingRecordConfiguration());
+        modelBuilder.ApplyConfiguration(new LockedPaymentCorrectionRecordConfiguration());
         modelBuilder.ApplyConfiguration(new PostingLineRecordConfiguration());
         modelBuilder.ApplyConfiguration(new SubscriptionChangeConfiguration());
     }

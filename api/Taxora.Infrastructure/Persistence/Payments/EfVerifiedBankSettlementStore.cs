@@ -34,7 +34,7 @@ public sealed class EfVerifiedBankSettlementStore(DbContextOptions<TaxoraDb> opt
                 l.Id == request.LinkId && l.TransactionId == bank.Id && l.DocumentId == document.Id, ct);
             var review = await db.BankTransactionReviews.AsNoTracking().Where(r => r.TransactionId == bank.Id)
                 .OrderByDescending(r => r.Version).FirstOrDefaultAsync(ct);
-            if (link is null || link.ReleasedAt != null || link.DocumentRevision != request.DocumentRevision ||
+            if (link is null || link.SupplementalPaymentId != null || link.ReleasedAt != null || link.DocumentRevision != request.DocumentRevision ||
                 document.Revision != request.DocumentRevision || link.ReviewVersion != request.ReviewVersion ||
                 review is null || review.Version != request.ReviewVersion)
                 return new(BankSettlementImportError.SourceChanged);
@@ -54,7 +54,9 @@ public sealed class EfVerifiedBankSettlementStore(DbContextOptions<TaxoraDb> opt
                     p.EvidenceId == bank.Id, ct) ||
                 await db.SettlementDocuments.AnyAsync(d => d.OrganizationId == request.OrganizationId &&
                     d.DocumentId == document.Id, ct) ||
-                await db.BankSettlementSources.AnyAsync(s => s.LinkId == link.Id || s.TransactionId == bank.Id, ct))
+                await db.BankSettlementSources.AnyAsync(s => s.LinkId == link.Id || s.TransactionId == bank.Id, ct) ||
+                await db.BankDocumentLinks.AnyAsync(l => l.TransactionId == bank.Id && l.SupplementalPaymentId != null &&
+                    db.PaymentAllocations.Any(a => a.PaymentId == l.SupplementalPaymentId && a.ReleasedAt == null),ct))
                 return new(BankSettlementImportError.AlreadyImported);
 
             var amount = new SekAmount(-bank.Amount);

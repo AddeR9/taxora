@@ -95,16 +95,38 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
             b.Property<Guid>("ConfirmedBy").HasColumnType("uuid");
             b.Property<DateTimeOffset>("ConfirmedAt").HasColumnType("timestamp with time zone");
             b.HasKey("Id");
+            b.Property<Guid?>("CancelledBy").HasColumnType("uuid");
+            b.Property<DateTimeOffset?>("CancelledAt").HasColumnType("timestamp with time zone");
             b.HasAlternateKey("OrganizationId", "Id").HasName("AK_PostingProposals_TenantId");
             b.HasIndex("OrganizationId", "EventId").IsUnique();
             b.HasIndex("OrganizationId", "FiscalYearId", "Month", "PeriodRevision").HasDatabaseName("IX_PostingProposals_Period");
             b.HasIndex("ConfirmedBy");
+            b.HasIndex("CancelledBy");
             b.ToTable("PostingProposals", t =>
             {
+                t.HasCheckConstraint("CK_PostingProposals_Cancellation", "(\"CancelledAt\" IS NULL AND \"CancelledBy\" IS NULL) OR (\"CancelledAt\" IS NOT NULL AND \"CancelledBy\" IS NOT NULL AND \"CancelledAt\" >= \"ConfirmedAt\")");
                 t.HasCheckConstraint("CK_PostingProposals_Identity", "\"Id\" <> '00000000-0000-0000-0000-000000000000'");
                 t.HasCheckConstraint("CK_PostingProposals_Date", "\"AccountingDate\" > DATE '0001-01-01'");
                 t.HasCheckConstraint("CK_PostingProposals_RuleVersion", "length(btrim(\"RuleVersion\")) > 0 AND \"RuleVersion\" = btrim(\"RuleVersion\")");
             });
+        });
+        modelBuilder.Entity<LockedPaymentCorrectionRecord>(b =>
+        {
+            b.Property<Guid>("Id").ValueGeneratedNever().HasColumnType("uuid");
+            b.Property<Guid>("OrganizationId").HasColumnType("uuid");
+            b.Property<Guid>("EventId").HasColumnType("uuid");
+            b.Property<Guid>("RequestedBy").HasColumnType("uuid");
+            b.Property<DateTimeOffset>("RequestedAt").HasColumnType("timestamp with time zone");
+            b.Property<DateOnly?>("ReplacementPaymentDate").HasColumnType("date");
+            b.Property<decimal?>("ReplacementAmount").HasColumnType("numeric");
+            b.HasKey("Id");
+            b.Property<Guid?>("WithdrawnBy").HasColumnType("uuid");
+            b.Property<DateTimeOffset?>("WithdrawnAt").HasColumnType("timestamp with time zone");
+            b.HasIndex("OrganizationId","EventId").IsUnique().HasFilter("\"WithdrawnAt\" IS NULL");
+            b.HasIndex("RequestedBy");
+            b.HasIndex("WithdrawnBy");
+            b.ToTable("LockedPaymentCorrections", t=>t.HasCheckConstraint("CK_LockedPaymentCorrections_Withdrawal", "(\"WithdrawnAt\" IS NULL AND \"WithdrawnBy\" IS NULL) OR (\"WithdrawnAt\" IS NOT NULL AND \"WithdrawnBy\" IS NOT NULL AND \"WithdrawnAt\" >= \"RequestedAt\")"));
+            b.ToTable("LockedPaymentCorrections", t=>t.HasCheckConstraint("CK_LockedPaymentCorrections_Replacement", "(\"ReplacementPaymentDate\" IS NULL AND \"ReplacementAmount\" IS NULL) OR (\"ReplacementPaymentDate\" IS NOT NULL AND \"ReplacementPaymentDate\" > DATE '0001-01-01' AND \"ReplacementAmount\" IS NOT NULL AND \"ReplacementAmount\" > 0 AND \"ReplacementAmount\" <= 9999999999999999.99 AND \"ReplacementAmount\" = trunc(\"ReplacementAmount\", 2))"));
         });
         modelBuilder.Entity<PostingLineRecord>(b =>
         {
@@ -230,6 +252,8 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
             b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
             b.Property<Guid>("TransactionId").HasColumnType("uuid");
             b.Property<Guid>("DocumentId").HasColumnType("uuid");
+            b.Property<Guid?>("SupplementalPaymentId").HasColumnType("uuid");
+            b.Property<bool>("ExplicitSelection").HasColumnType("boolean");
             b.Property<int>("ReviewVersion").HasColumnType("integer");
             b.Property<Guid>("DocumentRevision").HasColumnType("uuid");
             b.Property<Guid>("ConfirmedByUserId").HasColumnType("uuid");
@@ -238,9 +262,10 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
             b.Property<DateTimeOffset?>("ReleasedAt").HasColumnType("timestamp with time zone");
             b.HasKey("Id");
             b.HasIndex("TransactionId").IsUnique().HasFilter("\"ReleasedAt\" IS NULL");
-            b.HasIndex("DocumentId").IsUnique().HasFilter("\"ReleasedAt\" IS NULL");
+            b.HasIndex("DocumentId").IsUnique().HasFilter("\"ReleasedAt\" IS NULL AND \"SupplementalPaymentId\" IS NULL");
             b.HasIndex("ConfirmedByUserId");
             b.HasIndex("ReleasedByUserId");
+            b.HasIndex("SupplementalPaymentId").IsUnique().HasFilter("\"ReleasedAt\" IS NULL AND \"SupplementalPaymentId\" IS NOT NULL");
             b.ToTable("BankDocumentLinks");
         });
         modelBuilder.Entity<BankTransactionReview>(b =>
@@ -1225,6 +1250,7 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
 
         modelBuilder.Entity<BankDocumentLink>(b =>
         {
+            b.HasOne<PaymentRecord>().WithMany().HasForeignKey("SupplementalPaymentId").OnDelete(DeleteBehavior.Restrict);
             b.HasOne<BankImportTransaction>().WithMany().HasForeignKey("TransactionId").OnDelete(DeleteBehavior.Restrict).IsRequired();
             b.HasOne<AccountingDocument>().WithMany().HasForeignKey("DocumentId").OnDelete(DeleteBehavior.Restrict).IsRequired();
             b.HasOne<TaxoraUser>().WithMany().HasForeignKey("ConfirmedByUserId").OnDelete(DeleteBehavior.Restrict).IsRequired();
@@ -1309,6 +1335,16 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
             b.HasOne<AccountingEventRecord>().WithMany().HasForeignKey("OrganizationId", "EventId").HasPrincipalKey("OrganizationId", "Id").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_PostingProposals_Events").IsRequired();
             b.HasOne<FiscalPeriodRecord>().WithMany().HasForeignKey("OrganizationId", "FiscalYearId", "Month", "PeriodRevision").HasPrincipalKey("OrganizationId", "FiscalYearId", "Month", "OpenRevision").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_PostingProposals_Periods").IsRequired();
             b.HasOne<TaxoraUser>().WithMany().HasForeignKey("ConfirmedBy").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_PostingProposals_ConfirmedBy").IsRequired();
+            b.HasOne<TaxoraUser>().WithMany().HasForeignKey("CancelledBy").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_PostingProposals_CancelledBy");
+        });
+        modelBuilder.Entity<LockedPaymentCorrectionRecord>(b =>
+        {
+            b.HasOne<AccountingEventRecord>().WithMany().HasForeignKey("OrganizationId","EventId")
+                .HasPrincipalKey("OrganizationId","Id").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_LockedPaymentCorrections_Events").IsRequired();
+            b.HasOne<TaxoraUser>().WithMany().HasForeignKey("RequestedBy").OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_LockedPaymentCorrections_RequestedBy").IsRequired();
+            b.HasOne<TaxoraUser>().WithMany().HasForeignKey("WithdrawnBy").OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_LockedPaymentCorrections_WithdrawnBy");
         });
         modelBuilder.Entity<PostingLineRecord>(b =>
         {

@@ -179,11 +179,12 @@ for portal, email in [("taxi", "onboarding-taxi@example.test"), ("agency", "onbo
         month_rows=request(month_path)
         assert len(month_rows)==3
         assert all(r["documentMatch"]["state"]=="none" and r["documentMatch"]["documentId"] is None for r in month_rows)
-        assert request(bank_path+"/cost-months")==[{"month":"2025-01","transactionCount":3,"confirmedCount":0,"confirmedAmount":0,"linkedCount":0,"linkedAmount":0}]
+        assert request(bank_path+"/cost-months")==[{"month":"2025-01","transactionCount":3,"confirmedCount":0,"confirmedAmount":0,"linkedCount":0,"linkedAmount":0,"banks":[{"bankSource":"unknown","transactionCount":3,"confirmedCount":0,"confirmedAmount":0,"linkedCount":0,"linkedAmount":0}]}]
         bulk=[{**choice,"version":2},{**choice,"transactionId":transactions[1]["id"]}]
         request(month_path+"/reviews","PUT",{"rows":bulk,"confirmed":True})
         summary=request(bank_path+"/cost-months")[0]
         assert summary["confirmedCount"]==2 and summary["confirmedAmount"]==398 and summary["linkedCount"]==0
+        assert summary["banks"]==[{"bankSource":"unknown","transactionCount":3,"confirmedCount":2,"confirmedAmount":398,"linkedCount":0,"linkedAmount":0}]
         fake_link={"transactionId":transactions[0]["id"],"reviewVersion":3,"documentId":"00000000-0000-4000-8000-000000000001","documentRevision":"00000000-0000-4000-8000-000000000002"}
         request(month_path+"/links","PUT",{"links":[fake_link],"confirmed":False},status=400)
         request(month_path+"/links","PUT",{"links":[fake_link],"confirmed":True},status=409)

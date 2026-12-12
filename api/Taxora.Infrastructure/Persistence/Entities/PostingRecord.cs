@@ -13,4 +13,6 @@ public sealed class PostingRecord
     public string RuleVersion { get; set; } = "";
     public Guid ConfirmedBy { get; set; }
     public DateTimeOffset ConfirmedAt { get; set; }
+    public Guid? CancelledBy { get; set; }
+    public DateTimeOffset? CancelledAt { get; set; }
 }

@@ -25,22 +25,34 @@ export async function listMonthlyCostSummaries(year:number): Promise<MonthlyCost
     { credentials:'include', cache:'no-store' }));
   return await response.json() as MonthlyCostSnapshot[];
 }
-export type DocumentPaymentDetails = {revision:string;kind:'none'|'suggested'|'recorded';paymentDate?:string|null;amount?:number|null;canRegister?:boolean;editableAllocationId?:string|null;grossAmount?:number|null;earliestPaymentDate?:string|null;latestPaymentDate?:string|null};
+export type DocumentPaymentDetails = {revision:string;kind:'none'|'suggested'|'recorded';paymentDate?:string|null;amount?:number|null;canRegister?:boolean;editableAllocationId?:string|null;grossAmount?:number|null;earliestPaymentDate?:string|null;latestPaymentDate?:string|null;expectedBankLinkId?:string|null;remainingAmount?:number|null;payments?:{allocationId:string;paymentDate:string;amount:number;correctableEventId?:string|null;correctableProposalId?:string|null;requiresLockedPeriodCorrection?:boolean;lockedEventId?:string|null;correctionRequested?:boolean;pendingCorrection?:{requestId:string;requestedAt:string;replacementPaymentDate?:string|null;replacementAmount?:number|null}|null;canEdit:boolean}[]|null};
 export async function getDocumentPaymentDetails(id:string,revision:string,signal?:AbortSignal):Promise<DocumentPaymentDetails> {
   const response=await checked(await fetch(base+'/'+encodeURIComponent(id)+'/payment-details?revision='+encodeURIComponent(revision),
     {credentials:'include',cache:'no-store',signal}));
   return await response.json() as DocumentPaymentDetails;
 }
-export async function saveDocumentPayment(id:string,input:{revision:string;paymentDate:string;amount:number;replaceAllocationId?:string|null}):Promise<void> {
+export async function saveDocumentPayment(id:string,input:{revision:string;paymentDate:string;amount:number;replaceAllocationId?:string|null;expectedBankLinkId?:string|null;expectedActiveAllocationIds?:string[];expectedEventId?:string|null;expectedProposalId?:string|null}):Promise<void> {
   await checked(await fetch(base+'/'+encodeURIComponent(id)+'/payment-details',{
     method:'POST',credentials:'include',headers:{'X-Taxora-CSRF':await csrf(),'Content-Type':'application/json'},
     body:JSON.stringify({...input,confirmed:true})
   }));
 }
-export async function undoDocumentPayment(id:string,revision:string,allocationId:string):Promise<void> {
+export async function undoDocumentPayment(id:string,revision:string,allocationId:string,expectedEventId?:string|null,expectedProposalId?:string|null):Promise<void> {
   await checked(await fetch(base+'/'+encodeURIComponent(id)+'/payment-details/undo',{
     method:'POST',credentials:'include',headers:{'X-Taxora-CSRF':await csrf(),'Content-Type':'application/json'},
-    body:JSON.stringify({revision,allocationId,confirmed:true})
+    body:JSON.stringify({revision,allocationId,confirmed:true,expectedEventId,expectedProposalId})
+  }));
+}
+export async function requestLockedPaymentCorrection(id:string,input:{revision:string;allocationId:string;eventId:string;replacementPaymentDate?:string;replacementAmount?:number}):Promise<void> {
+  await checked(await fetch(base+'/'+encodeURIComponent(id)+'/payment-details/locked-correction',{
+    method:'POST',credentials:'include',headers:{'X-Taxora-CSRF':await csrf(),'Content-Type':'application/json'},
+    body:JSON.stringify({...input,confirmed:true})
+  }));
+}
+export async function withdrawLockedPaymentCorrection(id:string,input:{revision:string;eventId:string;requestId:string}):Promise<void> {
+  await checked(await fetch(base+'/'+encodeURIComponent(id)+'/payment-details/locked-correction/withdraw',{
+    method:'POST',credentials:'include',headers:{'X-Taxora-CSRF':await csrf(),'Content-Type':'application/json'},
+    body:JSON.stringify({...input,confirmed:true})
   }));
 }
 export type MonthlyPaymentProposal = {documentId:string;revision:string;name:string;paymentDate:string;amount:number};
@@ -55,6 +67,13 @@ export async function confirmMonthlyPaymentProposals(month:string,items:MonthlyP
     body:JSON.stringify({month:month+'-01',items:items.map(({documentId,revision,paymentDate,amount})=>({documentId,revision,paymentDate,amount})),confirmed:true})
   }));
   return await response.json();
+}
+export async function repairVehicleTaxNotice(id:string,revision:string):Promise<DraftDocument> {
+  const response=await checked(await fetch(base+'/'+encodeURIComponent(id)+'/repair-vehicle-tax',{
+    method:'POST',credentials:'include',headers:{'X-Taxora-CSRF':await csrf(),'Content-Type':'application/json'},
+    body:JSON.stringify({revision})
+  }));
+  return convert(await response.json() as StoredDocument);
 }
 export async function listDocuments(signal?: AbortSignal): Promise<DraftDocument[]> {
   const result: DraftDocument[] = [];

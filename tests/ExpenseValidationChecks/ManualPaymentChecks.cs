@@ -8,6 +8,8 @@ using Taxora.Domain.Payments;
 using Taxora.Application.Accounting;
 using Taxora.Infrastructure.Persistence.Accounting;
 using Taxora.Infrastructure.Persistence.Payments;
+using Taxora.Infrastructure.Persistence.Banking;
+using Taxora.Application.Banking;
 
 internal static class ManualPaymentChecks
 {
@@ -21,6 +23,22 @@ internal static class ManualPaymentChecks
         { Calls++; return Task.FromResult(new ManualPaymentResult(ManualPaymentError.None, request.PaymentId, request.AllocationId)); }
         public Task<ManualPaymentResult> UndoAsync(UndoManualPaymentRequest request, DateTimeOffset now, CancellationToken ct)
         { Calls++; return Task.FromResult(new ManualPaymentResult(ManualPaymentError.None)); }
+    }
+
+    private sealed class BankSpy : IVerifiedBankSettlementStore
+    {
+        public int Calls;
+        public Task<BankSettlementImportResult> ImportAsync(ImportVerifiedBankSettlementRequest request,
+            DateTimeOffset now, CancellationToken ct)
+        {
+            Calls++;
+            return Task.FromResult(new BankSettlementImportResult(BankSettlementImportError.None, request.EventId));
+        }
+    }
+
+    private sealed class FixedClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
     }
 
     private static DateOnly Today => DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow, "Europe/Stockholm").DateTime);
@@ -47,6 +65,34 @@ internal static class ManualPaymentChecks
             ManualPaymentError.InvalidRequest && spy.Calls == 1, "undo requires explicit intent");
         Check((await undo.ExecuteAsync(undoRequest, CancellationToken.None)).Error == ManualPaymentError.None &&
             spy.Calls == 2, "undo forwarded");
+
+        // At 23:30 UTC it is already the next calendar day in Sweden.
+        var clock = new FixedClock(new DateTimeOffset(2026, 12, 12, 23, 30, 0, TimeSpan.Zero));
+        var localDay = new DateOnly(2026, 12, 13);
+        var manualSpy = new Spy();
+        var manual = new RegisterManualPayment(manualSpy, clock);
+        var bankSpy = new BankSpy();
+        var bank = new ImportVerifiedBankSettlement(bankSpy, clock);
+        var bankRequest = new ImportVerifiedBankSettlementRequest(request.OrganizationId, request.ActorId,
+            Guid.NewGuid(), Guid.NewGuid(), request.DocumentId, request.DocumentRevision, 1, localDay,
+            Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), true);
+        foreach (var invalidDate in new[] { default(DateOnly), localDay.AddDays(1) })
+        {
+            Check((await manual.ExecuteAsync(request with { PaymentDate = invalidDate }, CancellationToken.None)).Error ==
+                ManualPaymentError.InvalidRequest, "manual invalid date rejected");
+            Check((await bank.ExecuteAsync(bankRequest with { VerifiedPaymentDate = invalidDate }, CancellationToken.None)).Error ==
+                BankSettlementImportError.InvalidRequest, "bank invalid date rejected");
+        }
+        Check(manualSpy.Calls == 0 && bankSpy.Calls == 0, "invalid dates never reach either store");
+        foreach (var validDate in new[] { localDay.AddDays(-1), localDay })
+        {
+            Check((await manual.ExecuteAsync(request with { PaymentDate = validDate }, CancellationToken.None)).Error ==
+                ManualPaymentError.None, "manual accepts Swedish calendar date");
+            Check((await bank.ExecuteAsync(bankRequest with { VerifiedPaymentDate = validDate }, CancellationToken.None)).Error ==
+                BankSettlementImportError.None, "bank accepts Swedish calendar date");
+        }
+        Check(manualSpy.Calls == 2 && bankSpy.Calls == 2, "both valid dates forwarded");
+
     }
 
     public static async Task RunPostgresAsync(string connection)
@@ -123,6 +169,64 @@ internal static class ManualPaymentChecks
             "read model reflects registered payment");
         Check((await ReadDetails(allowWrites:true))?.EditableAllocationId == req.AllocationId,
             "pilot exposes exact active allocation");
+        // A later bank row supplements the already confirmed payment; the
+        // original payment and allocation IDs must remain unchanged.
+        var bankAccount = new BankImportAccount { OrganizationId = org, CreatedByUserId = owner,
+            Label = "Bank fixture", NormalizedLabel = "BANK FIXTURE", Kind = "business" };
+        var bankBatch = new BankImportBatch { AccountId = bankAccount.Id, CreatedByUserId = owner,
+            PeriodStart = Today, PeriodEnd = Today, Fingerprint = Guid.NewGuid().ToString("N"), RowCount = 1 };
+        var bankRow = new BankImportTransaction { BatchId = bankBatch.Id, RowNumber = 1,
+            BookingDate = Today, Description = "Workshop AB", Amount = -100m };
+        await using (var seed = new TaxoraDb(options))
+        {
+            seed.BankImportAccounts.Add(bankAccount);
+            seed.BankImportBatches.Add(bankBatch);
+            seed.BankImportTransactions.Add(bankRow);
+            await seed.SaveChangesAsync();
+            seed.BankTransactionReviews.Add(new BankTransactionReview { TransactionId = bankRow.Id, Version = 1,
+                Decision = "business", Category = "service", BusinessAmount = 100m, ReviewedByUserId = owner });
+            await seed.SaveChangesAsync();
+        }
+        var attach = new AttachBankPaymentEvidence(new EfBankPaymentEvidenceStore(options),TimeProvider.System);
+        var attachRequest = new AttachBankEvidenceRequest(org,owner,bankRow.Id,1,doc,revision,req.PaymentId,Guid.NewGuid(),true);
+        Task<AttachBankEvidenceError> Attach(AttachBankEvidenceRequest r) => attach.ExecuteAsync(r,CancellationToken.None);
+        Check(await Attach(attachRequest with { Confirmed = false }) == AttachBankEvidenceError.InvalidRequest,
+            "explicit evidence attachment required");
+        Check(await Attach(attachRequest with { ActorId = viewer }) == AttachBankEvidenceError.NotAuthorized,
+            "viewer cannot attach evidence");
+        Check(await Attach(attachRequest with { PaymentId = Guid.NewGuid() }) == AttachBankEvidenceError.SourceChanged,
+            "stale payment identity rejected");
+        Check(await Attach(attachRequest with { ReviewVersion = 2 }) == AttachBankEvidenceError.SourceChanged,
+            "stale bank review rejected");
+        Check(await Attach(attachRequest) == AttachBankEvidenceError.None, "bank evidence attached");
+        Check(await Attach(attachRequest with { LinkId = Guid.NewGuid() }) == AttachBankEvidenceError.SourceChanged,
+            "second attachment blocked");
+        Check(await read.Payments.CountAsync(p=>p.OrganizationId==org)==1 &&
+            await read.PaymentAllocations.CountAsync(a=>a.OrganizationId==org)==1 &&
+            !await read.AccountingEvents.AnyAsync(e=>e.OrganizationId==org), "attachment never creates financial records");
+        var link = await read.BankDocumentLinks.AsNoTracking().SingleAsync(l=>l.Id==attachRequest.LinkId);
+        Check(link.SupplementalPaymentId==req.PaymentId && link.ReleasedAt==null, "canonical payment ID retained");
+        var totals = await new BankCostOverview(new EfBankCostSource(read)).ExecuteAsync(org,CancellationToken.None);
+        Check(totals.Single().LinkedAmount==100m, "supplemental evidence counted as linked, not an extra cost");
+        Check((await ReadDetails(allowWrites:true))?.EditableAllocationId == req.AllocationId,
+            "attached evidence does not disable correction");
+        await using (var bankDb = new TaxoraDb(options))
+        {
+            Check(!await new EfBankReviewStore(bankDb).AppendAsync(owner,
+                [new BankReviewDecision(bankRow.Id,2,"private",null,0m)],CancellationToken.None),
+                "review cannot invalidate an active attachment");
+            var release = new EfBankReconciliationStore(bankDb,new EfBankMatchSource(bankDb));
+            Check(await release.ReleaseAsync(org,owner,attachRequest.LinkId,CancellationToken.None),
+                "bank attachment can be undone independently");
+        }
+        Check(await ReadStatus() == PaymentStatus.Paid, "unlink does not undo payment");
+        var contenders = new[] { attachRequest with { LinkId = Guid.NewGuid() }, attachRequest with { LinkId = Guid.NewGuid() } };
+        var attachmentResults = await Task.WhenAll(contenders.Select(Attach));
+        Check(attachmentResults.Count(r=>r==AttachBankEvidenceError.None)==1 &&
+            attachmentResults.All(r=>r is AttachBankEvidenceError.None or AttachBankEvidenceError.SourceChanged or AttachBankEvidenceError.Conflict),
+            "competing reattachments cannot both succeed");
+        var secondAttachment = contenders[Array.IndexOf(attachmentResults,AttachBankEvidenceError.None)];
+
         var protectedRevision = false;
         try
         {
@@ -152,6 +256,14 @@ internal static class ManualPaymentChecks
             "concurrent replacements cannot both succeed");
         var winner = results.Single(r => r.Error == ManualPaymentError.None);
         Check((await Undo(undoRequest)).Error == ManualPaymentError.SourceChanged, "old menu state cannot undo replacement");
+        var releasedLink = await read.BankDocumentLinks.AsNoTracking().SingleAsync(l => l.Id == secondAttachment.LinkId);
+        Check(releasedLink.ReleasedAt != null && releasedLink.ReleasedByUserId == owner &&
+            releasedLink.SupplementalPaymentId == req.PaymentId, "correction atomically releases and preserves old bank evidence");
+        Check(await Attach(attachRequest with { LinkId = Guid.NewGuid(), PaymentId = winner.PaymentId!.Value }) ==
+            AttachBankEvidenceError.SourceChanged, "different recorded payment date requires explicit confirmation");
+        Check(await Attach(attachRequest with { LinkId=Guid.NewGuid(), PaymentId=winner.PaymentId!.Value,
+            ConfirmedPaymentDate=correction.PaymentDate })==AttachBankEvidenceError.None,
+            "explicit bounded date difference supplements corrected payment");
         var original = await read.PaymentAllocations.AsNoTracking().SingleAsync(a => a.Id == req.AllocationId);
         Check(original.ReleasedBy == owner && original.ReleasedAt != null && original.ConfirmedBy == owner &&
             original.Amount == 100m, "original allocation retained with release audit");
@@ -205,11 +317,21 @@ internal static class ManualPaymentChecks
         Check((await SaveCash(cashReq with { DeductibleVat = 21m })).Error == AccountingWorkspaceError.InvalidProposal,
             "cash proposal cannot invent VAT");
         Check((await SaveCash(cashReq)).Error == AccountingWorkspaceError.None, "cash expense proposal saved");
+        Check((await Undo(undoRequest with {AllocationId=again.AllocationId,ExpectedEventId=eventId})).Error==ManualPaymentError.EventRegistered,
+            "confirmed proposal cannot be cancelled by payment correction");
         Check((await SaveCash(cashReq with { PostingId = Guid.NewGuid() })).Error == AccountingWorkspaceError.AlreadyExists,
             "cash document cannot be recognized twice");
         var cashPosting = await read.PostingProposals.AsNoTracking().SingleAsync(p => p.Id == cashReq.PostingId);
         Check(cashPosting.AccountingDate == again.PaymentDate && cashPosting.RuleVersion ==
             Taxora.Domain.Accounting.CashRecognitionPolicy.RuleVersion, "saved cash posting date comes from payment");
+        Check((await Undo(undoRequest with {AllocationId=again.AllocationId,ExpectedEventId=eventId,
+            ExpectedProposalId=Guid.NewGuid()})).Error==ManualPaymentError.EventRegistered,"stale proposal identity rejected");
+        Check((await Undo(undoRequest with {AllocationId=again.AllocationId,ExpectedEventId=eventId,
+            ExpectedProposalId=cashReq.PostingId})).Error==ManualPaymentError.None,"explicit correction cancels open-period proposal");
+        var cancelledCash = await read.PostingProposals.AsNoTracking().SingleAsync(p=>p.Id==cashReq.PostingId);
+        Check(cancelledCash.CancelledBy==owner && cancelledCash.CancelledAt!=null &&
+            await read.PostingProposalLines.AnyAsync(l=>l.PostingId==cashReq.PostingId),
+            "cancelled proposal and original lines remain auditable");
         var batchA = Guid.NewGuid();
         var batchB = Guid.NewGuid();
         var batchRevA = Guid.NewGuid();
@@ -284,6 +406,189 @@ internal static class ManualPaymentChecks
         Check((await batch.ExecuteAsync(strict with {Items=[selected with {PaymentId=Guid.NewGuid(),
             AllocationId=Guid.NewGuid()}]},CancellationToken.None)).Error==ManualPaymentError.SourceChanged,
             "old proposal cannot be confirmed after undo");
+        // Reverse order: existing bank link, then explicit payment registration.
+        var reverseDoc=Guid.NewGuid();var reverseRev=Guid.NewGuid();
+        var reverseBank=new BankImportTransaction {BatchId=bankBatch.Id,RowNumber=2,BookingDate=Today,Description="Workshop AB",Amount=-100m};
+        var legacy=new BankDocumentLink {TransactionId=reverseBank.Id,DocumentId=reverseDoc,DocumentRevision=reverseRev,
+            ReviewVersion=1,ConfirmedByUserId=owner};
+        await using(var seed=new TaxoraDb(options))
+        {
+            seed.AccountingDocuments.Add(BatchDoc(reverseDoc,reverseRev));
+            seed.BankImportTransactions.Add(reverseBank);
+            await seed.SaveChangesAsync();
+            seed.BankTransactionReviews.Add(new BankTransactionReview {TransactionId=reverseBank.Id,Version=1,Decision="business",
+                Category="service",BusinessAmount=100m,ReviewedByUserId=owner});
+            seed.BankDocumentLinks.Add(legacy);
+            await seed.SaveChangesAsync();
+        }
+        var reverse=req with {DocumentId=reverseDoc,DocumentRevision=reverseRev,PaymentId=Guid.NewGuid(),AllocationId=Guid.NewGuid()};
+        await using(var q=new TaxoraDb(options))
+        {
+            var details=await DocumentPaymentDetailsQuery.ReadAsync(q,org,reverseDoc,Today,CancellationToken.None,true);
+            Check(details?.ExpectedBankLinkId==legacy.Id && details.CanRegister,"bank-first confirmation offered");
+        }
+        Check((await Register(reverse)).Error==ManualPaymentError.AlreadyRegistered,"bank-first requires explicit source identity");
+        Check((await Register(reverse with {ExpectedBankLinkId=Guid.NewGuid()})).Error==ManualPaymentError.SourceChanged,"stale bank link rejected");
+        Check((await Register(reverse with {ExpectedBankLinkId=legacy.Id,PaymentDate=Today.AddDays(-1)})).Error==ManualPaymentError.None,"bank-first payment registered with explicit differing date");
+        Check((await read.Payments.AsNoTracking().SingleAsync(p=>p.Id==reverse.PaymentId)).PaymentDate==Today.AddDays(-1),
+            "actual payment date is not overwritten by booking date");
+        var reverseLinks=await read.BankDocumentLinks.AsNoTracking().Where(l=>l.DocumentId==reverseDoc).ToListAsync();
+        Check(reverseLinks.Count==2 && reverseLinks.Single(l=>l.Id==legacy.Id).ReleasedAt!=null &&
+            reverseLinks.Single(l=>l.ReleasedAt==null).SupplementalPaymentId==reverse.PaymentId &&
+            await read.PaymentAllocations.CountAsync(a=>a.DocumentId==reverseDoc && a.ReleasedAt==null)==1,
+            "bank-first conversion preserves original link and creates one active payment");
+        Check((await Undo(new(org,owner,reverseDoc,reverseRev,reverse.AllocationId,true))).Error==ManualPaymentError.None,
+            "bank-first payment can be undone");
+        Check(!await read.BankDocumentLinks.AnyAsync(l=>l.DocumentId==reverseDoc && l.ReleasedAt==null),"bank-first undo releases supplemental link");
+        var partialDoc=Guid.NewGuid();var partialRev=Guid.NewGuid();
+        await using(var seed=new TaxoraDb(options))
+        {
+            seed.AccountingDocuments.Add(BatchDoc(partialDoc,partialRev));
+            await seed.SaveChangesAsync();
+        }
+        var part=req with {DocumentId=partialDoc,DocumentRevision=partialRev,PaymentId=Guid.NewGuid(),
+            AllocationId=Guid.NewGuid(),Amount=40m,ExpectedActiveAllocationIds=[]};
+        Check((await Register(part)).Error==ManualPaymentError.None,"explicit partial payment");
+        var remainder=part with {PaymentId=Guid.NewGuid(),AllocationId=Guid.NewGuid(),Amount=60m,
+            ExpectedActiveAllocationIds=[part.AllocationId]};
+        Check((await Register(remainder with {ExpectedActiveAllocationIds=[]})).Error==ManualPaymentError.SourceChanged,
+            "stale partial snapshot rejected");
+        Check((await Register(remainder with {Amount=61m})).Error==ManualPaymentError.UnsupportedEvidence,"overpayment rejected");
+        Check((await Register(remainder)).Error==ManualPaymentError.None,"remaining partial payment");
+        await using(var q=new TaxoraDb(options))
+        {
+            var details=await DocumentPaymentDetailsQuery.ReadAsync(q,org,partialDoc,Today,CancellationToken.None,true);
+            Check(details?.Amount==100m && details.Payments?.Count==2 && details.RemainingAmount==0m,"partial payments projected individually");
+        }
+        var debitA=new BankImportTransaction {BatchId=bankBatch.Id,RowNumber=3,BookingDate=Today,Description="Workshop AB",Amount=-40m};
+        var debitB=new BankImportTransaction {BatchId=bankBatch.Id,RowNumber=4,BookingDate=Today,Description="Workshop AB",Amount=-60m};
+        await using(var seed=new TaxoraDb(options))
+        {
+            seed.BankImportTransactions.AddRange(debitA,debitB);
+            await seed.SaveChangesAsync();
+            seed.BankTransactionReviews.AddRange(
+                new BankTransactionReview {TransactionId=debitA.Id,Version=1,Decision="business",Category="service",BusinessAmount=40m,ReviewedByUserId=owner},
+                new BankTransactionReview {TransactionId=debitB.Id,Version=1,Decision="business",Category="service",BusinessAmount=60m,ReviewedByUserId=owner});
+            await seed.SaveChangesAsync();
+        }
+        Check(await Attach(new(org,owner,debitA.Id,1,partialDoc,partialRev,part.PaymentId,Guid.NewGuid(),true))==AttachBankEvidenceError.None,
+            "first partial bank evidence attaches");
+        Check(await Attach(new(org,owner,debitB.Id,1,partialDoc,partialRev,remainder.PaymentId,Guid.NewGuid(),true,
+            Today,ExplicitSelection:true))==AttachBankEvidenceError.None,
+            "second partial bank evidence attaches to same document");
+        Check(await read.BankDocumentLinks.CountAsync(l=>l.DocumentId==partialDoc && l.ReleasedAt==null)==2 &&
+            await read.PaymentAllocations.CountAsync(a=>a.DocumentId==partialDoc && a.ReleasedAt==null)==2,
+            "multiple evidence links do not create extra payments");
+        var partialEventId=Guid.NewGuid();
+        Check((await registerEvent.ExecuteAsync(new(org,owner,part.AllocationId,partialRev,partialEventId,true),
+            CancellationToken.None)).Error==AccountingEventRegistrationError.None,"unposted partial event registered");
+        Check((await Undo(new(org,owner,partialDoc,partialRev,part.AllocationId,true,partialEventId))).Error==ManualPaymentError.None,
+            "explicit correction cancels unposted event via allocation release");
+        Check(await read.AccountingEvents.AnyAsync(e=>e.Id==partialEventId) &&
+            await read.PaymentAllocations.AnyAsync(a=>a.Id==part.AllocationId && a.ReleasedAt!=null),
+            "event and correction history preserved");
+        Check((await Undo(new(org,owner,partialDoc,partialRev,part.AllocationId,true,partialEventId))).Error!=ManualPaymentError.None,
+            "event cannot be corrected twice");
+        var replacementPart=part with {PaymentId=Guid.NewGuid(),AllocationId=Guid.NewGuid(),
+            ExpectedActiveAllocationIds=[remainder.AllocationId]};
+        Check((await Register(replacementPart)).Error==ManualPaymentError.None,"cancelled event does not block replacement payment");
+        var cancelledProposal = new SavePostingProposalRequest(org,owner,partialEventId,Guid.NewGuid(),fiscalYearId,
+            cashPeriod.Month,cashPeriod.Revision,Today,"test-cancelled-event",[
+                new Taxora.Domain.Accounting.PostingLine("5613",Taxora.Domain.Accounting.PostingSide.Debit,new SekAmount(40m)),
+                new Taxora.Domain.Accounting.PostingLine("1930",Taxora.Domain.Accounting.PostingSide.Credit,new SekAmount(40m))],true);
+        Check((await workspace.SaveProposalAsync(cancelledProposal,CancellationToken.None)).Error==AccountingWorkspaceError.InvalidProposal,
+            "cancelled event cannot create a posting proposal");
+        var lockedEvent=Guid.NewGuid();
+        Check((await registerEvent.ExecuteAsync(new(org,owner,remainder.AllocationId,partialRev,lockedEvent,true),
+            CancellationToken.None)).Error==AccountingEventRegistrationError.None,"event registered before period lock");
+        Check((await workspace.LockPeriodAsync(new(org,owner,fiscalYearId,cashPeriod.Month,cashPeriod.Revision,Guid.NewGuid(),true),
+            CancellationToken.None)).Error==AccountingWorkspaceError.None,"lock period");
+        Check((await Undo(new(org,owner,partialDoc,partialRev,remainder.AllocationId,true,lockedEvent))).Error==
+            ManualPaymentError.EventRegistered,"locked event not changed");
+        var correctionUseCase=new RequestLockedPaymentCorrection(new EfLockedPaymentCorrectionStore(options),TimeProvider.System);
+        var lockedRequest=new LockedPaymentCorrectionRequest(org,owner,partialDoc,partialRev,remainder.AllocationId,
+            lockedEvent,Guid.NewGuid(),null,null,true);
+        Check(await correctionUseCase.ExecuteAsync(lockedRequest with {ActorId=viewer},CancellationToken.None)==
+            LockedPaymentCorrectionError.NotAuthorized,"viewer cannot request correction");
+        Check(await correctionUseCase.ExecuteAsync(lockedRequest,CancellationToken.None)==LockedPaymentCorrectionError.None,
+            "locked correction intention saved");
+        Check(await correctionUseCase.ExecuteAsync(lockedRequest with {RequestId=Guid.NewGuid()},CancellationToken.None)==
+            LockedPaymentCorrectionError.AlreadyRequested,"duplicate locked correction rejected");
+        Check(await read.LockedPaymentCorrections.AnyAsync(c=>c.Id==lockedRequest.RequestId) &&
+            await read.PaymentAllocations.AnyAsync(a=>a.Id==remainder.AllocationId && a.ReleasedAt==null),
+            "request preserves original payment and locked period");
+        var withdrawUseCase=new WithdrawLockedPaymentCorrection(new EfLockedPaymentCorrectionStore(options),TimeProvider.System);
+        var withdrawRequest=new WithdrawLockedPaymentCorrectionRequest(org,owner,partialDoc,partialRev,
+            lockedEvent,lockedRequest.RequestId,true);
+        Check(await withdrawUseCase.ExecuteAsync(withdrawRequest with {ActorId=viewer},CancellationToken.None)==
+            LockedPaymentCorrectionError.NotAuthorized,"viewer cannot withdraw");
+        Check(await withdrawUseCase.ExecuteAsync(withdrawRequest,CancellationToken.None)==LockedPaymentCorrectionError.None,
+            "owner withdraws pending request");
+        Check(await withdrawUseCase.ExecuteAsync(withdrawRequest,CancellationToken.None)==LockedPaymentCorrectionError.SourceChanged,
+            "withdrawal cannot repeat");
+        Check(await correctionUseCase.ExecuteAsync(lockedRequest with {RequestId=Guid.NewGuid(),ReplacementAmount=55m,
+            ReplacementPaymentDate=Today},CancellationToken.None)==LockedPaymentCorrectionError.None,"replacement request allowed");
+        Check(await read.LockedPaymentCorrections.CountAsync(c=>c.EventId==lockedEvent)==2 &&
+            await read.LockedPaymentCorrections.CountAsync(c=>c.EventId==lockedEvent && c.WithdrawnAt==null)==1 &&
+            await read.PaymentAllocations.AnyAsync(a=>a.Id==remainder.AllocationId && a.ReleasedAt==null),
+            "withdrawal and replacement history retained; original untouched");
+        var groupDoc=Guid.NewGuid();var groupRev=Guid.NewGuid();
+        var groupA=new BankImportTransaction {BatchId=bankBatch.Id,RowNumber=5,BookingDate=Today,Description="INSTALLMENT FIXTURE AB",Amount=-110m};
+        var groupB=new BankImportTransaction {BatchId=bankBatch.Id,RowNumber=6,BookingDate=Today,Description="INSTALLMENT FIXTURE AB",Amount=-190m};
+        await using(var seed=new TaxoraDb(options))
+        {
+            var invoice=BatchDoc(groupDoc,groupRev);invoice.Supplier="INSTALLMENT FIXTURE AB";invoice.GrossAmount=300m;invoice.VatAmount=60m;invoice.DocumentDate=Today.AddDays(-20);
+            seed.AccountingDocuments.Add(invoice);seed.BankImportTransactions.AddRange(groupA,groupB);
+            await seed.SaveChangesAsync();
+            seed.BankTransactionReviews.AddRange(
+                new BankTransactionReview {TransactionId=groupA.Id,Version=1,Decision="business",Category="service",BusinessAmount=110m,ReviewedByUserId=owner},
+                new BankTransactionReview {TransactionId=groupB.Id,Version=1,Decision="business",Category="service",BusinessAmount=190m,ReviewedByUserId=owner});
+            await seed.SaveChangesAsync();
+        }
+        var installmentUseCase=new ConfirmBankInstallments(new EfBankInstallmentStore(options),TimeProvider.System);
+        var groupRequest=new BankInstallmentRequest(org,owner,groupDoc,groupRev,
+            [new(groupA.Id,1,Today),new(groupB.Id,1,Today)],true);
+        Check(await installmentUseCase.ExecuteAsync(groupRequest with {Items=[new(groupA.Id,1,Today),new(groupB.Id,2,Today)]},CancellationToken.None)==
+            ManualPaymentError.SourceChanged,"stale installment review rejected");
+        Check(!await read.PaymentAllocations.AnyAsync(p=>p.DocumentId==groupDoc),"failed group creates no allocations");
+        Check(await installmentUseCase.ExecuteAsync(groupRequest with {Items=[new(groupA.Id,1,Today),new(groupB.Id,1,Today.AddDays(-21))]},CancellationToken.None)==
+            ManualPaymentError.UnsupportedEvidence,"second installment invalid before invoice");
+        Check(!await read.PaymentAllocations.AnyAsync(p=>p.DocumentId==groupDoc) &&
+            !await read.BankDocumentLinks.AnyAsync(p=>p.DocumentId==groupDoc),"late group failure rolls back first installment");
+        groupRequest=groupRequest with {Items=[new(groupA.Id,1,Today.AddDays(-10)),new(groupB.Id,1,Today)]};
+        Check(await installmentUseCase.ExecuteAsync(groupRequest,CancellationToken.None)==ManualPaymentError.None,"bank-first group confirmed");
+        Check(await read.Payments.AnyAsync(p=>p.OrganizationId==org && p.Amount==110m && p.PaymentDate==Today.AddDays(-10)),
+            "bank-first group keeps explicitly confirmed date beyond old three-day window");
+        Check(await read.PaymentAllocations.CountAsync(p=>p.DocumentId==groupDoc && p.ReleasedAt==null)==2 &&
+            await read.BankDocumentLinks.CountAsync(l=>l.DocumentId==groupDoc && l.ReleasedAt==null)==2,
+            "bank-first group creates exactly two linked payment identities");
+        Check(await installmentUseCase.ExecuteAsync(groupRequest,CancellationToken.None)==ManualPaymentError.SourceChanged,"bank-first group cannot be repeated");
+        var manualDoc=Guid.NewGuid();var manualRev=Guid.NewGuid();
+        var manualA=new BankImportTransaction {BatchId=bankBatch.Id,RowNumber=7,BookingDate=Today,Description="MANUAL GROUP AB",Amount=-70m};
+        var manualB=new BankImportTransaction {BatchId=bankBatch.Id,RowNumber=8,BookingDate=Today,Description="MANUAL GROUP AB",Amount=-130m};
+        await using(var seed=new TaxoraDb(options))
+        {
+            foreach(var docId in new[]{manualDoc,Guid.NewGuid()})
+            {
+                var invoice=BatchDoc(docId,docId==manualDoc?manualRev:Guid.NewGuid());
+                invoice.Supplier="MANUAL GROUP AB";invoice.GrossAmount=200m;invoice.VatAmount=40m;invoice.DocumentDate=Today.AddDays(-60);
+                seed.AccountingDocuments.Add(invoice);
+            }
+            seed.BankImportTransactions.AddRange(manualA,manualB);
+            await seed.SaveChangesAsync();
+            seed.BankTransactionReviews.AddRange(
+                new BankTransactionReview {TransactionId=manualA.Id,Version=1,Decision="business",Category="service",BusinessAmount=70m,ReviewedByUserId=owner},
+                new BankTransactionReview {TransactionId=manualB.Id,Version=1,Decision="business",Category="service",BusinessAmount=130m,ReviewedByUserId=owner});
+            await seed.SaveChangesAsync();
+        }
+        var explicitGroup=new BankInstallmentRequest(org,owner,manualDoc,manualRev,
+            [new(manualA.Id,1,Today.AddDays(-40)),new(manualB.Id,1,Today)],true);
+        Check(await installmentUseCase.ExecuteAsync(explicitGroup,CancellationToken.None)==ManualPaymentError.SourceChanged,
+            "ambiguous group never automatically chosen");
+        Check(await installmentUseCase.ExecuteAsync(explicitGroup with {ExplicitSelection=true},CancellationToken.None)==ManualPaymentError.None,
+            "owner selects competing invoice and explicitly confirms older payment date");
+        Check(await read.BankDocumentLinks.CountAsync(l=>l.DocumentId==manualDoc && l.ExplicitSelection && l.ReleasedAt==null)==2,
+            "manual group selection auditable");
         Console.WriteLine("Manual owner payment persistence, correction and batch checks passed.");
     }
 }

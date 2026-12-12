@@ -102,3 +102,53 @@ test('match queue exposes ready and pending matches but keeps invoice review ind
   assert.equal(bankLinkInput(pending),null);
   assert.equal(bankLinkInput(stale),null);
 });
+
+import {bankIdentity,bankFromWorkbookFormat,bankIdentities} from '../src/shared/ui/bankIdentity.ts';
+test('bank badges use an allowlisted code and only approved import formats',()=>{
+  assert.equal(bankFromWorkbookFormat('skandia-v1'),'skandia');
+  for(const value of ['swedbank-v1','nordea-v1','Skandia.xlsx',null,undefined])assert.equal(bankFromWorkbookFormat(value),'unknown');
+  assert.equal(bankIdentity('swedbank'),'swedbank');
+  for(const value of ['constructor','__proto__','Skandia','Swedbank AB',null,undefined])assert.equal(bankIdentity(value),'unknown');
+  assert.ok(Object.keys(bankIdentities).length>=19);
+});
+
+import {readFileSync,existsSync} from 'node:fs';
+test('all known bank identities have an approved local artwork file and explicit component import',()=>{
+  const root=new URL('../src/shared/assets/banks/',import.meta.url);
+  const assets=JSON.parse(readFileSync(new URL('manifest.json',root),'utf8'));
+  const component=readFileSync(new URL('../src/shared/ui/BankSourceIcon.tsx',import.meta.url),'utf8');
+  for(const key of Object.keys(bankIdentities).filter(k=>k!=='unknown')){
+    const active=assets.filter(a=>a.bank===key&&a.active);
+    assert.equal(active.length,1);
+    assert.equal(active[0].usageReview,'owner-confirmed-approval');
+    assert.ok(existsSync(new URL(active[0].file,root)));
+    assert.ok(component.includes('/banks/'+active[0].file+"'"));
+  }
+});
+
+import {documentBankRows} from '../src/features/documents/documentBankEvidence.ts';
+test('document match read model uses current revision and retains stale links across months',()=>{
+  const doc={id:'doc',revision:'current'};
+  const row=(id,state,revision,documentId='doc')=>({id,bookingDate:'2024-06-01',documentMatch:{state,documentId,documentRevision:revision}});
+  const found=documentBankRows([row('a','linked','current'),row('b','linked','old'),row('c','suggested','old'),
+    row('d','suggested','current'),row('e','linked','current','other'),row('f','stale','old')],doc);
+  assert.deepEqual(found.map(r=>[r.id,r.documentMatch.state]),[['a','linked'],['b','stale'],['d','suggested'],['f','stale']]);
+});
+
+import {bankReconciliationSources,linkedProgress} from '../src/features/bank/bankReconciliationView.ts';
+test('bank reconciliation keeps separate source counts and neutral fallback',()=>{
+  const month={month:'2024-05',transactionCount:4,confirmedCount:3,confirmedAmount:100,linkedCount:2,linkedAmount:75,banks:[
+    {bankSource:'skandia',transactionCount:2,confirmedCount:2,confirmedAmount:75,linkedCount:2,linkedAmount:75},
+    {bankSource:'unknown',transactionCount:2,confirmedCount:1,confirmedAmount:25,linkedCount:0,linkedAmount:0}]};
+  assert.equal(bankReconciliationSources(month).length,2);
+  assert.equal(bankReconciliationSources({...month,banks:null})[0].bankSource,'unknown');
+  assert.equal(linkedProgress(4,3),75);assert.equal(linkedProgress(0,0),0);assert.equal(linkedProgress(1,2),100);
+});
+
+test('removing a document bank link uses a distinct destructive action',()=>{
+  const view=readFileSync(new URL('../src/features/documents/DocumentBankEvidence.tsx',import.meta.url),'utf8');
+  const css=readFileSync(new URL('../src/features/documents/accountingDocuments.css',import.meta.url),'utf8');
+  assert.ok(view.includes('className="taxora-doc-primary taxora-doc-danger taxora-match-remove"'));
+  assert.ok(view.includes('onClick={()=>void act(row,true)}>Ta bort koppling'));
+  assert.match(css,/\.taxora-doc-primary\.taxora-doc-danger\{background:#b91c1c;border-color:#b91c1c;color:#fff\}/);
+});

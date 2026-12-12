@@ -364,7 +364,7 @@ Check(BankMerchantRules.Suggest("ST1X", -125m).Queue=="review","do not match par
 {
     var expected = new (string Category, string Account)[] {
         ("fuel", "5611"), ("vehicle_insurance", "5612"), ("vehicle_repair", "5613"),
-        ("vehicle_lease", "5615"), ("congestion_tax", "5616"), ("mobile_phone", "6212"),
+        ("vehicle_tax_or_fee","5612"), ("vehicle_lease", "5615"), ("congestion_tax", "5616"), ("mobile_phone", "6212"),
         ("accounting_service", "6530")
     };
     foreach (var (category, account) in expected)
@@ -735,4 +735,39 @@ if (Environment.GetEnvironmentVariable("TAXORA_PAYMENT_TEST_DB") is { Length: > 
 {
     await PaymentSettlementStoreChecks.RunAsync(paymentTestConnection);
     await ManualPaymentChecks.RunPostgresAsync(paymentTestConnection);
+}
+
+
+// Synthetic fixture only: no customer names, registration, OCR or account identifiers.
+{
+    var fixture = """
+        Beslut om fordonsskatt och avgifter
+        Datum
+        2024-05-04
+        Personbil
+        Specifikation
+        Koldioxidbaserad fordonsskatt för juni 2024 - maj 2025 (Utsläppsvärde 105 g/km.)     2500
+        Vägtrafikregisteravgift     70
+        Summa att betala
+        Beloppet ska vara bokfört på Transportstyrelsens konto för fordonsskatt senast 2024-05-31      2570
+        Betalningen ska vara bokförd på Transportstyrelsens konto för fordonsskatt senast 2024-05-31
+        """;
+    var reading=VehicleTaxNoticeReader.ParseFirstPage(fixture,today);
+    Check(reading is {Kind:"invoice",ExpenseCategory:"vehicle_tax_or_fee",Gross:2570m,Vat:null,
+        DueDate:"2024-05-31",CompletedPaymentDate:null},"vehicle tax payable classified without inferring VAT/payment");
+    Check(VehicleTaxNoticeReader.ParseFirstPage(fixture.Replace("2570","2571"),today)==null,"tax total mismatch rejected");
+    Check(VehicleTaxNoticeReader.ParseFirstPage(fixture.Replace("Personbil","Lastbil"),today)==null,"unsupported vehicle rejected");
+    Check(VehicleTaxNoticeReader.ParseFirstPage(fixture+"\nTESTDATA",today)==null,"test notice rejected");
+    var id=Guid.NewGuid();var bank=Guid.NewGuid();var other=Guid.NewGuid();
+    var dates=DocumentDatePolicy.ExtractInvoiceDates(reading!.Kind,reading.Ambiguous,reading.Date,reading.DueDate,null,null)!;
+    var matches=BankDocumentMatching.Find([new(bank,new DateOnly(2024,5,28),"Transportstyrelsen",-2570m),
+        new(other,new DateOnly(2024,5,28),"Transportstyrelsen",-232m)],
+        [new(id,dates.SourceInvoiceDate,reading.Supplier!,reading.Gross!.Value,dates.DueDate)]);
+    Check(matches[bank].DocumentId==id&&matches[bank].MatchBasis=="due_date"&&!matches.ContainsKey(other),
+        "bank-first tax payment matches exact payable total, not other debit");
+    var competitor=Guid.NewGuid();
+    var ambiguous=BankDocumentMatching.Find([new(bank,new DateOnly(2024,5,28),"Transportstyrelsen",-2570m),
+        new(competitor,new DateOnly(2024,5,28),"Transportstyrelsen",-2570m)],
+        [new(id,dates.SourceInvoiceDate,reading.Supplier!,reading.Gross!.Value,dates.DueDate)]);
+    Check(ambiguous[bank].State=="ambiguous","duplicate tax payment remains ambiguous");
 }
