@@ -267,12 +267,25 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
       if(documentsLoading||!documentsReady)setDocumentReadAttempt(n=>n+1);
     }
   };
-  const repairTaxDocument=(id:string,documentRevision:string)=>{void perform(async()=>{
-    const next=await repairVehicleTaxNotice(id,documentRevision);
-    setDocuments(old=>old.map(d=>d.id===id?next:d));
-    setBankRevision(n=>n+1);
-    setDocumentActionNotice('Fordonsskatten har identifierats. Kontrollera föreslagen bankkoppling.');
-  });};
+  // Old preliminary classifications are retried automatically on opening the
+  // portal. Each revision is attempted once per visit; the server verifies the
+  // original and rejects manual/reviewed/linked records before changing metadata.
+  const attemptedTaxRepairs=useRef(new Set<string>());
+  useEffect(()=>{
+    if(!documentsReady||documentsLoading||busy||locked.current||attemptedTaxRepairs.current.size>=20)return;
+    const doc=documents.find(d=>d.kind==='other'&&d.status==='needs_review'&&d.analysisState==='sorted'&&
+      !!d.revision&&d.supplier?.trim().toLowerCase()==='transportstyrelsen'&&
+      !attemptedTaxRepairs.current.has(d.id+':'+d.revision));
+    if(!doc||!doc.revision)return;
+    attemptedTaxRepairs.current.add(doc.id+':'+doc.revision);
+    void perform(async()=>{
+      try{
+        const next=await repairVehicleTaxNotice(doc.id,doc.revision!);
+        setDocuments(old=>old.map(d=>d.id===doc.id&&d.revision===doc.revision?next:d));
+        setBankRevision(n=>n+1);
+      }catch{ /* Unsupported originals remain available for ordinary review. */ }
+    });
+  },[documents,documentsReady,documentsLoading,busy]);
   const retryDocument = (id: string) => { void perform(async () => {
     const next = await retryIncomeDocument(id);
     setDocuments(old => old.map(d => d.id === id ? next : d));
@@ -451,11 +464,11 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
                 {incomeDocuments.map(doc => <IncomeStatementCard key={doc.id} json={doc.incomeStatementJson} fileName={doc.fileName} originalUrl={'/api/accounting-documents/' + encodeURIComponent(doc.id) + '/original'} busy={busy} onRetry={doc.status === "needs_review" ? () => retryDocument(doc.id) : undefined} onRemove={doc.status === "needs_review" ? () => removeDocument(doc.id) : undefined}/>)}
                 {possibleOverlap && <small className="taxora-overlap-note">Intäkter visas separat tills eventuella överlappningar har kontrollerats.</small>}
               </section>}
-              {bankMonth&&<section className="taxora-income-section"><h4>Bekräftade bankbetalningar <span className="taxora-section-count">{bankMonth.confirmedCount} köp</span></h4><strong>{formatDocumentAmount(bankMonth.confirmedAmount,'SEK')}</strong><p>Med kopplat underlag: {bankMonth.linkedCount} köp · {formatDocumentAmount(bankMonth.linkedAmount,'SEK')}</p><p>Utan kopplat underlag: {bankMonth.confirmedCount-bankMonth.linkedCount} köp · {formatDocumentAmount(bankMonth.confirmedAmount-bankMonth.linkedAmount,'SEK')}</p><small>Bankbetalningar och underlagsutgifter visas separat för att undvika dubbelräkning.</small></section>}
+              {bankMonth&&<section className="taxora-income-section taxora-bank-summary-compact"><h4>Bankbetalningar <span className="taxora-section-count">{bankMonth.confirmedCount} köp</span></h4><strong>{formatDocumentAmount(bankMonth.confirmedAmount,'SEK')}</strong><small>{bankMonth.linkedCount} kopplade · {bankMonth.confirmedCount-bankMonth.linkedCount} utan koppling</small><details><summary>Visa detaljer</summary><p>Kopplat: {formatDocumentAmount(bankMonth.linkedAmount,'SEK')}</p><p>Utan koppling: {formatDocumentAmount(bankMonth.confirmedAmount-bankMonth.linkedAmount,'SEK')}</p><small>Bankbetalningar och underlagsutgifter är separata belopp. Lägg inte ihop dem.</small></details></section>}
               {!hasDocuments && <p className="taxora-doc-empty">Inga underlag ännu.</p>}
               <MonthlyPaymentConfirmation month={row.key} documents={documents} refresh={paymentRefresh+bankRevision}
                 busy={busy} onChanged={paymentChanged}/>
-              {hasDocuments && <MonthlyDocuments paymentRefresh={paymentRefresh} onPaymentChanged={paymentChanged} documents={otherDocuments} summary={costs} months={documentMonths} onUpdate={updateDocument} onRemove={removeDocument} busy={busy} onAllocate={allocateDocument} onConfirmLoan={confirmLoanDocument} onConfirmLease={confirmLeaseDocument} onCorrectCategory={correctCategory} onRepairVehicleTax={repairTaxDocument}/>}
+              {hasDocuments && <MonthlyDocuments paymentRefresh={paymentRefresh} onPaymentChanged={paymentChanged} documents={otherDocuments} summary={costs} months={documentMonths} onUpdate={updateDocument} onRemove={removeDocument} busy={busy} onAllocate={allocateDocument} onConfirmLoan={confirmLoanDocument} onConfirmLease={confirmLeaseDocument} onCorrectCategory={correctCategory} bankMonth={row.key} bankRefresh={bankRevision} onBankChanged={paymentChanged}/>}
             </>}
           </div>
         </article>;

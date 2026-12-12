@@ -36,6 +36,7 @@ export const bankApi={
   analysisStatus:(month:string)=>request<{state:string}>('/analysis/'+encodeURIComponent(month)),
   costMonths:()=>request<BankCostMonth[]>('/cost-months'),
   monthCosts:(month:string)=>request<BankRow[]>('/costs/'+encodeURIComponent(month)),
+  documentMatches:(month:string)=>request<{available:boolean;rows:BankRow[]}>('/costs/'+encodeURIComponent(month)+'?forDocuments=true'),
   reviewMonth:(month:string,rows:ReviewInput[])=>request<{count:number}>('/costs/'+encodeURIComponent(month)+'/reviews','PUT',{rows,confirmed:true}),
   accounts:()=>request<BankAccount[]>('/accounts'),
   createAccount:(label:string,kind:string)=>request<BankAccount>('/accounts','POST',{label,kind,confirmed:true}),

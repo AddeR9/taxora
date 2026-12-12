@@ -125,3 +125,12 @@ test('all known bank identities have an approved local artwork file and explicit
     assert.ok(component.includes('/banks/'+active[0].file+"'"));
   }
 });
+
+import {documentBankRows} from '../src/features/documents/documentBankEvidence.ts';
+test('document match read model uses current revision and retains stale links across months',()=>{
+  const doc={id:'doc',revision:'current'};
+  const row=(id,state,revision,documentId='doc')=>({id,bookingDate:'2024-06-01',documentMatch:{state,documentId,documentRevision:revision}});
+  const found=documentBankRows([row('a','linked','current'),row('b','linked','old'),row('c','suggested','old'),
+    row('d','suggested','current'),row('e','linked','current','other'),row('f','stale','old')],doc);
+  assert.deepEqual(found.map(r=>[r.id,r.documentMatch.state]),[['a','linked'],['b','stale'],['d','suggested'],['f','stale']]);
+});
