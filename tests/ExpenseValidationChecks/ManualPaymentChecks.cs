@@ -366,6 +366,69 @@ internal static class ManualPaymentChecks
         Check(batchResult.Error == ManualPaymentError.None && batchResult.Count == 2 &&
             await read.Payments.CountAsync(p => p.Id == batchItemA.PaymentId || p.Id == batchItemB.PaymentId) == 2,
             "monthly confirmation saves both atomically");
+        // Definitive journal registration is intentionally separate from payment confirmation.
+        var journal = new RegisterJournalEntry(new EfJournalRegistrationStore(options), TimeProvider.System);
+        var journalYearId = fiscalYearId;
+        if (again.PaymentDate.Year != Today.Year)
+        {
+            journalYearId = Guid.NewGuid();
+            Check((await workspace.OpenYearAsync(new(org,owner,journalYearId,Today.Year,true),
+                CancellationToken.None)).Error == AccountingWorkspaceError.None, "open journal test year");
+        }
+        var journalPeriod = await read.FiscalPeriods.AsNoTracking().SingleAsync(p =>
+            p.FiscalYearId == journalYearId && p.Month == Today.Month);
+        async Task<RegisterJournalEntryRequest> PrepareJournal(MonthlyPaymentItem item)
+        {
+            var id = Guid.NewGuid();
+            Check((await registerEvent.ExecuteAsync(new(org,owner,item.AllocationId,item.DocumentRevision,id,true),
+                CancellationToken.None)).Error == AccountingEventRegistrationError.None, "journal source event");
+            var postingId = Guid.NewGuid();
+            Check((await SaveCash(new SaveCashExpenseProposalRequest(org,owner,id,item.DocumentRevision,
+                postingId,journalYearId,journalPeriod.Month,journalPeriod.Revision,"1930",20m,true,true,true,true)))
+                .Error == AccountingWorkspaceError.None, "journal source proposal");
+            return new(org,owner,postingId,id,item.DocumentRevision,journalPeriod.Revision,
+                Guid.NewGuid(),"Workshop invoice","1930",20m,true,true,true,true);
+        }
+        var journalA = await PrepareJournal(batchItemA);
+        var journalB = await PrepareJournal(batchItemB);
+        Task<JournalRegistrationResult> Book(RegisterJournalEntryRequest r) => journal.ExecuteAsync(r,CancellationToken.None);
+        Check((await Book(journalA with {Confirmed=false})).Error==JournalRegistrationError.InvalidRequest,
+            "explicit definitive confirmation required");
+        Check((await Book(journalA with {ActorId=viewer})).Error==JournalRegistrationError.NotAuthorized,
+            "viewer cannot book");
+        Check((await Book(journalA with {PostingId=Guid.NewGuid()})).Error==JournalRegistrationError.NotFound,
+            "unknown proposal rejected");
+        Check((await Book(journalA with {DocumentRevision=Guid.NewGuid()})).Error==JournalRegistrationError.StaleRevision,
+            "stale document revision rejected");
+        Check((await Book(journalA with {ExpectedPeriodRevision=Guid.NewGuid()})).Error==JournalRegistrationError.StaleRevision,
+            "stale period rejected");
+        Check((await Book(journalA with {DeductibleVat=19m})).Error==JournalRegistrationError.UnsupportedEvidence,
+            "changed VAT cannot book a different proposal");
+        Check((await Book(journalA with {PaymentAccount="2018"})).Error==JournalRegistrationError.UnsupportedEvidence,
+            "changed payment account rejected");
+        Check(!await read.JournalEntries.AnyAsync(j=>j.OrganizationId==org),"invalid requests leave no journal");
+        var concurrentJournal = await Task.WhenAll(Book(journalA),Book(journalB));
+        for (var i=0;i<concurrentJournal.Length;i++)
+        {
+            var attempt = concurrentJournal[i];
+            if (attempt.Error==JournalRegistrationError.Conflict)
+                attempt = await Book(i==0?journalA:journalB);
+            Check(attempt.Error==JournalRegistrationError.None && attempt.RegistrationNumber.HasValue,
+                "distinct concurrent events register or succeed on retry");
+        }
+        var journalRows = await read.JournalEntries.AsNoTracking().Where(j=>j.OrganizationId==org)
+            .OrderBy(j=>j.RegistrationNumber).ToArrayAsync();
+        Check(journalRows.Select(j=>j.RegistrationNumber).SequenceEqual(new long[]{1,2}) &&
+            journalRows.All(j=>j.AccountingDate==Today && j.TotalDebit==100m && j.TotalCredit==100m),
+            "consecutive journal registration numbers and payment date");
+        Check((await Book(journalA with {JournalEntryId=Guid.NewGuid()})).Error==JournalRegistrationError.AlreadyRegistered,
+            "duplicate journal event blocked");
+        Check((await Undo(new UndoManualPaymentRequest(org,owner,batchA,batchRevA,batchItemA.AllocationId,true)
+            with {ExpectedEventId=journalA.EventId,ExpectedProposalId=journalA.PostingId})).Error==ManualPaymentError.EventRegistered,
+            "booked payment cannot be undone as a draft");
+        Check(await read.PaymentAllocations.AnyAsync(a=>a.Id==batchItemA.AllocationId && a.ReleasedAt==null) &&
+            await read.PostingProposals.AnyAsync(p=>p.Id==journalA.PostingId && p.CancelledAt==null),
+            "booked allocation and proposal retained");
         var proposalId=Guid.NewGuid();
         var proposalRev=Guid.NewGuid();
         var missingId=Guid.NewGuid();
