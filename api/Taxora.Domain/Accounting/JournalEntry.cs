@@ -18,6 +18,7 @@ public sealed class JournalEntry
     public Guid DocumentId { get; }
     public Guid DocumentRevision { get; }
     public Guid PaymentId { get; }
+    public Guid PaymentEvidenceId { get; }
     public Guid AllocationId { get; }
     public DateOnly AccountingDate { get; }
     public DateOnly EconomicDate { get; }
@@ -47,6 +48,7 @@ public sealed class JournalEntry
         DocumentId = proposal.Event.DocumentId;
         DocumentRevision = proposal.Event.DocumentRevision;
         PaymentId = proposal.Event.PaymentId;
+        PaymentEvidenceId = proposal.Event.PaymentEvidenceId;
         AllocationId = proposal.Event.AllocationId;
         AccountingDate = proposal.AccountingDate;
         EconomicDate = proposal.Event.OccurredOn;
