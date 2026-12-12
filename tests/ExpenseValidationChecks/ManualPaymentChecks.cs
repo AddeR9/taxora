@@ -497,6 +497,25 @@ internal static class ManualPaymentChecks
                 new Taxora.Domain.Accounting.PostingLine("1930",Taxora.Domain.Accounting.PostingSide.Credit,new SekAmount(40m))],true);
         Check((await workspace.SaveProposalAsync(cancelledProposal,CancellationToken.None)).Error==AccountingWorkspaceError.InvalidProposal,
             "cancelled event cannot create a posting proposal");
+        var lockedEvent=Guid.NewGuid();
+        Check((await registerEvent.ExecuteAsync(new(org,owner,remainder.AllocationId,partialRev,lockedEvent,true),
+            CancellationToken.None)).Error==AccountingEventRegistrationError.None,"event registered before period lock");
+        Check((await workspace.LockPeriodAsync(new(org,owner,fiscalYearId,cashPeriod.Month,cashPeriod.Revision,Guid.NewGuid(),true),
+            CancellationToken.None)).Error==AccountingWorkspaceError.None,"lock period");
+        Check((await Undo(new(org,owner,partialDoc,partialRev,remainder.AllocationId,true,lockedEvent))).Error==
+            ManualPaymentError.EventRegistered,"locked event not changed");
+        var correctionUseCase=new RequestLockedPaymentCorrection(new EfLockedPaymentCorrectionStore(options),TimeProvider.System);
+        var lockedRequest=new LockedPaymentCorrectionRequest(org,owner,partialDoc,partialRev,remainder.AllocationId,
+            lockedEvent,Guid.NewGuid(),null,null,true);
+        Check(await correctionUseCase.ExecuteAsync(lockedRequest with {ActorId=viewer},CancellationToken.None)==
+            LockedPaymentCorrectionError.NotAuthorized,"viewer cannot request correction");
+        Check(await correctionUseCase.ExecuteAsync(lockedRequest,CancellationToken.None)==LockedPaymentCorrectionError.None,
+            "locked correction intention saved");
+        Check(await correctionUseCase.ExecuteAsync(lockedRequest with {RequestId=Guid.NewGuid()},CancellationToken.None)==
+            LockedPaymentCorrectionError.AlreadyRequested,"duplicate locked correction rejected");
+        Check(await read.LockedPaymentCorrections.AnyAsync(c=>c.Id==lockedRequest.RequestId) &&
+            await read.PaymentAllocations.AnyAsync(a=>a.Id==remainder.AllocationId && a.ReleasedAt==null),
+            "request preserves original payment and locked period");
         Console.WriteLine("Manual owner payment persistence, correction and batch checks passed.");
     }
 }

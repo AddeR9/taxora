@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { getDocumentPaymentDetails, saveDocumentPayment, undoDocumentPayment } from '@/features/documents/accountingDocumentsApi';
+import { getDocumentPaymentDetails, saveDocumentPayment, undoDocumentPayment, requestLockedPaymentCorrection } from '@/features/documents/accountingDocumentsApi';
 import type { DocumentPaymentDetails } from '@/features/documents/accountingDocumentsApi';
 import { formatDocumentAmount, formatDocumentDate } from '@/features/documents/costSummary';
 
@@ -10,6 +10,7 @@ export function PaymentDetailsPanel({id,revision,onClose,refresh,onChanged}:{id:
   const [failed,setFailed]=useState(false);
   const [editing,setEditing]=useState(false);
   const [selected,setSelected]=useState<string|null>(null);
+  const [lockedEdit,setLockedEdit]=useState(false);
   const [amount,setAmount]=useState('');
   const [date,setDate]=useState('');
   const [message,setMessage]=useState('');
@@ -42,7 +43,7 @@ export function PaymentDetailsPanel({id,revision,onClose,refresh,onChanged}:{id:
   const validAmount=Number.isFinite(numericAmount)&&numericAmount>0&&numericAmount<=limit&&Math.abs(numericAmount*100-Math.round(numericAmount*100))<0.000001;
 
   const reload=()=>{
-    setDetails(null);setFailed(false);setEditing(false);setSelected(null);setAttempt(n=>n+1);
+    setDetails(null);setFailed(false);setEditing(false);setLockedEdit(false);setSelected(null);setAttempt(n=>n+1);
   };
   const submit=async(undo=false, item?:NonNullable<DocumentPaymentDetails['payments']>[number])=>{
     const undoId=item?.allocationId??targetId;
@@ -60,6 +61,19 @@ export function PaymentDetailsPanel({id,revision,onClose,refresh,onChanged}:{id:
     }
   };
 
+  const requestCorrection=async(item:NonNullable<DocumentPaymentDetails['payments']>[number],undo:boolean)=>{
+    if(!details||failed||pending.current||!item.lockedEventId||item.correctionRequested||
+      (!undo&&(!date||!details.earliestPaymentDate||!details.latestPaymentDate||
+       date<details.earliestPaymentDate||date>details.latestPaymentDate||!Number.isFinite(numericAmount)||numericAmount<=0||
+       numericAmount>item.amount+(details.remainingAmount??0))))return;
+    pending.current=true;setBusy(true);setMessage('');
+    try {
+      await requestLockedPaymentCorrection(id,{revision,allocationId:item.allocationId,eventId:item.lockedEventId,
+        ...(!undo?{replacementPaymentDate:date,replacementAmount:numericAmount}:{})});
+      setMessage('Rättelse begärd. Den låsta perioden är oförändrad.');onChanged?.();
+    }catch{setMessage('Kunde inte spara rättelsebegäran. Kontrollera uppgifterna igen.');}
+    finally{reload();pending.current=false;setBusy(false);}
+  };
   return <section className="taxora-doc-edit" aria-label="Betalningsuppgifter">
     <strong>Betalningsuppgifter</strong>
     <div aria-live="polite">
@@ -71,8 +85,15 @@ export function PaymentDetailsPanel({id,revision,onClose,refresh,onChanged}:{id:
       {message&&<div>{message}</div>}
     </div>
     {details?.remainingAmount!=null&&<div>Återstår att registrera: {formatDocumentAmount(details.remainingAmount,'SEK')}</div>}
-    {details?.payments?.map(p=><div key={p.allocationId} className="taxora-payment-actions"><span>{formatDocumentDate(p.paymentDate)} · {formatDocumentAmount(p.amount,'SEK')}</span>{p.requiresLockedPeriodCorrection&&<small>Perioden är låst – kräver rättelse i senare period.</small>}{p.correctableProposalId&&<small>Ändring eller ångring återkallar även konteringsförslaget.</small>}{p.canEdit&&!editing&&<><button type="button" className="taxora-doc-link" disabled={busy} onClick={()=>{setSelected(p.allocationId);setDate(p.paymentDate);setAmount(String(p.amount));setEditing(true);}}>Ändra</button><button type="button" className="taxora-doc-link" disabled={busy} onClick={()=>void submit(true,p)}>Ångra</button></>}</div>)}
-    {canWrite && (details!.canRegister || editing) && <div className="taxora-payment-fields">
+    {details?.payments?.map(p=><div key={p.allocationId} className="taxora-payment-actions"><span>{formatDocumentDate(p.paymentDate)} · {formatDocumentAmount(p.amount,'SEK')}</span>{p.requiresLockedPeriodCorrection&&<small>{p.correctionRequested?'Rättelse begärd – ännu inte genomförd.':'Perioden är låst – rättelsen måste ske separat.'}</small>}{p.lockedEventId&&!p.correctionRequested&&!editing&&!lockedEdit&&<><button type="button" className="taxora-doc-link" disabled={busy||failed} onClick={()=>{setSelected(p.allocationId);setDate(p.paymentDate);setAmount(String(p.amount));setLockedEdit(true);}}>Begär rättelse</button><button type="button" className="taxora-doc-link" disabled={busy||failed} onClick={()=>void requestCorrection(p,true)}>Begär återkallelse</button></>}{p.correctableProposalId&&<small>Ändring eller ångring återkallar även konteringsförslaget.</small>}{p.canEdit&&!editing&&!lockedEdit&&<><button type="button" className="taxora-doc-link" disabled={busy} onClick={()=>{setSelected(p.allocationId);setDate(p.paymentDate);setAmount(String(p.amount));setEditing(true);}}>Ändra</button><button type="button" className="taxora-doc-link" disabled={busy} onClick={()=>void submit(true,p)}>Ångra</button></>}</div>)}
+    {lockedEdit&&selectedPayment&&<div className="taxora-payment-fields">
+      <small>Ändringen sparas som en begäran. Inget bokförs eller ändras i den låsta perioden.</small>
+      <label>Korrekt betalningsdatum<input type="date" value={date} min={details?.earliestPaymentDate??undefined} max={details?.latestPaymentDate??undefined} disabled={busy} onChange={e=>setDate(e.target.value)}/></label>
+      <label>Korrekt belopp (kr)<input inputMode="decimal" value={amount} disabled={busy} onChange={e=>setAmount(e.target.value)}/></label>
+      <button type="button" className="taxora-doc-primary" disabled={busy||failed} onClick={()=>void requestCorrection(selectedPayment,false)}>Spara rättelsebegäran</button>
+      <button type="button" className="taxora-doc-link" disabled={busy} onClick={()=>{setLockedEdit(false);setSelected(null);}}>Avbryt</button>
+    </div>}
+    {!lockedEdit&&canWrite && (details!.canRegister || editing) && <div className="taxora-payment-fields">
       <label>När betalades den?<input type="date" value={date} min={details!.earliestPaymentDate!}
         max={details!.latestPaymentDate!} disabled={busy} onChange={e=>setDate(e.target.value)}/></label>
       {details!.expectedBankLinkId?<span>{formatDocumentAmount(details!.grossAmount!,'SEK')}</span>:<label>Betalt belopp (kr)<input inputMode="decimal" value={amount} disabled={busy} onChange={e=>setAmount(e.target.value)}/></label>}

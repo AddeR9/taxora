@@ -18,6 +18,8 @@ public sealed record RestoreDocumentInput(Guid Revision);
 public sealed record OwnerCategoryInput(Guid Revision, string? Category);
 public sealed record DocumentPaymentInput(Guid Revision, DateOnly PaymentDate, decimal Amount,
     Guid? ReplaceAllocationId, bool Confirmed, Guid? ExpectedBankLinkId = null, Guid[]? ExpectedActiveAllocationIds = null, Guid? ExpectedEventId = null, Guid? ExpectedProposalId = null);
+public sealed record LockedCorrectionInput(Guid Revision,Guid AllocationId,Guid EventId,
+    DateOnly? ReplacementPaymentDate,decimal? ReplacementAmount,bool Confirmed);
 public sealed record DocumentPaymentUndoInput(Guid Revision, Guid AllocationId, bool Confirmed, Guid? ExpectedEventId = null, Guid? ExpectedProposalId = null);
 public sealed record MonthlyPaymentSelection(Guid DocumentId, Guid Revision, DateOnly PaymentDate, decimal Amount);
 public sealed record MonthlyPaymentConfirmationInput(DateOnly Month, MonthlyPaymentSelection[]? Items, bool Confirmed);
@@ -190,6 +192,28 @@ public static class AccountingDocumentEndpoints
             var useCase = new UndoManualPayment(new EfManualPaymentStore(options), TimeProvider.System);
             return PaymentResult(await useCase.ExecuteAsync(new(owner.Value.Organization, owner.Value.User, id,
                 input.Revision, input.AllocationId, input.Confirmed, input.ExpectedEventId, input.ExpectedProposalId), ct));
+        }).RequireRateLimiting("profile-update");
+
+        api.MapPost("/{id:guid}/payment-details/locked-correction", async (Guid id, LockedCorrectionInput input,
+            HttpContext http, TaxoraDb db, DbContextOptions<TaxoraDb> options, IConfiguration config,
+            IAntiforgery antiforgery, CancellationToken ct) =>
+        {
+            var owner=await Owner(http,db,ct);
+            if(owner is null) return Results.Forbid();
+            if(!PaymentPreviewEnabled(config,owner.Value.Organization)) return Results.NotFound();
+            if(!await antiforgery.IsRequestValidAsync(http)) return Results.BadRequest();
+            http.Response.Headers.CacheControl="no-store";
+            var useCase=new RequestLockedPaymentCorrection(new EfLockedPaymentCorrectionStore(options),TimeProvider.System);
+            var result=await useCase.ExecuteAsync(new(owner.Value.Organization,owner.Value.User,id,input.Revision,
+                input.AllocationId,input.EventId,Guid.NewGuid(),input.ReplacementPaymentDate,input.ReplacementAmount,input.Confirmed),ct);
+            return result switch
+            {
+                LockedPaymentCorrectionError.None => Results.NoContent(),
+                LockedPaymentCorrectionError.NotAuthorized => Results.Forbid(),
+                LockedPaymentCorrectionError.NotFound => Results.NotFound(),
+                LockedPaymentCorrectionError.InvalidRequest => Results.BadRequest(),
+                _ => Results.Conflict(new {code="payment_changed"})
+            };
         }).RequireRateLimiting("profile-update");
 
         api.MapGet("/payment-proposals", async (DateOnly month, HttpContext http, TaxoraDb db,

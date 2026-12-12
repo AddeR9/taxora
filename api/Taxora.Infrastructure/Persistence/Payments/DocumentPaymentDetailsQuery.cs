@@ -11,7 +11,7 @@ namespace Taxora.Infrastructure.Persistence.Payments;
 public sealed record DocumentPaymentDetails(Guid Revision, string Kind, DateOnly? PaymentDate = null,
     decimal? Amount = null, bool CanRegister = false, Guid? EditableAllocationId = null,
     decimal? GrossAmount = null, DateOnly? EarliestPaymentDate = null, DateOnly? LatestPaymentDate = null, Guid? ExpectedBankLinkId = null, IReadOnlyList<RecordedPaymentItem>? Payments = null, decimal? RemainingAmount = null);
-public sealed record RecordedPaymentItem(Guid AllocationId, DateOnly PaymentDate, decimal Amount, Guid? CorrectableEventId = null, bool CanEdit = true, Guid? CorrectableProposalId = null, bool RequiresLockedPeriodCorrection = false);
+public sealed record RecordedPaymentItem(Guid AllocationId, DateOnly PaymentDate, decimal Amount, Guid? CorrectableEventId = null, bool CanEdit = true, Guid? CorrectableProposalId = null, bool RequiresLockedPeriodCorrection = false, Guid? LockedEventId = null, bool CorrectionRequested = false);
 
 public static class DocumentPaymentDetailsQuery
 {
@@ -122,9 +122,12 @@ public static class DocumentPaymentDetailsQuery
                 var value=activeEvents.SingleOrDefault(e=>e.AllocationId==allocation.Id);
                 var eligibility=value==null ? new UnpostedEventCorrection.Eligibility(true,null,false) :
                     await UnpostedEventCorrection.DescribeAsync(db,value,DateTimeOffset.UtcNow,ct);
+                var requested=eligibility.Locked && value!=null && await db.LockedPaymentCorrections.AnyAsync(c=>
+                    c.OrganizationId==doc.OrganizationId && c.EventId==value.Id,ct);
                 items.Add(new(allocation.Id,payments[allocation.PaymentId].PaymentDate,allocation.Amount.Value,
                     eligibility.CanCorrect?value?.Id:null,eligibility.CanCorrect,
-                    eligibility.CanCorrect?eligibility.ProposalId:null,eligibility.Locked));
+                    eligibility.CanCorrect?eligibility.ProposalId:null,eligibility.Locked,
+                    eligibility.Locked?value?.Id:null,requested));
             }
             return Writable(recorded) with {CanRegister=assessment.UnallocatedAmount>0 && history.Count<200,
                 Payments=items.OrderBy(i=>i.PaymentDate).ThenBy(i=>i.AllocationId).ToArray(),
