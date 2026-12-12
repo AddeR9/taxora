@@ -23,6 +23,22 @@ internal static class ManualPaymentChecks
         { Calls++; return Task.FromResult(new ManualPaymentResult(ManualPaymentError.None)); }
     }
 
+    private sealed class BankSpy : IVerifiedBankSettlementStore
+    {
+        public int Calls;
+        public Task<BankSettlementImportResult> ImportAsync(ImportVerifiedBankSettlementRequest request,
+            DateTimeOffset now, CancellationToken ct)
+        {
+            Calls++;
+            return Task.FromResult(new BankSettlementImportResult(BankSettlementImportError.None, request.EventId));
+        }
+    }
+
+    private sealed class FixedClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+
     private static DateOnly Today => DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow, "Europe/Stockholm").DateTime);
 
     public static async Task RunAsync()
@@ -47,6 +63,34 @@ internal static class ManualPaymentChecks
             ManualPaymentError.InvalidRequest && spy.Calls == 1, "undo requires explicit intent");
         Check((await undo.ExecuteAsync(undoRequest, CancellationToken.None)).Error == ManualPaymentError.None &&
             spy.Calls == 2, "undo forwarded");
+
+        // At 23:30 UTC it is already the next calendar day in Sweden.
+        var clock = new FixedClock(new DateTimeOffset(2026, 12, 12, 23, 30, 0, TimeSpan.Zero));
+        var localDay = new DateOnly(2026, 12, 13);
+        var manualSpy = new Spy();
+        var manual = new RegisterManualPayment(manualSpy, clock);
+        var bankSpy = new BankSpy();
+        var bank = new ImportVerifiedBankSettlement(bankSpy, clock);
+        var bankRequest = new ImportVerifiedBankSettlementRequest(request.OrganizationId, request.ActorId,
+            Guid.NewGuid(), Guid.NewGuid(), request.DocumentId, request.DocumentRevision, 1, localDay,
+            Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), true);
+        foreach (var invalidDate in new[] { default(DateOnly), localDay.AddDays(1) })
+        {
+            Check((await manual.ExecuteAsync(request with { PaymentDate = invalidDate }, CancellationToken.None)).Error ==
+                ManualPaymentError.InvalidRequest, "manual invalid date rejected");
+            Check((await bank.ExecuteAsync(bankRequest with { VerifiedPaymentDate = invalidDate }, CancellationToken.None)).Error ==
+                BankSettlementImportError.InvalidRequest, "bank invalid date rejected");
+        }
+        Check(manualSpy.Calls == 0 && bankSpy.Calls == 0, "invalid dates never reach either store");
+        foreach (var validDate in new[] { localDay.AddDays(-1), localDay })
+        {
+            Check((await manual.ExecuteAsync(request with { PaymentDate = validDate }, CancellationToken.None)).Error ==
+                ManualPaymentError.None, "manual accepts Swedish calendar date");
+            Check((await bank.ExecuteAsync(bankRequest with { VerifiedPaymentDate = validDate }, CancellationToken.None)).Error ==
+                BankSettlementImportError.None, "bank accepts Swedish calendar date");
+        }
+        Check(manualSpy.Calls == 2 && bankSpy.Calls == 2, "both valid dates forwarded");
+
     }
 
     public static async Task RunPostgresAsync(string connection)

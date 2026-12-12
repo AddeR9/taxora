@@ -53,8 +53,7 @@ public sealed class RegisterManualPayment(IManualPaymentStore store, TimeProvide
             request.PaymentId == Guid.Empty || request.AllocationId == Guid.Empty ||
             request.ReplaceAllocationId == Guid.Empty || request.ReplaceAllocationId == request.AllocationId ||
             (request.RequireCurrentProposal && request.ReplaceAllocationId.HasValue) ||
-            request.PaymentDate == default || now == default ||
-            request.PaymentDate > DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(now, "Europe/Stockholm").DateTime))
+            !PaymentEvidenceDate.IsValid(request.PaymentDate, now))
             return false;
         try { _ = new SekAmount(request.Amount); }
         catch (ArgumentOutOfRangeException) { return false; }
