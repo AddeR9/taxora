@@ -79,7 +79,25 @@ def collect(k,site):
             except Exception:continue
         return dict(key=k,error='no usable site icon')
     except Exception as e:return dict(key=k,error=str(e))
-with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-    results=list(pool.map(lambda x:collect(*x),sites.items()))
-for item in results:
-    print('BANK_ASSET '+json.dumps(item,separators=(',',':'),ensure_ascii=True),flush=True)
+import zipfile
+packages={
+'revolut':'https://developer.revolut.com/assets/oba/Main%28Retail%29-Logo-package.zip',
+'swedbank-symbol':'https://www.swedbank.com/content/dam/swedbank/brand-manager/downloads/logotypes/The-Symbol-our-collaboration-logotype/The-Symbol_Collaboration-logotype.zip'
+}
+for key,url in packages.items():
+    try:
+        final,raw=get(url,30000000)
+        with zipfile.ZipFile(io.BytesIO(raw)) as z:
+            files=[i for i in z.infolist() if not i.is_dir() and '__MACOSX' not in i.filename and not i.filename.rsplit('/',1)[-1].startswith('.') and i.filename.lower().endswith(('.svg','.png')) and i.file_size<300000]
+            print('PACKAGE_FILES '+key+' '+json.dumps([i.filename for i in files]),flush=True)
+            selected=0
+            for i in sorted(files,key=lambda i:('icon' not in i.filename.lower() if key=='revolut' else 'symbol' not in i.filename.lower(),'white' in i.filename.lower() or 'negative' in i.filename.lower(),not i.filename.lower().endswith('.svg'),i.file_size)):
+                if key=='revolut' and 'icon' not in i.filename.lower():continue
+                try:
+                    ext,data=normalize(z.read(i))
+                    if len(data)>60000:continue
+                    print('BANK_ASSET '+json.dumps(dict(key=key,site=url,source=final,member=i.filename,ext=ext,data=base64.b64encode(data).decode()),separators=(',',':'),ensure_ascii=True),flush=True)
+                    selected+=1
+                    if selected==2:break
+                except Exception:continue
+    except Exception as e:print('BANK_ASSET '+json.dumps(dict(key=key,error=str(e))),flush=True)
