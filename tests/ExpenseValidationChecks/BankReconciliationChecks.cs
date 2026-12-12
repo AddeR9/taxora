@@ -83,13 +83,14 @@ internal static class BankReconciliationChecks
         Check(BankInstallmentMatching.Find([debit1,debit2,debit1 with {Id=Guid.NewGuid()}],[invoice]).Count==0,
             "no arbitrary subset or duplicate debit accepted");
         var recorded=new RecordedPaymentCandidate(Guid.NewGuid(),invoiceId,"Fixture Installment AB",month,40m);
-        var late=debit1 with {BookingDate=month.AddDays(30)};
+        var late=debit1 with {Id=Guid.NewGuid(),BookingDate=month.AddDays(30)};
         Check(RecordedPaymentMatching.Find([late],[recorded])[late.Id]?.PaymentId==recorded.PaymentId,
             "bounded 30 day candidate");
         Check(RecordedPaymentMatching.Find([late with {BookingDate=month.AddDays(31)}],[recorded]).Count==0,
             "outside bounded date review not suggested");
         Check(RecordedPaymentMatching.Find([debit1,late],[recorded])[debit1.Id] is null,
             "competing bank rows do not resolve by nearest date");
+        Check(RecordedPaymentMatching.Find([debit1,debit1],[recorded]).Count==0,"duplicate bank identity fails closed");
         Console.WriteLine("Bank reconciliation application checks passed.");
     }
 

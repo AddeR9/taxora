@@ -11,12 +11,16 @@ public static class RecordedPaymentMatching
     public static IReadOnlyDictionary<Guid, RecordedPaymentMatch?> Find(
         IEnumerable<BankMatchPayment> bankRows, IEnumerable<RecordedPaymentCandidate> recorded)
     {
-        var index = recorded.Where(p=>p.Amount>0)
+        var rows=bankRows.ToArray();
+        var payments=recorded.ToArray();
+        if(rows.Select(r=>r.Id).Distinct().Count()!=rows.Length || payments.Select(p=>p.PaymentId).Distinct().Count()!=payments.Length)
+            return new Dictionary<Guid,RecordedPaymentMatch?>();
+        var index = payments.Where(p=>p.Amount>0)
             .GroupBy(p=>(p.Amount,MerchantIdentityPolicy.MatchingKey(p.Supplier)))
             .ToDictionary(g=>g.Key,g=>g.ToArray());
         var candidates = new Dictionary<Guid,RecordedPaymentCandidate[]>();
         var references = new Dictionary<Guid,int>();
-        foreach(var bank in bankRows)
+        foreach(var bank in rows)
         {
             var key = MerchantIdentityPolicy.MatchingKey(bank.Description);
             if(bank.Amount>=0 || key.Length==0 || !index.TryGetValue((-bank.Amount,key),out var possible)) continue;
