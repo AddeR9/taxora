@@ -19,17 +19,19 @@ public sealed class EfBankInstallmentStore(DbContextOptions<TaxoraDb> options) :
             if(!await db.OrganizationMembers.AnyAsync(m=>m.OrganizationId==request.OrganizationId &&
                 m.UserId==request.ActorId && m.Role=="owner",ct)) return ManualPaymentError.NotAuthorized;
             var today=DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(now,"Europe/Stockholm").DateTime);
-            var candidates=await new EfBankInstallmentSource(db).ReadAsync(request.OrganizationId,today,ct);
+            var candidates=await new EfBankInstallmentSource(db).ReadAsync(request.OrganizationId,today,ct,request.ExplicitSelection,request.DocumentId);
             var group=candidates.Groups.SingleOrDefault(g=>g.DocumentId==request.DocumentId && g.DocumentRevision==request.DocumentRevision);
-            if(!candidates.Available || group is null ||
-                !group.Rows.Select(r=>r.TransactionId).ToHashSet().SetEquals(request.Items.Select(i=>i.TransactionId)))
-                return ManualPaymentError.SourceChanged;
+            if(!candidates.Available || group is null) return ManualPaymentError.SourceChanged;
             var items=request.Items.ToDictionary(i=>i.TransactionId);
-            if(group.Rows.Any(r=>r.ReviewVersion!=items[r.TransactionId].ReviewVersion ||
-                Math.Abs(r.BookingDate.DayNumber-items[r.TransactionId].PaymentDate.DayNumber)>RecordedPaymentMatching.ReviewWindowDays))
+            var selected=group.Rows.Where(r=>items.ContainsKey(r.TransactionId)).ToArray();
+            if(selected.Length!=items.Count || (!request.ExplicitSelection && selected.Length!=group.Rows.Count) ||
+                selected.Sum(r=>r.Amount)!=group.InvoiceAmount ||
+                selected.Select(r=>(r.BookingDate,r.Amount)).Distinct().Count()!=selected.Length ||
+                selected.Any(r=>r.ReviewVersion!=items[r.TransactionId].ReviewVersion ||
+                    (!request.ExplicitSelection && Math.Abs(r.BookingDate.DayNumber-items[r.TransactionId].PaymentDate.DayNumber)>RecordedPaymentMatching.ReviewWindowDays)))
                 return ManualPaymentError.SourceChanged;
             var active=new List<Guid>();
-            foreach(var row in group.Rows)
+            foreach(var row in selected.OrderBy(r=>r.BookingDate).ThenBy(r=>r.TransactionId))
             {
                 var item=items[row.TransactionId];
                 var paymentId=Guid.NewGuid();var allocationId=Guid.NewGuid();
@@ -43,7 +45,7 @@ public sealed class EfBankInstallmentStore(DbContextOptions<TaxoraDb> options) :
                 db.BankDocumentLinks.Add(new BankDocumentLink
                 {
                     TransactionId=row.TransactionId,DocumentId=request.DocumentId,DocumentRevision=request.DocumentRevision,
-                    ReviewVersion=row.ReviewVersion,SupplementalPaymentId=paymentId,
+                    ReviewVersion=row.ReviewVersion,SupplementalPaymentId=paymentId,ExplicitSelection=request.ExplicitSelection,
                     ConfirmedByUserId=request.ActorId,ConfirmedAt=now
                 });
                 await db.SaveChangesAsync(ct);

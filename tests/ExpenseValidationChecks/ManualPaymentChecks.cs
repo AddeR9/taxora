@@ -548,6 +548,32 @@ internal static class ManualPaymentChecks
             await read.BankDocumentLinks.CountAsync(l=>l.DocumentId==groupDoc && l.ReleasedAt==null)==2,
             "bank-first group creates exactly two linked payment identities");
         Check(await installmentUseCase.ExecuteAsync(groupRequest,CancellationToken.None)==ManualPaymentError.SourceChanged,"bank-first group cannot be repeated");
+        var manualDoc=Guid.NewGuid();var manualRev=Guid.NewGuid();
+        var manualA=new BankImportTransaction {BatchId=bankBatch.Id,RowNumber=7,BookingDate=Today,Description="MANUAL GROUP AB",Amount=-70m};
+        var manualB=new BankImportTransaction {BatchId=bankBatch.Id,RowNumber=8,BookingDate=Today,Description="MANUAL GROUP AB",Amount=-130m};
+        await using(var seed=new TaxoraDb(options))
+        {
+            foreach(var docId in new[]{manualDoc,Guid.NewGuid()})
+            {
+                var invoice=BatchDoc(docId,docId==manualDoc?manualRev:Guid.NewGuid());
+                invoice.Supplier="MANUAL GROUP AB";invoice.GrossAmount=200m;invoice.VatAmount=40m;invoice.DocumentDate=Today.AddDays(-60);
+                seed.AccountingDocuments.Add(invoice);
+            }
+            seed.BankImportTransactions.AddRange(manualA,manualB);
+            await seed.SaveChangesAsync();
+            seed.BankTransactionReviews.AddRange(
+                new BankTransactionReview {TransactionId=manualA.Id,Version=1,Decision="business",Category="service",BusinessAmount=70m,ReviewedByUserId=owner},
+                new BankTransactionReview {TransactionId=manualB.Id,Version=1,Decision="business",Category="service",BusinessAmount=130m,ReviewedByUserId=owner});
+            await seed.SaveChangesAsync();
+        }
+        var explicitGroup=new BankInstallmentRequest(org,owner,manualDoc,manualRev,
+            [new(manualA.Id,1,Today.AddDays(-40)),new(manualB.Id,1,Today)],true);
+        Check(await installmentUseCase.ExecuteAsync(explicitGroup,CancellationToken.None)==ManualPaymentError.SourceChanged,
+            "ambiguous group never automatically chosen");
+        Check(await installmentUseCase.ExecuteAsync(explicitGroup with {ExplicitSelection=true},CancellationToken.None)==ManualPaymentError.None,
+            "owner selects competing invoice and explicitly confirms older payment date");
+        Check(await read.BankDocumentLinks.CountAsync(l=>l.DocumentId==manualDoc && l.ExplicitSelection && l.ReleasedAt==null)==2,
+            "manual group selection auditable");
         Console.WriteLine("Manual owner payment persistence, correction and batch checks passed.");
     }
 }

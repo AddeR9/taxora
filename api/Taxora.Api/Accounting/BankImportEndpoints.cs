@@ -32,7 +32,7 @@ public static class BankImportEndpoints
     public sealed record LinkInput(Guid TransactionId,int ReviewVersion,Guid DocumentId,Guid DocumentRevision);
     public sealed record LinkRequest(LinkInput[]? Links,bool Confirmed);
     public sealed record ReleaseInput(Guid LinkId,bool Confirmed);
-    public sealed record InstallmentInput(Guid DocumentId,Guid DocumentRevision,BankInstallmentItem[]? Items,bool Confirmed);
+    public sealed record InstallmentInput(Guid DocumentId,Guid DocumentRevision,BankInstallmentItem[]? Items,bool Confirmed,bool ExplicitSelection=false);
     public sealed record AttachPaymentInput(Guid TransactionId,int ReviewVersion,Guid DocumentId,Guid DocumentRevision,Guid PaymentId,bool Confirmed,DateOnly? ConfirmedPaymentDate = null,bool ExplicitSelection = false);
     public sealed record ReviewRequest(ReviewInput[]? Rows, bool Confirmed);
     public sealed record ManualInput(Guid Id, DateOnly ExpenseDate, string? Merchant, decimal Amount, string? Category, string? Payment, Guid? DocumentId, string? Note, bool Confirmed);
@@ -453,7 +453,7 @@ public static class BankImportEndpoints
             };
         }).RequireRateLimiting("bank-review");
 
-        api.MapGet("/costs/{month}/installments",async (string month,HttpContext http,TaxoraDb db,IConfiguration config,CancellationToken ct)=>
+        api.MapGet("/costs/{month}/installments",async (string month,bool? manual,HttpContext http,TaxoraDb db,IConfiguration config,CancellationToken ct)=>
         {
             http.Response.Headers.CacheControl="no-store";
             var owner=await Owner(http,db,ct);
@@ -464,7 +464,7 @@ public static class BankImportEndpoints
                     m.UserId==owner.Value.User && m.Role=="owner",ct)) return Results.Ok(new BankInstallmentSuggestions(false,[]));
             var today=DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow,"Europe/Stockholm").DateTime);
             await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead,ct);
-            var found=await new EfBankInstallmentSource(db).ReadAsync(owner.Value.Organization,today,ct);
+            var found=await new EfBankInstallmentSource(db).ReadAsync(owner.Value.Organization,today,ct,manual==true);
             var end=start.AddMonths(1);
             await tx.CommitAsync(ct);
             return Results.Ok(found with {Groups=found.Groups.Where(g=>g.Rows.Any(r=>r.BookingDate>=start && r.BookingDate<end)).ToArray()});
@@ -479,7 +479,7 @@ public static class BankImportEndpoints
             if(!await csrf.IsRequestValidAsync(http) || input.Items is null) return Results.BadRequest();
             var useCase=new ConfirmBankInstallments(new EfBankInstallmentStore(options),TimeProvider.System);
             var result=await useCase.ExecuteAsync(new(owner.Value.Organization,owner.Value.User,input.DocumentId,
-                input.DocumentRevision,input.Items,input.Confirmed),ct);
+                input.DocumentRevision,input.Items,input.Confirmed,input.ExplicitSelection),ct);
             return result switch
             {
                 ManualPaymentError.None => Results.Ok(new {count=input.Items.Length}),

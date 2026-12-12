@@ -4,9 +4,9 @@ namespace Taxora.Application.Payments;
 
 public sealed record BankInstallmentItem(Guid TransactionId,int ReviewVersion,DateOnly PaymentDate);
 public sealed record BankInstallmentRequest(Guid OrganizationId,Guid ActorId,Guid DocumentId,Guid DocumentRevision,
-    IReadOnlyList<BankInstallmentItem> Items,bool Confirmed);
+    IReadOnlyList<BankInstallmentItem> Items,bool Confirmed,bool ExplicitSelection=false);
 public sealed record BankInstallmentRow(Guid TransactionId,int ReviewVersion,DateOnly BookingDate,decimal Amount);
-public sealed record BankInstallmentGroup(Guid DocumentId,Guid DocumentRevision,string Supplier,DateOnly DocumentDate,DateOnly LatestPaymentDate,IReadOnlyList<BankInstallmentRow> Rows);
+public sealed record BankInstallmentGroup(Guid DocumentId,Guid DocumentRevision,string Supplier,DateOnly DocumentDate,DateOnly LatestPaymentDate,IReadOnlyList<BankInstallmentRow> Rows,decimal? InvoiceAmount=null);
 public sealed record BankInstallmentSuggestions(bool Available,IReadOnlyList<BankInstallmentGroup> Groups);
 
 public interface IBankInstallmentStore
