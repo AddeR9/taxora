@@ -5,7 +5,7 @@ on:
       - 'public/**'
       - 'scripts/**'
       - 'index.html'
-      - 'src/main.tsx'
+      - 'src/app/main.tsx'
       - 'package.json'
       - 'Dockerfile'
       - '.github/workflows/pwa-checks.yml'

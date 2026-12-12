@@ -116,11 +116,11 @@ Projektets kod och mappstruktur har skapats, men den här exekveringsmiljön sak
 ## Projektstruktur
 
 ```text
-src/App.tsx             Godkänd Taxora-startsida; login-popup ansluten
-src/AuthDialog.tsx      Google / e-postkod / felhantering
-src/Portal.tsx          Skyddad enkel kundportal
-src/authApi.ts          HTTP-anrop / CSRF / session
-src/styles.css          Originaldesign + nya isolerade auth/portal-regler
+src/app/App.tsx         Godkänd Taxora-startsida; login-popup ansluten
+src/features/auth/AuthDialog.tsx      Google / e-postkod / felhantering
+src/features/customer-portal/Portal.tsx          Skyddad enkel kundportal
+src/features/auth/authApi.ts          HTTP-anrop / CSRF / session
+src/app/styles.css          Originaldesign + nya isolerade auth/portal-regler
 api/Taxora.Api/         Minimal ASP.NET Core 10 API
   Program.cs            Routing / cookies / Google OAuth / OTP / behörighet
   Data/TaxoraDb.cs      EF Core / PostgreSQL

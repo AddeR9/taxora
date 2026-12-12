@@ -5,7 +5,7 @@ Detta är en **frontend-förhandsvisning med påhittade data** av den godkända 
 
 - Build: `npm run build:staging` (Vite `staging`-läge).
 - `.env.staging` innehåller endast en publik switch, inga hemligheter.
-- `src/main.tsx` laddar `StagingPreview` i stället för den autentiserade `App` när switchen är aktiv.
+- `src/app/main.tsx` laddar `StagingPreview` i stället för den autentiserade `App` när switchen är aktiv.
 - `StagingPreview` har ingen API-/nätverkskod. Redigering av fält är bara tillfällig lokal React-state.
 - Den gamla portalen, Playwright, sessioner, byråbehörigheter och låsta kortkomponenter är **oförändrade**.
 - `vercel.json` stödjer omladdning av Vite SPA-sidor.

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { excludeDocument, restoreDocument, getDocumentPaymentDetails, saveDocumentPayment, undoDocumentPayment, getMonthlyPaymentProposals, confirmMonthlyPaymentProposals } from '../src/accountingDocumentsApi.ts';
+import { excludeDocument, restoreDocument, getDocumentPaymentDetails, saveDocumentPayment, undoDocumentPayment, getMonthlyPaymentProposals, confirmMonthlyPaymentProposals } from '../src/features/documents/accountingDocumentsApi.ts';
 
 test('document undo uses server exclusion revision and CSRF', async () => {
   const original=globalThis.fetch;

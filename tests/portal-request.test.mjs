@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { portalRequest } from '../src/portalRequest.ts';
+import { portalRequest } from '../src/features/customer-portal/portalRequest.ts';
 
 test('empty reports resolve without waiting for optional requests', async () => {
   const controller = new AbortController();
@@ -30,8 +30,8 @@ test('cleanup cancels in-flight request', async () => {
 // reports-loading conditional; the reports-only guard occurs after DocumentUpload.
 test('upload workspace is independent of report and document list loading', async () => {
   const {readFile}=await import('node:fs/promises');
-  const portal=await readFile(new URL('../src/Portal.tsx',import.meta.url),'utf8');
-  const monthly=await readFile(new URL('../src/MonthlyReports.tsx',import.meta.url),'utf8');
+  const portal=await readFile(new URL('../src/features/customer-portal/Portal.tsx',import.meta.url),'utf8');
+  const monthly=await readFile(new URL('../src/features/customer-portal/MonthlyReports.tsx',import.meta.url),'utf8');
   assert.match(portal,/<div className="taxora-dashboard-grid">\s*<MonthlyReports/);
   assert.match(monthly,/const \[busy, setBusy\] = useState\(false\)/);
   assert.match(monthly,/const locked = useRef\(false\)/);

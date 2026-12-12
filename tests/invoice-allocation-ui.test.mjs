@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {grossAllocation,invoiceLineLabel,validBusinessPercent,applyPreviousChoices} from '../src/invoiceAllocationUi.ts';
+import {grossAllocation,invoiceLineLabel,validBusinessPercent,applyPreviousChoices} from '../src/features/documents/invoiceAllocationUi.ts';
 test('unchecked rows become private only in confirmed allocation',()=>{
  assert.deepEqual(grossAllocation([{amount:249},{amount:249},{amount:195}],{0:'100',2:'50'}),{businessAmount:346.5,privateAmount:346.5,total:693});
 });

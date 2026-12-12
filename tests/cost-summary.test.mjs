@@ -1,13 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import {isCostDocument,isPrivateDocument,confirmedAllocation,isFinancingDocument,confirmedFinancingCost,isLeaseDocument,confirmedLeaseCost,formatDocumentDate,formatDocumentAmount} from '../src/costSummary.ts';
+import {isCostDocument,isPrivateDocument,confirmedAllocation,isFinancingDocument,confirmedFinancingCost,isLeaseDocument,confirmedLeaseCost,formatDocumentDate,formatDocumentAmount} from '../src/features/documents/costSummary.ts';
 test('Swedish date and currency presentation', () => {
   assert.equal(formatDocumentDate('2024-05-02'),'2 maj');
   assert.match(formatDocumentAmount(1024.02,'SEK'),/1\s024,02 kr/);
   assert.equal(formatDocumentAmount(2,'EUR'),'2,00 EUR');
 });
 
-import {bankCostView,outgoingTotal,searchBankRows} from '../src/bankCostView.ts';
+import {bankCostView,outgoingTotal,searchBankRows} from '../src/features/bank/bankCostView.ts';
 const bankRow=(id,amount,queue,category=null,decision='unreviewed')=>({id,amount,description:id,bookingDate:'2025-01-03',suggestion:{queue,category},review:{decision}});
 test('cost view groups likely taxi costs, hides private candidates, preserves every row',()=>{
   const rows=[bankRow('wash',-199,'likely_business','car_wash'),bankRow('wash2',-100,'likely_business','car_wash'),bankRow('MAX Hamburgare',-129,'likely_private'),bankRow('unknown',-500,'review'),bankRow('refund',129,'likely_private'),bankRow('confirmed',-5,'likely_private',null,'business')];
@@ -23,7 +23,7 @@ test('cost view groups likely taxi costs, hides private candidates, preserves ev
   assert.equal(searchBankRows(view.filtered,'max').length,1);
 });
 
-import {visibleCostGroups,proposedReviews,reviewKey} from '../src/bankCostView.ts';
+import {visibleCostGroups,proposedReviews,reviewKey} from '../src/features/bank/bankCostView.ts';
 test('monthly view hides private and unknown, groups stations, preserves confirmed partial amount and excludes financing from bulk',()=>{
   const proposed={...bankRow('station',-125,'likely_business','fuel_or_vehicle_purchase'),review:{version:0,decision:'unreviewed',category:null,businessAmount:null}};
   const confirmed={...bankRow('wash',-100,'likely_business','car_wash','mixed'),review:{version:1,decision:'mixed',category:'car_wash',businessAmount:60}};
@@ -58,7 +58,7 @@ test('only current server assessment determines document presentation',()=>{
   assert.equal(isCostDocument({revision:'r1',isExpenseCandidate:true,kind:'invoice',grossAmount:1711}),false);
 });
 
-import {currentMonthlyCost} from '../src/costSummary.ts';
+import {currentMonthlyCost} from '../src/features/documents/costSummary.ts';
 test('monthly view accepts only a complete current server snapshot',()=>{
   const doc={id:'a',revision:'r1',analysisState:'sorted',status:'needs_review'};
   const summary={total:410,included:1,omitted:0,unclassified:0,incomplete:false};
@@ -72,7 +72,7 @@ test('monthly view accepts only a complete current server snapshot',()=>{
   assert.equal(currentMonthlyCost({...snapshot,documents:[doc,doc]},[doc,doc]),null);
 });
 
-import {currentPortalAssessment,portalAssessmentLabels} from '../src/documentAssessmentView.ts';
+import {currentPortalAssessment,portalAssessmentLabels} from '../src/features/documents/documentAssessmentView.ts';
 test('all portals translate the same assessment without treating classification as review',()=>{
   const value={revision:'r1',costAssessment:{revision:'r1'},reviewState:'needs_review',assessment:{costCategory:'vehicle_insurance',classificationState:'identified'}};
   assert.deepEqual(portalAssessmentLabels(value),{category:'Bilförsäkring',classification:'Identifierad kostnadstyp',review:'Ej granskat'});
@@ -82,7 +82,7 @@ test('all portals translate the same assessment without treating classification 
   assert.equal(portalAssessmentLabels({...value,reviewState:'posted'}).review,'Kontering godkänd');
 });
 
-import {bankLinkInput,bankMatchQueue} from '../src/bankCostView.ts';
+import {bankLinkInput,bankMatchQueue} from '../src/features/bank/bankCostView.ts';
 test('match queue exposes ready and pending matches but keeps invoice review individual',()=>{
   const base={...bankRow('payment',-1711,'likely_business','insurance'),review:{version:2,decision:'business',category:'insurance',businessAmount:1711},
     documentMatch:{state:'suggested',documentId:'doc',documentRevision:'rev',matchBasis:'due_date'}};
