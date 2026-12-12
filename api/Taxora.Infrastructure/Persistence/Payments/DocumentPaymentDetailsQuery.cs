@@ -11,7 +11,7 @@ namespace Taxora.Infrastructure.Persistence.Payments;
 public sealed record DocumentPaymentDetails(Guid Revision, string Kind, DateOnly? PaymentDate = null,
     decimal? Amount = null, bool CanRegister = false, Guid? EditableAllocationId = null,
     decimal? GrossAmount = null, DateOnly? EarliestPaymentDate = null, DateOnly? LatestPaymentDate = null, Guid? ExpectedBankLinkId = null, IReadOnlyList<RecordedPaymentItem>? Payments = null, decimal? RemainingAmount = null);
-public sealed record RecordedPaymentItem(Guid AllocationId, DateOnly PaymentDate, decimal Amount, Guid? CorrectableEventId = null, bool CanEdit = true);
+public sealed record RecordedPaymentItem(Guid AllocationId, DateOnly PaymentDate, decimal Amount, Guid? CorrectableEventId = null, bool CanEdit = true, Guid? CorrectableProposalId = null, bool RequiresLockedPeriodCorrection = false);
 
 public static class DocumentPaymentDetailsQuery
 {
@@ -120,10 +120,11 @@ public static class DocumentPaymentDetailsQuery
             foreach (var allocation in active)
             {
                 var value=activeEvents.SingleOrDefault(e=>e.AllocationId==allocation.Id);
-                var correctable=value==null ||
-                    await UnpostedEventCorrection.CanCorrectAsync(db,value,DateTimeOffset.UtcNow,ct);
+                var eligibility=value==null ? new UnpostedEventCorrection.Eligibility(true,null,false) :
+                    await UnpostedEventCorrection.DescribeAsync(db,value,DateTimeOffset.UtcNow,ct);
                 items.Add(new(allocation.Id,payments[allocation.PaymentId].PaymentDate,allocation.Amount.Value,
-                    correctable?value?.Id:null,correctable));
+                    eligibility.CanCorrect?value?.Id:null,eligibility.CanCorrect,
+                    eligibility.CanCorrect?eligibility.ProposalId:null,eligibility.Locked));
             }
             return Writable(recorded) with {CanRegister=assessment.UnallocatedAmount>0 && history.Count<200,
                 Payments=items.OrderBy(i=>i.PaymentDate).ThenBy(i=>i.AllocationId).ToArray(),

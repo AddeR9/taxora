@@ -14,14 +14,14 @@ public sealed class EfManualPaymentStore(DbContextOptions<TaxoraDb> options) : I
 {
     public Task<ManualPaymentResult> RegisterAsync(RegisterManualPaymentRequest request, DateTimeOffset now, CancellationToken ct) =>
         MutateAsync(request.OrganizationId, request.ActorId, request.DocumentId, request.DocumentRevision,
-            request.ReplaceAllocationId, request, request.ExpectedEventId, now, ct);
+            request.ReplaceAllocationId, request, request.ExpectedEventId, request.ExpectedProposalId, now, ct);
 
     public Task<ManualPaymentResult> UndoAsync(UndoManualPaymentRequest request, DateTimeOffset now, CancellationToken ct) =>
         MutateAsync(request.OrganizationId, request.ActorId, request.DocumentId, request.DocumentRevision,
-            request.AllocationId, null, request.ExpectedEventId, now, ct);
+            request.AllocationId, null, request.ExpectedEventId, request.ExpectedProposalId, now, ct);
 
     private async Task<ManualPaymentResult> MutateAsync(Guid organizationId, Guid actorId, Guid documentId,
-        Guid revision, Guid? expectedAllocationId, RegisterManualPaymentRequest? registration, Guid? expectedEventId,
+        Guid revision, Guid? expectedAllocationId, RegisterManualPaymentRequest? registration, Guid? expectedEventId, Guid? expectedProposalId,
         DateTimeOffset now, CancellationToken ct)
     {
         await using var db = new TaxoraDb(options);
@@ -29,7 +29,7 @@ public sealed class EfManualPaymentStore(DbContextOptions<TaxoraDb> options) : I
         try
         {
             var result = await MutateInTransactionAsync(db, organizationId, actorId, documentId, revision,
-                expectedAllocationId, registration, expectedEventId, now, ct);
+                expectedAllocationId, registration, expectedEventId, expectedProposalId, now, ct);
             if (result.Error == ManualPaymentError.None)
             {
                 await db.SaveChangesAsync(ct);
@@ -54,7 +54,7 @@ public sealed class EfManualPaymentStore(DbContextOptions<TaxoraDb> options) : I
             foreach (var request in requests)
             {
                 var result = await MutateInTransactionAsync(db, request.OrganizationId, request.ActorId,
-                    request.DocumentId, request.DocumentRevision, null, request, null, now, ct);
+                    request.DocumentId, request.DocumentRevision, null, request, null, null, now, ct);
                 if (result.Error != ManualPaymentError.None)
                     return new(result.Error, FailedDocumentId: request.DocumentId);
                 await db.SaveChangesAsync(ct);
@@ -70,7 +70,7 @@ public sealed class EfManualPaymentStore(DbContextOptions<TaxoraDb> options) : I
 
     private static async Task<ManualPaymentResult> MutateInTransactionAsync(TaxoraDb db, Guid organizationId,
         Guid actorId, Guid documentId, Guid revision, Guid? expectedAllocationId,
-        RegisterManualPaymentRequest? registration, Guid? expectedEventId, DateTimeOffset now, CancellationToken ct)
+        RegisterManualPaymentRequest? registration, Guid? expectedEventId, Guid? expectedProposalId, DateTimeOffset now, CancellationToken ct)
     {
         if (!await db.OrganizationMembers.AnyAsync(m => m.OrganizationId == organizationId &&
             m.UserId == actorId && m.Role == "owner", ct))
@@ -163,10 +163,11 @@ public sealed class EfManualPaymentStore(DbContextOptions<TaxoraDb> options) : I
         var targetEvent = events.SingleOrDefault(e=>e.AllocationId==expectedAllocationId);
         if (targetEvent is not null)
         {
-            if (targetEvent.Id != expectedEventId || !await UnpostedEventCorrection.CanCorrectAsync(db,targetEvent,now,ct))
+            if (targetEvent.Id != expectedEventId ||
+                !await UnpostedEventCorrection.TryCancelAsync(db,targetEvent,expectedProposalId,actorId,now,ct))
                 return new(ManualPaymentError.EventRegistered);
         }
-        else if (expectedEventId.HasValue) return new(ManualPaymentError.SourceChanged);
+        else if (expectedEventId.HasValue || expectedProposalId.HasValue) return new(ManualPaymentError.SourceChanged);
         else if (events.Count != 0 && expectedAllocationId is null && registration?.ExpectedActiveAllocationIds is null)
             return new(ManualPaymentError.EventRegistered);
 

@@ -49,8 +49,8 @@ export function PaymentDetailsPanel({id,revision,onClose,refresh,onChanged}:{id:
     if(!details || failed || pending.current || (undo ? !undoId||!(item?.canEdit??canWrite) : !canWrite||!validDate||!validAmount))return;
     pending.current=true;setBusy(true);setMessage('');
     try {
-      if(undo) await undoDocumentPayment(id,revision,undoId!,item?.correctableEventId??selectedPayment?.correctableEventId);
-      else await saveDocumentPayment(id,{revision,paymentDate:date,amount:numericAmount,replaceAllocationId:editing?targetId:null,expectedBankLinkId:details.expectedBankLinkId,expectedActiveAllocationIds:activeIds,expectedEventId:selectedPayment?.correctableEventId});
+      if(undo) await undoDocumentPayment(id,revision,undoId!,item?.correctableEventId??selectedPayment?.correctableEventId,item?.correctableProposalId??selectedPayment?.correctableProposalId);
+      else await saveDocumentPayment(id,{revision,paymentDate:date,amount:numericAmount,replaceAllocationId:editing?targetId:null,expectedBankLinkId:details.expectedBankLinkId,expectedActiveAllocationIds:activeIds,expectedEventId:selectedPayment?.correctableEventId,expectedProposalId:selectedPayment?.correctableProposalId});
       setMessage(undo?'Betalningen är återställd.':'Betalningen är sparad.');
       onChanged?.();
     }catch{
@@ -71,7 +71,7 @@ export function PaymentDetailsPanel({id,revision,onClose,refresh,onChanged}:{id:
       {message&&<div>{message}</div>}
     </div>
     {details?.remainingAmount!=null&&<div>Återstår att registrera: {formatDocumentAmount(details.remainingAmount,'SEK')}</div>}
-    {details?.payments?.map(p=><div key={p.allocationId} className="taxora-payment-actions"><span>{formatDocumentDate(p.paymentDate)} · {formatDocumentAmount(p.amount,'SEK')}</span>{p.canEdit&&!editing&&<><button type="button" className="taxora-doc-link" disabled={busy} onClick={()=>{setSelected(p.allocationId);setDate(p.paymentDate);setAmount(String(p.amount));setEditing(true);}}>Ändra</button><button type="button" className="taxora-doc-link" disabled={busy} onClick={()=>void submit(true,p)}>Ångra</button></>}</div>)}
+    {details?.payments?.map(p=><div key={p.allocationId} className="taxora-payment-actions"><span>{formatDocumentDate(p.paymentDate)} · {formatDocumentAmount(p.amount,'SEK')}</span>{p.requiresLockedPeriodCorrection&&<small>Perioden är låst – kräver rättelse i senare period.</small>}{p.correctableProposalId&&<small>Ändring eller ångring återkallar även konteringsförslaget.</small>}{p.canEdit&&!editing&&<><button type="button" className="taxora-doc-link" disabled={busy} onClick={()=>{setSelected(p.allocationId);setDate(p.paymentDate);setAmount(String(p.amount));setEditing(true);}}>Ändra</button><button type="button" className="taxora-doc-link" disabled={busy} onClick={()=>void submit(true,p)}>Ångra</button></>}</div>)}
     {canWrite && (details!.canRegister || editing) && <div className="taxora-payment-fields">
       <label>När betalades den?<input type="date" value={date} min={details!.earliestPaymentDate!}
         max={details!.latestPaymentDate!} disabled={busy} onChange={e=>setDate(e.target.value)}/></label>

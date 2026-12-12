@@ -17,8 +17,8 @@ public sealed record AccountingDocumentUpdate(string? Month, string? Kind);
 public sealed record RestoreDocumentInput(Guid Revision);
 public sealed record OwnerCategoryInput(Guid Revision, string? Category);
 public sealed record DocumentPaymentInput(Guid Revision, DateOnly PaymentDate, decimal Amount,
-    Guid? ReplaceAllocationId, bool Confirmed, Guid? ExpectedBankLinkId = null, Guid[]? ExpectedActiveAllocationIds = null, Guid? ExpectedEventId = null);
-public sealed record DocumentPaymentUndoInput(Guid Revision, Guid AllocationId, bool Confirmed, Guid? ExpectedEventId = null);
+    Guid? ReplaceAllocationId, bool Confirmed, Guid? ExpectedBankLinkId = null, Guid[]? ExpectedActiveAllocationIds = null, Guid? ExpectedEventId = null, Guid? ExpectedProposalId = null);
+public sealed record DocumentPaymentUndoInput(Guid Revision, Guid AllocationId, bool Confirmed, Guid? ExpectedEventId = null, Guid? ExpectedProposalId = null);
 public sealed record MonthlyPaymentSelection(Guid DocumentId, Guid Revision, DateOnly PaymentDate, decimal Amount);
 public sealed record MonthlyPaymentConfirmationInput(DateOnly Month, MonthlyPaymentSelection[]? Items, bool Confirmed);
 public sealed record ExpensePreviewInput(string? ExpenseAccount, string? PaymentAccount,
@@ -175,7 +175,7 @@ public static class AccountingDocumentEndpoints
             var useCase = new RegisterManualPayment(new EfManualPaymentStore(options), TimeProvider.System);
             var result = await useCase.ExecuteAsync(new(owner.Value.Organization, owner.Value.User, id, input.Revision,
                 Guid.NewGuid(), Guid.NewGuid(), input.PaymentDate, input.Amount, input.Confirmed, input.ReplaceAllocationId, ExpectedBankLinkId:input.ExpectedBankLinkId, ExpectedActiveAllocationIds:input.ExpectedActiveAllocationIds,
-                ExpectedEventId:input.ExpectedEventId), ct);
+                ExpectedEventId:input.ExpectedEventId, ExpectedProposalId:input.ExpectedProposalId), ct);
             return PaymentResult(result);
         }).RequireRateLimiting("profile-update");
 
@@ -189,7 +189,7 @@ public static class AccountingDocumentEndpoints
             http.Response.Headers.CacheControl = "no-store";
             var useCase = new UndoManualPayment(new EfManualPaymentStore(options), TimeProvider.System);
             return PaymentResult(await useCase.ExecuteAsync(new(owner.Value.Organization, owner.Value.User, id,
-                input.Revision, input.AllocationId, input.Confirmed, input.ExpectedEventId), ct));
+                input.Revision, input.AllocationId, input.Confirmed, input.ExpectedEventId, input.ExpectedProposalId), ct));
         }).RequireRateLimiting("profile-update");
 
         api.MapGet("/payment-proposals", async (DateOnly month, HttpContext http, TaxoraDb db,

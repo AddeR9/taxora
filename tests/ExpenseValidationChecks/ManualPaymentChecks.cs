@@ -324,6 +324,14 @@ internal static class ManualPaymentChecks
         var cashPosting = await read.PostingProposals.AsNoTracking().SingleAsync(p => p.Id == cashReq.PostingId);
         Check(cashPosting.AccountingDate == again.PaymentDate && cashPosting.RuleVersion ==
             Taxora.Domain.Accounting.CashRecognitionPolicy.RuleVersion, "saved cash posting date comes from payment");
+        Check((await Undo(undoRequest with {AllocationId=again.AllocationId,ExpectedEventId=eventId,
+            ExpectedProposalId=Guid.NewGuid()})).Error==ManualPaymentError.EventRegistered,"stale proposal identity rejected");
+        Check((await Undo(undoRequest with {AllocationId=again.AllocationId,ExpectedEventId=eventId,
+            ExpectedProposalId=cashReq.PostingId})).Error==ManualPaymentError.None,"explicit correction cancels open-period proposal");
+        var cancelledCash = await read.PostingProposals.AsNoTracking().SingleAsync(p=>p.Id==cashReq.PostingId);
+        Check(cancelledCash.CancelledBy==owner && cancelledCash.CancelledAt!=null &&
+            await read.PostingProposalLines.AnyAsync(l=>l.PostingId==cashReq.PostingId),
+            "cancelled proposal and original lines remain auditable");
         var batchA = Guid.NewGuid();
         var batchB = Guid.NewGuid();
         var batchRevA = Guid.NewGuid();
