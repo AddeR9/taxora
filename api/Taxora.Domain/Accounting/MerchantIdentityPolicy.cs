@@ -41,7 +41,7 @@ public static class MerchantIdentityPolicy
 
     // Preserve the old matcher's exact-text fallback for unknown merchants.
     // Generic transfer descriptions alone cannot identify a supplier.
-    internal static string MatchingKey(string? value)
+    public static string MatchingKey(string? value)
     {
         var name = Normalize(value);
         var known = KnownIdentity(value);
