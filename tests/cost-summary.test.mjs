@@ -111,3 +111,17 @@ test('bank badges use an allowlisted code and only approved import formats',()=>
   for(const value of ['constructor','__proto__','Skandia','Swedbank AB',null,undefined])assert.equal(bankIdentity(value),'unknown');
   assert.ok(Object.keys(bankIdentities).length>=19);
 });
+
+import {readFileSync,existsSync} from 'node:fs';
+test('all known bank identities have an approved local artwork file and explicit component import',()=>{
+  const root=new URL('../src/shared/assets/banks/',import.meta.url);
+  const assets=JSON.parse(readFileSync(new URL('manifest.json',root),'utf8'));
+  const component=readFileSync(new URL('../src/shared/ui/BankSourceIcon.tsx',import.meta.url),'utf8');
+  for(const key of Object.keys(bankIdentities).filter(k=>k!=='unknown')){
+    const active=assets.filter(a=>a.bank===key&&a.active);
+    assert.equal(active.length,1);
+    assert.equal(active[0].usageReview,'owner-confirmed-approval');
+    assert.ok(existsSync(new URL(active[0].file,root)));
+    assert.ok(component.includes('/banks/'+active[0].file+"'"));
+  }
+});

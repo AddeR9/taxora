@@ -6,8 +6,11 @@
     "site": "https://www.skandia.se/",
     "source": "https://static.skandia.se/external-libs/favicon/1.0.1/favicon-32x32.png",
     "blobSha": "222ee4fe658ac3fcb9f516bc44a40ac4887a9815",
-    "usageReview": "pending",
-    "retrieved": "2026-12-12"
+    "usageReview": "owner-confirmed-approval",
+    "retrieved": "2026-12-12",
+    "approvalReported": "2026-12-12",
+    "approvalBasis": "Project owner reports permission from all listed banks; underlying correspondence not independently reviewed.",
+    "active": true
   },
   {
     "bank": "swedbank",
@@ -16,8 +19,11 @@
     "site": "https://www.swedbank.se/",
     "source": "https://www.swedbank.se/content/dam/assets/favicon-32x32.png",
     "blobSha": "08430554f80bf8d44903d152fa05d620899d4dfd",
-    "usageReview": "pending",
-    "retrieved": "2026-12-12"
+    "usageReview": "owner-confirmed-approval",
+    "retrieved": "2026-12-12",
+    "approvalReported": "2026-12-12",
+    "approvalBasis": "Project owner reports permission from all listed banks; underlying correspondence not independently reviewed.",
+    "active": true
   },
   {
     "bank": "sparbankerna",
@@ -26,8 +32,11 @@
     "site": "https://www.sparbankerna.se/",
     "source": "https://sparbankerna.se/images/18.4237eab818c42f6a6d5ad6/1779717968441/favicon.ico",
     "blobSha": "5e19183aea12e106ff0b478ff9f3b90f2d639696",
-    "usageReview": "pending",
-    "retrieved": "2026-12-12"
+    "usageReview": "owner-confirmed-approval",
+    "retrieved": "2026-12-12",
+    "approvalReported": "2026-12-12",
+    "approvalBasis": "Project owner reports permission from all listed banks; underlying correspondence not independently reviewed.",
+    "active": true
   },
   {
     "bank": "nordea",
@@ -36,8 +45,11 @@
     "site": "https://www.nordea.se/",
     "source": "https://www.nordea.se/static/common/img/favicon_48x48.png",
     "blobSha": "71406ac724d0cfa09503cd62a4f979eda5c56f70",
-    "usageReview": "pending",
-    "retrieved": "2026-12-12"
+    "usageReview": "owner-confirmed-approval",
+    "retrieved": "2026-12-12",
+    "approvalReported": "2026-12-12",
+    "approvalBasis": "Project owner reports permission from all listed banks; underlying correspondence not independently reviewed.",
+    "active": true
   },
   {
     "bank": "seb",
@@ -46,8 +58,11 @@
     "site": "https://seb.se/",
     "source": "https://seb.se/favicon-32x32.png",
     "blobSha": "673f043addf8826ee59a38bf65bd51517c928b69",
-    "usageReview": "pending",
-    "retrieved": "2026-12-12"
+    "usageReview": "owner-confirmed-approval",
+    "retrieved": "2026-12-12",
+    "approvalReported": "2026-12-12",
+    "approvalBasis": "Project owner reports permission from all listed banks; underlying correspondence not independently reviewed.",
+    "active": true
   },
   {
     "bank": "handelsbanken",
@@ -56,8 +71,11 @@
     "site": "https://www.handelsbanken.se/",
     "source": "https://www.handelsbanken.se/sv/sepu//60x60.png",
     "blobSha": "1744c08cc9d3c0d5ed536de8a11038c83171825b",
-    "usageReview": "pending",
-    "retrieved": "2026-12-12"
+    "usageReview": "owner-confirmed-approval",
+    "retrieved": "2026-12-12",
+    "approvalReported": "2026-12-12",
+    "approvalBasis": "Project owner reports permission from all listed banks; underlying correspondence not independently reviewed.",
+    "active": true
   },
   {
     "bank": "lansforsakringar",
@@ -66,8 +84,11 @@
     "site": "https://www.lansforsakringar.se/",
     "source": "https://www.lansforsakringar.se/favicon.ico",
     "blobSha": "9d4422ad2f3981fd965265151dcf25532a98b48b",
-    "usageReview": "pending",
-    "retrieved": "2026-12-12"
+    "usageReview": "owner-confirmed-approval",
+    "retrieved": "2026-12-12",
+    "approvalReported": "2026-12-12",
+    "approvalBasis": "Project owner reports permission from all listed banks; underlying correspondence not independently reviewed.",
+    "active": true
   },
   {
     "bank": "danskebank",
@@ -76,8 +97,11 @@
     "site": "https://danskebank.se/",
     "source": "https://danskebank.se/~/media/Danske%20Bank/favicons/Apple/apple-touch-icon-60x60.png",
     "blobSha": "ee3a19f98a4cd9886c9feabfe41055b22e33a1e0",
-    "usageReview": "pending",
-    "retrieved": "2026-12-12"
+    "usageReview": "owner-confirmed-approval",
+    "retrieved": "2026-12-12",
+    "approvalReported": "2026-12-12",
+    "approvalBasis": "Project owner reports permission from all listed banks; underlying correspondence not independently reviewed.",
+    "active": true
   },
   {
     "bank": "icabanken",
@@ -86,8 +110,11 @@
     "site": "https://www.icabanken.se/",
     "source": "https://www.icabanken.se/images/icons/icon-60x60.png",
     "blobSha": "8bb83a8662fcbc9af61ed716e9a6a2f2824193e0",
-    "usageReview": "pending",
-    "retrieved": "2026-12-12"
+    "usageReview": "owner-confirmed-approval",
+    "retrieved": "2026-12-12",
+    "approvalReported": "2026-12-12",
+    "approvalBasis": "Project owner reports permission from all listed banks; underlying correspondence not independently reviewed.",
+    "active": true
   },
   {
     "bank": "alandsbanken",
@@ -96,8 +123,11 @@
     "site": "https://www.alandsbanken.se/",
     "source": "https://www.alandsbanken.se/assets/webicons/apple-touch-icon-60x60.png",
     "blobSha": "a3fc554fc0c2495207c0c29e1a797bc02ec4e946",
-    "usageReview": "pending",
-    "retrieved": "2026-12-12"
+    "usageReview": "owner-confirmed-approval",
+    "retrieved": "2026-12-12",
+    "approvalReported": "2026-12-12",
+    "approvalBasis": "Project owner reports permission from all listed banks; underlying correspondence not independently reviewed.",
+    "active": true
   },
   {
     "bank": "sparbankensyd",
@@ -106,8 +136,11 @@
     "site": "https://www.sparbankensyd.se/",
     "source": "https://www.sparbankensyd.se/-/media/sparbankensyd/favicon/favicon_60x60.png?rev=2d27fafe4239461ab13ae4c284996716&hash=863600BE5B79EC47080422FA180AEFFD",
     "blobSha": "e5f44e5059c59ee7b86ab700ac12bcbf691b9195",
-    "usageReview": "pending",
-    "retrieved": "2026-12-12"
+    "usageReview": "owner-confirmed-approval",
+    "retrieved": "2026-12-12",
+    "approvalReported": "2026-12-12",
+    "approvalBasis": "Project owner reports permission from all listed banks; underlying correspondence not independently reviewed.",
+    "active": true
   },
   {
     "bank": "forex",
@@ -116,8 +149,11 @@
     "site": "https://www.forex.se/",
     "source": "https://www.forex.se/favicons/forex-favicon-32px.png",
     "blobSha": "59602969b3b033d48da3c76a7a96abf6e0834870",
-    "usageReview": "pending",
-    "retrieved": "2026-12-12"
+    "usageReview": "owner-confirmed-approval",
+    "retrieved": "2026-12-12",
+    "approvalReported": "2026-12-12",
+    "approvalBasis": "Project owner reports permission from all listed banks; underlying correspondence not independently reviewed.",
+    "active": true
   },
   {
     "bank": "northmill",
@@ -126,8 +162,11 @@
     "site": "https://www.northmill.com/se/",
     "source": "https://www.northmill.com/icon.png?70c7efff6e523132",
     "blobSha": "a311e942fa7422eb89c7dd8e8ceff7821f85d675",
-    "usageReview": "pending",
-    "retrieved": "2026-12-12"
+    "usageReview": "owner-confirmed-approval",
+    "retrieved": "2026-12-12",
+    "approvalReported": "2026-12-12",
+    "approvalBasis": "Project owner reports permission from all listed banks; underlying correspondence not independently reviewed.",
+    "active": true
   },
   {
     "bank": "marginalen",
@@ -136,8 +175,11 @@
     "site": "https://www.marginalen.se/",
     "source": "https://www.marginalen.se/favicon-96x96.png",
     "blobSha": "c3bf8ec694ad323674bb822f9c15f391f7bd5e06",
-    "usageReview": "pending",
-    "retrieved": "2026-12-12"
+    "usageReview": "owner-confirmed-approval",
+    "retrieved": "2026-12-12",
+    "approvalReported": "2026-12-12",
+    "approvalBasis": "Project owner reports permission from all listed banks; underlying correspondence not independently reviewed.",
+    "active": true
   },
   {
     "bank": "resurs",
@@ -146,8 +188,11 @@
     "site": "https://www.resursbank.se/",
     "source": "https://www.resursbank.se/assets/favicon-96x96-f60f63ae.png",
     "blobSha": "bf5ada4a87b99f1accf1942c6fef5a31b6eb0b9c",
-    "usageReview": "pending",
-    "retrieved": "2026-12-12"
+    "usageReview": "owner-confirmed-approval",
+    "retrieved": "2026-12-12",
+    "approvalReported": "2026-12-12",
+    "approvalBasis": "Project owner reports permission from all listed banks; underlying correspondence not independently reviewed.",
+    "active": true
   },
   {
     "bank": "dnb",
@@ -156,8 +201,11 @@
     "site": "https://www.dnb.se/",
     "source": "https://www.dnb.se/webframe/static/dnb/favicon.svg",
     "blobSha": "6d6ae97f298b928fc32425d72edaade9c3248cd0",
-    "usageReview": "pending",
-    "retrieved": "2026-12-12"
+    "usageReview": "owner-confirmed-approval",
+    "retrieved": "2026-12-12",
+    "approvalReported": "2026-12-12",
+    "approvalBasis": "Project owner reports permission from all listed banks; underlying correspondence not independently reviewed.",
+    "active": true
   },
   {
     "bank": "ekobanken",
@@ -166,8 +214,11 @@
     "site": "https://www.ekobanken.se/",
     "source": "https://www.ekobanken.se/-/media/ekobanken/banken/favicon/favicon-60x60.png?rev=670f9504eb4e4263a706f7c75bbaf165&hash=69663C5ED324809162E78C7A989509D7",
     "blobSha": "25003e316e37ac0bcfdd7d456382f8d3ce01e95f",
-    "usageReview": "pending",
-    "retrieved": "2026-12-12"
+    "usageReview": "owner-confirmed-approval",
+    "retrieved": "2026-12-12",
+    "approvalReported": "2026-12-12",
+    "approvalBasis": "Project owner reports permission from all listed banks; underlying correspondence not independently reviewed.",
+    "active": true
   },
   {
     "bank": "lunar",
@@ -176,8 +227,11 @@
     "site": "https://www.lunar.app/se",
     "source": "https://www.lunar.se/favicon-96x96.png",
     "blobSha": "0c8eb5bc11be1729ec8d94b8263ee6af29b3fa2d",
-    "usageReview": "pending",
-    "retrieved": "2026-12-12"
+    "usageReview": "owner-confirmed-approval",
+    "retrieved": "2026-12-12",
+    "approvalReported": "2026-12-12",
+    "approvalBasis": "Project owner reports permission from all listed banks; underlying correspondence not independently reviewed.",
+    "active": true
   },
   {
     "bank": "revolut",
@@ -187,8 +241,11 @@
     "archiveMember": "Main(Retail) Logo package/Main - PNG/Revolut-01-retail-appicon-FINAL.png",
     "transformation": "proportional downsample to at most 128px, PNG; no crop or recolor",
     "blobSha": "c79891958ad24912cb660cdcfbfef5fc027db924",
-    "usageReview": "pending",
-    "retrieved": "2026-12-12"
+    "usageReview": "owner-confirmed-approval",
+    "retrieved": "2026-12-12",
+    "approvalReported": "2026-12-12",
+    "approvalBasis": "Project owner reports permission from all listed banks; underlying correspondence not independently reviewed.",
+    "active": true
   },
   {
     "bank": "swedbank",
@@ -198,7 +255,10 @@
     "archiveMember": "The-Symbol_Collaboration-logotype/PNG/Symbol.png",
     "transformation": "proportional downsample to at most 128px, PNG; no crop or recolor",
     "blobSha": "3377550e7e32955e6f00e1a0e1e4ef4e2d1496dc",
-    "usageReview": "pending",
-    "retrieved": "2026-12-12"
+    "usageReview": "owner-confirmed-approval",
+    "retrieved": "2026-12-12",
+    "approvalReported": "2026-12-12",
+    "approvalBasis": "Project owner reports permission from all listed banks; underlying correspondence not independently reviewed.",
+    "active": false
   }
 ]
