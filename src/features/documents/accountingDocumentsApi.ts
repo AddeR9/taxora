@@ -68,6 +68,13 @@ export async function confirmMonthlyPaymentProposals(month:string,items:MonthlyP
   }));
   return await response.json();
 }
+export async function repairVehicleTaxNotice(id:string,revision:string):Promise<DraftDocument> {
+  const response=await checked(await fetch(base+'/'+encodeURIComponent(id)+'/repair-vehicle-tax',{
+    method:'POST',credentials:'include',headers:{'X-Taxora-CSRF':await csrf(),'Content-Type':'application/json'},
+    body:JSON.stringify({revision})
+  }));
+  return convert(await response.json() as StoredDocument);
+}
 export async function listDocuments(signal?: AbortSignal): Promise<DraftDocument[]> {
   const result: DraftDocument[] = [];
   for (let page = 0; page <= 10000; page++) {

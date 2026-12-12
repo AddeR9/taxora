@@ -108,7 +108,7 @@ function ManualReportRow({ doc, busy, onRemove }: { doc: DraftDocument; busy: bo
   </div>;
 }
 
-export function MonthlyDocuments({ documents, summary, months, onUpdate, onRemove, busy, onAllocate, onConfirmLoan, onConfirmLease, onCorrectCategory, paymentRefresh, onPaymentChanged }: {
+export function MonthlyDocuments({ documents, summary, months, onUpdate, onRemove, busy, onAllocate, onConfirmLoan, onConfirmLease, onCorrectCategory, onRepairVehicleTax, paymentRefresh, onPaymentChanged }: {
   documents: DraftDocument[]; summary: MonthlyCostSummary | null; months: string[]; busy: boolean;
   paymentRefresh?:number; onPaymentChanged?:()=>void;
   onUpdate: (id: string, changes: Partial<Pick<DraftDocument, 'month' | 'kind'>>) => void;
@@ -116,6 +116,7 @@ export function MonthlyDocuments({ documents, summary, months, onUpdate, onRemov
   onAllocate: (id: string, revision: string, choices: LineAllocation[]) => Promise<{revision: string; allocation: SavedAllocation}>;
   onConfirmLease:(id:string,revision:string)=>Promise<{revision:string;lease:LeaseView}>;
   onCorrectCategory:(id:string,revision:string,category:string)=>Promise<void>;
+  onRepairVehicleTax?:(id:string,revision:string)=>void;
   onConfirmLoan: (id:string, revision:string,registerLoan?:boolean,registerVehicle?:boolean,existingLoanId?:string,existingLoanRevision?:string)=>Promise<{revision:string;financing:FinancingView}>;
 }) {
   const [filter, setFilter] = useState<'all' | 'receipt' | 'invoice'>('all');
@@ -154,6 +155,7 @@ export function MonthlyDocuments({ documents, summary, months, onUpdate, onRemov
           onRemove={doc.status === 'needs_review' ? () => onRemove(doc.id) : undefined}
           removalNote={doc.status === 'reviewed' ? 'Granskat underlag – kontakta byrån vid ändring.' : undefined}/>
       </div>
+      {canEdit&&doc.kind==='other'&&doc.analysisState==='sorted'&&doc.revision&&doc.supplier?.trim().toLowerCase()==='transportstyrelsen'&&onRepairVehicleTax&&<button type="button" className="taxora-doc-link" disabled={busy} onClick={()=>onRepairVehicleTax(doc.id,doc.revision!)}>Kontrollera fordonsskatt</button>}
       {labels&&portal&&<small className="taxora-cost-caption">{labels.category} · {labels.classification} · {labels.review}{portal.dates.dueDate?' · Föreslaget förfallodatum '+portal.dates.dueDate:''}</small>}
       {doc.invoiceAllocation && !doc.hasPosting && <InvoiceAllocationCard key={doc.id + ':' + doc.revision} doc={doc} busy={busy} onSave={onAllocate}/>}
       {doc.financing && !doc.hasPosting && <LoanFinancingCard key={doc.id+':'+doc.revision} doc={doc} busy={busy} onConfirm={onConfirmLoan}/>}

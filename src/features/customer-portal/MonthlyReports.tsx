@@ -13,7 +13,7 @@ import { currentMonthlyCost, formatDocumentAmount } from '@/features/documents/c
 import type { MonthlyCostSnapshot } from '@/features/documents/costSummary';
 import { DocumentUpload, MonthlyDocuments, isIncomeDocument } from '@/features/documents/AccountingDocuments';
 import type { DraftDocument } from '@/features/documents/AccountingDocuments';
-import { listDocuments, listMonthlyCostSummaries, uploadDocument, saveDocument, correctDocumentCategory, excludeDocument, restoreDocument, retryIncomeDocument, DocumentRequestError, saveInvoiceAllocation, confirmLoan, confirmLease } from '@/features/documents/accountingDocumentsApi';
+import { listDocuments, listMonthlyCostSummaries, uploadDocument, saveDocument, correctDocumentCategory, repairVehicleTaxNotice, excludeDocument, restoreDocument, retryIncomeDocument, DocumentRequestError, saveInvoiceAllocation, confirmLoan, confirmLease } from '@/features/documents/accountingDocumentsApi';
 import type { LineAllocation } from '@/features/documents/accountingDocumentsApi';
 import '@/features/documents/accountingDocuments.css';
 import { getReportDetails, reportDownloadUrl } from '@/features/connections/connectionApi';
@@ -267,6 +267,12 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
       if(documentsLoading||!documentsReady)setDocumentReadAttempt(n=>n+1);
     }
   };
+  const repairTaxDocument=(id:string,documentRevision:string)=>{void perform(async()=>{
+    const next=await repairVehicleTaxNotice(id,documentRevision);
+    setDocuments(old=>old.map(d=>d.id===id?next:d));
+    setBankRevision(n=>n+1);
+    setDocumentActionNotice('Fordonsskatten har identifierats. Kontrollera föreslagen bankkoppling.');
+  });};
   const retryDocument = (id: string) => { void perform(async () => {
     const next = await retryIncomeDocument(id);
     setDocuments(old => old.map(d => d.id === id ? next : d));
@@ -449,7 +455,7 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
               {!hasDocuments && <p className="taxora-doc-empty">Inga underlag ännu.</p>}
               <MonthlyPaymentConfirmation month={row.key} documents={documents} refresh={paymentRefresh+bankRevision}
                 busy={busy} onChanged={paymentChanged}/>
-              {hasDocuments && <MonthlyDocuments paymentRefresh={paymentRefresh} onPaymentChanged={paymentChanged} documents={otherDocuments} summary={costs} months={documentMonths} onUpdate={updateDocument} onRemove={removeDocument} busy={busy} onAllocate={allocateDocument} onConfirmLoan={confirmLoanDocument} onConfirmLease={confirmLeaseDocument} onCorrectCategory={correctCategory}/>}
+              {hasDocuments && <MonthlyDocuments paymentRefresh={paymentRefresh} onPaymentChanged={paymentChanged} documents={otherDocuments} summary={costs} months={documentMonths} onUpdate={updateDocument} onRemove={removeDocument} busy={busy} onAllocate={allocateDocument} onConfirmLoan={confirmLoanDocument} onConfirmLease={confirmLeaseDocument} onCorrectCategory={correctCategory} onRepairVehicleTax={repairTaxDocument}/>}
             </>}
           </div>
         </article>;

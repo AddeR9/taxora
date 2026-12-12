@@ -1,3 +1,4 @@
+using System.Data;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using Microsoft.AspNetCore.Antiforgery;
@@ -15,6 +16,7 @@ namespace Taxora.Api.Accounting;
 
 public sealed record AccountingDocumentUpdate(string? Month, string? Kind);
 public sealed record RestoreDocumentInput(Guid Revision);
+public sealed record VehicleTaxRepairInput(Guid Revision);
 public sealed record OwnerCategoryInput(Guid Revision, string? Category);
 public sealed record DocumentPaymentInput(Guid Revision, DateOnly PaymentDate, decimal Amount,
     Guid? ReplaceAllocationId, bool Confirmed, Guid? ExpectedBankLinkId = null, Guid[]? ExpectedActiveAllocationIds = null, Guid? ExpectedEventId = null, Guid? ExpectedProposalId = null);
@@ -38,6 +40,15 @@ public sealed record AllocationInput(Guid Revision, LineAllocation[]? Choices);
 
 public static class AccountingDocumentEndpoints
 {
+    private static void ApplyVehicleTaxNotice(AccountingDocument doc,DocumentReading reading,DateOnly today)
+    {
+        doc.Kind="invoice";doc.DocumentDate=DocumentDatePolicy.ResolveDocumentDate(reading.Kind,reading.Ambiguous,reading.Date,today);
+        doc.Period=DocumentDatePolicy.DocumentMonth(doc.DocumentDate);doc.Supplier=reading.Supplier;
+        doc.Currency=reading.Currency;doc.GrossAmount=reading.Gross;doc.VatAmount=reading.Vat;
+        doc.AnalysisState="sorted";doc.PostingHintState="done";doc.PostingHintsJson=PostingSuggestion.Build(reading);
+        doc.AnalysisModel=VehicleTaxNoticeReader.Model;
+    }
+
     private const int MaxBytes = 25 * 1024 * 1024;
 
     private static async Task<(Guid User, Guid Organization)?> Owner(HttpContext http, TaxoraDb db, CancellationToken ct)
@@ -344,6 +355,12 @@ public static class AccountingDocumentEndpoints
                     }
                 }
             }
+            if (type=="application/pdf" && doc.AnalysisState!="income_review")
+            {
+                var today=DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow,"Europe/Stockholm").DateTime);
+                var tax=await VehicleTaxNoticeReader.ReadAsync(bytes,today,ct);
+                if(tax is not null) ApplyVehicleTaxNotice(doc,tax,today);
+            }
             await store.PutAsync(doc.ObjectKey, bytes, type, ct);
             // On DB failure the immutable object may be orphaned. Reconcile objects out of band;
             // never delete automatically when the DB commit outcome could be ambiguous.
@@ -356,6 +373,60 @@ public static class AccountingDocumentEndpoints
             http.Response.Headers.CacheControl = "no-store";
             return Results.Created($"/api/accounting-documents/{id}/original", Dto(doc));
         }).WithMetadata(new RequestSizeLimitAttribute(MaxBytes + 1024 * 1024)).RequireRateLimiting("profile-update");
+
+        // Explicit repair of an already stored misclassified notice. No new original,
+        // AI call, payment or posting; no changes to manually edited or linked records.
+        api.MapPost("/{id:guid}/repair-vehicle-tax",async(Guid id,VehicleTaxRepairInput input,HttpContext http,
+            IAntiforgery antiforgery,TaxoraDb db,IAccountingObjectStore store,CancellationToken ct)=>
+        {
+            var owner=await Owner(http,db,ct);
+            if(owner is null)return Results.Forbid();
+            if(!await antiforgery.IsRequestValidAsync(http))return Results.BadRequest();
+            if(!store.IsConfigured)return Results.StatusCode(503);
+            var doc=await db.AccountingDocuments.AsNoTracking().SingleOrDefaultAsync(d=>d.Id==id&&
+                d.OrganizationId==owner.Value.Organization&&d.Revision==input.Revision,ct);
+            if(doc is null)return Results.NotFound();
+            var old=DocumentAssessment.ReadHint(doc);
+            if(doc.Kind!="other"||doc.ContentType!="application/pdf"||doc.Status!="needs_review"||
+                doc.AnalysisState!="sorted"||doc.PostingHintState!="done"||doc.ExcludedAt!=null||
+                doc.PostingJson!=null||doc.ReviewedAt!=null||doc.IncomeStatementJson!=null||old is null||
+                old.IsTestDocument||old.OwnerCategoryCorrection!=null||old.Allocation!=null||
+                old.LoanConfirmation!=null||old.LoanIdentity!=null||old.LeaseConfirmation!=null)
+                return Results.Conflict(new {message="Underlaget kan inte rättas automatiskt. Kontrollera originalet."});
+            var bytes=await store.ReadAsync(doc.ObjectKey,ct);
+            if(bytes.LongLength!=doc.ByteLength||Convert.ToHexString(SHA256.HashData(bytes))!=doc.Sha256)
+                return Results.Conflict(new {message="Originalets integritet kunde inte verifieras."});
+            var today=DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow,"Europe/Stockholm").DateTime);
+            var tax=await VehicleTaxNoticeReader.ReadAsync(bytes,today,ct);
+            if(tax is null||doc.GrossAmount!=tax.Gross||doc.Currency!="SEK"||
+                MerchantIdentityPolicy.MatchingKey(doc.Supplier)!=MerchantIdentityPolicy.MatchingKey(tax.Supplier)||
+                doc.DocumentDate?.ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture)!=tax.Date||
+                doc.Period!=DocumentDatePolicy.DocumentMonth(doc.DocumentDate)||doc.VatAmount is not (null or 0m))
+                return Results.Conflict(new {message="Originalet stämmer inte med den sparade tolkningen. Kontakta support."});
+            await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
+            try
+            {
+                var revision=Guid.NewGuid();
+                var hint=PostingSuggestion.Build(tax);
+                var changed=await db.AccountingDocuments.Where(d=>d.Id==id&&d.OrganizationId==owner.Value.Organization&&
+                    d.Revision==input.Revision&&d.Kind=="other"&&d.Status=="needs_review"&&d.AnalysisState=="sorted"&&
+                    d.ExcludedAt==null&&d.ReviewedAt==null&&d.PostingJson==null&&d.IncomeStatementJson==null&&
+                    !db.BankDocumentLinks.Any(l=>l.DocumentId==id)&&
+                    !db.SettlementDocuments.Any(s=>s.OrganizationId==owner.Value.Organization&&s.DocumentId==id)&&
+                    !db.PaymentAllocations.Any(a=>a.OrganizationId==owner.Value.Organization&&a.DocumentId==id)&&
+                    !db.AccountingEvents.Any(e=>e.OrganizationId==owner.Value.Organization&&e.DocumentId==id))
+                    .ExecuteUpdateAsync(s=>s.SetProperty(d=>d.Kind,"invoice")
+                        .SetProperty(d=>d.Supplier,tax.Supplier).SetProperty(d=>d.PostingHintsJson,hint)
+                        .SetProperty(d=>d.PostingHintState,"done").SetProperty(d=>d.AnalysisModel,VehicleTaxNoticeReader.Model)
+                        .SetProperty(d=>d.Revision,revision),ct);
+                if(changed!=1)return Results.Conflict(new {message="Underlaget har ändrats eller är kopplat till betalningar."});
+                await tx.CommitAsync(ct);
+                http.Response.Headers.CacheControl="no-store";
+                return Results.Ok(Dto(await db.AccountingDocuments.AsNoTracking().SingleAsync(d=>d.Id==id&&d.OrganizationId==owner.Value.Organization,ct)));
+            }
+            catch(PostgresException e) when(e.SqlState is "40001" or "40P01" or "23514")
+            {return Results.Conflict(new {message="Underlaget ändrades samtidigt. Uppdatera sidan."});}
+        }).RequireRateLimiting("profile-update");
 
         // Save the owner's classification separately from payment and posting decisions.
         api.MapPut("/{id:guid}/category", async (Guid id, OwnerCategoryInput input, HttpContext http,

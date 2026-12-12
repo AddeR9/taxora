@@ -7,7 +7,7 @@ public static class ExpenseCategoryPolicy
     public static string? SuggestedAccount(string? category) => category switch
     {
         "fuel" => "5611", "vehicle_insurance" => "5612", "vehicle_repair" => "5613",
-        "vehicle_lease" => "5615", "congestion_tax" => "5616", "mobile_phone" => "6212",
+        "vehicle_tax_or_fee" => "5612", "vehicle_lease" => "5615", "congestion_tax" => "5616", "mobile_phone" => "6212",
         "accounting_service" => "6530", _ => null
     };
 

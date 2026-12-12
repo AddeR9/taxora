@@ -9,7 +9,7 @@ export type PortalDocumentAssessment = {
   supplierIdentity:string|null;
   reviewState:string;
 };
-export const categoryNames:Record<string,string>={fuel:'Drivmedel',vehicle_insurance:'Bilförsäkring',vehicle_repair:'Bilservice och reparation',vehicle_wash:'Biltvätt',vehicle_lease:'Leasing',congestion_tax:'Trängselskatt',mobile_phone:'Mobiltelefon',accounting_service:'Redovisningstjänster',complex:'Komplex transaktion',unknown:'Okänd kostnadstyp'};
+export const categoryNames:Record<string,string>={fuel:'Drivmedel',vehicle_insurance:'Bilförsäkring',vehicle_repair:'Bilservice och reparation',vehicle_wash:'Biltvätt',vehicle_lease:'Leasing',vehicle_tax_or_fee:'Fordonsskatt / avgift',congestion_tax:'Trängselskatt',mobile_phone:'Mobiltelefon',accounting_service:'Redovisningstjänster',complex:'Komplex transaktion',unknown:'Okänd kostnadstyp'};
 const supplierCategoryNames:Record<string,string>={insurance:'Försäkring',telephony:'Telefoni',car_wash:'Biltvätt',tyres:'Däck',inspection:'Besiktning',parking:'Parkering',fuel_or_vehicle_purchase:'Drivmedel eller bilinköp',service_or_parts:'Bilservice eller reservdelar',charging:'Laddning',vehicle_tax_or_fee:'Fordonsskatt eller avgift'};
 export function supplierCategoryLabel(value:PortalDocumentAssessment|null){
   const key=value?.assessment.supplierCategorySuggestion;

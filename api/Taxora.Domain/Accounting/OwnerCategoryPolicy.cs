@@ -5,7 +5,7 @@ public static class OwnerCategoryPolicy
 {
     private static readonly IReadOnlyList<string> Supported = Array.AsReadOnly(new[]
     {
-        "fuel", "vehicle_insurance", "vehicle_repair", "congestion_tax", "mobile_phone", "accounting_service"
+        "fuel", "vehicle_insurance", "vehicle_repair", "vehicle_tax_or_fee", "congestion_tax", "mobile_phone", "accounting_service"
     });
 
     public static IReadOnlyList<string> Categories => Supported;
