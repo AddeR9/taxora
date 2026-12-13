@@ -117,6 +117,10 @@ internal static class AccountingWorkspaceChecks
         var lockedRow = await read.FiscalPeriods.AsNoTracking().SingleAsync(p => p.FiscalYearId == yearId && p.Month == 10, ct);
         Check(lockedRow.OpenRevision == october.Revision && lockedRow.Revision == locking.NewRevision &&
             lockedRow.LockedBy == owner && lockedRow.LockedAt.HasValue, "original revision and lock audit retained");
+        // A locked original remains immutable; correction goes to a later open month.
+        var originalJournal = await read.JournalEntries.AsNoTracking().SingleAsync(j =>
+            j.OrganizationId == org && j.PostingId == proposal.PostingId, ct);
+        await JournalReversalPersistenceChecks.RunAsync(options, originalJournal, november, owner, viewer, 2);
         var header = await read.PostingProposals.AsNoTracking().SingleAsync(p => p.Id == proposal.PostingId, ct);
         var lines = await read.PostingProposalLines.AsNoTracking().Where(l => l.PostingId == header.Id).ToArrayAsync(ct);
         var restored = AccountingWorkspaceMapper.ToDomain(header, lines, economic, lockedRow, year);
