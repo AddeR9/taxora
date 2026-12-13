@@ -21,9 +21,15 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
     public DbSet<SyncRun> SyncRuns => Set<SyncRun>();
     public DbSet<BankSettlementSourceRecord> BankSettlementSources => Set<BankSettlementSourceRecord>();
     public DbSet<ManualPaymentSourceRecord> ManualPaymentSources => Set<ManualPaymentSourceRecord>();
+    public DbSet<OrganizationAccountingProfileRecord> OrganizationAccountingProfiles => Set<OrganizationAccountingProfileRecord>();
     public DbSet<FiscalYearRecord> FiscalYears => Set<FiscalYearRecord>();
     public DbSet<FiscalPeriodRecord> FiscalPeriods => Set<FiscalPeriodRecord>();
     public DbSet<LockedPaymentCorrectionRecord> LockedPaymentCorrections => Set<LockedPaymentCorrectionRecord>();
+    public DbSet<JournalReplacementRecord> JournalReplacements => Set<JournalReplacementRecord>();
+    public DbSet<JournalReversalRecord> JournalReversals => Set<JournalReversalRecord>();
+    public DbSet<JournalReversalLineRecord> JournalReversalLines => Set<JournalReversalLineRecord>();
+    public DbSet<JournalEntryRecord> JournalEntries => Set<JournalEntryRecord>();
+    public DbSet<JournalEntryLineRecord> JournalEntryLines => Set<JournalEntryLineRecord>();
     public DbSet<PostingRecord> PostingProposals => Set<PostingRecord>();
     public DbSet<PostingLineRecord> PostingProposalLines => Set<PostingLineRecord>();
     public DbSet<AccountingEventRecord> AccountingEvents => Set<AccountingEventRecord>();
@@ -34,6 +40,7 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
     public DbSet<BankDocumentLink> BankDocumentLinks => Set<BankDocumentLink>();
     public DbSet<BankTransactionReview> BankTransactionReviews => Set<BankTransactionReview>();
     public DbSet<ManualExpenseDraft> ManualExpenseDrafts => Set<ManualExpenseDraft>();
+    public DbSet<BankLedgerMappingRecord> BankLedgerMappings => Set<BankLedgerMappingRecord>();
     public DbSet<BankImportAccount> BankImportAccounts => Set<BankImportAccount>();
     public DbSet<BankImportBatch> BankImportBatches => Set<BankImportBatch>();
     public DbSet<BankImportTransaction> BankImportTransactions => Set<BankImportTransaction>();
@@ -56,6 +63,7 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
         modelBuilder.ApplyConfiguration(new BankTransactionReviewConfiguration());
         modelBuilder.ApplyConfiguration(new ManualExpenseDraftConfiguration());
         modelBuilder.ApplyConfiguration(new BankImportAccountConfiguration());
+        modelBuilder.ApplyConfiguration(new BankLedgerMappingRecordConfiguration());
         modelBuilder.ApplyConfiguration(new BankImportBatchConfiguration());
         modelBuilder.ApplyConfiguration(new BankImportTransactionConfiguration());
         modelBuilder.ApplyConfiguration(new BusinessVehicleConfiguration());
@@ -87,8 +95,14 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
         modelBuilder.ApplyConfiguration(new BankSettlementSourceRecordConfiguration());
         modelBuilder.ApplyConfiguration(new ManualPaymentSourceRecordConfiguration());
         modelBuilder.ApplyConfiguration(new FiscalYearRecordConfiguration());
+        modelBuilder.ApplyConfiguration(new OrganizationAccountingProfileRecordConfiguration());
         modelBuilder.ApplyConfiguration(new FiscalPeriodRecordConfiguration());
         modelBuilder.ApplyConfiguration(new PostingRecordConfiguration());
+        modelBuilder.ApplyConfiguration(new JournalEntryRecordConfiguration());
+        modelBuilder.ApplyConfiguration(new JournalReversalRecordConfiguration());
+        modelBuilder.ApplyConfiguration(new JournalReplacementRecordConfiguration());
+        modelBuilder.ApplyConfiguration(new JournalReversalLineRecordConfiguration());
+        modelBuilder.ApplyConfiguration(new JournalEntryLineRecordConfiguration());
         modelBuilder.ApplyConfiguration(new LockedPaymentCorrectionRecordConfiguration());
         modelBuilder.ApplyConfiguration(new PostingLineRecordConfiguration());
         modelBuilder.ApplyConfiguration(new SubscriptionChangeConfiguration());

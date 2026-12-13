@@ -1,0 +1,25 @@
+ .taxora-journal{max-width:920px;color:#0c2344}
+.taxora-journal>p{color:#526275;margin-bottom:20px}
+.taxora-journal-filters{display:flex;gap:12px;margin:20px 0}
+.taxora-journal-filters label{display:grid;gap:5px;font-weight:650;font-size:13px;flex:1;max-width:220px}
+.taxora-journal-filters select{font:inherit;font-size:16px;min-height:44px;background:white;border:1px solid #bac6d2;border-radius:8px;color:#0c2344;padding:8px}
+.taxora-journal-entry{border:1px solid #d7dde6;border-radius:10px;background:white;margin:0 0 10px;overflow:hidden}
+.taxora-journal-entry summary{display:flex;align-items:center;gap:12px;padding:14px;cursor:pointer;list-style:none}
+.taxora-journal-entry summary::-webkit-details-marker{display:none}
+.taxora-journal-entry summary:focus-visible{outline:2px solid #166534;outline-offset:-3px}
+.taxora-journal-icon{display:grid;place-items:center;width:42px;height:42px;flex-shrink:0;border-radius:8px;background:#eef1f5;color:#42546b}
+.taxora-journal-main{display:grid;gap:4px;flex:1;min-width:0;overflow-wrap:anywhere}
+.taxora-journal-entry small{color:#526275;font-size:12px;line-height:1.4;display:block}
+.taxora-journal-amount{font-weight:650;text-align:right;font-variant-numeric:tabular-nums;max-width:44%;overflow-wrap:anywhere}
+.taxora-journal-amount small{font-weight:400}
+.taxora-journal-chevron{color:#526275}
+.taxora-journal-entry[open] .taxora-journal-chevron{transform:rotate(180deg)}
+.taxora-journal-details{border-top:1px solid #d7dde6;padding:14px;display:grid;gap:8px;overflow-wrap:anywhere}
+.taxora-journal-details p{margin:0;color:#526275;font-size:14px}
+.taxora-journal-table-scroll{overflow:auto}
+.taxora-journal-details table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
+.taxora-journal-details td,.taxora-journal-details th{padding:9px 5px;text-align:right;border-bottom:1px solid #e8ebee;white-space:nowrap}
+.taxora-journal-details th:first-child,.taxora-journal-details td:first-child{text-align:left}
+.taxora-journal-empty{display:grid;justify-items:center;gap:8px;text-align:center;border:1px solid #d7dde6;background:white;padding:28px 16px;border-radius:10px;color:#526275}
+.taxora-journal-empty p{margin:0;font-size:14px}
+@media(max-width:440px){.taxora-journal-entry summary{padding:12px 9px;gap:8px}.taxora-journal-icon{width:34px;height:34px}.taxora-journal-main strong{font-size:14px}.taxora-journal-amount{font-size:13px}}

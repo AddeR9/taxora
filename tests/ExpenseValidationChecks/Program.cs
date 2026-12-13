@@ -718,6 +718,10 @@ PaymentStatusChecks.Run();
 DocumentPaymentProposalChecks.Run();
 
 CashAccountingPolicyChecks.Run();
+CashExpenseTreatmentPolicyChecks.Run();
+PaymentAccountSuggestionChecks.Run();
+TaxiVatPolicyChecks.Run();
+ExpenseDecisionOverviewChecks.Run();
 
 await MonthlyPaymentChecks.RunAsync();
 
@@ -729,10 +733,13 @@ AccountingEventDomainChecks.Run();
 
 FiscalPeriodDomainChecks.Run();
 
+JournalEntryChecks.Run();
+
 await ManualPaymentChecks.RunAsync();
 
 if (Environment.GetEnvironmentVariable("TAXORA_PAYMENT_TEST_DB") is { Length: > 0 } paymentTestConnection)
 {
+    await AccountingUpgradeChecks.RunAsync(paymentTestConnection);
     await PaymentSettlementStoreChecks.RunAsync(paymentTestConnection);
     await ManualPaymentChecks.RunPostgresAsync(paymentTestConnection);
 }

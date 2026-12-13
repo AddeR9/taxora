@@ -1,3 +1,4 @@
+using Taxora.Domain.Accounting;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -15,6 +16,13 @@ internal static class ManualPaymentChecks
 {
     private static void Check(bool value, string name)
     { if (!value) throw new Exception("Failed: " + name); }
+
+    public sealed class ReplacementLineFixture
+    {
+        public string Account { get; set; } = "";
+        public int Side { get; set; }
+        public decimal Amount { get; set; }
+    }
 
     private sealed class Spy : IManualPaymentStore, IManualPaymentUndoStore
     {
@@ -366,6 +374,285 @@ internal static class ManualPaymentChecks
         Check(batchResult.Error == ManualPaymentError.None && batchResult.Count == 2 &&
             await read.Payments.CountAsync(p => p.Id == batchItemA.PaymentId || p.Id == batchItemB.PaymentId) == 2,
             "monthly confirmation saves both atomically");
+        // Definitive journal registration is intentionally separate from payment confirmation.
+        var journal = new RegisterJournalEntry(new EfJournalRegistrationStore(options), TimeProvider.System);
+        var journalYearId = fiscalYearId;
+        if (again.PaymentDate.Year != Today.Year)
+        {
+            journalYearId = Guid.NewGuid();
+            Check((await workspace.OpenYearAsync(new(org,owner,journalYearId,Today.Year,true),
+                CancellationToken.None)).Error == AccountingWorkspaceError.None, "open journal test year");
+        }
+        var journalPeriod = await read.FiscalPeriods.AsNoTracking().SingleAsync(p =>
+            p.FiscalYearId == journalYearId && p.Month == Today.Month);
+        // Reuse a single owner-attested yearly profile throughout the journal fixture.
+        var profile = await OrganizationAccountingProfileChecks.RunAsync(options,org,owner,viewer,journalYearId,Today.Year);
+        async Task<RegisterJournalEntryRequest> PrepareJournal(MonthlyPaymentItem item)
+        {
+            var id = Guid.NewGuid();
+            Check((await registerEvent.ExecuteAsync(new(org,owner,item.AllocationId,item.DocumentRevision,id,true),
+                CancellationToken.None)).Error == AccountingEventRegistrationError.None, "journal source event");
+            var postingId = Guid.NewGuid();
+            Check((await SaveCash(new SaveCashExpenseProposalRequest(org,owner,id,item.DocumentRevision,
+                postingId,journalYearId,journalPeriod.Month,journalPeriod.Revision,"1930",20m,true,true,true,true)))
+                .Error == AccountingWorkspaceError.None, "journal source proposal");
+            return new(org,owner,postingId,id,item.DocumentRevision,journalPeriod.Revision,
+                Guid.NewGuid(),"Workshop invoice","1930",20m,true,true,true,true);
+        }
+        var journalA = await PrepareJournal(batchItemA);
+        var journalB = await PrepareJournal(batchItemB);
+        Task<JournalRegistrationResult> Book(RegisterJournalEntryRequest r) => journal.ExecuteAsync(r,CancellationToken.None);
+        Check((await Book(journalA with {Confirmed=false})).Error==JournalRegistrationError.InvalidRequest,
+            "explicit definitive confirmation required");
+        Check((await Book(journalA with {ActorId=viewer})).Error==JournalRegistrationError.NotAuthorized,
+            "viewer cannot book");
+        Check((await Book(journalA with {PostingId=Guid.NewGuid()})).Error==JournalRegistrationError.NotFound,
+            "unknown proposal rejected");
+        Check((await Book(journalA with {DocumentRevision=Guid.NewGuid()})).Error==JournalRegistrationError.StaleRevision,
+            "stale document revision rejected");
+        Check((await Book(journalA with {ExpectedPeriodRevision=Guid.NewGuid()})).Error==JournalRegistrationError.StaleRevision,
+            "stale period rejected");
+        Check((await Book(journalA with {DeductibleVat=19m})).Error==JournalRegistrationError.UnsupportedEvidence,
+            "changed VAT cannot book a different proposal");
+        Check((await Book(journalA with {PaymentAccount="2018"})).Error==JournalRegistrationError.UnsupportedEvidence,
+            "changed payment account rejected");
+        Check(!await read.JournalEntries.AnyAsync(j=>j.OrganizationId==org),"invalid requests leave no journal");
+        var concurrentJournal = await Task.WhenAll(Book(journalA),Book(journalB));
+        for (var i=0;i<concurrentJournal.Length;i++)
+        {
+            var attempt = concurrentJournal[i];
+            if (attempt.Error==JournalRegistrationError.Conflict)
+                attempt = await Book(i==0?journalA:journalB);
+            Check(attempt.Error==JournalRegistrationError.None && attempt.RegistrationNumber.HasValue,
+                "distinct concurrent events register or succeed on retry");
+        }
+        var journalRows = await read.JournalEntries.AsNoTracking().Where(j=>j.OrganizationId==org)
+            .OrderBy(j=>j.RegistrationNumber).ToArrayAsync();
+        Check(journalRows.Select(j=>j.RegistrationNumber).SequenceEqual(new long[]{1,2}) &&
+            journalRows.All(j=>j.AccountingDate==Today && j.TotalDebit==100m && j.TotalCredit==100m),
+            "consecutive journal registration numbers and payment date");
+        Check((await Book(journalA with {JournalEntryId=Guid.NewGuid()})).Error==JournalRegistrationError.AlreadyRegistered,
+            "duplicate journal event blocked");
+        Check((await Undo(new UndoManualPaymentRequest(org,owner,batchA,batchRevA,batchItemA.AllocationId,true)
+            with {ExpectedEventId=journalA.EventId,ExpectedProposalId=journalA.PostingId})).Error==ManualPaymentError.EventRegistered,
+            "booked payment cannot be undone as a draft");
+        Check(await read.PaymentAllocations.AnyAsync(a=>a.Id==batchItemA.AllocationId && a.ReleasedAt==null) &&
+            await read.PostingProposals.AnyAsync(p=>p.Id==journalA.PostingId && p.CancelledAt==null),
+            "booked allocation and proposal retained");
+        // Normal registrations 1 and 2, reversal 3, then normal registration 4.
+        await JournalReversalPersistenceChecks.RunAsync(options, journalRows[0], journalPeriod, owner, viewer, 3);
+        var thirdDoc = Guid.NewGuid();
+        var thirdRevision = Guid.NewGuid();
+        await using (var seed = new TaxoraDb(options))
+        {
+            seed.AccountingDocuments.Add(BatchDoc(thirdDoc, thirdRevision));
+            await seed.SaveChangesAsync();
+        }
+        var thirdItem = new MonthlyPaymentItem(thirdDoc,thirdRevision,Guid.NewGuid(),Guid.NewGuid(),Today,100m);
+        Check((await Register(req with { DocumentId=thirdDoc, DocumentRevision=thirdRevision,
+            PaymentId=thirdItem.PaymentId, AllocationId=thirdItem.AllocationId, PaymentDate=Today }))
+            .Error==ManualPaymentError.None, "new expense after reversal");
+        var thirdJournal = await PrepareJournal(thirdItem);
+        var thirdBooked = await Book(thirdJournal);
+        Check(thirdBooked.Error==JournalRegistrationError.None && thirdBooked.RegistrationNumber==4,
+            "normal journal continues shared sequence after reversal");
+        // Paired replacement keeps gross, VAT and payment account unchanged.
+        var correctionStore = new EfJournalCorrectionStore(options);
+        var reverseUseCase = new RegisterJournalReversal(correctionStore,TimeProvider.System);
+        var replaceUseCase = new ReplaceJournalEntry(correctionStore,TimeProvider.System);
+        var journalCorrection = new RegisterJournalReversalRequest(org,owner,thirdJournal.JournalEntryId,
+            Guid.NewGuid(),journalPeriod.Revision,Today,"Wrong expense category",true);
+        var replacement = new ReplaceJournalEntryRequest(journalCorrection,Guid.NewGuid(),"5611",true);
+        Task<JournalCorrectionResult> Replace(ReplaceJournalEntryRequest r) =>
+            replaceUseCase.ExecuteAsync(r,CancellationToken.None);
+        Check((await Replace(replacement with {ConfirmedUnchangedPaymentAndVat=false})).Error==
+            JournalCorrectionError.InvalidRequest,"replacement explicit unchanged payment and VAT");
+        Check((await Replace(replacement with {Correction=journalCorrection with {ActorId=viewer}})).Error==
+            JournalCorrectionError.NotAuthorized,"viewer cannot correct");
+        Check((await Replace(replacement with {Correction=journalCorrection with {ExpectedPeriodRevision=Guid.NewGuid()}})).Error==
+            JournalCorrectionError.StaleRevision,"stale journalCorrection period blocked");
+        Check((await Replace(replacement with {ExpenseAccount="5613"})).Error==
+            JournalCorrectionError.UnsupportedCorrection,"same expense account rejected");
+        // Force a cross-kind duplicate identity after the reversal header and lines
+        // have been saved. The outer transaction must undo the entire pair.
+        var failedPair=await Replace(replacement with {ReplacementId=journalRows[0].Id});
+        Check(failedPair.Error!=JournalCorrectionError.None &&
+            !await read.JournalReversals.AnyAsync(r=>r.Id==journalCorrection.ReversalId),
+            "failed replacement rolls back reversal and numbering");
+        var pair=await Replace(replacement);
+        Check(pair.Error==JournalCorrectionError.None && pair.ReversalNumber==5 && pair.ReplacementNumber==6,
+            "paired journalCorrection commits consecutive numbers after rollback");
+        var storedReplacement=await read.JournalReplacements.AsNoTracking().SingleAsync(p=>p.Id==replacement.ReplacementId);
+        Check(storedReplacement.ReversalId==journalCorrection.ReversalId && storedReplacement.ExpenseAccount=="5611" &&
+            storedReplacement.RegistrationNumber==6,"replacement links to immutable reversal");
+        var projected = await read.Database.SqlQuery<ReplacementLineFixture>($"""
+            SELECT "Account", "Side", "Amount" FROM "JournalReplacementLines"
+            WHERE "OrganizationId" = {org} AND "JournalReplacementId" = {replacement.ReplacementId}
+            ORDER BY "LineNumber"
+            """).ToListAsync();
+        Check(projected.Count==3 && projected[0].Account=="5611" && projected[0].Side==0 &&
+            projected[0].Amount==80m && projected[1].Account=="2641" && projected[1].Side==0 &&
+            projected[1].Amount==20m && projected[2].Account=="1930" && projected[2].Side==1 &&
+            projected[2].Amount==100m,"replacement changes only expense account");
+        Check((await Replace(replacement)).Error==JournalCorrectionError.AlreadyReversed,"duplicate journalCorrection blocked");
+        var singleCorrection=new RegisterJournalReversalRequest(org,owner,journalRows[1].Id,Guid.NewGuid(),
+            journalPeriod.Revision,Today,"Incorrect recognition",true);
+        var single=await reverseUseCase.ExecuteAsync(singleCorrection,CancellationToken.None);
+        Check(single.Error==JournalCorrectionError.None && single.ReversalNumber==7 && single.ReplacementId==null,
+            "standalone reversal uses shared sequence");
+        await AccountingJournalReadChecks.RunAsync(options,org,owner,viewer,journalYearId,Today,
+            thirdJournal.JournalEntryId,journalCorrection.ReversalId,replacement.ReplacementId);
+        // Atomic bridge from confirmed payment to event, proposal and journal.
+        var bridgeDoc=Guid.NewGuid();
+        var bridgeRevision=Guid.NewGuid();
+        await using(var seed=new TaxoraDb(options))
+        {
+            seed.AccountingDocuments.Add(BatchDoc(bridgeDoc,bridgeRevision));
+            await seed.SaveChangesAsync();
+        }
+        var readiness=new GetCashExpenseReadiness(new EfCashExpenseReadinessReader(options),TimeProvider.System);
+        Task<CashExpenseReadinessResult> Readiness(params Guid[] ids) =>
+            readiness.ExecuteAsync(new(org,owner,ids),CancellationToken.None);
+        async Task<CashExpenseReadinessItem> ReadinessItem(Guid id) =>
+            (await Readiness(id)).Items!.Single();
+        Check((await readiness.ExecuteAsync(new(org,owner,[bridgeDoc,bridgeDoc]),CancellationToken.None)).Error==
+            CashExpenseReadinessError.InvalidRequest,"duplicate readiness input rejected");
+        Check((await readiness.ExecuteAsync(new(org,Guid.NewGuid(),[bridgeDoc]),CancellationToken.None)).Error==
+            CashExpenseReadinessError.NotAuthorized,"readiness nonmember denied");
+        Check((await readiness.ExecuteAsync(new(Guid.NewGuid(),owner,[bridgeDoc]),CancellationToken.None)).Error==
+            CashExpenseReadinessError.NotAuthorized,"readiness foreign scope denied");
+        Check((await ReadinessItem(Guid.NewGuid())).State==CashExpenseReadinessState.NotFound,
+            "unknown document does not disclose another tenant");
+        Check((await ReadinessItem(bridgeDoc)).State==CashExpenseReadinessState.AwaitingPayment,
+            "unconfirmed payment is not inferred");
+        var missingFacts=BatchDoc(Guid.NewGuid(),Guid.NewGuid());missingFacts.VatAmount=null;
+        var pendingAnalysis=BatchDoc(Guid.NewGuid(),Guid.NewGuid());pendingAnalysis.AnalysisState="processing";
+        var excludedDoc=BatchDoc(Guid.NewGuid(),Guid.NewGuid());excludedDoc.ExcludedAt=DateTimeOffset.UtcNow;excludedDoc.ExcludedByUserId=owner;excludedDoc.Status="excluded";
+        var legacyDoc=BatchDoc(Guid.NewGuid(),Guid.NewGuid());legacyDoc.Status="reviewed";legacyDoc.ReviewedAt=DateTimeOffset.UtcNow;legacyDoc.ReviewedByUserId=owner;
+        var incomeDoc=BatchDoc(Guid.NewGuid(),Guid.NewGuid());incomeDoc.Kind="other";
+        await using(var seed=new TaxoraDb(options))
+        {
+            seed.AccountingDocuments.AddRange(missingFacts,pendingAnalysis,excludedDoc,legacyDoc,incomeDoc);
+            await seed.SaveChangesAsync();
+        }
+        var mixedIds=new[]{missingFacts.Id,pendingAnalysis.Id,excludedDoc.Id,legacyDoc.Id,incomeDoc.Id,
+            thirdDoc,journalRows[1].DocumentId};
+        var mixedRead=await Readiness(mixedIds);
+        Check(mixedRead.Error==CashExpenseReadinessError.None && mixedRead.Items!.Select(i=>i.DocumentId).SequenceEqual(mixedIds) &&
+            mixedRead.Items.Select(i=>i.State).SequenceEqual(new[]{
+                CashExpenseReadinessState.NeedsEvidence,CashExpenseReadinessState.Processing,
+                CashExpenseReadinessState.Excluded,CashExpenseReadinessState.SystemReview,
+                CashExpenseReadinessState.OutsidePilot,CashExpenseReadinessState.Booked,
+                CashExpenseReadinessState.Reversed}),"readiness separates missing evidence, processing, legacy, and definitive history");
+        Check(mixedRead.Items[5].ReplacementId==replacement.ReplacementId &&
+            mixedRead.Items[6].ReversalId==singleCorrection.ReversalId,
+            "corrected and reversed documents preserve links without becoming candidates");
+        var decisions=new GetExpenseDecisionOverview(readiness);
+        var overview=await decisions.ExecuteAsync(new(org,owner,mixedIds),CancellationToken.None);
+        Check(overview.Error==CashExpenseReadinessError.None && overview.Overview!.Items.Select(i=>i.State)
+            .SequenceEqual(new[]{ExpenseDecisionState.DocumentReview,ExpenseDecisionState.Processing,
+                ExpenseDecisionState.Excluded,ExpenseDecisionState.SystemReview,ExpenseDecisionState.OutsidePilot,
+                ExpenseDecisionState.Booked,ExpenseDecisionState.Reversed}) &&
+            overview.Overview.SharedSetup.Count==0,"decision overview projects actual tenant-scoped readiness");
+        Check((await decisions.ExecuteAsync(new(Guid.NewGuid(),owner,mixedIds),CancellationToken.None)).Error==
+            CashExpenseReadinessError.NotAuthorized,"decision overview preserves tenant authorization");
+        var bridgePayment=req with {DocumentId=bridgeDoc,DocumentRevision=bridgeRevision,
+            PaymentId=Guid.NewGuid(),AllocationId=Guid.NewGuid(),PaymentDate=Today};
+        Check((await Register(bridgePayment)).Error==ManualPaymentError.None,"bridge payment confirmed independently");
+        var complete=await ReadinessItem(bridgeDoc);
+        Check(complete.State==CashExpenseReadinessState.EvidenceComplete &&
+            complete.Reason==CashExpenseReadinessReason.AccountingTreatmentNotEstablished &&
+            complete.AllocationId==bridgePayment.AllocationId && complete.PaymentId==bridgePayment.PaymentId &&
+            complete.PaymentDate==Today && complete.Gross==100m && complete.StatedVat==20m &&
+            complete.ExpenseAccountHint=="5613" && complete.FiscalYearId==journalYearId &&
+            complete.PeriodRevision==journalPeriod.Revision,
+            "complete evidence exposes exact source but does not infer posting permission");
+        Check(complete.Treatment?.State==CashExpenseTreatmentState.Unresolved &&
+            complete.Treatment.Issues.Count==4 &&
+            !complete.Treatment.Issues.Contains(CashExpenseTreatmentIssue.AccountingMethod) &&
+            complete.Treatment.EvidenceIds!.SequenceEqual(new[]{profile.Id}) &&
+            complete.Treatment.PaymentAccount==null &&
+            complete.Treatment.DeductibleVat==null && complete.Treatment.PreviewLines==null,
+            "year profile resolves method but never defaults VAT or payment account");
+        Check(complete.VatAssessment?.State==TaxiVatState.NeedsEvidence &&
+            complete.VatAssessment.Issues.Contains(TaxiVatIssue.SourceDocument) &&
+            complete.VatAssessment.DeductibleVat==null,
+            "VAT-registered profile and extracted workshop VAT do not prove deduction");
+        var bridgeDecision=await decisions.ExecuteAsync(new(org,owner,[bridgeDoc]),CancellationToken.None);
+        Check(bridgeDecision.Overview!.Items.Single().State==ExpenseDecisionState.SystemReview &&
+            bridgeDecision.Overview.Items.Single().Issues.Contains(ExpenseDecisionIssue.VatEvidenceUnresolved) &&
+            bridgeDecision.Overview.SharedSetup.Count==0,
+            "existing profile reused; missing tax facts remain system review without new setup");
+        Check(complete.PaymentAccount?.State==PaymentAccountSuggestionState.Unknown &&
+            complete.PaymentAccount.SuggestedAccount==null,
+            "manual full payment alone never implies bank or cash account");
+        Check((await readiness.ExecuteAsync(new(org,viewer,[bridgeDoc]),CancellationToken.None)).Items!.Single().State==
+            CashExpenseReadinessState.EvidenceComplete,"viewer may read evidence readiness");
+        Check(!await read.AccountingEvents.AnyAsync(e=>e.AllocationId==bridgePayment.AllocationId) &&
+            !await read.JournalEntries.AnyAsync(j=>j.DocumentId==bridgeDoc),
+            "readiness evaluation creates no accounting history");
+
+        var profileUseCase = new OrganizationAccountingProfiles(new EfOrganizationAccountingProfileStore(options),TimeProvider.System);
+        Check((await profileUseCase.SaveAsync(new(org,owner,journalYearId,Guid.NewGuid(),profile.Id,
+            profile.Settings with {Method=AccountingMethod.Invoice},true),CancellationToken.None)).Error==
+            AccountingProfileError.PeriodUnavailable,"existing definitive history blocks historical profile change");
+        var bridge=new BookCashExpense(new EfCashExpenseBookingStore(options),TimeProvider.System);
+        var bridgeRegistration=new RegisterJournalEntryRequest(org,owner,Guid.NewGuid(),Guid.NewGuid(),
+            bridgeRevision,journalPeriod.Revision,Guid.NewGuid(),"Atomic workshop expense","1930",20m,true,true,true,true);
+        var bridgeRequest=new BookCashExpenseRequest(bridgeRegistration,bridgeDoc,bridgePayment.AllocationId,
+            bridgePayment.PaymentId,journalYearId,Today,100m,"5613");
+        Task<JournalRegistrationResult> BookBridge(BookCashExpenseRequest r) =>
+            bridge.ExecuteAsync(r,CancellationToken.None);
+        Check((await BookBridge(bridgeRequest with {Registration=bridgeRegistration with {Confirmed=false}})).Error==
+            JournalRegistrationError.InvalidRequest,"bridge requires explicit booking confirmation");
+        Check((await BookBridge(bridgeRequest with {Registration=bridgeRegistration with {ActorId=viewer}})).Error==
+            JournalRegistrationError.NotAuthorized,"viewer cannot book confirmed payment");
+        Check((await BookBridge(bridgeRequest with {ExpectedGross=101m})).Error==
+            JournalRegistrationError.StaleRevision,"bridge gross must match confirmed evidence");
+        Check((await BookBridge(bridgeRequest with {ExpectedExpenseAccount="5611"})).Error==
+            JournalRegistrationError.StaleRevision,"bridge category must match current evidence");
+        Check((await BookBridge(bridgeRequest with {ExpectedPaymentDate=Today.AddDays(-1)})).Error==
+            JournalRegistrationError.StaleRevision,"bridge payment date must match confirmed evidence");
+        Check((await BookBridge(bridgeRequest with {Registration=bridgeRegistration with {ExpectedPeriodRevision=Guid.NewGuid()}})).Error==
+            JournalRegistrationError.StaleRevision,"bridge requires current period");
+        Check((await BookBridge(bridgeRequest with {Registration=bridgeRegistration with {DeductibleVat=21m}})).Error==
+            JournalRegistrationError.UnsupportedEvidence,"bridge rejects excess deductible VAT");
+        // Existing journal identity is rejected after provisional event/proposal
+        // writes. Neither intermediate record may survive the transaction.
+        Check((await BookBridge(bridgeRequest with {Registration=bridgeRegistration with {JournalEntryId=journalRows[0].Id}})).Error==
+            JournalRegistrationError.AlreadyRegistered,"late admission failure rolls back bridge");
+        Check(!await read.AccountingEvents.AnyAsync(e=>e.AllocationId==bridgePayment.AllocationId) &&
+            !await read.PostingProposals.AnyAsync(p=>p.Id==bridgeRegistration.PostingId) &&
+            !await read.JournalEntries.AnyAsync(j=>j.DocumentId==bridgeDoc) &&
+            await read.PaymentAllocations.AnyAsync(a=>a.Id==bridgePayment.AllocationId && a.ReleasedAt==null),
+            "failed bridge leaves original payment but no recognition");
+        var competitor=bridgeRequest with {Registration=bridgeRegistration with {
+            EventId=Guid.NewGuid(),PostingId=Guid.NewGuid(),JournalEntryId=Guid.NewGuid()}};
+        var bridgeAttempts=await Task.WhenAll(BookBridge(bridgeRequest),BookBridge(competitor));
+        Check(bridgeAttempts.Count(r=>r.Error==JournalRegistrationError.None)==1 &&
+            bridgeAttempts.Where(r=>r.Error!=JournalRegistrationError.None).All(r=>
+                r.Error is JournalRegistrationError.Conflict or JournalRegistrationError.AlreadyRegistered),
+            "concurrent bridge creates exactly one journal entry");
+        var bridgeBooked=bridgeAttempts.Single(r=>r.Error==JournalRegistrationError.None);
+        Check(bridgeBooked.RegistrationNumber==8 &&
+            await read.AccountingEvents.CountAsync(e=>e.AllocationId==bridgePayment.AllocationId)==1 &&
+            await read.PostingProposals.CountAsync(p=>p.Id==bridgeRegistration.PostingId ||
+                p.Id==competitor.Registration.PostingId)==1 &&
+            await read.JournalEntries.CountAsync(j=>j.DocumentId==bridgeDoc)==1 &&
+            await read.Payments.CountAsync(p=>p.Id==bridgePayment.PaymentId)==1,
+            "atomic bridge preserves evidence and consumes one registration number");
+        Check((await BookBridge(bridgeRequest)).Error==JournalRegistrationError.AlreadyRegistered,
+            "retry cannot create duplicate recognition");
+        var bridgeRead=await new GetAccountingJournal(new EfAccountingJournalReader(options))
+            .ExecuteAsync(new(org,owner,Today.Year,Today.Month,AfterRegistrationNumber:7),CancellationToken.None);
+        Check(bridgeRead.Error==AccountingJournalError.None && bridgeRead.Page!.Entries.Count==1 &&
+            bridgeRead.Page.Entries[0].Id==bridgeBooked.Id && bridgeRead.Page.Entries[0].DocumentId==bridgeDoc &&
+            bridgeRead.Page.Entries[0].TotalDebit==100m &&
+            bridgeRead.Page.Entries[0].Lines[0].Account=="5613","atomic bridge is immediately visible in definitive journal");
+        var bookedReadiness=await ReadinessItem(bridgeDoc);
+        Check(bookedReadiness.State==CashExpenseReadinessState.Booked &&
+            bookedReadiness.JournalEntryId==bridgeBooked.Id && bookedReadiness.RegistrationNumber==8,
+            "readiness reflects actual committed journal, not document status");
         var proposalId=Guid.NewGuid();
         var proposalRev=Guid.NewGuid();
         var missingId=Guid.NewGuid();
@@ -437,9 +724,45 @@ internal static class ManualPaymentChecks
             reverseLinks.Single(l=>l.ReleasedAt==null).SupplementalPaymentId==reverse.PaymentId &&
             await read.PaymentAllocations.CountAsync(a=>a.DocumentId==reverseDoc && a.ReleasedAt==null)==1,
             "bank-first conversion preserves original link and creates one active payment");
+        var bankHint = await ReadinessItem(reverseDoc);
+        Check(bankHint.State==CashExpenseReadinessState.OutsidePilot &&
+            bankHint.PaymentAccount?.State==PaymentAccountSuggestionState.NeedsMapping &&
+            bankHint.PaymentAccount.SuggestedAccount==null &&
+            bankHint.PaymentAccount.BankAccountId==bankAccount.Id &&
+            bankHint.PaymentAccount.BankTransactionId==reverseBank.Id &&
+            bankHint.PaymentAccount.BankLinkId==reverseLinks.Single(l=>l.ReleasedAt==null).Id &&
+            bankHint.Treatment==null,"exact bank source identifies account without inventing ledger mapping");
+        var additionalAccount = new BankImportAccount {OrganizationId=org,CreatedByUserId=owner,
+            Label="Second bank fixture",NormalizedLabel="SECOND BANK FIXTURE",Kind="business"};
+        await using(var extra=new TaxoraDb(options))
+        {
+            extra.BankImportAccounts.Add(additionalAccount);
+            await extra.SaveChangesAsync();
+        }
+        var multipleAccounts = await ReadinessItem(reverseDoc);
+        Check(multipleAccounts.PaymentAccount?.State==PaymentAccountSuggestionState.NeedsMapping &&
+            multipleAccounts.PaymentAccount.SuggestedAccount==null &&
+            multipleAccounts.PaymentAccount.BankAccountId==bankAccount.Id,
+            "multiple business accounts never collapse silently onto 1930");
+        Check((await readiness.ExecuteAsync(new(org,viewer,[reverseDoc]),CancellationToken.None))
+            .Items!.Single().PaymentAccount?.State==PaymentAccountSuggestionState.NeedsMapping,
+            "authorized viewer can read source suggestion");
+        var mapping=await BankLedgerMappingChecks.RunAsync(options,org,owner,viewer,bankAccount.Id,additionalAccount.Id);
+        var mappedHint=await ReadinessItem(reverseDoc);
+        Check(mappedHint.State==CashExpenseReadinessState.OutsidePilot &&
+            mappedHint.PaymentAccount?.State==PaymentAccountSuggestionState.Mapped &&
+            mappedHint.PaymentAccount.SuggestedAccount=="1932" &&
+            mappedHint.PaymentAccount.MappingId==mapping.Id &&
+            mappedHint.PaymentAccount.BankAccountId==bankAccount.Id &&
+            mappedHint.Treatment==null,"configured account reused without enabling bank posting");
+        Check(mappedHint.VatAssessment?.State==TaxiVatState.NeedsEvidence &&
+            mappedHint.VatAssessment.DeductibleVat==null,
+            "exact bank mapping still does not establish tax entitlement");
         Check((await Undo(new(org,owner,reverseDoc,reverseRev,reverse.AllocationId,true))).Error==ManualPaymentError.None,
             "bank-first payment can be undone");
         Check(!await read.BankDocumentLinks.AnyAsync(l=>l.DocumentId==reverseDoc && l.ReleasedAt==null),"bank-first undo releases supplemental link");
+        Check((await ReadinessItem(reverseDoc)).PaymentAccount?.SuggestedAccount==null,
+            "released payment evidence never supplies an account hint");
         var partialDoc=Guid.NewGuid();var partialRev=Guid.NewGuid();
         await using(var seed=new TaxoraDb(options))
         {
@@ -460,6 +783,8 @@ internal static class ManualPaymentChecks
             var details=await DocumentPaymentDetailsQuery.ReadAsync(q,org,partialDoc,Today,CancellationToken.None,true);
             Check(details?.Amount==100m && details.Payments?.Count==2 && details.RemainingAmount==0m,"partial payments projected individually");
         }
+        Check((await ReadinessItem(partialDoc)).Reason==CashExpenseReadinessReason.MultipleAllocations,
+            "partial payments are not treated as ordinary full settlement");
         var debitA=new BankImportTransaction {BatchId=bankBatch.Id,RowNumber=3,BookingDate=Today,Description="Workshop AB",Amount=-40m};
         var debitB=new BankImportTransaction {BatchId=bankBatch.Id,RowNumber=4,BookingDate=Today,Description="Workshop AB",Amount=-60m};
         await using(var seed=new TaxoraDb(options))
@@ -476,6 +801,8 @@ internal static class ManualPaymentChecks
         Check(await Attach(new(org,owner,debitB.Id,1,partialDoc,partialRev,remainder.PaymentId,Guid.NewGuid(),true,
             Today,ExplicitSelection:true))==AttachBankEvidenceError.None,
             "second partial bank evidence attaches to same document");
+        Check((await ReadinessItem(partialDoc)).Reason==CashExpenseReadinessReason.BankLinkedPayment,
+            "bank-linked costs are a system capability gap, not a new confirmation");
         Check(await read.BankDocumentLinks.CountAsync(l=>l.DocumentId==partialDoc && l.ReleasedAt==null)==2 &&
             await read.PaymentAllocations.CountAsync(a=>a.DocumentId==partialDoc && a.ReleasedAt==null)==2,
             "multiple evidence links do not create extra payments");

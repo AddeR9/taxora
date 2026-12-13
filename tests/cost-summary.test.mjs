@@ -152,3 +152,38 @@ test('removing a document bank link uses a distinct destructive action',()=>{
   assert.ok(view.includes('onClick={()=>void act(row,true)}>Ta bort koppling'));
   assert.match(css,/\.taxora-doc-primary\.taxora-doc-danger\{background:#b91c1c;border-color:#b91c1c;color:#fff\}/);
 });
+
+
+import {DecisionState,selectDecisionDocuments,parseDecisionOverview,summarizeDecisions} from '../src/features/customer-portal/expenseDecisionView.ts';
+const decisionId=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
+const decisionDoc=(n,extra={})=>({id:decisionId(n),revision:decisionId(n+100),kind:'receipt',month:'2026-12',
+  analysisState:'sorted',status:'needs_review',fileName:'receipt.pdf',supplier:'Supplier '+n,...extra});
+const decisionRow=(d,state,extra={})=>({documentId:d.id,documentRevision:d.revision,state,issues:[],
+  journalEntryId:null,registrationNumber:null,reversalId:null,replacementId:null,...extra});
+test('expense decisions select only current month receipt and invoice documents, fail closed on missing revisions',()=>{
+  const docs=[decisionDoc(1),decisionDoc(2,{kind:'invoice'}),decisionDoc(3,{month:'2026-11'}),
+    decisionDoc(4,{kind:'other'}),decisionDoc(5,{incomeStatementJson:'{}'}),decisionDoc(6,{status:'excluded'})];
+  const selected=selectDecisionDocuments(docs,'2026-12');
+  assert.deepEqual(selected.map(d=>d.id),[decisionId(1),decisionId(2)]);
+  assert.deepEqual(selectDecisionDocuments([...docs,decisionDoc(7,{revision:undefined})],'2026-12'),[]);
+  assert.deepEqual(selectDecisionDocuments([docs[0],docs[0]],'2026-12'),[]);
+});
+test('expense decisions preserve historical journal identity and separate system issues from document review',()=>{
+  const selected=selectDecisionDocuments([1,2,3,4,5,6].map(n=>decisionDoc(n)),'2026-12');
+  const shared={kind:1,scopeId:decisionId(900)};
+  const raw={items:[
+    decisionRow(selected[0],DecisionState.Booked,{documentRevision:decisionId(800),journalEntryId:decisionId(700),registrationNumber:12}),
+    decisionRow(selected[1],DecisionState.Reversed,{journalEntryId:decisionId(701),registrationNumber:13,reversalId:decisionId(702)}),
+    decisionRow(selected[2],DecisionState.SystemReview),
+    decisionRow(selected[3],DecisionState.OutsidePilot),
+    decisionRow(selected[4],DecisionState.DocumentReview),
+    decisionRow(selected[5],DecisionState.PreviewReady)],sharedSetup:[shared,shared]};
+  const parsed=parseDecisionOverview(raw,selected);
+  assert.deepEqual(summarizeDecisions(parsed),{booked:1,reversed:1,processing:0,waiting:0,review:1,system:2,preview:1,sharedSetup:1});
+  assert.throws(()=>parseDecisionOverview({...raw,items:raw.items.slice(1)},selected));
+  assert.throws(()=>parseDecisionOverview({...raw,items:[...raw.items.slice(0,-1),raw.items[0]]},selected));
+  assert.throws(()=>parseDecisionOverview({...raw,items:raw.items.map((row,i)=>i===4?{...row,documentRevision:decisionId(999)}:row)},selected));
+  assert.throws(()=>parseDecisionOverview({...raw,items:raw.items.map((row,i)=>i===0?{...row,journalEntryId:null}:row)},selected));
+  assert.throws(()=>parseDecisionOverview({...raw,items:raw.items.map((row,i)=>i===4?{...row,state:999}:row)},selected));
+  assert.throws(()=>parseDecisionOverview({...raw,items:raw.items.map((row,i)=>i===4?{...row,state:DecisionState.Unavailable}:row)},selected));
+});

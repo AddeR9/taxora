@@ -1,0 +1,11 @@
+.taxora-decision-summary{border:1px solid #dce3e9;border-radius:10px;padding:12px;margin:12px 0;background:#fff;color:#0c2344}
+.taxora-decision-heading{display:flex;align-items:center;gap:8px;font-size:14px}
+.taxora-decision-heading>span{margin-left:auto;color:#536477;font-size:12px}
+.taxora-decision-counts{display:grid;gap:6px;margin:10px 0}
+.taxora-decision-row{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:13px;color:#42546b}
+.taxora-decision-row strong{font-variant-numeric:tabular-nums}
+.taxora-decision-row.is-booked{color:#166534}
+.taxora-decision-row.is-review{color:#92400e}
+.taxora-decision-review{border-top:1px solid #e6eaef;padding-top:8px;display:grid;gap:5px;font-size:13px}
+.taxora-decision-review>div{display:flex;gap:6px;align-items:center;overflow-wrap:anywhere}
+.taxora-decision-note,.taxora-decision-review small{color:#536477;font-size:12px;line-height:1.4}

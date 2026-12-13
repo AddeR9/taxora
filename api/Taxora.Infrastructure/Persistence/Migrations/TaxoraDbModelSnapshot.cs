@@ -49,6 +49,28 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
             b.HasIndex("OrganizationId", "DocumentId", "DocumentRevision", "Direction").HasDatabaseName("IX_ManualPaymentSources_Document");
             b.ToTable("ManualPaymentSources", t => t.HasCheckConstraint("CK_ManualPaymentSources_Direction", "\"Direction\" = 0"));
         });
+        modelBuilder.Entity<OrganizationAccountingProfileRecord>(b =>
+        {
+            b.Property<Guid>("Id").ValueGeneratedNever().HasColumnType("uuid");
+            b.Property<Guid>("OrganizationId").HasColumnType("uuid");
+            b.Property<Guid>("FiscalYearId").HasColumnType("uuid");
+            b.Property<int>("Version").HasColumnType("integer");
+            b.Property<int>("Method").HasColumnType("integer");
+            b.Property<int>("VatRegistration").HasColumnType("integer");
+            b.Property<int>("VatPeriod").HasColumnType("integer");
+            b.Property<Guid>("AttestedBy").HasColumnType("uuid");
+            b.Property<DateTimeOffset>("AttestedAt").HasColumnType("timestamp with time zone");
+            b.HasKey("Id");
+            b.HasIndex("AttestedBy");
+            b.HasIndex("OrganizationId","FiscalYearId","Version").IsUnique().HasDatabaseName("IX_AccountingProfiles_YearVersion");
+            b.ToTable("OrganizationAccountingProfiles", t =>
+            {
+                t.HasCheckConstraint("CK_AccountingProfiles_Identity", "\"Id\" <> '00000000-0000-0000-0000-000000000000'");
+                t.HasCheckConstraint("CK_AccountingProfiles_Version", "\"Version\" > 0");
+                t.HasCheckConstraint("CK_AccountingProfiles_Method", "\"Method\" IN (0,1,2)");
+                t.HasCheckConstraint("CK_AccountingProfiles_Vat", "\"VatRegistration\" IN (0,1,2) AND \"VatPeriod\" IN (0,1,2,3) AND (\"VatRegistration\" = 1 OR \"VatPeriod\" = 0)");
+            });
+        });
         modelBuilder.Entity<FiscalYearRecord>(b =>
         {
             b.Property<Guid>("Id").ValueGeneratedNever().HasColumnType("uuid");
@@ -80,6 +102,138 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
                 t.HasCheckConstraint("CK_FiscalPeriods_Month", "\"Month\" BETWEEN 1 AND 12");
                 t.HasCheckConstraint("CK_FiscalPeriods_Revisions", "\"OpenRevision\" <> '00000000-0000-0000-0000-000000000000' AND \"Revision\" <> '00000000-0000-0000-0000-000000000000'");
                 t.HasCheckConstraint("CK_FiscalPeriods_Lock", "(\"LockedBy\" IS NULL AND \"LockedAt\" IS NULL AND \"Revision\" = \"OpenRevision\") OR (\"LockedBy\" IS NOT NULL AND \"LockedAt\" IS NOT NULL AND \"Revision\" <> \"OpenRevision\")");
+            });
+        });
+        modelBuilder.Entity<JournalReplacementRecord>(b =>
+        {
+            b.Property<Guid>("Id").ValueGeneratedNever().HasColumnType("uuid");
+            b.Property<Guid>("OrganizationId").HasColumnType("uuid");
+            b.Property<Guid>("FiscalYearId").HasColumnType("uuid");
+            b.Property<Guid>("ReversalId").HasColumnType("uuid");
+            b.Property<long>("RegistrationNumber").ValueGeneratedOnAdd().HasColumnType("bigint").HasDefaultValue(0L);
+            b.Property<string>("ExpenseAccount").IsRequired().HasMaxLength(4).HasColumnType("character varying(4)");
+            b.HasKey("Id");
+            b.HasIndex("OrganizationId", "ReversalId").IsUnique();
+            b.HasIndex("OrganizationId", "FiscalYearId", "RegistrationNumber").IsUnique().HasDatabaseName("IX_JournalReplacements_Registration");
+            b.ToTable("JournalReplacements", t =>
+            {
+                t.HasCheckConstraint("CK_JournalReplacements_Identity", "\"Id\" <> '00000000-0000-0000-0000-000000000000' AND \"Id\" <> \"ReversalId\"");
+                t.HasCheckConstraint("CK_JournalReplacements_Number", "\"RegistrationNumber\" > 0");
+                t.HasCheckConstraint("CK_JournalReplacements_Account", "\"ExpenseAccount\" IN ('5611','5612','5613','5615','5616','5619','6212','6530')");
+            });
+        });
+        modelBuilder.Entity<JournalReversalRecord>(b =>
+        {
+            b.Property<bool>("ReplacementRequired").ValueGeneratedOnAdd().HasColumnType("boolean").HasDefaultValue(false);
+            b.Property<Guid>("Id").ValueGeneratedNever().HasColumnType("uuid");
+            b.Property<Guid>("OrganizationId").HasColumnType("uuid");
+            b.Property<Guid>("OriginalEntryId").HasColumnType("uuid");
+            b.Property<Guid>("OriginalFiscalYearId").HasColumnType("uuid");
+            b.Property<long>("OriginalRegistrationNumber").HasColumnType("bigint");
+            b.Property<Guid>("FiscalYearId").HasColumnType("uuid");
+            b.Property<int>("FiscalYear").HasColumnType("integer");
+            b.Property<int>("Month").HasColumnType("integer");
+            b.Property<Guid>("PeriodRevision").HasColumnType("uuid");
+            b.Property<long>("RegistrationNumber").ValueGeneratedOnAdd().HasColumnType("bigint").HasDefaultValue(0L);
+            b.Property<DateOnly>("AccountingDate").HasColumnType("date");
+            b.Property<string>("Reason").IsRequired().HasMaxLength(500).HasColumnType("character varying(500)");
+            b.Property<Guid>("RegisteredBy").HasColumnType("uuid");
+            b.Property<DateTimeOffset>("RegisteredAt").HasColumnType("timestamp with time zone");
+            b.Property<decimal>("TotalDebit").HasColumnType("numeric");
+            b.Property<decimal>("TotalCredit").HasColumnType("numeric");
+            b.HasKey("Id");
+            b.HasAlternateKey("OrganizationId", "Id").HasName("AK_JournalReversals_TenantId");
+            b.HasIndex("OrganizationId", "FiscalYearId", "RegistrationNumber").IsUnique().HasDatabaseName("IX_JournalReversals_Registration");
+            b.HasIndex("OrganizationId", "OriginalEntryId").IsUnique();
+            b.HasIndex("OrganizationId", "FiscalYearId", "Month", "PeriodRevision").HasDatabaseName("IX_JournalReversals_Period");
+            b.HasIndex("RegisteredBy");
+            b.ToTable("JournalReversals", t =>
+            {
+                t.HasCheckConstraint("CK_JournalReversals_Identity", "\"Id\" <> '00000000-0000-0000-0000-000000000000' AND \"Id\" <> \"OriginalEntryId\"");
+                t.HasCheckConstraint("CK_JournalReversals_Number", "\"OriginalRegistrationNumber\" > 0 AND \"RegistrationNumber\" > \"OriginalRegistrationNumber\"");
+                t.HasCheckConstraint("CK_JournalReversals_Period", "\"FiscalYearId\" = \"OriginalFiscalYearId\" AND \"FiscalYear\" BETWEEN 1 AND 9999 AND \"Month\" BETWEEN 1 AND 12 AND EXTRACT(YEAR FROM \"AccountingDate\") = \"FiscalYear\" AND EXTRACT(MONTH FROM \"AccountingDate\") = \"Month\"");
+                t.HasCheckConstraint("CK_JournalReversals_Date", "\"AccountingDate\" > DATE '0001-01-01'");
+                t.HasCheckConstraint("CK_JournalReversals_Reason", "length(btrim(\"Reason\")) > 0 AND \"Reason\" = btrim(\"Reason\") AND \"Reason\" !~ '[[:cntrl:]]'");
+                t.HasCheckConstraint("CK_JournalReversals_Totals", "\"TotalDebit\" > 0 AND \"TotalDebit\" <= 9999999999999999.99 AND \"TotalDebit\" = trunc(\"TotalDebit\", 2) AND \"TotalDebit\" = \"TotalCredit\"");
+            });
+        });
+        modelBuilder.Entity<JournalReversalLineRecord>(b =>
+        {
+            b.Property<Guid>("OrganizationId").ValueGeneratedNever().HasColumnType("uuid");
+            b.Property<Guid>("JournalReversalId").ValueGeneratedNever().HasColumnType("uuid");
+            b.Property<int>("LineNumber").ValueGeneratedNever().HasColumnType("integer");
+            b.Property<string>("Account").IsRequired().HasMaxLength(4).HasColumnType("character varying(4)");
+            b.Property<int>("Side").HasColumnType("integer");
+            b.Property<decimal>("Amount").HasColumnType("numeric");
+            b.HasKey("OrganizationId", "JournalReversalId", "LineNumber");
+            b.ToTable("JournalReversalLines", t =>
+            {
+                t.HasCheckConstraint("CK_JournalReversalLines_Amount", "\"Amount\" > 0 AND \"Amount\" <= 9999999999999999.99 AND \"Amount\" = trunc(\"Amount\", 2)");
+                t.HasCheckConstraint("CK_JournalReversalLines_Side", "\"Side\" IN (0, 1)");
+                t.HasCheckConstraint("CK_JournalReversalLines_Account", "\"Account\" ~ '^[1-9][0-9]{3}$'");
+                t.HasCheckConstraint("CK_JournalReversalLines_Number", "\"LineNumber\" BETWEEN 1 AND 1000");
+            });
+        });
+        modelBuilder.Entity<JournalEntryRecord>(b =>
+        {
+            b.Property<Guid>("Id").ValueGeneratedNever().HasColumnType("uuid");
+            b.Property<Guid>("OrganizationId").HasColumnType("uuid");
+            b.Property<Guid>("FiscalYearId").HasColumnType("uuid");
+            b.Property<int>("FiscalYear").HasColumnType("integer");
+            b.Property<int>("Month").HasColumnType("integer");
+            b.Property<Guid>("PeriodRevision").HasColumnType("uuid");
+            b.Property<long>("RegistrationNumber").ValueGeneratedOnAdd().HasColumnType("bigint").HasDefaultValue(0L);
+            b.Property<Guid>("PostingId").HasColumnType("uuid");
+            b.Property<Guid>("EventId").HasColumnType("uuid");
+            b.Property<Guid>("DocumentId").HasColumnType("uuid");
+            b.Property<Guid>("DocumentRevision").HasColumnType("uuid");
+            b.Property<Guid>("PaymentId").HasColumnType("uuid");
+            b.Property<Guid>("PaymentEvidenceId").HasColumnType("uuid");
+            b.Property<Guid>("AllocationId").HasColumnType("uuid");
+            b.Property<DateOnly>("AccountingDate").HasColumnType("date");
+            b.Property<DateOnly>("EconomicDate").HasColumnType("date");
+            b.Property<string>("Description").IsRequired().HasMaxLength(500).HasColumnType("character varying(500)");
+            b.Property<string>("RuleVersion").IsRequired().HasMaxLength(100).HasColumnType("character varying(100)");
+            b.Property<Guid>("ConfirmedBy").HasColumnType("uuid");
+            b.Property<DateTimeOffset>("ConfirmedAt").HasColumnType("timestamp with time zone");
+            b.Property<Guid>("RegisteredBy").HasColumnType("uuid");
+            b.Property<DateTimeOffset>("RegisteredAt").HasColumnType("timestamp with time zone");
+            b.Property<decimal>("TotalDebit").HasColumnType("numeric");
+            b.Property<decimal>("TotalCredit").HasColumnType("numeric");
+            b.HasKey("Id");
+            b.HasAlternateKey("OrganizationId", "Id").HasName("AK_JournalEntries_TenantId");
+            b.HasIndex("OrganizationId", "FiscalYearId", "RegistrationNumber").IsUnique().HasDatabaseName("IX_JournalEntries_Registration");
+            b.HasIndex("OrganizationId", "PostingId").IsUnique();
+            b.HasIndex("OrganizationId", "EventId").IsUnique();
+            b.HasIndex("OrganizationId", "FiscalYearId", "Month", "PeriodRevision").HasDatabaseName("IX_JournalEntries_Period");
+            b.HasIndex("ConfirmedBy");
+            b.HasIndex("RegisteredBy");
+            b.ToTable("JournalEntries", t =>
+            {
+                t.HasCheckConstraint("CK_JournalEntries_Identity", "\"Id\" <> '00000000-0000-0000-0000-000000000000'");
+                t.HasCheckConstraint("CK_JournalEntries_RegistrationNumber", "\"RegistrationNumber\" > 0");
+                t.HasCheckConstraint("CK_JournalEntries_Period", "\"FiscalYear\" BETWEEN 1 AND 9999 AND \"Month\" BETWEEN 1 AND 12 AND EXTRACT(YEAR FROM \"AccountingDate\") = \"FiscalYear\" AND EXTRACT(MONTH FROM \"AccountingDate\") = \"Month\"");
+                t.HasCheckConstraint("CK_JournalEntries_Dates", "\"AccountingDate\" > DATE '0001-01-01' AND \"EconomicDate\" > DATE '0001-01-01' AND \"RegisteredAt\" >= \"ConfirmedAt\"");
+                t.HasCheckConstraint("CK_JournalEntries_Description", "length(btrim(\"Description\")) > 0 AND \"Description\" = btrim(\"Description\")");
+                t.HasCheckConstraint("CK_JournalEntries_RuleVersion", "length(btrim(\"RuleVersion\")) > 0 AND \"RuleVersion\" = btrim(\"RuleVersion\")");
+                t.HasCheckConstraint("CK_JournalEntries_Totals", "\"TotalDebit\" > 0 AND \"TotalDebit\" <= 9999999999999999.99 AND \"TotalDebit\" = trunc(\"TotalDebit\", 2) AND \"TotalDebit\" = \"TotalCredit\"");
+            });
+        });
+        modelBuilder.Entity<JournalEntryLineRecord>(b =>
+        {
+            b.Property<Guid>("OrganizationId").ValueGeneratedNever().HasColumnType("uuid");
+            b.Property<Guid>("JournalEntryId").ValueGeneratedNever().HasColumnType("uuid");
+            b.Property<int>("LineNumber").ValueGeneratedNever().HasColumnType("integer");
+            b.Property<string>("Account").IsRequired().HasMaxLength(4).HasColumnType("character varying(4)");
+            b.Property<int>("Side").HasColumnType("integer");
+            b.Property<decimal>("Amount").HasColumnType("numeric");
+            b.HasKey("OrganizationId", "JournalEntryId", "LineNumber");
+            b.ToTable("JournalEntryLines", t =>
+            {
+                t.HasCheckConstraint("CK_JournalEntryLines_Amount", "\"Amount\" > 0 AND \"Amount\" <= 9999999999999999.99 AND \"Amount\" = trunc(\"Amount\", 2)");
+                t.HasCheckConstraint("CK_JournalEntryLines_Side", "\"Side\" IN (0, 1)");
+                t.HasCheckConstraint("CK_JournalEntryLines_Account", "\"Account\" ~ '^[1-9][0-9]{3}$'");
+                t.HasCheckConstraint("CK_JournalEntryLines_Number", "\"LineNumber\" BETWEEN 1 AND 1000");
             });
         });
         modelBuilder.Entity<PostingRecord>(b =>
@@ -302,6 +456,24 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
             b.HasIndex("CreatedByUserId");
             b.ToTable("ManualExpenseDrafts");
         });
+        modelBuilder.Entity<BankLedgerMappingRecord>(b =>
+        {
+            b.Property<Guid>("Id").ValueGeneratedNever().HasColumnType("uuid");
+            b.Property<Guid>("OrganizationId").HasColumnType("uuid");
+            b.Property<Guid>("BankAccountId").HasColumnType("uuid");
+            b.Property<string>("LedgerAccount").IsRequired().HasMaxLength(4).HasColumnType("character varying(4)");
+            b.Property<Guid>("AssignedBy").HasColumnType("uuid");
+            b.Property<DateTimeOffset>("AssignedAt").HasColumnType("timestamp with time zone");
+            b.HasKey("Id");
+            b.HasIndex("AssignedBy");
+            b.HasIndex("OrganizationId","BankAccountId").IsUnique().HasDatabaseName("IX_BankLedgerMappings_Bank");
+            b.HasIndex("OrganizationId","LedgerAccount").IsUnique().HasDatabaseName("IX_BankLedgerMappings_Ledger");
+            b.ToTable("BankLedgerMappings",t=>
+            {
+                t.HasCheckConstraint("CK_BankLedgerMappings_Id","\"Id\" <> '00000000-0000-0000-0000-000000000000'");
+                t.HasCheckConstraint("CK_BankLedgerMappings_Account","\"LedgerAccount\" ~ '^193[0-9]$'");
+            });
+        });
         modelBuilder.Entity<BankImportAccount>(b =>
         {
             b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
@@ -312,6 +484,7 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
             b.Property<Guid>("CreatedByUserId").HasColumnType("uuid");
             b.Property<DateTimeOffset>("CreatedAt").HasColumnType("timestamp with time zone");
             b.HasKey("Id");
+            b.HasAlternateKey("OrganizationId","Id").HasName("AK_BankImportAccounts_TenantId");
             b.HasIndex("OrganizationId","NormalizedLabel").IsUnique();
             b.Property<string>("BankIdentity").HasMaxLength(64).HasColumnType("character varying(64)");
             b.HasIndex("OrganizationId","BankIdentity").IsUnique();
@@ -1330,6 +1503,32 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
             b.HasOne<FiscalYearRecord>().WithMany().HasForeignKey("OrganizationId", "FiscalYearId").HasPrincipalKey("OrganizationId", "Id").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_FiscalPeriods_FiscalYears").IsRequired();
             b.HasOne<TaxoraUser>().WithMany().HasForeignKey("LockedBy").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_FiscalPeriods_LockedBy");
         });
+        modelBuilder.Entity<JournalReplacementRecord>(b =>
+        {
+            b.HasOne<JournalReversalRecord>().WithMany().HasForeignKey("OrganizationId", "ReversalId").HasPrincipalKey("OrganizationId", "Id").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_JournalReplacements_Reversal").IsRequired();
+        });
+        modelBuilder.Entity<JournalReversalRecord>(b =>
+        {
+            b.HasOne<JournalEntryRecord>().WithMany().HasForeignKey("OrganizationId", "OriginalEntryId").HasPrincipalKey("OrganizationId", "Id").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_JournalReversals_Original").IsRequired();
+            b.HasOne<FiscalPeriodRecord>().WithMany().HasForeignKey("OrganizationId", "FiscalYearId", "Month", "PeriodRevision").HasPrincipalKey("OrganizationId", "FiscalYearId", "Month", "OpenRevision").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_JournalReversals_Period").IsRequired();
+            b.HasOne<TaxoraUser>().WithMany().HasForeignKey("RegisteredBy").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_JournalReversals_RegisteredBy").IsRequired();
+        });
+        modelBuilder.Entity<JournalReversalLineRecord>(b =>
+        {
+            b.HasOne<JournalReversalRecord>().WithMany().HasForeignKey("OrganizationId", "JournalReversalId").HasPrincipalKey("OrganizationId", "Id").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_JournalReversalLines_Reversal").IsRequired();
+        });
+        modelBuilder.Entity<JournalEntryRecord>(b =>
+        {
+            b.HasOne<PostingRecord>().WithMany().HasForeignKey("OrganizationId", "PostingId").HasPrincipalKey("OrganizationId", "Id").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_JournalEntries_Postings").IsRequired();
+            b.HasOne<AccountingEventRecord>().WithMany().HasForeignKey("OrganizationId", "EventId").HasPrincipalKey("OrganizationId", "Id").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_JournalEntries_Events").IsRequired();
+            b.HasOne<FiscalPeriodRecord>().WithMany().HasForeignKey("OrganizationId", "FiscalYearId", "Month", "PeriodRevision").HasPrincipalKey("OrganizationId", "FiscalYearId", "Month", "OpenRevision").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_JournalEntries_Periods").IsRequired();
+            b.HasOne<TaxoraUser>().WithMany().HasForeignKey("ConfirmedBy").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_JournalEntries_ConfirmedBy").IsRequired();
+            b.HasOne<TaxoraUser>().WithMany().HasForeignKey("RegisteredBy").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_JournalEntries_RegisteredBy").IsRequired();
+        });
+        modelBuilder.Entity<JournalEntryLineRecord>(b =>
+        {
+            b.HasOne<JournalEntryRecord>().WithMany().HasForeignKey("OrganizationId", "JournalEntryId").HasPrincipalKey("OrganizationId", "Id").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_JournalEntryLines_Entries").IsRequired();
+        });
         modelBuilder.Entity<PostingRecord>(b =>
         {
             b.HasOne<AccountingEventRecord>().WithMany().HasForeignKey("OrganizationId", "EventId").HasPrincipalKey("OrganizationId", "Id").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_PostingProposals_Events").IsRequired();
@@ -1360,6 +1559,22 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
             b.HasOne<PaymentRecord>().WithMany().HasForeignKey("OrganizationId", "PaymentId", "Direction").HasPrincipalKey("OrganizationId", "Id", "Direction").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_BankSettlementSources_Payments").IsRequired();
             b.HasOne<BankDocumentLink>().WithMany().HasForeignKey("LinkId").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_BankSettlementSources_Links").IsRequired();
             b.HasOne<BankImportTransaction>().WithMany().HasForeignKey("TransactionId").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_BankSettlementSources_Transactions").IsRequired();
+        });
+        modelBuilder.Entity<OrganizationAccountingProfileRecord>(b =>
+        {
+            b.HasOne<FiscalYearRecord>().WithMany().HasForeignKey("OrganizationId","FiscalYearId")
+                .HasPrincipalKey("OrganizationId","Id").OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_AccountingProfiles_Year").IsRequired();
+            b.HasOne<TaxoraUser>().WithMany().HasForeignKey("AttestedBy")
+                .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_AccountingProfiles_Actor").IsRequired();
+        });
+        modelBuilder.Entity<BankLedgerMappingRecord>(b =>
+        {
+            b.HasOne<BankImportAccount>().WithMany().HasForeignKey("OrganizationId","BankAccountId")
+                .HasPrincipalKey("OrganizationId","Id").OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_BankLedgerMappings_Bank").IsRequired();
+            b.HasOne<TaxoraUser>().WithMany().HasForeignKey("AssignedBy").OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_BankLedgerMappings_Actor").IsRequired();
         });
     }
 }
