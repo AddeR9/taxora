@@ -100,6 +100,8 @@ internal static class PersistenceArchitectureChecks
             mappedTypes.Contains(typeof(JournalReplacementRecord)), "journal replacement migration discovered");
         Check(ids.Contains("20261213140000_OrganizationAccountingProfiles", StringComparer.Ordinal) &&
             mappedTypes.Contains(typeof(OrganizationAccountingProfileRecord)), "organization accounting profiles migration discovered");
+        Check(ids.Contains("20261213150000_BankLedgerMappings",StringComparer.Ordinal) &&
+            mappedTypes.Contains(typeof(BankLedgerMappingRecord)), "bank ledger mapping migration discovered");
         Check(!assembly.GetReferencedAssemblies().Any(a => a.Name == "Taxora.Api"),
             "infrastructure has no reverse dependency on API");
         Console.WriteLine("Persistence architecture and migration discovery checks passed.");
