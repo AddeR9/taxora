@@ -36,6 +36,12 @@ public sealed class EfTaxiPayoutEvidenceReader(DbContextOptions<TaxoraDb> option
             x.Id==r.ReservationId,ct);
         if(claim is null) return new(TaxiPayoutEvidenceState.Missing);
         if(claim.ReleasedAt is not null) return new(TaxiPayoutEvidenceState.Released);
+        // A registered settlement (including a later reversal) has permanently
+        // consumed this reservation. Never return it as reusable evidence.
+        if(await db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS(SELECT 1 FROM "TaxiJournalSettlements" WHERE "OrganizationId"={org}
+                AND "ReservationId"={r.ReservationId}) AS "Value"
+            """).SingleAsync(ct)) return new(TaxiPayoutEvidenceState.Conflict);
         var stored=await db.TaxiIncomeIdentities.AsNoTracking().SingleOrDefaultAsync(i=>i.OrganizationId==org &&
             i.Id==claim.IdentityId && i.Kind==(int)TaxiIncomeEventKind.Payout,ct);
         if(stored is null) return new(TaxiPayoutEvidenceState.Conflict);
@@ -74,6 +80,12 @@ public sealed class EfTaxiSettlementContextReader(DbContextOptions<TaxoraDb> opt
     {
         await using var db=new TaxoraDb(options);
         await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead,ct);
+        return await ReadWithinSnapshotAsync(db,r,clock.GetUtcNow(),ct);
+    }
+
+    internal static async Task<TaxiSettlementContextResult> ReadWithinSnapshotAsync(TaxoraDb db,
+        TaxiSettlementPreparationRequest r,DateTimeOffset now,CancellationToken ct)
+    {
         var org=r.OrganizationId;
         if(!await EfTaxiPayoutEvidenceReader.Member(db,org,r.ActorId,ct)) return new(TaxiSettlementContextState.NotAuthorized);
         var bank=await EfTaxiPayoutEvidenceReader.ReadWithinSnapshotAsync(db,new(org,r.ActorId,r.ReservationId),ct);
@@ -91,13 +103,14 @@ public sealed class EfTaxiSettlementContextReader(DbContextOptions<TaxoraDb> opt
         // Legacy journal recognition, even if subsequently reversed, is not
         // silently replaced by the new preview path.
         var reportId=r.Report.Origin.ReportId;
-        if(await db.JournalEntries.AnyAsync(j=>j.OrganizationId==org && j.DocumentId==reportId,ct) ||
+        if(await db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS(SELECT 1 FROM "TaxiJournalSettlements" WHERE "OrganizationId"={org} AND "ReportId"={reportId}) AS "Value"
+            """).SingleAsync(ct) || await db.JournalEntries.AnyAsync(j=>j.OrganizationId==org && j.DocumentId==reportId,ct) ||
             await db.AccountingDocuments.AnyAsync(d=>d.OrganizationId==org && d.Id==reportId &&
                 (d.PostingJson!=null || d.ReviewedAt!=null),ct) ||
             await db.MonthlyReports.AnyAsync(d=>d.OrganizationId==org && d.Id==reportId &&
                 (d.SalesPostingJson!=null || d.SalesPostingHistoryJson!=null),ct))
             return new(TaxiSettlementContextState.Conflict);
-        var now=clock.GetUtcNow();
         var today=DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(now,"Europe/Stockholm").DateTime);
         if(facts.Any(f=>f.OccurredOn>today || f.OccurredOn.Year!=r.Report.Month.Year))
             return new(TaxiSettlementContextState.Conflict);

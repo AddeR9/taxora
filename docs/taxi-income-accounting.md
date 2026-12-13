@@ -148,3 +148,150 @@ Keep payment writes and taxi income read pilot settings disabled unless
 separately approved; no financial journal writer is enabled by these migrations.
 Verify health, monthly overview, existing expense workflow and journal read
 with the designated staging test organization. Never reset customer data.
+
+## Definitive journal admission: narrow internal pilot
+
+Migration 55 (TaxiJournalRegistration) adds one immutable typed settlement row
+and deterministic journal header/line views. It uses the existing shared
+JournalRegistrationNumbers allocator and existing journal reader, not a second
+ledger or fabricated expense allocation. The whole collection, optional domestic
+fee and payout register in one serializable transaction. SQL revalidates the
+current profile, period, event identities, source revision, exact bank evidence,
+owner, and registration-number integrity. Consumed reservations cannot be released.
+The pilot admits only one full platform settlement/report per open month with no
+other income source in that month, positive fare VAT and positive VAT for any
+fee. It deliberately excludes Åkarnet direct payments, foreign fees, mixed/tips,
+partial and cross-month cases. The trusted event facts remain a separate adapter
+contract; a monthly PDF or bank description does not establish them. No HTTP
+writer, runtime caller, automatic booking, or UI confirmation control is added.
+Corrections and safe lifecycle of a posted source still require implementation
+before any financial activation. New raw-SQL storage is deliberately internal
+like the existing registration-number registry; no EF mapped entity is added.
+Test fixtures use explicitly synthetic facts only. Migration 55 is not included
+in the existing staging allowlist and must not be deployed without review.
+
+The populated fixture first registers an existing expense, then verifies taxi
+entries receive numbers 2–4 in the same journal. Posted source provenance is
+protected by a narrow database guard until the audited income correction path
+is implemented; this is not a new confirmation requirement for unposted items.
+
+## Audited full withdrawal (migration 56)
+
+Internal ReverseTaxiJournal admits exactly one full reversal of a registered
+settlement, with a reason, owner, explicit date and expected still-open period.
+The original month must be unchanged and the date cannot precede the payout
+or be in the future. All original lines are inverted through immutable views;
+new shared registration numbers link to each original. No refund is asserted,
+no original row is overwritten, no reservation is released. The reversal is an
+unresolved reconciliation exception; the original month cannot be locked until
+a reviewed replacement/reassignment workflow exists. This deliberately does not
+solve corrected provider evidence, cross-period VAT corrections or replacement
+of a real bank receipt. No endpoint, automation or new UI button activates it.
+Both migrations remain unapplied in staging and need explicit rollout review.
+
+## Account-only replacement (migration 57)
+
+Internal ReplaceTaxiJournal admits exactly one complete replacement after a
+full reversal, limited to verified changed sales/fee account mappings with
+identical original economic amounts, dates, VAT, clearing account and bank
+movement. The explicit correction date stays in the same open month. It
+rechecks source overlap and the consumed bank evidence; no new payment is
+created and the reservation cannot be released. The original, reversal and
+replacement have linked immutable entries in the shared sequence. The
+unresolved-reversal period guard is cleared only by a successful replacement;
+this is not a statutory close or general reconciliation guarantee. Tests
+verify the original expense, all nine taxi journal entries, exact net account
+balances, one concurrent winner and the period lock. No production caller,
+HTTP endpoint or automatic booking. Corrected amounts, VAT, evidence, bank
+reassignment and subsequent corrections of a replacement remain unsupported.
+
+## Real monthly-source verification
+
+The existing staging-only income overview now verifies the original Uber/Bolt
+PDF length, SHA-256, tenant object key and exact production parser result against
+the stored extraction. It caps original reads at 25 MiB per file and 50 MiB per
+monthly request. Missing, changed, unreadable or stale parser output stays a
+source-review exception. Valid platform reports are explicitly marked as
+missing independent settlement evidence, not payment-confirmed. Original
+integrity establishes the stored bytes, not provider authenticity or correct
+payment/tax treatment. No event IDs or payout references are inferred.
+
+## Internal end-to-end admission
+
+RunTaxiIncomeAccounting receives source identity/revision only and consults a
+trusted evidence port. The currently registered monthly adapter shares the
+portal decision policy and cannot produce verified event facts. Automation is
+default-off and the atomic writer is not registered in API. A future adapter
+must establish actual provider account/event keys, payment dates, distinct
+coverage, account treatment and the independent settlement reference. No
+browser/AI verification flags authorize the command.
+
+For a trusted complete narrow-pilot settlement the internal infrastructure
+writer matches the bank, registers stable identities, reserves the payout,
+revalidates period/profile/source/evidence and registers all journal entries
+inside one serializable transaction. Failure rolls back new claims and numbers.
+Existing source revision/exclusion is rechecked as human override. Existing
+registered/reversed/replaced history is terminal, never a new sale. A separate
+verified provider-event adapter and rollout policy remain necessary to enable
+runtime automation. Synthetic PostgreSQL checks exercise the full write chain,
+late rollback, missing match, disabled automation, stale human edits, retry,
+concurrency, exact journal and subsequent correction. This is not a production
+integration test against real provider event exports.
+
+The one-settlement monthly pilot also requires the independently established
+fare and fee events to agree exactly with the corresponding reported amounts.
+Known nonzero tips, incentives, other income and inconsistent fare/fee VAT
+components are outside the pilot. This conservative comparison prevents a
+balanced partial settlement consuming the complete monthly report. It is not
+evidence of complete coverage or a provider-specific tax interpretation.
+
+## Foreign service fees and cross-month clearing (read-only)
+
+TaxiForeignFeeVatPolicy assesses an independently verified foreign platform
+service invoice in SEK under the Swedish 25% reverse-charge main rule with
+full input VAT deduction. It requires verified supplier VAT territory, buyer
+and supplier status, invoice, zero supplier-charged VAT, treatment, full
+deduction, currency/base, no prior VAT recognition and independently established
+tax recognition date in an open scoped period. It outputs proposed VAT fields
+21 (other EU VAT territory) or 22 (outside), 30 and 48; amounts remain separate
+from the payout. It does not generate journal lines or submit a return. Missing
+facts, nonzero supplier VAT, FX, partial/no deduction and cross-year cases
+are blocked. No inference from provider brand or report date.
+
+Official references (checked 2026-12-13):
+- https://www.skatteverket.se/foretagochorganisationer/moms/kopavarorochtjanster/inkopfranandraeulander/kopatjansterfranandraeulander.4.361dc8c15312eff6fd1d011.html
+- https://www.skatteverket.se/foretagochorganisationer/moms/kopavarorochtjanster/inkopfranlanderutanforeu/kopatjansterfranlanderutanforeu.4.361dc8c15312eff6fd33a46.html
+- https://www.skatteverket.se/foretag/moms/deklareramoms/narskajagdeklareramoms.html
+- https://www.skatteverket.se/foretag/moms/deklareramoms/fyllaimomsdeklarationen.4.3a2a542410ab40a421c80004214.html
+
+The existing domestic settlement preparation now includes an exact monthly
+roll-forward of that settlement's clearing-account contribution, including
+empty intervening months. It retains each independently verified event date
+and fiscal period revision, rejects inconsistent fiscal-year identities and
+requires zero final settlement residual. It is not a general-ledger balance,
+not a period close, and not a VAT reporting period calculator. The journal
+admission remains same-month and domestic-only. Foreign fee posting and
+cross-month persistence/corrections require separate reviewed storage changes.
+No runtime write path or new confirmation control is enabled.
+
+## Staging rollout for migrations 55–57
+
+Use a new verified logical backup after all writers have stopped. The API
+follows develop automatically; keep it in staging-only maintenance mode
+before merge until the schema is verified. Keep payment writes and the taxi
+income read pilot off. Inventory on the exact reviewed merge commit must show
+applied=54, pending=3, exact_prefix=True, and historical merchant schema valid.
+The pending list must be exactly TaxiJournalRegistration (20261213200000),
+TaxiJournalReversal (20261213210000), TaxiJournalReplacement (20261213220000).
+
+Use the one-shot command dotnet Taxora.Api.dll --staging-taxi-journal-migrate
+with CashAccounting__AllowStagingTaxiJournalUpgrade=true and the exact staging
+Railway environment ID. Older flags do not authorize this command. Require
+TAXI_JOURNAL_STAGING_UPGRADE_COMPLETE applied=57 pending_after=0 new_taxi_history=0.
+The final guard checks that the new tables and taxi registration kinds are empty;
+no financial writes are expected. If any failure or partial upgrade occurs,
+stop and inspect history; do not bypass the guard using the generic migrator.
+Disable the opt-in, restore --migration-inventory and confirm 57/0, exact prefix.
+Restore API normal operation only after schema and commit verification. Verify
+health and the read-only accounting pilot inventory, plus authenticated portal
+and journal when credentials are available. No automation or writer activation.

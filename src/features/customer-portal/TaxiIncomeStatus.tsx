@@ -7,6 +7,7 @@ const states = {
   source_review:'Underlaget behöver ses över',
   overlap_review:'Möjlig överlappning',
   payment_pending:'Betalning ej fastställd',
+  provider_evidence_missing:'Avräkningsuppgifter saknas',
   journal_history:'Journalhistorik finns',
   reversal_history:'Motbokningshistorik finns',
   replacement_history:'Rättelsehistorik finns',
@@ -58,6 +59,8 @@ export function TaxiIncomeStatus({month,refreshKey}:{month:string;refreshKey:str
       </div>)}
     </div>
     {data.possibleOverlap&&<small>Intäkterna summeras inte innan eventuell överlappning är utredd.</small>}
-    <small className="taxora-decision-note">Preliminär bedömning. Ändra eller ta bort underlag via befintliga åtgärder.</small>
+    <small className="taxora-decision-note">{data.items.some(i=>i.state==='journal_history'||i.state==='reversal_history'||i.state==='replacement_history')
+      ?'Registrerade verifikationer bevaras i journalen. Rättelser kräver spårbar historik.'
+      :'Preliminär bedömning. Ändra eller ta bort underlag via befintliga åtgärder.'}</small>
   </section>;
 }

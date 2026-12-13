@@ -39,6 +39,11 @@ public sealed class EfAccountingWorkspaceStore(DbContextOptions<TaxoraDb> option
             var period = AccountingWorkspaceMapper.ToDomain(row, AccountingWorkspaceMapper.ToDomain(year));
             if (period.Revision != request.ExpectedRevision) return new(AccountingWorkspaceError.StaleRevision);
             if (period.IsLocked) return new(AccountingWorkspaceError.PeriodLocked);
+            if (await db.Database.SqlQuery<bool>($"""
+                SELECT EXISTS(SELECT 1 FROM "TaxiJournalReversals" r WHERE r."OrganizationId"={request.OrganizationId}
+                    AND r."FiscalYearId"={request.FiscalYearId} AND r."Month"={request.Month}
+                    AND NOT EXISTS(SELECT 1 FROM "TaxiJournalReplacements" p WHERE p."ReservationId"=r."ReservationId")) AS "Value"
+                """).SingleAsync(ct)) return new(AccountingWorkspaceError.Conflict);
             // Internal working lock only. No claim that all evidence or statutory
             // closing requirements are complete. Not exposed to portal users.
             var locked = period.Lock(request.ExpectedRevision, request.NewRevision, request.ActorId, now);
@@ -172,7 +177,8 @@ public sealed class EfAccountingWorkspaceStore(DbContextOptions<TaxoraDb> option
             await tx.CommitAsync(ct);
             return result;
         }
-        catch (Exception ex) when (PostgresWriteConflict.IsConflict(ex))
+        catch (Exception ex) when (PostgresWriteConflict.IsConflict(ex) ||
+            ex is Npgsql.PostgresException {SqlState:"23514",ConstraintName:"CK_TaxiReversal_UnresolvedPeriod"})
         { return new(AccountingWorkspaceError.Conflict); }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or OverflowException)
         { return new(AccountingWorkspaceError.InvalidProposal); }

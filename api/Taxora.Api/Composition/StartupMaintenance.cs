@@ -7,7 +7,7 @@ namespace Taxora.Api.Composition;
 
 internal static class StartupMaintenance
 {
-    internal enum Mode { Normal, Migrate, ArchiveCheck, ArchiveApply, ArchiveInventory, MigrationInventory, StagingAccountingMigrate, StagingTaxiIncomeMigrate, AccountingPilotInventory }
+    internal enum Mode { Normal, Migrate, ArchiveCheck, ArchiveApply, ArchiveInventory, MigrationInventory, StagingAccountingMigrate, StagingTaxiIncomeMigrate, StagingTaxiJournalMigrate, AccountingPilotInventory }
 
     internal static Mode ParseMode(string[] args)
     {
@@ -16,19 +16,20 @@ internal static class StartupMaintenance
         var migrationInventory = args.Contains("--migration-inventory", StringComparer.Ordinal);
         var stagingAccountingMigrate = args.Contains("--staging-accounting-migrate", StringComparer.Ordinal);
         var stagingTaxiIncomeMigrate = args.Contains("--staging-taxi-income-migrate", StringComparer.Ordinal);
+        var stagingTaxiJournalMigrate = args.Contains("--staging-taxi-journal-migrate", StringComparer.Ordinal);
         var archiveCheck = args.Contains("--archive-check", StringComparer.Ordinal);
         var archiveApply = args.Contains("--archive-apply", StringComparer.Ordinal);
         var archiveInventory = args.Contains("--archive-inventory", StringComparer.Ordinal);
-        if ((migrateOnly ? 1 : 0) + (archiveCheck ? 1 : 0) + (archiveApply ? 1 : 0) + (archiveInventory ? 1 : 0) + (migrationInventory ? 1 : 0) + (stagingAccountingMigrate ? 1 : 0) + (stagingTaxiIncomeMigrate ? 1 : 0) + (pilotInventory ? 1 : 0) > 1)
+        if ((migrateOnly ? 1 : 0) + (archiveCheck ? 1 : 0) + (archiveApply ? 1 : 0) + (archiveInventory ? 1 : 0) + (migrationInventory ? 1 : 0) + (stagingAccountingMigrate ? 1 : 0) + (stagingTaxiIncomeMigrate ? 1 : 0) + (stagingTaxiJournalMigrate ? 1 : 0) + (pilotInventory ? 1 : 0) > 1)
             throw new InvalidOperationException("Choose exactly one maintenance mode.");
-        return pilotInventory ? Mode.AccountingPilotInventory : migrationInventory ? Mode.MigrationInventory : stagingAccountingMigrate ? Mode.StagingAccountingMigrate : stagingTaxiIncomeMigrate ? Mode.StagingTaxiIncomeMigrate : migrateOnly ? Mode.Migrate : archiveCheck ? Mode.ArchiveCheck :
+        return pilotInventory ? Mode.AccountingPilotInventory : migrationInventory ? Mode.MigrationInventory : stagingAccountingMigrate ? Mode.StagingAccountingMigrate : stagingTaxiIncomeMigrate ? Mode.StagingTaxiIncomeMigrate : stagingTaxiJournalMigrate ? Mode.StagingTaxiJournalMigrate : migrateOnly ? Mode.Migrate : archiveCheck ? Mode.ArchiveCheck :
             archiveApply ? Mode.ArchiveApply : archiveInventory ? Mode.ArchiveInventory : Mode.Normal;
     }
 
     internal static WebApplicationBuilder CreateBuilder(string[] args, Mode mode)
     {
         var builder = WebApplication.CreateBuilder(args.Where(a =>
-            a is not ("--migrate-only" or "--archive-check" or "--archive-apply" or "--archive-inventory" or "--migration-inventory" or "--staging-accounting-migrate" or "--staging-taxi-income-migrate" or "--accounting-pilot-inventory")).ToArray());
+            a is not ("--migrate-only" or "--archive-check" or "--archive-apply" or "--archive-inventory" or "--migration-inventory" or "--staging-accounting-migrate" or "--staging-taxi-income-migrate" or "--staging-taxi-journal-migrate" or "--accounting-pilot-inventory")).ToArray());
 
         // Read the platform port directly, without shell expansion of the Docker command.
         // Explicit --urls / ASPNETCORE_URLS remain authoritative for local and test runs.
@@ -51,7 +52,7 @@ internal static class StartupMaintenance
             await AccountingPilotInventory.RunAsync(builder);
             return;
         }
-        if (mode is Mode.MigrationInventory or Mode.StagingAccountingMigrate or Mode.StagingTaxiIncomeMigrate)
+        if (mode is Mode.MigrationInventory or Mode.StagingAccountingMigrate or Mode.StagingTaxiIncomeMigrate or Mode.StagingTaxiJournalMigrate)
         {
             var target = builder.Configuration.GetConnectionString("TaxoraDb")
                 ?? throw new InvalidOperationException("Migration database connection missing.");
@@ -104,6 +105,32 @@ internal static class StartupMaintenance
                 if (!merchantSchema) throw new InvalidOperationException("Historical merchant schema differs from preserved migration.");
             }
             if (mode == Mode.MigrationInventory) return;
+            if (mode == Mode.StagingTaxiJournalMigrate)
+            {
+                // Independent staging-only opt-in for the three new journal migrations.
+                string[] expectedJournal = ["20261213200000_TaxiJournalRegistration",
+                    "20261213210000_TaxiJournalReversal", "20261213220000_TaxiJournalReplacement"];
+                if (builder.Configuration["RAILWAY_ENVIRONMENT_ID"] != "77a0b6e9-011c-45c5-8ece-41a4e8c7c2fe" ||
+                    builder.Configuration["CashAccounting:AllowStagingTaxiJournalUpgrade"] != "true" ||
+                    applied.Length != 54 || applied.LastOrDefault() != "20261213190000_TaxiPayoutReservations" ||
+                    !pending.SequenceEqual(expectedJournal,StringComparer.Ordinal))
+                    throw new InvalidOperationException("Taxi journal upgrade refused: environment or expected migration baseline differs.");
+                // Operator must verify a fresh backup and quiescence first.
+                await db.Database.MigrateAsync(expectedJournal[^1]);
+                var appliedAfter = (await db.Database.GetAppliedMigrationsAsync()).OrderBy(id=>id,StringComparer.Ordinal).ToArray();
+                if (!appliedAfter.SequenceEqual(known,StringComparer.Ordinal) || (await db.Database.GetPendingMigrationsAsync()).Any())
+                    throw new InvalidOperationException("Taxi journal migration history verification failed.");
+                // The upgrade must not manufacture accounting events, numbers or claims.
+                var noNewTaxiHistory = await db.Database.SqlQueryRaw<bool>("""
+                    SELECT (NOT EXISTS (SELECT 1 FROM "TaxiJournalSettlements")
+                        AND NOT EXISTS (SELECT 1 FROM "TaxiJournalReversals")
+                        AND NOT EXISTS (SELECT 1 FROM "TaxiJournalReplacements")
+                        AND NOT EXISTS (SELECT 1 FROM "JournalRegistrationNumbers" WHERE "Kind" IN (3,4,5))) AS "Value"
+                    """).SingleAsync();
+                if (!noNewTaxiHistory) throw new InvalidOperationException("Unexpected taxi journal history after schema-only upgrade.");
+                Console.WriteLine("TAXI_JOURNAL_STAGING_UPGRADE_COMPLETE applied=57 pending_after=0 new_taxi_history=0");
+                return;
+            }
             if (mode == Mode.StagingTaxiIncomeMigrate)
             {
                 // Separate opt-in; the previously approved upgrade flag is not sufficient.

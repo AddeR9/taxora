@@ -155,6 +155,7 @@ internal static class AccountingUpgradeChecks
                 "re-running migration does not duplicate history");
         await TaxiIncomeIdentityPersistenceChecks.RunAsync(options,org,owner,date);
         await TaxiPayoutReservationChecks.RunAsync(options,org,owner,date);
+        await TaxiJournalRegistrationChecks.RunAsync(options,date);
         Console.WriteLine("Populated accounting upgrade and journal registry backfill checks passed.");
     }
 }

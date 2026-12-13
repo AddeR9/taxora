@@ -95,4 +95,25 @@ Check(IncomePdfReader.ReadPoppler(boltPdf).Statement == z, "Bolt PDF Poppler ext
 Check(IncomePdfReader.Read(uberPdf).Statement == a, "Uber PDF pipeline");
 Check(IncomePdfReader.Read(boltPdf).Statement == z, "Bolt PDF pipeline");
 TaxiIncomeReportChecks.Run(a!, z!);
+var origin=new Taxora.Domain.Accounting.TaxiIncomeReportOrigin(Guid.NewGuid(),Guid.NewGuid(),Guid.NewGuid());
+var jsonOptions=new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+var cached=System.Text.Json.JsonSerializer.Serialize(a,jsonOptions);
+var hash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(uberPdf));
+PlatformReportVerificationResult Verify(byte[] bytes,string checksum,string json,DateOnly period)=>
+    PlatformTaxiReportVerifier.Verify(origin,Taxora.Domain.Accounting.TaxiIncomeProvider.Uber,period,
+        bytes,uberPdf.LongLength,checksum,json);
+Check(Verify(uberPdf,hash,cached,a!.PeriodStart) is {State:PlatformReportVerificationState.VerifiedReportOnly,Report:not null},
+    "stored original PDF verified as report only");
+var altered=uberPdf.ToArray();altered[^1]^=1;
+Check(Verify(altered,hash,cached,a.PeriodStart).State==PlatformReportVerificationState.IntegrityMismatch,
+    "changed original rejected");
+Check(Verify(uberPdf,hash,System.Text.Json.JsonSerializer.Serialize(a with {GrossFare=a.GrossFare+1m},jsonOptions),a.PeriodStart)
+    .State==PlatformReportVerificationState.ParseMismatch,"cached extraction cannot replace original");
+Check(Verify(uberPdf,hash,cached,a.PeriodStart.AddMonths(1)).State==PlatformReportVerificationState.UnsupportedReport,
+    "wrong report period rejected");
+Check(Verify(uberPdf,hash,"{}",a.PeriodStart).State==PlatformReportVerificationState.ParseMismatch,"missing fields rejected");
+var boltHash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(boltPdf));
+Check(PlatformTaxiReportVerifier.Verify(origin,Taxora.Domain.Accounting.TaxiIncomeProvider.Bolt,z!.PeriodStart,
+    boltPdf,boltPdf.LongLength,boltHash,System.Text.Json.JsonSerializer.Serialize(z,jsonOptions)).State==
+    PlatformReportVerificationState.VerifiedReportOnly,"Bolt original independently reparsed");
 Console.WriteLine("Income parser and PDF regression checks passed.");

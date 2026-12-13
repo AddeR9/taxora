@@ -21,6 +21,12 @@ public sealed class EfTaxiPayoutBankSource(DbContextOptions<TaxoraDb> options) :
 
         await using var db = new TaxoraDb(options);
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
+        return await ReadWithinSnapshotAsync(db,request,ct);
+    }
+
+    internal static async Task<TaxiPayoutBankResult> ReadWithinSnapshotAsync(TaxoraDb db,TaxiPayoutBankRequest request,CancellationToken ct)
+    {
+        if(db.Database.CurrentTransaction is null) throw new InvalidOperationException("Taxi bank read requires a transaction.");
         var org = request.OrganizationId;
         if (!await db.OrganizationMembers.AsNoTracking().AnyAsync(m => m.OrganizationId == org &&
             m.UserId == request.ActorId && (m.Role == "owner" || m.Role == "admin" || m.Role == "viewer"), ct))

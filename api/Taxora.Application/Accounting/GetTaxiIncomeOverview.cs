@@ -47,16 +47,7 @@ public sealed class GetTaxiIncomeOverview(ITaxiIncomeOverviewSource source)
         var items = sources.Select(s => new TaxiIncomeOverviewItem(s.ReportId,
             s.Provider switch { TaxiIncomeProvider.Akarnet => "akarnet", TaxiIncomeProvider.Uber => "uber",
                 TaxiIncomeProvider.Bolt => "bolt", _ => "unknown" },
-            s.History switch
-            {
-                TaxiIncomeHistory.JournalEntryExists => "journal_history",
-                TaxiIncomeHistory.ReversalExists => "reversal_history",
-                TaxiIncomeHistory.ReplacementExists => "replacement_history",
-                TaxiIncomeHistory.LegacyOrConflicting => "legacy_review",
-                _ when s.Report is null => "source_review",
-                _ when overlap => "overlap_review",
-                _ => "payment_pending"
-            }, s.Report?.Amounts.GrossFare)).ToArray();
+            TaxiIncomeDecisionPolicy.OverviewCode(s,overlap), s.Report?.Amounts.GrossFare)).ToArray();
         return new(Array.AsReadOnly(items), overlap);
     }
 }

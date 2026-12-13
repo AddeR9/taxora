@@ -6,7 +6,7 @@ using Taxora.Domain.Accounting;
 
 namespace Taxora.Infrastructure.Persistence.Accounting;
 
-// One consistent snapshot for authorization, all three header kinds and lines.
+// One consistent snapshot for authorization, all header kinds and lines.
 // Read immutable journal data only; never join to mutable expense suggestions.
 public sealed class EfAccountingJournalReader(DbContextOptions<TaxoraDb> options) : IAccountingJournalReader
 {
@@ -55,6 +55,32 @@ public sealed class EfAccountingJournalReader(DbContextOptions<TaxoraDb> options
                 JOIN "JournalReversals" r ON r."OrganizationId" = p."OrganizationId" AND r."Id" = p."ReversalId"
                 JOIN "JournalEntries" j ON j."OrganizationId" = r."OrganizationId" AND j."Id" = r."OriginalEntryId"
                 WHERE p."OrganizationId" = {org} AND r."FiscalYear" = {year}
+                UNION ALL
+                SELECT t."Id",t."FiscalYearId",t."FiscalYear",t."Month",t."RegistrationNumber",
+                    0 AS "Kind",t."AccountingDate",t."AccountingDate",t."Description",tr."Reason",
+                    'taxi-income-settlement-v1'::text,t."DocumentId",t."DocumentRevision",t."RegisteredBy",t."RegisteredAt",
+                    NULL::uuid,NULL::bigint,tr."Id",tp."Id",t."Total",t."Total"
+                FROM "TaxiJournalEntries" t LEFT JOIN "TaxiJournalReversalEntries" tr
+                    ON tr."OrganizationId"=t."OrganizationId" AND tr."OriginalEntryId"=t."Id"
+                LEFT JOIN "TaxiJournalReplacementEntries" tp ON tp."OrganizationId"=t."OrganizationId" AND tp."OriginalEntryId"=t."Id"
+                WHERE t."OrganizationId"={org} AND t."FiscalYear"={year}
+                UNION ALL
+                SELECT tr."Id",tr."FiscalYearId",tr."FiscalYear",tr."Month",tr."RegistrationNumber",
+                    1 AS "Kind",tr."AccountingDate",tr."EconomicDate",t."Description",tr."Reason",
+                    'taxi-income-reversal-v1'::text,tr."DocumentId",tr."DocumentRevision",tr."RegisteredBy",tr."RegisteredAt",
+                    tr."OriginalEntryId",tr."OriginalRegistrationNumber",tr."Id",tp."Id",tr."Total",tr."Total"
+                FROM "TaxiJournalReversalEntries" tr JOIN "TaxiJournalEntries" t
+                    ON t."OrganizationId"=tr."OrganizationId" AND t."Id"=tr."OriginalEntryId"
+                LEFT JOIN "TaxiJournalReplacementEntries" tp ON tp."OrganizationId"=tr."OrganizationId" AND tp."ReversalId"=tr."Id"
+                WHERE tr."OrganizationId"={org} AND tr."FiscalYear"={year}
+                UNION ALL
+                SELECT tp."Id",tp."FiscalYearId",tp."FiscalYear",tp."Month",tp."RegistrationNumber",
+                    2 AS "Kind",tp."AccountingDate",tp."EconomicDate",t."Description",tp."Reason",
+                    'taxi-income-replacement-v1'::text,tp."DocumentId",tp."DocumentRevision",tp."RegisteredBy",tp."RegisteredAt",
+                    tp."OriginalEntryId",tp."OriginalRegistrationNumber",tp."ReversalId",tp."Id",tp."Total",tp."Total"
+                FROM "TaxiJournalReplacementEntries" tp JOIN "TaxiJournalEntries" t
+                    ON t."OrganizationId"=tp."OrganizationId" AND t."Id"=tp."OriginalEntryId"
+                WHERE tp."OrganizationId"={org} AND tp."FiscalYear"={year}
             ) AS entries
             WHERE ({month} = 0 OR entries."Month" = {month})
                 AND entries."RegistrationNumber" > {after}
@@ -71,7 +97,7 @@ public sealed class EfAccountingJournalReader(DbContextOptions<TaxoraDb> options
                 Array.Empty<AccountingJournalEntry>(), null));
         }
 
-        // All three kinds use globally distinct journal IDs. Limit line reads to
+        // All kinds use globally distinct journal IDs. Limit line reads to
         // this bounded page and the authorized organization.
         var ids = headers.Select(h => h.Id).ToArray();
         var rows = await db.Database.SqlQuery<LineRow>($"""
@@ -86,6 +112,15 @@ public sealed class EfAccountingJournalReader(DbContextOptions<TaxoraDb> options
             SELECT "JournalReplacementId", "LineNumber", "Account", "Side", "Amount"
             FROM "JournalReplacementLines"
             WHERE "OrganizationId" = {org} AND "JournalReplacementId" = ANY ({ids})
+            UNION ALL
+            SELECT "EntryId","LineNumber","Account","Side","Amount" FROM "TaxiJournalEntryLines"
+            WHERE "OrganizationId"={org} AND "EntryId"=ANY({ids})
+            UNION ALL
+            SELECT "EntryId","LineNumber","Account","Side","Amount" FROM "TaxiJournalReversalLines"
+            WHERE "OrganizationId"={org} AND "EntryId"=ANY({ids})
+            UNION ALL
+            SELECT "EntryId","LineNumber","Account","Side","Amount" FROM "TaxiJournalReplacementLines"
+            WHERE "OrganizationId"={org} AND "EntryId"=ANY({ids})
             """).ToListAsync(ct);
 
         var byEntry = rows.ToLookup(l => l.EntryId);

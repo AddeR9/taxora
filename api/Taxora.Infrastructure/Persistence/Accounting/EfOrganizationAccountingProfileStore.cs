@@ -51,7 +51,10 @@ public sealed class EfOrganizationAccountingProfileStore(DbContextOptions<Taxora
                 return new(AccountingProfileError.None,ToDomain(previous,year.Year));
             }
             if (await db.FiscalPeriods.AnyAsync(p=>p.OrganizationId==org && p.FiscalYearId==yearId && p.LockedAt!=null,ct) ||
-                await db.JournalEntries.AnyAsync(j=>j.OrganizationId==org && j.FiscalYearId==yearId,ct))
+                await db.JournalEntries.AnyAsync(j=>j.OrganizationId==org && j.FiscalYearId==yearId,ct) ||
+                await db.Database.SqlQuery<bool>($"""
+                    SELECT EXISTS(SELECT 1 FROM "TaxiJournalSettlements" WHERE "OrganizationId"={org} AND "FiscalYearId"={yearId}) AS "Value"
+                    """).SingleAsync(ct))
                 return new(AccountingProfileError.PeriodUnavailable);
             var at=AccountingWorkspaceMapper.UtcMicroseconds(now);
             if (previous is not null && previous.AttestedAt>at) return new(AccountingProfileError.Conflict);
