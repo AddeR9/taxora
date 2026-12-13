@@ -51,10 +51,15 @@ public sealed class TaxiIncomeOverviewSource(TaxoraDb db, IWebHostEnvironment en
             SELECT DISTINCT "DocumentId" AS "Value" FROM "TaxiJournalReversalEntries"
             WHERE "OrganizationId"={org} AND "DocumentId"=ANY({ids})
             """).ToListAsync(ct);
+        var taxiReplacements = await db.Database.SqlQuery<Guid>($"""
+            SELECT DISTINCT "DocumentId" AS "Value" FROM "TaxiJournalReplacementEntries"
+            WHERE "OrganizationId"={org} AND "DocumentId"=ANY({ids})
+            """).ToListAsync(ct);
         TaxiIncomeHistory History(Guid id, bool legacy)
         {
             if(taxiHistory.Contains(id)) return legacy || journal.Any(j=>j.DocumentId==id)
-                ? TaxiIncomeHistory.LegacyOrConflicting : taxiReversals.Contains(id)
+                ? TaxiIncomeHistory.LegacyOrConflicting : taxiReplacements.Contains(id)
+                    ? TaxiIncomeHistory.ReplacementExists : taxiReversals.Contains(id)
                     ? TaxiIncomeHistory.ReversalExists : TaxiIncomeHistory.JournalEntryExists;
             var entries = journal.Where(j => j.DocumentId == id).ToArray();
             if (entries.Length > 1) return TaxiIncomeHistory.LegacyOrConflicting;

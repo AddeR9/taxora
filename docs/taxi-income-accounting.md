@@ -188,3 +188,19 @@ a reviewed replacement/reassignment workflow exists. This deliberately does not
 solve corrected provider evidence, cross-period VAT corrections or replacement
 of a real bank receipt. No endpoint, automation or new UI button activates it.
 Both migrations remain unapplied in staging and need explicit rollout review.
+
+## Account-only replacement (migration 57)
+
+Internal ReplaceTaxiJournal admits exactly one complete replacement after a
+full reversal, limited to verified changed sales/fee account mappings with
+identical original economic amounts, dates, VAT, clearing account and bank
+movement. The explicit correction date stays in the same open month. It
+rechecks source overlap and the consumed bank evidence; no new payment is
+created and the reservation cannot be released. The original, reversal and
+replacement have linked immutable entries in the shared sequence. The
+unresolved-reversal period guard is cleared only by a successful replacement;
+this is not a statutory close or general reconciliation guarantee. Tests
+verify the original expense, all nine taxi journal entries, exact net account
+balances, one concurrent winner and the period lock. No production caller,
+HTTP endpoint or automatic booking. Corrected amounts, VAT, evidence, bank
+reassignment and subsequent corrections of a replacement remain unsupported.

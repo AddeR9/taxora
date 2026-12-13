@@ -59,18 +59,28 @@ public sealed class EfAccountingJournalReader(DbContextOptions<TaxoraDb> options
                 SELECT t."Id",t."FiscalYearId",t."FiscalYear",t."Month",t."RegistrationNumber",
                     0 AS "Kind",t."AccountingDate",t."AccountingDate",t."Description",tr."Reason",
                     'taxi-income-settlement-v1'::text,t."DocumentId",t."DocumentRevision",t."RegisteredBy",t."RegisteredAt",
-                    NULL::uuid,NULL::bigint,tr."Id",NULL::uuid,t."Total",t."Total"
+                    NULL::uuid,NULL::bigint,tr."Id",tp."Id",t."Total",t."Total"
                 FROM "TaxiJournalEntries" t LEFT JOIN "TaxiJournalReversalEntries" tr
                     ON tr."OrganizationId"=t."OrganizationId" AND tr."OriginalEntryId"=t."Id"
+                LEFT JOIN "TaxiJournalReplacementEntries" tp ON tp."OrganizationId"=t."OrganizationId" AND tp."OriginalEntryId"=t."Id"
                 WHERE t."OrganizationId"={org} AND t."FiscalYear"={year}
                 UNION ALL
                 SELECT tr."Id",tr."FiscalYearId",tr."FiscalYear",tr."Month",tr."RegistrationNumber",
                     1 AS "Kind",tr."AccountingDate",tr."EconomicDate",t."Description",tr."Reason",
                     'taxi-income-reversal-v1'::text,tr."DocumentId",tr."DocumentRevision",tr."RegisteredBy",tr."RegisteredAt",
-                    tr."OriginalEntryId",tr."OriginalRegistrationNumber",tr."Id",NULL::uuid,tr."Total",tr."Total"
+                    tr."OriginalEntryId",tr."OriginalRegistrationNumber",tr."Id",tp."Id",tr."Total",tr."Total"
                 FROM "TaxiJournalReversalEntries" tr JOIN "TaxiJournalEntries" t
                     ON t."OrganizationId"=tr."OrganizationId" AND t."Id"=tr."OriginalEntryId"
+                LEFT JOIN "TaxiJournalReplacementEntries" tp ON tp."OrganizationId"=tr."OrganizationId" AND tp."ReversalId"=tr."Id"
                 WHERE tr."OrganizationId"={org} AND tr."FiscalYear"={year}
+                UNION ALL
+                SELECT tp."Id",tp."FiscalYearId",tp."FiscalYear",tp."Month",tp."RegistrationNumber",
+                    2 AS "Kind",tp."AccountingDate",tp."EconomicDate",t."Description",tp."Reason",
+                    'taxi-income-replacement-v1'::text,tp."DocumentId",tp."DocumentRevision",tp."RegisteredBy",tp."RegisteredAt",
+                    tp."OriginalEntryId",tp."OriginalRegistrationNumber",tp."ReversalId",tp."Id",tp."Total",tp."Total"
+                FROM "TaxiJournalReplacementEntries" tp JOIN "TaxiJournalEntries" t
+                    ON t."OrganizationId"=tp."OrganizationId" AND t."Id"=tp."OriginalEntryId"
+                WHERE tp."OrganizationId"={org} AND tp."FiscalYear"={year}
             ) AS entries
             WHERE ({month} = 0 OR entries."Month" = {month})
                 AND entries."RegistrationNumber" > {after}
@@ -107,6 +117,9 @@ public sealed class EfAccountingJournalReader(DbContextOptions<TaxoraDb> options
             WHERE "OrganizationId"={org} AND "EntryId"=ANY({ids})
             UNION ALL
             SELECT "EntryId","LineNumber","Account","Side","Amount" FROM "TaxiJournalReversalLines"
+            WHERE "OrganizationId"={org} AND "EntryId"=ANY({ids})
+            UNION ALL
+            SELECT "EntryId","LineNumber","Account","Side","Amount" FROM "TaxiJournalReplacementLines"
             WHERE "OrganizationId"={org} AND "EntryId"=ANY({ids})
             """).ToListAsync(ct);
 

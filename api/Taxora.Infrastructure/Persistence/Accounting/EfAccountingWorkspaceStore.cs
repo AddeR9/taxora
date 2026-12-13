@@ -40,8 +40,9 @@ public sealed class EfAccountingWorkspaceStore(DbContextOptions<TaxoraDb> option
             if (period.Revision != request.ExpectedRevision) return new(AccountingWorkspaceError.StaleRevision);
             if (period.IsLocked) return new(AccountingWorkspaceError.PeriodLocked);
             if (await db.Database.SqlQuery<bool>($"""
-                SELECT EXISTS(SELECT 1 FROM "TaxiJournalReversals" WHERE "OrganizationId"={request.OrganizationId}
-                    AND "FiscalYearId"={request.FiscalYearId} AND "Month"={request.Month}) AS "Value"
+                SELECT EXISTS(SELECT 1 FROM "TaxiJournalReversals" r WHERE r."OrganizationId"={request.OrganizationId}
+                    AND r."FiscalYearId"={request.FiscalYearId} AND r."Month"={request.Month}
+                    AND NOT EXISTS(SELECT 1 FROM "TaxiJournalReplacements" p WHERE p."ReservationId"=r."ReservationId")) AS "Value"
                 """).SingleAsync(ct)) return new(AccountingWorkspaceError.Conflict);
             // Internal working lock only. No claim that all evidence or statutory
             // closing requirements are complete. Not exposed to portal users.

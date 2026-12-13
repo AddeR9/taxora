@@ -149,6 +149,41 @@ internal static class TaxiJournalRegistrationChecks
         Check((await new AccountingWorkspace(new EfAccountingWorkspaceStore(options),clock)
             .LockPeriodAsync(new(org,owner,year,date.Month,revision,Guid.NewGuid(),true),ct)).Error==
             AccountingWorkspaceError.Conflict,"unresolved correction prevents period lock");
-        Console.WriteLine("Taxi journal registration, shared reader and full reversal checks passed.");
+        var replacement=new ReplaceTaxiJournalRequest(org,owner,reservation,Guid.NewGuid(),Guid.NewGuid(),Guid.NewGuid(),
+            revision,date,"3043","6040",true);
+        var replacer=new ReplaceTaxiJournal(new EfTaxiJournalReplacementStore(options),clock);
+        Check((await replacer.ExecuteAsync(replacement with {ConfirmedAccountsAndUnchangedFacts=false},ct)).Error==
+            JournalCorrectionError.InvalidRequest,"replacement needs verified accounts and unchanged facts");
+        Check((await replacer.ExecuteAsync(replacement with {OrganizationId=Guid.NewGuid()},ct)).Error==
+            JournalCorrectionError.NotAuthorized,"cross tenant replacement blocked");
+        Check((await replacer.ExecuteAsync(replacement with {ExpectedPeriodRevision=Guid.NewGuid()},ct)).Error==
+            JournalCorrectionError.StaleRevision,"replacement stale period blocked");
+        Check((await replacer.ExecuteAsync(replacement with {FeeAccount="6050"},ct)).Error==
+            JournalCorrectionError.UnsupportedCorrection,"no-op replacement blocked");
+        Check((await replacer.ExecuteAsync(replacement with {FeeAccount="2641"},ct)).Error==
+            JournalCorrectionError.InvalidRequest,"VAT account cannot replace fee expense");
+        var replacements=await Task.WhenAll(replacer.ExecuteAsync(replacement,ct),replacer.ExecuteAsync(replacement,ct));
+        Check(replacements.Count(x=>x.Error==JournalCorrectionError.None)==1 &&
+            replacements.Single(x=>x.Error==JournalCorrectionError.None).RegistrationNumbers!.SequenceEqual(new long[]{8,9,10}),
+            "atomic replacement continues shared numbering once");
+        var replaced=await new GetAccountingJournal(new EfAccountingJournalReader(options)).ExecuteAsync(new(org,owner,date.Year,date.Month),ct);
+        Check(replaced.Error==AccountingJournalError.None && replaced.Page!.Entries.Count==10,"replacement and entire history visible");
+        var replacementEntries=replaced.Page!.Entries.Where(e=>e.Kind==JournalEntryKind.Replacement).ToArray();
+        Check(replacementEntries.Length==3 && replacementEntries.All(e=>replaced.Page.Entries.Any(o=>
+            o.Kind==JournalEntryKind.Original && o.Id==e.OriginalEntryId && o.ReplacementId==e.Id && o.ReversalId==e.ReversalId) &&
+            replaced.Page.Entries.Any(o=>o.Kind==JournalEntryKind.Reversal && o.Id==e.ReversalId && o.ReplacementId==e.Id)),
+            "replacement linked to both original and reversal");
+        var net=replaced.Page.Entries.Where(e=>e.DocumentId==origin.ReportId).SelectMany(e=>e.Lines)
+            .GroupBy(l=>l.Account).ToDictionary(g=>g.Key,g=>g.Sum(l=>l.Debit-l.Credit));
+        Check(net["1580"]==0m && net["1931"]==810m && net["2631"]==-60m && net["2641"]==50m &&
+            net["3043"]==-1000m && net["6050"]==0m && net["6040"]==200m,
+            "only corrected expense account changes, bank and VAT preserved");
+        Check((await reserve.ReleaseAsync(new(org,owner,reservation),ct)).Error==TaxiPayoutReservationError.Conflict,
+            "replacement does not release consumed bank evidence");
+        Check((await replacer.ExecuteAsync(replacement,ct)).Error==JournalCorrectionError.Conflict,"replacement retry cannot duplicate");
+        Check((await new AccountingWorkspace(new EfAccountingWorkspaceStore(options),clock)
+            .LockPeriodAsync(new(org,owner,year,date.Month,revision,Guid.NewGuid(),true),ct)).Error==
+            AccountingWorkspaceError.None,"resolved correction no longer blocks internal period lock");
+        Console.WriteLine("Taxi journal registration, shared reader, reversal and account replacement checks passed.");
     }
 }
