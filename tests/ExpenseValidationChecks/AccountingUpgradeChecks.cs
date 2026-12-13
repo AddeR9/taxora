@@ -78,6 +78,11 @@ internal static class AccountingUpgradeChecks
             seed.AccountingDocuments.AddRange(Doc(docA,revA),Doc(docB,revB));
             seed.BankImportAccounts.Add(bank);
             await seed.SaveChangesAsync(ct);
+            Check(applied.Contains("20261201090000_SharedMerchantKnowledge"),"historical shared merchant migration recognized");
+            await seed.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO "SharedMerchantVersions" ("Alias","Category","Version","Active","ActorId")
+                VALUES ({"SYNTHETIC UPGRADE MERCHANT"},{"fuel"},1,true,{owner})
+                """,ct);
         }
         var workspace=new AccountingWorkspace(new EfAccountingWorkspaceStore(options),clock);
         Check((await workspace.OpenYearAsync(new(org,owner,year,date.Year,true),ct)).Error==
@@ -119,6 +124,12 @@ internal static class AccountingUpgradeChecks
                 await db.OrganizationMembers.AnyAsync(m=>m.OrganizationId==org && m.UserId==owner && m.Role=="owner",ct) &&
                 await db.BankImportAccounts.AnyAsync(a=>a.Id==bank.Id && a.Kind=="business",ct),
                 "existing documents, active settlements, owner and bank account survive");
+            var merchantRows=await db.Database.SqlQuery<int>($"""
+                SELECT count(*)::integer AS "Value" FROM "SharedMerchantVersions"
+                WHERE "Alias"={"SYNTHETIC UPGRADE MERCHANT"} AND "Category"={"fuel"}
+                  AND "Version"=1 AND "Active" AND "ActorId"={owner}
+                """).SingleAsync(ct);
+            Check(merchantRows==1,"historical shared merchant knowledge survives accounting upgrade");
             Check(!await db.OrganizationAccountingProfiles.AnyAsync(p=>p.OrganizationId==org,ct) &&
                 !await db.BankLedgerMappings.AnyAsync(p=>p.OrganizationId==org,ct),
                 "upgrade never invents settings");
