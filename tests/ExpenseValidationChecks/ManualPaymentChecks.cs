@@ -499,6 +499,70 @@ internal static class ManualPaymentChecks
             "standalone reversal uses shared sequence");
         await AccountingJournalReadChecks.RunAsync(options,org,owner,viewer,journalYearId,Today,
             thirdJournal.JournalEntryId,journalCorrection.ReversalId,replacement.ReplacementId);
+        // Atomic bridge from confirmed payment to event, proposal and journal.
+        var bridgeDoc=Guid.NewGuid();
+        var bridgeRevision=Guid.NewGuid();
+        await using(var seed=new TaxoraDb(options))
+        {
+            seed.AccountingDocuments.Add(BatchDoc(bridgeDoc,bridgeRevision));
+            await seed.SaveChangesAsync();
+        }
+        var bridgePayment=req with {DocumentId=bridgeDoc,DocumentRevision=bridgeRevision,
+            PaymentId=Guid.NewGuid(),AllocationId=Guid.NewGuid(),PaymentDate=Today};
+        Check((await Register(bridgePayment)).Error==ManualPaymentError.None,"bridge payment confirmed independently");
+        var bridge=new BookCashExpense(new EfCashExpenseBookingStore(options),TimeProvider.System);
+        var bridgeRegistration=new RegisterJournalEntryRequest(org,owner,Guid.NewGuid(),Guid.NewGuid(),
+            bridgeRevision,journalPeriod.Revision,Guid.NewGuid(),"Atomic workshop expense","1930",20m,true,true,true,true);
+        var bridgeRequest=new BookCashExpenseRequest(bridgeRegistration,bridgeDoc,bridgePayment.AllocationId,
+            bridgePayment.PaymentId,journalYearId,Today,100m,"5613");
+        Task<JournalRegistrationResult> BookBridge(BookCashExpenseRequest r) =>
+            bridge.ExecuteAsync(r,CancellationToken.None);
+        Check((await BookBridge(bridgeRequest with {Registration=bridgeRegistration with {Confirmed=false}})).Error==
+            JournalRegistrationError.InvalidRequest,"bridge requires explicit booking confirmation");
+        Check((await BookBridge(bridgeRequest with {Registration=bridgeRegistration with {ActorId=viewer}})).Error==
+            JournalRegistrationError.NotAuthorized,"viewer cannot book confirmed payment");
+        Check((await BookBridge(bridgeRequest with {ExpectedGross=101m})).Error==
+            JournalRegistrationError.StaleRevision,"bridge gross must match confirmed evidence");
+        Check((await BookBridge(bridgeRequest with {ExpectedExpenseAccount="5611"})).Error==
+            JournalRegistrationError.StaleRevision,"bridge category must match current evidence");
+        Check((await BookBridge(bridgeRequest with {ExpectedPaymentDate=Today.AddDays(-1)})).Error==
+            JournalRegistrationError.StaleRevision,"bridge payment date must match confirmed evidence");
+        Check((await BookBridge(bridgeRequest with {Registration=bridgeRegistration with {ExpectedPeriodRevision=Guid.NewGuid()}})).Error==
+            JournalRegistrationError.StaleRevision,"bridge requires current period");
+        Check((await BookBridge(bridgeRequest with {Registration=bridgeRegistration with {DeductibleVat=21m}})).Error==
+            JournalRegistrationError.UnsupportedEvidence,"bridge rejects excess deductible VAT");
+        // Existing journal identity is rejected after provisional event/proposal
+        // writes. Neither intermediate record may survive the transaction.
+        Check((await BookBridge(bridgeRequest with {Registration=bridgeRegistration with {JournalEntryId=journalRows[0].Id}})).Error==
+            JournalRegistrationError.AlreadyRegistered,"late admission failure rolls back bridge");
+        Check(!await read.AccountingEvents.AnyAsync(e=>e.AllocationId==bridgePayment.AllocationId) &&
+            !await read.PostingProposals.AnyAsync(p=>p.Id==bridgeRegistration.PostingId) &&
+            !await read.JournalEntries.AnyAsync(j=>j.DocumentId==bridgeDoc) &&
+            await read.PaymentAllocations.AnyAsync(a=>a.Id==bridgePayment.AllocationId && a.ReleasedAt==null),
+            "failed bridge leaves original payment but no recognition");
+        var competitor=bridgeRequest with {Registration=bridgeRegistration with {
+            EventId=Guid.NewGuid(),PostingId=Guid.NewGuid(),JournalEntryId=Guid.NewGuid()}};
+        var bridgeAttempts=await Task.WhenAll(BookBridge(bridgeRequest),BookBridge(competitor));
+        Check(bridgeAttempts.Count(r=>r.Error==JournalRegistrationError.None)==1 &&
+            bridgeAttempts.Where(r=>r.Error!=JournalRegistrationError.None).All(r=>
+                r.Error is JournalRegistrationError.Conflict or JournalRegistrationError.AlreadyRegistered),
+            "concurrent bridge creates exactly one journal entry");
+        var bridgeBooked=bridgeAttempts.Single(r=>r.Error==JournalRegistrationError.None);
+        Check(bridgeBooked.RegistrationNumber==8 &&
+            await read.AccountingEvents.CountAsync(e=>e.AllocationId==bridgePayment.AllocationId)==1 &&
+            await read.PostingProposals.CountAsync(p=>p.Id==bridgeRegistration.PostingId ||
+                p.Id==competitor.Registration.PostingId)==1 &&
+            await read.JournalEntries.CountAsync(j=>j.DocumentId==bridgeDoc)==1 &&
+            await read.Payments.CountAsync(p=>p.Id==bridgePayment.PaymentId)==1,
+            "atomic bridge preserves evidence and consumes one registration number");
+        Check((await BookBridge(bridgeRequest)).Error==JournalRegistrationError.AlreadyRegistered,
+            "retry cannot create duplicate recognition");
+        var bridgeRead=await new GetAccountingJournal(new EfAccountingJournalReader(options))
+            .ExecuteAsync(new(org,owner,Today.Year,Today.Month,AfterRegistrationNumber:7),CancellationToken.None);
+        Check(bridgeRead.Error==AccountingJournalError.None && bridgeRead.Page!.Entries.Count==1 &&
+            bridgeRead.Page.Entries[0].Id==bridgeBooked.Id && bridgeRead.Page.Entries[0].DocumentId==bridgeDoc &&
+            bridgeRead.Page.Entries[0].TotalDebit==100m &&
+            bridgeRead.Page.Entries[0].Lines[0].Account=="5613","atomic bridge is immediately visible in definitive journal");
         var proposalId=Guid.NewGuid();
         var proposalRev=Guid.NewGuid();
         var missingId=Guid.NewGuid();
