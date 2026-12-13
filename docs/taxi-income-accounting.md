@@ -1,0 +1,150 @@
+# Taxi income accounting — pilot boundary
+
+## Implemented
+
+- Existing Åkarnet source reader and stored Uber/Bolt parser results feed an
+  organization-scoped read-only Application overview. The Åkarnet reader
+  verifies original bytes; platform JSON is previously extracted report data,
+  not a reverified original or payment source.
+- Missing, excluded, malformed, duplicate and overlapping sources cannot be
+  treated as recognized revenue. Multiple sources in a selected month are
+  shown separately; no complete sales total is inferred. Existing document
+  removal/undo controls remain the human override; no extra confirmation.
+- The overview checks existing journal entries and reversal/replacement history
+  by source ID and flags legacy postings. This is history awareness, not new
+  journal admission, and does not prove that all recognized events were found.
+- Pure event-level policies preview direct Swedish passenger fares (6% output
+  VAT), intermediary collection into a verified clearing account, a verified
+  domestic fully deductible fee offset (25% VAT) and a payout transfer. All
+  require independent scoped evidence, no prior recognition and an open
+  period. The event date is not inferred from the report month or payout.
+- Exact-reference, amount and bounded-date payout matching policy requires an
+  independently verified settlement and available business bank credit. It
+  does not infer a payout from a monthly summary, or create a bank link. A batch
+  matcher suppresses competing settlements for a single credit. A narrow full
+  clearing plan verifies collection = fee + payout, distinct event IDs, bank
+  credit date and a zero clearing balance. Cross-year previews require explicit
+  year-end evidence. The plan is still advisory and requires atomic reservation
+  before registration.
+- The month accordion has an optional, read-only status panel. It is gated by
+  CashAccounting:TaxiIncomeReadEnabled (default off), Staging:PreviewPassword,
+  and CashAccounting:PreviewOrganizationId. No writer is registered.
+
+## Open boundaries before financial activation
+
+The current monthly files do not establish event-level collection timestamps,
+payout references, platform fee invoices, offsets, coverage or prior
+recognition across providers. Trusted production adapters for those facts,
+bank-credit reservation across competing settlements and the event identity
+ledger are still required. The preview/matching policies are tested in isolation
+and are not called by the monthly read adapter. Actual platform fee VAT may
+involve foreign/reverse-charge treatment; the domestic fee example is not an
+assumption about Uber/Bolt. Mixed receipts, tips, incentives, BOM, refunds,
+partial payments, year-end and currency conversion are outside this first
+preview scope.
+
+Existing JournalEntry/AccountingEvent admission is one gross settlement of one
+document allocation and expense-oriented. It cannot safely register these
+multi-event flows or reuse the expense-only replacement path. A separate
+explicit journal admission design, append-only reversal/replacement policy,
+atomic unique recognition and persistence integration are required before
+posting. The read-only overview deliberately offers no book/confirm button.
+No migrations, writes, posting flags, existing monthly totals or production
+deployment changes in this pilot.
+
+Official tax guidance:
+- Skatteverket: https://www.skatteverket.se/foretag/moms/momssatser.4.58d555751259e4d66168000409.html
+- BFN: https://www.bfn.se/redovisningsregler/vagledningar/
+
+## Bank credit adapter
+
+The internal FindTaxiPayouts use case reads real imported bank credits through
+EfTaxiPayoutBankSource, scoped to a member organization and a bounded consistent
+snapshot. It checks active links, prior bank settlement claims and any review;
+no claim is overwritten. A complete exact bank description may only be compared
+to an independently established expected reference. No expected references
+are currently derived from monthly reports. Mapped accounts 1930–1939 are
+preserved and the clearing plan rejects a different payout account. Unknown
+mapping, competing rows and oversized snapshots are not auto-selected.
+No HTTP route calls this internal use case yet; a provider settlement evidence
+adapter and atomic reservations are still required. Fake-source checks cover
+scope, mapping, ambiguity and malformed snapshots; live PostgreSQL behavior
+has not yet been verified for this adapter.
+
+## Stable event identity persistence
+
+Migration 20261213180000_TaxiIncomeIdentities creates an empty immutable registry
+for stable provider event identities. Uniqueness is scoped to organization,
+provider, provider account, event kind and external event key, independent of
+file revision and month. Internal serializable batch reservation validates
+owner scope and current source revision. Same-source/evidence retries return
+the stored identity; changed evidence blocks the batch pending an audited
+supersession design. Database triggers prevent mutation, enforce owner/source
+scope and reject stale source inserts. Keys are opaque printable ASCII; provider
+adapters must supply real canonical identities, never hashes of date/amount or
+monthly reports. No automatic backfill, HTTP route, runtime caller, journal entry
+or bank reservation is introduced. This registry does not establish recognition
+or cross-provider overlap. Its migration and concurrency checks run only
+in the existing disposable populated-upgrade CI database. The old staging
+migration allowlist is intentionally unchanged; a separate reviewed rollout
+is required before applying this migration to staging.
+
+## Payout reservation boundary
+
+Migration 20261213190000_TaxiPayoutReservations introduces an owner-scoped,
+releasable pre-posting reservation. The database binds a stored payout event
+identity to exactly one positive business bank credit, current report revision,
+exact expected reference, amount, date window and saved bank mapping. Active
+identity and bank transaction uniqueness are enforced by partial indexes;
+release preserves history. The bank reader suppresses active reservations.
+Legacy bank review/link/settlement inserts are guarded on positive credits.
+The internal store does not register journal entries. A trusted provider
+adapter must still establish the expectation, event identity and all competing
+settlements. Reservation is not evidence that the underlying fare or fee is
+recognized; the current monthly report parsers cannot establish that. No API,
+background worker, or automatic booking path calls the store. A future journal
+admission must prohibit release after consumption and atomically consume the
+reservation in the same transaction. Both new migrations require reviewed rollout.
+
+## Current bank evidence and journal draft orchestration
+
+EfTaxiPayoutEvidenceReader checks the active reservation, current provider
+identity/revision, full matching bank window, account mapping and prior bank
+claims in one repeatable-read snapshot. A released or newly ambiguous bank
+credit never supplies evidence. The internal PrepareTaxiSettlement use case
+combines independently supplied event-level provider facts with this bank
+snapshot, persisted event identities, current cash/VAT profile and fiscal
+periods, producing event-level balanced journal drafts only. Existing legacy
+journal or source posting history blocks this pilot. Cross-year settlement
+preparation is deliberately excluded. No API accepts the event facts. No
+provider adapter currently supplies verified collection/fee/overlap facts;
+no draft is a durable posting or permission to register. The actual journal
+still requires a generalized admission and correction model sharing the
+existing registration sequence. Do not synthesize expense allocations to
+bypass that model. PostgreSQL checks cover bank evidence, release and later
+ambiguous import; orchestration uses synthetic trusted facts in tests.
+
+## Staging rollout for migrations 53–54
+
+This is a manual, operator-controlled rollout, not automatic startup migration.
+The staging API follows develop; it may deploy as soon as the PR is merged.
+Keep the API in its existing staging-only accounting maintenance mode and stop
+any other writers before changing schema. Take and verify a fresh database
+backup after quiescence. Use the exact reviewed feature or merge commit for
+both the migration inventory and the one-shot migrator. Confirm that inventory
+reports applied=52, pending=2, exact_prefix=True, with precisely the two taxi
+income migrations, and the historical merchant schema is valid.
+
+New explicit command: dotnet Taxora.Api.dll --staging-taxi-income-migrate
+Requires CashAccounting__AllowStagingTaxiIncomeUpgrade=true and the existing
+exact staging environment ID. It refuses any other migration baseline or
+pending list, and checks all 54 migrations afterward. The existing upgrade
+flag and earlier maintenance command do not authorize this upgrade.
+If migration fails or only one migration applies, do not bypass the guard
+with a general migrator; inspect the actual history and review a recovery plan.
+After success, disable the new opt-in and rerun --migration-inventory. Restore
+the API only after checking applied=54, pending=0 and the desired commit.
+Keep payment writes and taxi income read pilot settings disabled unless
+separately approved; no financial journal writer is enabled by these migrations.
+Verify health, monthly overview, existing expense workflow and journal read
+with the designated staging test organization. Never reset customer data.

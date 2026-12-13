@@ -49,6 +49,62 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
             b.HasIndex("OrganizationId", "DocumentId", "DocumentRevision", "Direction").HasDatabaseName("IX_ManualPaymentSources_Document");
             b.ToTable("ManualPaymentSources", t => t.HasCheckConstraint("CK_ManualPaymentSources_Direction", "\"Direction\" = 0"));
         });
+        modelBuilder.Entity<TaxiPayoutReservationRecord>(b =>
+        {
+            b.Property<Guid>("Id").ValueGeneratedNever().HasColumnType("uuid");
+            b.Property<Guid>("OrganizationId").HasColumnType("uuid");
+            b.Property<Guid>("IdentityId").HasColumnType("uuid");
+            b.Property<Guid>("TransactionId").HasColumnType("uuid");
+            b.Property<Guid>("MappingId").HasColumnType("uuid");
+            b.Property<decimal>("Amount").HasColumnType("numeric");
+            b.Property<DateOnly>("BookingDate").HasColumnType("date");
+            b.Property<DateOnly>("Earliest").HasColumnType("date");
+            b.Property<DateOnly>("Latest").HasColumnType("date");
+            b.Property<string>("Reference").IsRequired().HasMaxLength(500).HasColumnType("character varying(500)").UseCollation("C");
+            b.Property<Guid>("ReservedBy").HasColumnType("uuid");
+            b.Property<DateTimeOffset>("ReservedAt").HasColumnType("timestamp with time zone");
+            b.Property<Guid?>("ReleasedBy").HasColumnType("uuid");
+            b.Property<DateTimeOffset?>("ReleasedAt").HasColumnType("timestamp with time zone");
+            b.HasKey("Id");
+            b.HasIndex("IdentityId").IsUnique().HasFilter("\"ReleasedAt\" IS NULL").HasDatabaseName("IX_TaxiPayoutReservations_Identity");
+            b.HasIndex("TransactionId").IsUnique().HasFilter("\"ReleasedAt\" IS NULL").HasDatabaseName("IX_TaxiPayoutReservations_Transaction");
+            b.HasIndex("OrganizationId").HasDatabaseName("IX_TaxiPayoutReservations_Organization");
+            b.HasIndex("MappingId").HasDatabaseName("IX_TaxiPayoutReservations_Mapping");
+            b.HasIndex("ReservedBy").HasDatabaseName("IX_TaxiPayoutReservations_Actor");
+            b.HasIndex("ReleasedBy").HasDatabaseName("IX_TaxiPayoutReservations_ReleaseActor");
+            b.ToTable("TaxiPayoutReservations",t=>
+            {
+                t.HasCheckConstraint("CK_TaxiPayoutReservations_Identity","\"Id\" <> '00000000-0000-0000-0000-000000000000'");
+                t.HasCheckConstraint("CK_TaxiPayoutReservations_Amount","\"Amount\" > 0 AND \"Amount\" <= 9999999999999999.99 AND \"Amount\" = trunc(\"Amount\",2)");
+                t.HasCheckConstraint("CK_TaxiPayoutReservations_Date","\"Earliest\" > DATE '0001-01-01' AND \"Latest\" - \"Earliest\" BETWEEN 0 AND 31 AND \"BookingDate\" BETWEEN \"Earliest\" AND \"Latest\"");
+                t.HasCheckConstraint("CK_TaxiPayoutReservations_Reference","length(btrim(\"Reference\")) > 0");
+                t.HasCheckConstraint("CK_TaxiPayoutReservations_Release","(\"ReleasedBy\" IS NULL AND \"ReleasedAt\" IS NULL) OR (\"ReleasedBy\" IS NOT NULL AND \"ReleasedAt\" IS NOT NULL AND \"ReleasedAt\" >= \"ReservedAt\")");
+            });
+        });
+        modelBuilder.Entity<TaxiIncomeIdentityRecord>(b =>
+        {
+            b.Property<Guid>("Id").ValueGeneratedNever().HasColumnType("uuid");
+            b.Property<Guid>("OrganizationId").HasColumnType("uuid");
+            b.Property<int>("Provider").HasColumnType("integer");
+            b.Property<string>("ProviderAccountKey").IsRequired().HasMaxLength(200).HasColumnType("character varying(200)").UseCollation("C");
+            b.Property<int>("Kind").HasColumnType("integer");
+            b.Property<string>("ExternalEventKey").IsRequired().HasMaxLength(200).HasColumnType("character varying(200)").UseCollation("C");
+            b.Property<Guid>("ReportId").HasColumnType("uuid");
+            b.Property<Guid>("SourceRevision").HasColumnType("uuid");
+            b.Property<Guid>("EvidenceId").HasColumnType("uuid");
+            b.Property<Guid>("ReservedBy").HasColumnType("uuid");
+            b.Property<DateTimeOffset>("ReservedAt").HasColumnType("timestamp with time zone");
+            b.HasKey("Id");
+            b.HasIndex("ReservedBy");
+            b.HasIndex("OrganizationId","Provider","ProviderAccountKey","Kind","ExternalEventKey").IsUnique().HasDatabaseName("IX_TaxiIncomeIdentities_ProviderEvent");
+            b.ToTable("TaxiIncomeIdentities", t =>
+            {
+                t.HasCheckConstraint("CK_TaxiIncomeIdentities_Identity", "\"Id\" <> '00000000-0000-0000-0000-000000000000' AND \"ReportId\" <> '00000000-0000-0000-0000-000000000000' AND \"SourceRevision\" <> '00000000-0000-0000-0000-000000000000' AND \"EvidenceId\" <> '00000000-0000-0000-0000-000000000000'");
+                t.HasCheckConstraint("CK_TaxiIncomeIdentities_Keys", "\"ProviderAccountKey\" COLLATE \"C\" ~ '^[!-~]{1,200}$' AND \"ExternalEventKey\" COLLATE \"C\" ~ '^[!-~]{1,200}$'");
+                t.HasCheckConstraint("CK_TaxiIncomeIdentities_Provider", "\"Provider\" IN (0,1,2)");
+                t.HasCheckConstraint("CK_TaxiIncomeIdentities_Kind", "\"Kind\" IN (0,1,2,3)");
+            });
+        });
         modelBuilder.Entity<OrganizationAccountingProfileRecord>(b =>
         {
             b.Property<Guid>("Id").ValueGeneratedNever().HasColumnType("uuid");
@@ -1559,6 +1615,20 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
             b.HasOne<PaymentRecord>().WithMany().HasForeignKey("OrganizationId", "PaymentId", "Direction").HasPrincipalKey("OrganizationId", "Id", "Direction").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_BankSettlementSources_Payments").IsRequired();
             b.HasOne<BankDocumentLink>().WithMany().HasForeignKey("LinkId").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_BankSettlementSources_Links").IsRequired();
             b.HasOne<BankImportTransaction>().WithMany().HasForeignKey("TransactionId").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_BankSettlementSources_Transactions").IsRequired();
+        });
+        modelBuilder.Entity<TaxiPayoutReservationRecord>(b =>
+        {
+            b.HasOne<Organization>().WithMany().HasForeignKey("OrganizationId").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_TaxiPayoutReservations_Organization").IsRequired();
+            b.HasOne<TaxiIncomeIdentityRecord>().WithMany().HasForeignKey("IdentityId").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_TaxiPayoutReservations_Identity").IsRequired();
+            b.HasOne<BankImportTransaction>().WithMany().HasForeignKey("TransactionId").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_TaxiPayoutReservations_Transaction").IsRequired();
+            b.HasOne<BankLedgerMappingRecord>().WithMany().HasForeignKey("MappingId").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_TaxiPayoutReservations_Mapping").IsRequired();
+            b.HasOne<TaxoraUser>().WithMany().HasForeignKey("ReservedBy").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_TaxiPayoutReservations_Actor").IsRequired();
+            b.HasOne<TaxoraUser>().WithMany().HasForeignKey("ReleasedBy").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_TaxiPayoutReservations_ReleaseActor");
+        });
+        modelBuilder.Entity<TaxiIncomeIdentityRecord>(b =>
+        {
+            b.HasOne<Organization>().WithMany().HasForeignKey("OrganizationId").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_TaxiIncomeIdentities_Organization").IsRequired();
+            b.HasOne<TaxoraUser>().WithMany().HasForeignKey("ReservedBy").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_TaxiIncomeIdentities_Actor").IsRequired();
         });
         modelBuilder.Entity<OrganizationAccountingProfileRecord>(b =>
         {

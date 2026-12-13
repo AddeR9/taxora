@@ -94,4 +94,5 @@ Check(IncomePdfReader.ReadPoppler(uberPdf).Statement == a, "Uber PDF Poppler ext
 Check(IncomePdfReader.ReadPoppler(boltPdf).Statement == z, "Bolt PDF Poppler extraction");
 Check(IncomePdfReader.Read(uberPdf).Statement == a, "Uber PDF pipeline");
 Check(IncomePdfReader.Read(boltPdf).Statement == z, "Bolt PDF pipeline");
+TaxiIncomeReportChecks.Run(a!, z!);
 Console.WriteLine("Income parser and PDF regression checks passed.");

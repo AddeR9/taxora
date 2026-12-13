@@ -33,6 +33,8 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
     public DbSet<PostingRecord> PostingProposals => Set<PostingRecord>();
     public DbSet<PostingLineRecord> PostingProposalLines => Set<PostingLineRecord>();
     public DbSet<AccountingEventRecord> AccountingEvents => Set<AccountingEventRecord>();
+    public DbSet<TaxiIncomeIdentityRecord> TaxiIncomeIdentities => Set<TaxiIncomeIdentityRecord>();
+    public DbSet<TaxiPayoutReservationRecord> TaxiPayoutReservations => Set<TaxiPayoutReservationRecord>();
     public DbSet<PaymentRecord> Payments => Set<PaymentRecord>();
     public DbSet<SettlementDocumentRecord> SettlementDocuments => Set<SettlementDocumentRecord>();
     public DbSet<PaymentAllocationRecord> PaymentAllocations => Set<PaymentAllocationRecord>();
@@ -92,6 +94,8 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
         modelBuilder.ApplyConfiguration(new SettlementDocumentRecordConfiguration());
         modelBuilder.ApplyConfiguration(new PaymentAllocationRecordConfiguration());
         modelBuilder.ApplyConfiguration(new AccountingEventRecordConfiguration());
+        modelBuilder.ApplyConfiguration(new TaxiIncomeIdentityRecordConfiguration());
+        modelBuilder.ApplyConfiguration(new TaxiPayoutReservationRecordConfiguration());
         modelBuilder.ApplyConfiguration(new BankSettlementSourceRecordConfiguration());
         modelBuilder.ApplyConfiguration(new ManualPaymentSourceRecordConfiguration());
         modelBuilder.ApplyConfiguration(new FiscalYearRecordConfiguration());

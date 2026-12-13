@@ -41,6 +41,10 @@ internal static class PersistenceArchitectureChecks
         Check(configuredTypes.Length == configuredTypes.Distinct().Count() &&
             mappedTypes.SetEquals(configuredTypes),
             "each mapped entity has exactly one configuration");
+        Check(ids.Contains("20261213180000_TaxiIncomeIdentities",StringComparer.Ordinal) &&
+            mappedTypes.Contains(typeof(TaxiIncomeIdentityRecord)), "taxi income identity migration discovered");
+        Check(ids.Contains("20261213190000_TaxiPayoutReservations",StringComparer.Ordinal) &&
+            mappedTypes.Contains(typeof(TaxiPayoutReservationRecord)), "taxi payout reservation migration discovered");
         Check(!db.Database.HasPendingModelChanges(),
             "configuration extraction preserves the existing EF model snapshot");
 
