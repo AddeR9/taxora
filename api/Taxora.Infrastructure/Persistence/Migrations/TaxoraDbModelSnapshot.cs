@@ -82,8 +82,27 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
                 t.HasCheckConstraint("CK_FiscalPeriods_Lock", "(\"LockedBy\" IS NULL AND \"LockedAt\" IS NULL AND \"Revision\" = \"OpenRevision\") OR (\"LockedBy\" IS NOT NULL AND \"LockedAt\" IS NOT NULL AND \"Revision\" <> \"OpenRevision\")");
             });
         });
+        modelBuilder.Entity<JournalReplacementRecord>(b =>
+        {
+            b.Property<Guid>("Id").ValueGeneratedNever().HasColumnType("uuid");
+            b.Property<Guid>("OrganizationId").HasColumnType("uuid");
+            b.Property<Guid>("FiscalYearId").HasColumnType("uuid");
+            b.Property<Guid>("ReversalId").HasColumnType("uuid");
+            b.Property<long>("RegistrationNumber").ValueGeneratedOnAdd().HasColumnType("bigint").HasDefaultValue(0L);
+            b.Property<string>("ExpenseAccount").IsRequired().HasMaxLength(4).HasColumnType("character varying(4)");
+            b.HasKey("Id");
+            b.HasIndex("OrganizationId", "ReversalId").IsUnique();
+            b.HasIndex("OrganizationId", "FiscalYearId", "RegistrationNumber").IsUnique().HasDatabaseName("IX_JournalReplacements_Registration");
+            b.ToTable("JournalReplacements", t =>
+            {
+                t.HasCheckConstraint("CK_JournalReplacements_Identity", "\"Id\" <> '00000000-0000-0000-0000-000000000000' AND \"Id\" <> \"ReversalId\"");
+                t.HasCheckConstraint("CK_JournalReplacements_Number", "\"RegistrationNumber\" > 0");
+                t.HasCheckConstraint("CK_JournalReplacements_Account", "\"ExpenseAccount\" IN ('5611','5612','5613','5615','5616','5619','6212','6530')");
+            });
+        });
         modelBuilder.Entity<JournalReversalRecord>(b =>
         {
+            b.Property<bool>("ReplacementRequired").ValueGeneratedOnAdd().HasColumnType("boolean").HasDefaultValue(false);
             b.Property<Guid>("Id").ValueGeneratedNever().HasColumnType("uuid");
             b.Property<Guid>("OrganizationId").HasColumnType("uuid");
             b.Property<Guid>("OriginalEntryId").HasColumnType("uuid");
@@ -1442,6 +1461,10 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
         {
             b.HasOne<FiscalYearRecord>().WithMany().HasForeignKey("OrganizationId", "FiscalYearId").HasPrincipalKey("OrganizationId", "Id").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_FiscalPeriods_FiscalYears").IsRequired();
             b.HasOne<TaxoraUser>().WithMany().HasForeignKey("LockedBy").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_FiscalPeriods_LockedBy");
+        });
+        modelBuilder.Entity<JournalReplacementRecord>(b =>
+        {
+            b.HasOne<JournalReversalRecord>().WithMany().HasForeignKey("OrganizationId", "ReversalId").HasPrincipalKey("OrganizationId", "Id").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_JournalReplacements_Reversal").IsRequired();
         });
         modelBuilder.Entity<JournalReversalRecord>(b =>
         {
