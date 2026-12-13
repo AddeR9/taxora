@@ -43,7 +43,9 @@ public sealed class EfTaxiPayoutBankSource(DbContextOptions<TaxoraDb> options) :
             l.ReleasedAt == null).Select(l => l.TransactionId).ToListAsync(ct);
         var reviewed = await db.BankTransactionReviews.AsNoTracking().Where(r => ids.Contains(r.TransactionId))
             .Select(r => r.TransactionId).Distinct().ToListAsync(ct);
-        var unavailable = claimed.Concat(linked).Concat(reviewed).ToHashSet();
+        var reserved = await db.TaxiPayoutReservations.AsNoTracking().Where(r=>r.OrganizationId==org &&
+            r.ReleasedAt==null && ids.Contains(r.TransactionId)).Select(r=>r.TransactionId).ToListAsync(ct);
+        var unavailable = claimed.Concat(linked).Concat(reviewed).Concat(reserved).ToHashSet();
         // Existing review semantics apply to expenses; any review of a
         // positive transaction is not silently overridden in this pilot.
         var mappings = await db.BankLedgerMappings.AsNoTracking().Where(m =>

@@ -64,7 +64,7 @@ public sealed class EfBankReviewStore(TaxoraDb db) : IBankReviewStore
         }
         catch (DbUpdateException e) when (e.InnerException is PostgresException pg &&
             (pg.SqlState is "23505" or "40001" or "40P01" ||
-                (pg.SqlState == "23514" && pg.ConstraintName == "CK_BankReview_SupplementalPaymentGuard")))
+                (pg.SqlState == "23514" && pg.ConstraintName is "CK_BankReview_SupplementalPaymentGuard" or "CK_TaxiPayoutReservation_BankGuard")))
         {
             foreach (var review in reviews)
                 db.Entry(review).State = EntityState.Detached;

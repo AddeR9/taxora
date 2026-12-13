@@ -88,3 +88,20 @@ or cross-provider overlap. Its migration and concurrency checks run only
 in the existing disposable populated-upgrade CI database. The old staging
 migration allowlist is intentionally unchanged; a separate reviewed rollout
 is required before applying this migration to staging.
+
+## Payout reservation boundary
+
+Migration 20261213190000_TaxiPayoutReservations introduces an owner-scoped,
+releasable pre-posting reservation. The database binds a stored payout event
+identity to exactly one positive business bank credit, current report revision,
+exact expected reference, amount, date window and saved bank mapping. Active
+identity and bank transaction uniqueness are enforced by partial indexes;
+release preserves history. The bank reader suppresses active reservations.
+Legacy bank review/link/settlement inserts are guarded on positive credits.
+The internal store does not register journal entries. A trusted provider
+adapter must still establish the expectation, event identity and all competing
+settlements. Reservation is not evidence that the underlying fare or fee is
+recognized; the current monthly report parsers cannot establish that. No API,
+background worker, or automatic booking path calls the store. A future journal
+admission must prohibit release after consumption and atomically consume the
+reservation in the same transaction. Both new migrations require reviewed rollout.
