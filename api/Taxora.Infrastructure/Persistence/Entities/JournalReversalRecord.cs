@@ -4,6 +4,7 @@ namespace Taxora.Api.Data;
 public sealed class JournalReversalRecord
 {
     public Guid Id { get; set; }
+    public bool ReplacementRequired { get; set; }
     public Guid OrganizationId { get; set; }
     public Guid OriginalEntryId { get; set; }
     public Guid OriginalFiscalYearId { get; set; }
