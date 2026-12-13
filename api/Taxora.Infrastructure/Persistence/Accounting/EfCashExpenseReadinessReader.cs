@@ -113,11 +113,13 @@ public sealed class EfCashExpenseReadinessReader(DbContextOptions<TaxoraDb> opti
             }
 
             var hint = DocumentAssessment.ReadHint(doc)?.ExpenseAccount;
+            TaxiVatAssessment? vatAssessment = null;
             CashExpenseReadinessItem Item(CashExpenseReadinessState state, CashExpenseReadinessReason reason,
                 PaymentAllocationRecord? allocation = null, PaymentRecord? payment = null,
                 FiscalYearRecord? year = null, FiscalPeriodRecord? period = null) =>
                 new(id,doc.Revision,state,reason,payment?.PaymentDate,doc.GrossAmount,doc.VatAmount,
-                    hint,allocation?.Id,payment?.Id,year?.Id,period?.Revision);
+                    hint,allocation?.Id,payment?.Id,year?.Id,period?.Revision,
+                    VatAssessment:vatAssessment);
 
             // Immutable history takes precedence over current mutable draft flags.
             // More than one original is not resolved by guessing.
@@ -154,6 +156,11 @@ public sealed class EfCashExpenseReadinessReader(DbContextOptions<TaxoraDb> opti
             { items.Add(Item(CashExpenseReadinessState.NeedsEvidence,CashExpenseReadinessReason.MissingDocumentFacts)); continue; }
             if (doc.AnalysisState != "sorted" || doc.PostingHintState != "done" || hint is null)
             { items.Add(Item(CashExpenseReadinessState.SystemReview,CashExpenseReadinessReason.AnalysisOrClassificationUnresolved)); continue; }
+            // The extracted amount and account are routing hints only. Neither
+            // structural validation nor the yearly profile establishes a valid
+            // tax invoice, domestic treatment or entitlement for this purchase.
+            vatAssessment = TaxiVatPolicy.Assess(new(TaxiVatPolicy.FromAccountHint(hint),
+                doc.GrossAmount!.Value,doc.VatAmount));
             if (!CashExpenseAdmissionEvidence.IsOrdinaryDocument(doc))
             { items.Add(Item(CashExpenseReadinessState.OutsidePilot,CashExpenseReadinessReason.UnsupportedDocumentTreatment)); continue; }
 
