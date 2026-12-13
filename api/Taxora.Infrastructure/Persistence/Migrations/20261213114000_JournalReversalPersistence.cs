@@ -78,6 +78,23 @@ public sealed class JournalReversalPersistence : Migration
 
         -- Callers hold the fiscal-year write lock before calling. The registry
         -- enforces cross-kind uniqueness even if a future caller forgets the lock.
+        -- A reserved number must belong to a real committed entry. Reject
+        -- orphan reservations even if the internal table is written directly.
+        CREATE FUNCTION taxora_journal_number_validate() RETURNS trigger LANGUAGE plpgsql AS $
+        BEGIN
+          IF (NEW."Kind" = 0 AND NOT EXISTS (SELECT 1 FROM "JournalEntries" j
+                WHERE j."OrganizationId" = NEW."OrganizationId" AND j."FiscalYearId" = NEW."FiscalYearId"
+                  AND j."RegistrationNumber" = NEW."RegistrationNumber" AND j."Id" = NEW."EntryId"))
+             OR (NEW."Kind" = 1 AND NOT EXISTS (SELECT 1 FROM "JournalReversals" r
+                WHERE r."OrganizationId" = NEW."OrganizationId" AND r."FiscalYearId" = NEW."FiscalYearId"
+                  AND r."RegistrationNumber" = NEW."RegistrationNumber" AND r."Id" = NEW."EntryId")) THEN
+            RAISE EXCEPTION 'Journal number must reference a registered entry' USING ERRCODE = '23514';
+          END IF;
+          RETURN NULL;
+        END $;
+        CREATE CONSTRAINT TRIGGER "TR_JournalRegistrationNumbers_Complete" AFTER INSERT ON "JournalRegistrationNumbers"
+          DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION taxora_journal_number_validate();
+
         CREATE FUNCTION taxora_allocate_journal_number(org uuid, yr uuid, entry_id uuid, kind integer)
         RETURNS bigint LANGUAGE plpgsql AS $$
         DECLARE next_number bigint;
