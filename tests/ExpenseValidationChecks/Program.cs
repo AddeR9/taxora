@@ -720,6 +720,7 @@ DocumentPaymentProposalChecks.Run();
 CashAccountingPolicyChecks.Run();
 CashExpenseTreatmentPolicyChecks.Run();
 PaymentAccountSuggestionChecks.Run();
+TaxiVatPolicyChecks.Run();
 
 await MonthlyPaymentChecks.RunAsync();
 
