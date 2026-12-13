@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Taxora.Api.Accounting;
 using Taxora.Api.Data;
 using Taxora.Application.Accounting;
+using Taxora.Domain.Accounting;
 
 namespace Taxora.Infrastructure.Persistence.Accounting;
 
@@ -157,8 +158,14 @@ public sealed class EfCashExpenseReadinessReader(DbContextOptions<TaxoraDb> opti
             // Verified payment evidence alone cannot establish accounting method,
             // deductibility, payment account or previous external recognition.
             // There is no authoritative treatment decision source in this pilot yet.
+            var context = new CashExpenseTreatmentContext(org,doc.Id,doc.Revision,p.Id,a.Id,
+                year.Id,period.Revision,p.PaymentDate,doc.GrossAmount!.Value,doc.VatAmount!.Value,hint!);
+            // No trusted treatment decisions are persisted yet. Empty evidence is
+            // intentional: surface missing facts, never fabricate authority from AI.
+            var treatment = CashExpenseTreatmentPolicy.Assess(context,Array.Empty<VerifiedCashExpenseTreatmentFacts>());
             items.Add(Item(CashExpenseReadinessState.EvidenceComplete,
-                CashExpenseReadinessReason.AccountingTreatmentNotEstablished,a,p,year,period));
+                CashExpenseReadinessReason.AccountingTreatmentNotEstablished,a,p,year,period)
+                with { Treatment = treatment });
         }
         await tx.CommitAsync(ct);
         return new(CashExpenseReadinessError.None,items.AsReadOnly());
