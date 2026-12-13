@@ -524,8 +524,8 @@ internal static class ManualPaymentChecks
             "unconfirmed payment is not inferred");
         var missingFacts=BatchDoc(Guid.NewGuid(),Guid.NewGuid());missingFacts.VatAmount=null;
         var pendingAnalysis=BatchDoc(Guid.NewGuid(),Guid.NewGuid());pendingAnalysis.AnalysisState="processing";
-        var excludedDoc=BatchDoc(Guid.NewGuid(),Guid.NewGuid());excludedDoc.ExcludedAt=DateTimeOffset.UtcNow;
-        var legacyDoc=BatchDoc(Guid.NewGuid(),Guid.NewGuid());legacyDoc.Status="reviewed";
+        var excludedDoc=BatchDoc(Guid.NewGuid(),Guid.NewGuid());excludedDoc.ExcludedAt=DateTimeOffset.UtcNow;excludedDoc.ExcludedByUserId=owner;excludedDoc.Status="excluded";
+        var legacyDoc=BatchDoc(Guid.NewGuid(),Guid.NewGuid());legacyDoc.Status="reviewed";legacyDoc.ReviewedAt=DateTimeOffset.UtcNow;legacyDoc.ReviewedByUserId=owner;
         var incomeDoc=BatchDoc(Guid.NewGuid(),Guid.NewGuid());incomeDoc.Kind="other";
         await using(var seed=new TaxoraDb(options))
         {
