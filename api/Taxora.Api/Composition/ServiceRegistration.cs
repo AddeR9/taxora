@@ -10,6 +10,8 @@ using Taxora.Api.Data;
 using Taxora.Api.Email;
 using Taxora.Api.Notifications;
 using Taxora.Application.Banking;
+using Taxora.Application.Accounting;
+using Taxora.Infrastructure.Persistence.Accounting;
 using Taxora.Application.Documents;
 using Taxora.Infrastructure.Persistence.Banking;
 using Taxora.Infrastructure.Persistence.Documents;
@@ -65,6 +67,8 @@ internal static class ServiceRegistration
         builder.Services.AddHostedService<BankAiWorker>();
         builder.Services.AddHostedService<AgencyNoticeWorker>();
         builder.Services.AddDbContext<TaxoraDb>(options => options.UseNpgsql(dbConnection));
+        builder.Services.AddScoped<IAccountingJournalReader, EfAccountingJournalReader>();
+        builder.Services.AddScoped<GetAccountingJournal>();
         builder.Services.AddScoped<IMonthlyCostSource, EfMonthlyCostSource>();
         builder.Services.AddScoped<IDocumentPostingPreviewSource, EfDocumentPostingPreviewSource>();
         builder.Services.AddScoped<PreviewExpensePosting>();
