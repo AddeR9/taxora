@@ -16,6 +16,13 @@ internal static class ManualPaymentChecks
     private static void Check(bool value, string name)
     { if (!value) throw new Exception("Failed: " + name); }
 
+    public sealed class ReplacementLineFixture
+    {
+        public string Account { get; set; } = "";
+        public int Side { get; set; }
+        public decimal Amount { get; set; }
+    }
+
     private sealed class Spy : IManualPaymentStore, IManualPaymentUndoStore
     {
         public int Calls;
@@ -446,6 +453,50 @@ internal static class ManualPaymentChecks
         var thirdBooked = await Book(thirdJournal);
         Check(thirdBooked.Error==JournalRegistrationError.None && thirdBooked.RegistrationNumber==4,
             "normal journal continues shared sequence after reversal");
+        // Paired replacement keeps gross, VAT and payment account unchanged.
+        var correctionStore = new EfJournalCorrectionStore(options);
+        var reverseUseCase = new RegisterJournalReversal(correctionStore,TimeProvider.System);
+        var replaceUseCase = new ReplaceJournalEntry(correctionStore,TimeProvider.System);
+        var correction = new RegisterJournalReversalRequest(org,owner,thirdJournal.JournalEntryId,
+            Guid.NewGuid(),journalPeriod.Revision,Today,"Wrong expense category",true);
+        var replacement = new ReplaceJournalEntryRequest(correction,Guid.NewGuid(),"5611",true);
+        Task<JournalCorrectionResult> Replace(ReplaceJournalEntryRequest r) =>
+            replaceUseCase.ExecuteAsync(r,CancellationToken.None);
+        Check((await Replace(replacement with {ConfirmedUnchangedPaymentAndVat=false})).Error==
+            JournalCorrectionError.InvalidRequest,"replacement explicit unchanged payment and VAT");
+        Check((await Replace(replacement with {Correction=correction with {ActorId=viewer}})).Error==
+            JournalCorrectionError.NotAuthorized,"viewer cannot correct");
+        Check((await Replace(replacement with {Correction=correction with {ExpectedPeriodRevision=Guid.NewGuid()}})).Error==
+            JournalCorrectionError.StaleRevision,"stale correction period blocked");
+        Check((await Replace(replacement with {ExpenseAccount="5613"})).Error==
+            JournalCorrectionError.UnsupportedCorrection,"same expense account rejected");
+        // Force a cross-kind duplicate identity after the reversal header and lines
+        // have been saved. The outer transaction must undo the entire pair.
+        var failedPair=await Replace(replacement with {ReplacementId=journalRows[0].Id});
+        Check(failedPair.Error!=JournalCorrectionError.None &&
+            !await read.JournalReversals.AnyAsync(r=>r.Id==correction.ReversalId),
+            "failed replacement rolls back reversal and numbering");
+        var pair=await Replace(replacement);
+        Check(pair.Error==JournalCorrectionError.None && pair.ReversalNumber==5 && pair.ReplacementNumber==6,
+            "paired correction commits consecutive numbers after rollback");
+        var storedReplacement=await read.JournalReplacements.AsNoTracking().SingleAsync(p=>p.Id==replacement.ReplacementId);
+        Check(storedReplacement.ReversalId==correction.ReversalId && storedReplacement.ExpenseAccount=="5611" &&
+            storedReplacement.RegistrationNumber==6,"replacement links to immutable reversal");
+        var projected = await read.Database.SqlQuery<ReplacementLineFixture>($"""
+            SELECT "Account", "Side", "Amount" FROM "JournalReplacementLines"
+            WHERE "OrganizationId" = {org} AND "JournalReplacementId" = {replacement.ReplacementId}
+            ORDER BY "LineNumber"
+            """).ToListAsync();
+        Check(projected.Count==3 && projected[0].Account=="5611" && projected[0].Side==0 &&
+            projected[0].Amount==80m && projected[1].Account=="2641" && projected[1].Side==0 &&
+            projected[1].Amount==20m && projected[2].Account=="1930" && projected[2].Side==1 &&
+            projected[2].Amount==100m,"replacement changes only expense account");
+        Check((await Replace(replacement)).Error==JournalCorrectionError.AlreadyReversed,"duplicate correction blocked");
+        var singleCorrection=new RegisterJournalReversalRequest(org,owner,journalRows[1].Id,Guid.NewGuid(),
+            journalPeriod.Revision,Today,"Incorrect recognition",true);
+        var single=await reverseUseCase.ExecuteAsync(singleCorrection,CancellationToken.None);
+        Check(single.Error==JournalCorrectionError.None && single.ReversalNumber==7 && single.ReplacementId==null,
+            "standalone reversal uses shared sequence");
         var proposalId=Guid.NewGuid();
         var proposalRev=Guid.NewGuid();
         var missingId=Guid.NewGuid();
