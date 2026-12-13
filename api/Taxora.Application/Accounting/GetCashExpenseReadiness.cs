@@ -31,7 +31,8 @@ public sealed record CashExpenseReadinessItem(Guid DocumentId, Guid? DocumentRev
     string? ExpenseAccountHint = null, Guid? AllocationId = null, Guid? PaymentId = null,
     Guid? FiscalYearId = null, Guid? PeriodRevision = null, Guid? JournalEntryId = null,
     long? RegistrationNumber = null, Guid? ReversalId = null, Guid? ReplacementId = null,
-    CashExpenseTreatmentAssessment? Treatment = null);
+    CashExpenseTreatmentAssessment? Treatment = null,
+    PaymentAccountSuggestion? PaymentAccount = null);
 
 public sealed record CashExpenseReadinessResult(CashExpenseReadinessError Error,
     IReadOnlyList<CashExpenseReadinessItem>? Items = null);
