@@ -69,6 +69,9 @@ internal static class ServiceRegistration
         builder.Services.AddDbContext<TaxoraDb>(options => options.UseNpgsql(dbConnection));
         builder.Services.AddScoped<IAccountingJournalReader, EfAccountingJournalReader>();
         builder.Services.AddScoped<GetAccountingJournal>();
+        builder.Services.AddScoped<ICashExpenseReadinessReader, EfCashExpenseReadinessReader>();
+        builder.Services.AddScoped(sp => new GetCashExpenseReadiness(sp.GetRequiredService<ICashExpenseReadinessReader>(), TimeProvider.System));
+        builder.Services.AddScoped<GetExpenseDecisionOverview>();
         builder.Services.AddScoped<IMonthlyCostSource, EfMonthlyCostSource>();
         builder.Services.AddScoped<IDocumentPostingPreviewSource, EfDocumentPostingPreviewSource>();
         builder.Services.AddScoped<PreviewExpensePosting>();
