@@ -80,7 +80,7 @@ public sealed class JournalReversalPersistence : Migration
         -- enforces cross-kind uniqueness even if a future caller forgets the lock.
         -- A reserved number must belong to a real committed entry. Reject
         -- orphan reservations even if the internal table is written directly.
-        CREATE FUNCTION taxora_journal_number_validate() RETURNS trigger LANGUAGE plpgsql AS $
+        CREATE FUNCTION taxora_journal_number_validate() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
           IF (NEW."Kind" = 0 AND NOT EXISTS (SELECT 1 FROM "JournalEntries" j
                 WHERE j."OrganizationId" = NEW."OrganizationId" AND j."FiscalYearId" = NEW."FiscalYearId"
@@ -91,7 +91,7 @@ public sealed class JournalReversalPersistence : Migration
             RAISE EXCEPTION 'Journal number must reference a registered entry' USING ERRCODE = '23514';
           END IF;
           RETURN NULL;
-        END $;
+        END $$;
         CREATE CONSTRAINT TRIGGER "TR_JournalRegistrationNumbers_Complete" AFTER INSERT ON "JournalRegistrationNumbers"
           DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION taxora_journal_number_validate();
 
