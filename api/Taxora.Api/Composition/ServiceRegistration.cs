@@ -74,6 +74,7 @@ internal static class ServiceRegistration
         builder.Services.AddScoped<GetExpenseDecisionOverview>();
         builder.Services.AddScoped<ITaxiIncomeOverviewSource, TaxiIncomeOverviewSource>();
         builder.Services.AddScoped<GetTaxiIncomeOverview>();
+        builder.Services.AddScoped<ITaxiIncomeEvidenceSource, MonthlyTaxiIncomeEvidenceSource>();
         builder.Services.AddScoped<ITaxiPayoutBankSource, EfTaxiPayoutBankSource>();
         builder.Services.AddScoped<FindTaxiPayouts>();
         builder.Services.AddScoped<IMonthlyCostSource, EfMonthlyCostSource>();

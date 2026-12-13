@@ -215,3 +215,25 @@ source-review exception. Valid platform reports are explicitly marked as
 missing independent settlement evidence, not payment-confirmed. Original
 integrity establishes the stored bytes, not provider authenticity or correct
 payment/tax treatment. No event IDs or payout references are inferred.
+
+## Internal end-to-end admission
+
+RunTaxiIncomeAccounting receives source identity/revision only and consults a
+trusted evidence port. The currently registered monthly adapter shares the
+portal decision policy and cannot produce verified event facts. Automation is
+default-off and the atomic writer is not registered in API. A future adapter
+must establish actual provider account/event keys, payment dates, distinct
+coverage, account treatment and the independent settlement reference. No
+browser/AI verification flags authorize the command.
+
+For a trusted complete narrow-pilot settlement the internal infrastructure
+writer matches the bank, registers stable identities, reserves the payout,
+revalidates period/profile/source/evidence and registers all journal entries
+inside one serializable transaction. Failure rolls back new claims and numbers.
+Existing source revision/exclusion is rechecked as human override. Existing
+registered/reversed/replaced history is terminal, never a new sale. A separate
+verified provider-event adapter and rollout policy remain necessary to enable
+runtime automation. Synthetic PostgreSQL checks exercise the full write chain,
+late rollback, missing match, disabled automation, stale human edits, retry,
+concurrency, exact journal and subsequent correction. This is not a production
+integration test against real provider event exports.

@@ -17,6 +17,11 @@ internal static class TaxiJournalRegistrationChecks
     // Only the generated disposable populated-upgrade database.
     public static async Task RunAsync(DbContextOptions<TaxoraDb> options,DateOnly date)
     {
+        await RunCaseAsync(options,date,false);
+        await RunCaseAsync(options,date,true);
+    }
+    private static async Task RunCaseAsync(DbContextOptions<TaxoraDb> options,DateOnly date,bool atomic)
+    {
         var ct=CancellationToken.None;var clock=TimeProvider.System;
         var org=Guid.NewGuid();var owner=Guid.NewGuid();var year=Guid.NewGuid();var profile=Guid.NewGuid();
         var expenseId=Guid.NewGuid();var expenseRevision=Guid.NewGuid();
@@ -77,28 +82,81 @@ internal static class TaxiJournalRegistrationChecks
         var collection=Identity(TaxiIncomeEventKind.IntermediaryCollection);
         var fee=Identity(TaxiIncomeEventKind.DomesticFeeOffset);
         var payout=Identity(TaxiIncomeEventKind.Payout);
-        Check((await new ReserveTaxiIncomeIdentities(new EfTaxiIncomeIdentityStore(options),clock)
-            .ExecuteAsync(new(org,owner,[collection,fee,payout]),ct)).Error==TaxiIncomeIdentityError.None,"reserve event identities");
+        if(!atomic)
+            Check((await new ReserveTaxiIncomeIdentities(new EfTaxiIncomeIdentityStore(options),clock)
+                .ExecuteAsync(new(org,owner,[collection,fee,payout]),ct)).Error==TaxiIncomeIdentityError.None,"reserve event identities");
         var reservation=Guid.NewGuid();
         var reserve=new ReserveTaxiPayout(new EfTaxiPayoutReservationStore(options),clock);
-        Check((await reserve.ExecuteAsync(new(org,owner,reservation,payout.Id,
-            new(report,new(origin,payout.Id,810m,date,date,credit.Description,true)),credit.Id),ct)).Error==
-            TaxiPayoutReservationError.None,"reserve payout");
+        if(!atomic)
+            Check((await reserve.ExecuteAsync(new(org,owner,reservation,payout.Id,
+                new(report,new(origin,payout.Id,810m,date,date,credit.Description,true)),credit.Id),ct)).Error==
+                TaxiPayoutReservationError.None,"reserve payout");
         TaxiIncomeEventFacts Facts(TaxiIncomeIdentity i,decimal amount,decimal vat,string accountCode)=>
             new(origin,i.Id,i.EvidenceId,i.Key.Kind,date,amount,vat,accountCode,"1580",
                 TreatmentVerified:true,NoPriorRecognition:true,DistinctEventVerified:true,AccountsVerified:true);
         var request=new RegisterTaxiJournalRequest(new(org,owner,reservation,report,
             Facts(collection,1060m,60m,"3043"),Facts(fee,250m,50m,"6050"),Facts(payout,810m,0m,"1931")),profile,revision,true);
         var service=new RegisterTaxiJournal(new EfTaxiJournalRegistrationStore(options),clock);
-        Check((await service.ExecuteAsync(request with {Confirmed=false},ct)).Error==TaxiJournalRegistrationError.InvalidRequest,"explicit internal admission required");
-        Check((await service.ExecuteAsync(request with {ExpectedPeriodRevision=Guid.NewGuid()},ct)).Error==TaxiJournalRegistrationError.Conflict,"stale period blocked");
-        Check((await service.ExecuteAsync(request with {ExpectedProfileId=Guid.NewGuid()},ct)).Error==TaxiJournalRegistrationError.Conflict,"stale profile blocked");
-        Check((await service.ExecuteAsync(request with {Settlement=request.Settlement with
-            {Collection=request.Settlement.Collection with {DistinctEventVerified=null}}},ct)).Error==
-            TaxiJournalRegistrationError.NeedsEvidence,"missing evidence blocked");
-        var results=await Task.WhenAll(service.ExecuteAsync(request,ct),service.ExecuteAsync(request,ct));
-        Check(results.Count(x=>x.Error==TaxiJournalRegistrationError.None)==1,"one concurrent registration succeeds");
-        Check(results.Single(x=>x.Error==TaxiJournalRegistrationError.None).RegistrationNumbers!.SequenceEqual(new long[]{2,3,4}),"taxi entries continue expense registration sequence");
+        if(!atomic)
+        {
+            Check((await service.ExecuteAsync(request with {Confirmed=false},ct)).Error==TaxiJournalRegistrationError.InvalidRequest,"explicit internal admission required");
+            Check((await service.ExecuteAsync(request with {ExpectedPeriodRevision=Guid.NewGuid()},ct)).Error==TaxiJournalRegistrationError.Conflict,"stale period blocked");
+            Check((await service.ExecuteAsync(request with {ExpectedProfileId=Guid.NewGuid()},ct)).Error==TaxiJournalRegistrationError.Conflict,"stale profile blocked");
+            Check((await service.ExecuteAsync(request with {Settlement=request.Settlement with
+                {Collection=request.Settlement.Collection with {DistinctEventVerified=null}}},ct)).Error==
+                TaxiJournalRegistrationError.NeedsEvidence,"missing evidence blocked");
+            var results=await Task.WhenAll(service.ExecuteAsync(request,ct),service.ExecuteAsync(request,ct));
+            Check(results.Count(x=>x.Error==TaxiJournalRegistrationError.None)==1,"one concurrent registration succeeds");
+            Check(results.Single(x=>x.Error==TaxiJournalRegistrationError.None).RegistrationNumbers!.SequenceEqual(new long[]{2,3,4}),"taxi entries continue expense registration sequence");
+        }
+        else
+        {
+            var runRequest=new TaxiIncomeProcessingRequest(org,owner,origin.ReportId,origin.SourceRevision,month);
+            var evidence=new VerifiedTaxiIncomeSettlement(request,[collection,fee,payout],
+                new(origin,payout.Id,810m,date,date,credit.Description,true));
+            var automationStore=new EfTaxiIncomeAutomationStore(options);
+            RunTaxiIncomeAccounting Runner(TaxiIncomeEvidenceResult result,bool enabled=true)=>
+                new(new FixtureEvidence(result),automationStore,clock,enabled);
+            var ready=new TaxiIncomeEvidenceResult(TaxiIncomeDecisionState.EvidenceReady,evidence);
+            var monthly=new MonthlyTaxiIncomeEvidenceSource(new FixtureMonthly(new(TaxiIncomeOverviewError.None,
+                [new(origin.ReportId,TaxiIncomeProvider.Uber,report)])));
+            Check((await new RunTaxiIncomeAccounting(monthly,automationStore,clock,true).ExecuteAsync(runRequest,ct)).State==
+                TaxiIncomeDecisionState.ProviderEvidenceMissing,"real monthly adapter never creates event evidence");
+            Check((await Runner(ready,false).ExecuteAsync(runRequest,ct)).State==TaxiIncomeDecisionState.AutomationDisabled,
+                "automatic registration is disabled by default");
+            Check((await Runner(new(TaxiIncomeDecisionState.HumanHold)).ExecuteAsync(runRequest,ct)).State==
+                TaxiIncomeDecisionState.HumanHold,"trusted source human hold blocks automation");
+            Check((await Runner(ready).ExecuteAsync(runRequest with {ExpectedSourceRevision=Guid.NewGuid()},ct)).State==
+                TaxiIncomeDecisionState.Conflict,"stale evidence from adapter blocked");
+            await using(var db=new TaxoraDb(options))
+                await db.AccountingDocuments.Where(d=>d.Id==origin.ReportId).ExecuteUpdateAsync(set=>set
+                    .SetProperty(d=>d.Revision,Guid.NewGuid()),ct);
+            Check((await Runner(ready).ExecuteAsync(runRequest,ct)).State==TaxiIncomeDecisionState.HumanHold,
+                "existing human edit invalidates old revision inside writer");
+            await using(var db=new TaxoraDb(options))
+                await db.AccountingDocuments.Where(d=>d.Id==origin.ReportId).ExecuteUpdateAsync(set=>set
+                    .SetProperty(d=>d.Revision,origin.SourceRevision),ct);
+            var stale=ready with {Evidence=evidence with {Registration=request with {ExpectedProfileId=Guid.NewGuid()}}};
+            Check((await Runner(stale).ExecuteAsync(runRequest,ct)).State==TaxiIncomeDecisionState.Conflict,
+                "late journal rejection rolls back full transaction");
+            await using(var db=new TaxoraDb(options))
+            {
+                Check(!await db.TaxiIncomeIdentities.AnyAsync(i=>i.OrganizationId==org,ct) &&
+                    !await db.TaxiPayoutReservations.AnyAsync(i=>i.OrganizationId==org,ct),"failed path leaves no claims");
+                Check(await db.Database.SqlQuery<int>($"""
+                    SELECT count(*)::integer AS "Value" FROM "JournalRegistrationNumbers" WHERE "OrganizationId"={org}
+                    """).SingleAsync(ct)==1,"failed path leaves no journal numbers");
+            }
+            var missing=ready with {Evidence=evidence with {PayoutExpectation=evidence.PayoutExpectation with {Reference="unmatched"}}};
+            Check((await Runner(missing).ExecuteAsync(runRequest,ct)).State==TaxiIncomeDecisionState.BankMatchMissing,
+                "unmatched payout never books");
+            var runs=await Task.WhenAll(Runner(ready).ExecuteAsync(runRequest,ct),Runner(ready).ExecuteAsync(runRequest,ct));
+            Check(runs.Count(x=>x.State==TaxiIncomeDecisionState.Registered)==1 &&
+                runs.Single(x=>x.State==TaxiIncomeDecisionState.Registered).RegistrationNumbers!.SequenceEqual(new long[]{2,3,4}),
+                "one atomic source-to-bank-to-journal winner");
+            Check((await Runner(ready).ExecuteAsync(runRequest,ct)).State==TaxiIncomeDecisionState.JournalHistory,
+                "retry recognizes journal instead of matching bank again");
+        }
         var journal=await new GetAccountingJournal(new EfAccountingJournalReader(options)).ExecuteAsync(new(org,owner,date.Year,date.Month),ct);
         Check(journal.Error==AccountingJournalError.None && journal.Page!.Entries.Count==4 &&
             journal.Page.Entries.Select(e=>e.RegistrationNumber).SequenceEqual(new long[]{1,2,3,4}) &&
@@ -184,6 +242,23 @@ internal static class TaxiJournalRegistrationChecks
         Check((await new AccountingWorkspace(new EfAccountingWorkspaceStore(options),clock)
             .LockPeriodAsync(new(org,owner,year,date.Month,revision,Guid.NewGuid(),true),ct)).Error==
             AccountingWorkspaceError.None,"resolved correction no longer blocks internal period lock");
-        Console.WriteLine("Taxi journal registration, shared reader, reversal and account replacement checks passed.");
+        if(atomic)
+        {
+            var process=new RunTaxiIncomeAccounting(new FixtureEvidence(new(TaxiIncomeDecisionState.EvidenceReady,
+                new(request,[collection,fee,payout],new(origin,payout.Id,810m,date,date,credit.Description,true)))),
+                new EfTaxiIncomeAutomationStore(options),clock,true);
+            Check((await process.ExecuteAsync(new(org,owner,origin.ReportId,origin.SourceRevision,month),ct)).State==
+                TaxiIncomeDecisionState.ReplacementHistory,"corrected source cannot auto-book again");
+        }
+        Console.WriteLine("Taxi journal registration, shared reader, reversal and account replacement checks passed (atomic="+atomic+").");
+    }
+
+    private sealed class FixtureEvidence(TaxiIncomeEvidenceResult result):ITaxiIncomeEvidenceSource
+    {
+        public Task<TaxiIncomeEvidenceResult> ReadAsync(TaxiIncomeProcessingRequest r,CancellationToken ct)=>Task.FromResult(result);
+    }
+    private sealed class FixtureMonthly(TaxiIncomeSourcesResult result):ITaxiIncomeOverviewSource
+    {
+        public Task<TaxiIncomeSourcesResult> ReadAsync(TaxiIncomeOverviewRequest r,CancellationToken ct)=>Task.FromResult(result);
     }
 }
