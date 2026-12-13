@@ -62,7 +62,7 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
             b.Property<DateTimeOffset>("AttestedAt").HasColumnType("timestamp with time zone");
             b.HasKey("Id");
             b.HasIndex("AttestedBy");
-            b.HasIndex("OrganizationId","FiscalYearId","Version").IsUnique();
+            b.HasIndex("OrganizationId","FiscalYearId","Version").IsUnique().HasDatabaseName("IX_AccountingProfiles_YearVersion");
             b.ToTable("OrganizationAccountingProfiles", t =>
             {
                 t.HasCheckConstraint("CK_AccountingProfiles_Identity", "\"Id\" <> '00000000-0000-0000-0000-000000000000'");
