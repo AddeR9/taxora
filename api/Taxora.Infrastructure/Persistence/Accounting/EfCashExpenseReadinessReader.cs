@@ -59,6 +59,11 @@ public sealed class EfCashExpenseReadinessReader(DbContextOptions<TaxoraDb> opti
         var periods = await db.FiscalPeriods.AsNoTracking().Where(p =>
             p.OrganizationId == org && fiscalYearIds.Contains(p.FiscalYearId)).ToListAsync(ct);
 
+        var profileRows = await db.OrganizationAccountingProfiles.AsNoTracking().Where(p =>
+            p.OrganizationId == org && fiscalYearIds.Contains(p.FiscalYearId)).ToListAsync(ct);
+        var latestProfiles = profileRows.GroupBy(p => p.FiscalYearId)
+            .ToDictionary(g => g.Key,g => g.OrderByDescending(p => p.Version).First());
+
         var journalByDoc = journal.ToLookup(j => j.DocumentId);
         var reversalByEntry = reversals.ToLookup(r => r.OriginalEntryId);
         var replacementByReversal = replacements.ToLookup(p => p.ReversalId);
@@ -160,9 +165,12 @@ public sealed class EfCashExpenseReadinessReader(DbContextOptions<TaxoraDb> opti
             // There is no authoritative treatment decision source in this pilot yet.
             var context = new CashExpenseTreatmentContext(org,doc.Id,doc.Revision,p.Id,a.Id,
                 year.Id,period.Revision,p.PaymentDate,doc.GrossAmount!.Value,doc.VatAmount!.Value,hint!);
-            // No trusted treatment decisions are persisted yet. Empty evidence is
-            // intentional: surface missing facts, never fabricate authority from AI.
-            var treatment = CashExpenseTreatmentPolicy.Assess(context,Array.Empty<VerifiedCashExpenseTreatmentFacts>());
+            // Reuse only the applicable owner-attested yearly method. VAT
+            // registration and period are not proof of receipt deductibility.
+            var method = latestProfiles.TryGetValue(year.Id,out var profile) && profile.AttestedAt <= now
+                ? EfOrganizationAccountingProfileStore.ToDomain(profile,year.Year).MethodEvidence(context) : null;
+            var treatment = CashExpenseTreatmentPolicy.Assess(context,
+                method is null ? Array.Empty<VerifiedCashExpenseTreatmentFacts>() : new[] { method });
             items.Add(Item(CashExpenseReadinessState.EvidenceComplete,
                 CashExpenseReadinessReason.AccountingTreatmentNotEstablished,a,p,year,period)
                 with { Treatment = treatment });
