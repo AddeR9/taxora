@@ -50,10 +50,19 @@ internal static class StartupMaintenance
                 ?? throw new InvalidOperationException("Migration database connection missing.");
             var options = new DbContextOptionsBuilder<TaxoraDb>().UseNpgsql(target).Options;
             await using var db = new TaxoraDb(options);
-            var known = db.Database.GetMigrations().ToArray();
-            var applied = (await db.Database.GetAppliedMigrationsAsync()).ToArray();
-            var pending = (await db.Database.GetPendingMigrationsAsync()).ToArray();
-            var exactPrefix = known.Take(applied.Length).SequenceEqual(applied,StringComparer.Ordinal);
+            // Compare canonical migration IDs, not the provider's enumeration
+            // order. Still reject unknown IDs, holes and duplicate history.
+            var known = db.Database.GetMigrations().OrderBy(id=>id,StringComparer.Ordinal).ToArray();
+            var applied = (await db.Database.GetAppliedMigrationsAsync()).OrderBy(id=>id,StringComparer.Ordinal).ToArray();
+            var pending = (await db.Database.GetPendingMigrationsAsync()).OrderBy(id=>id,StringComparer.Ordinal).ToArray();
+            var unknown = applied.Except(known,StringComparer.Ordinal).ToArray();
+            var missingPrefix = known.Take(applied.Length).Except(applied,StringComparer.Ordinal).ToArray();
+            var exactPrefix = unknown.Length==0 && missingPrefix.Length==0 &&
+                applied.Distinct(StringComparer.Ordinal).Count()==applied.Length &&
+                known.Take(applied.Length).SequenceEqual(applied,StringComparer.Ordinal) &&
+                known.Skip(applied.Length).SequenceEqual(pending,StringComparer.Ordinal);
+            foreach(var id in unknown) Console.WriteLine($"UNKNOWN_APPLIED_MIGRATION {id}");
+            foreach(var id in missingPrefix) Console.WriteLine($"MISSING_PREFIX_MIGRATION {id}");
             Console.WriteLine($"Accounting migration inventory: applied={applied.Length}; pending={pending.Length}; exact_prefix={exactPrefix}");
             foreach (var id in applied) Console.WriteLine($"APPLIED_MIGRATION {id}");
             foreach (var id in pending) Console.WriteLine($"PENDING_MIGRATION {id}");
