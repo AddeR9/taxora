@@ -1,4 +1,8 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
+using Taxora.Application.Payments;
+using Taxora.Infrastructure.Persistence.Payments;
 using Taxora.Api.Accounting;
 using Taxora.Api.Data;
 using Taxora.Application.Accounting;
@@ -15,6 +19,7 @@ internal static class TaxiJournalRegistrationChecks
     {
         var ct=CancellationToken.None;var clock=TimeProvider.System;
         var org=Guid.NewGuid();var owner=Guid.NewGuid();var year=Guid.NewGuid();var profile=Guid.NewGuid();
+        var expenseId=Guid.NewGuid();var expenseRevision=Guid.NewGuid();
         var origin=new TaxiIncomeReportOrigin(org,Guid.NewGuid(),Guid.NewGuid());
         var month=new DateOnly(date.Year,date.Month,1);
         var account=new BankImportAccount{OrganizationId=org,CreatedByUserId=owner,Kind="business",Label="Taxi journal bank",NormalizedLabel="TAXI JOURNAL BANK"};
@@ -33,6 +38,15 @@ internal static class TaxiJournalRegistrationChecks
                 Sha256=origin.ReportId.ToString("N").PadRight(64,'0'),ByteLength=100,
                 Kind="other",AnalysisState="income_review",Supplier="Uber",Currency="SEK",IncomeStatementJson="{}",Period=month
             });
+            db.AccountingDocuments.Add(new()
+            {
+                Id=expenseId,Revision=expenseRevision,OrganizationId=org,UploadedByUserId=owner,FileName="invoice.pdf",
+                ContentType="application/pdf",ObjectKey="fixture/"+expenseId,Sha256=expenseId.ToString("N").PadRight(64,'0'),
+                ByteLength=100,Kind="invoice",AnalysisState="sorted",PostingHintState="done",DocumentDate=date,Period=month,
+                Supplier="Workshop AB",Currency="SEK",GrossAmount=100m,VatAmount=20m,PostingHintsJson=JsonSerializer.Serialize(
+                    new PostingHint("vehicle_repair","5613",null,"unknown","test","invoice",false),
+                    new JsonSerializerOptions(JsonSerializerDefaults.Web))
+            });
             db.BankImportAccounts.Add(account);db.BankImportBatches.Add(batch);db.BankImportTransactions.Add(credit);
             await db.SaveChangesAsync(ct);
         }
@@ -48,6 +62,14 @@ internal static class TaxiJournalRegistrationChecks
             await db.SaveChangesAsync(ct);
             revision=await db.FiscalPeriods.Where(p=>p.FiscalYearId==year && p.Month==date.Month).Select(p=>p.Revision).SingleAsync(ct);
         }
+        var payment=new RegisterManualPaymentRequest(org,owner,expenseId,expenseRevision,Guid.NewGuid(),Guid.NewGuid(),date,100m,true);
+        Check((await new RegisterManualPayment(new EfManualPaymentStore(options),clock).ExecuteAsync(payment,ct)).Error==
+            ManualPaymentError.None,"existing expense payment admitted");
+        var expense=new BookCashExpenseRequest(new RegisterJournalEntryRequest(org,owner,Guid.NewGuid(),Guid.NewGuid(),expenseRevision,
+                revision,Guid.NewGuid(),"Synthetic historical expense","1930",20m,true,true,true,true),
+            expenseId,payment.AllocationId,payment.PaymentId,year,date,100m,"5613");
+        var bookedExpense=await new BookCashExpense(new EfCashExpenseBookingStore(options),clock).ExecuteAsync(expense,ct);
+        Check(bookedExpense.Error==JournalRegistrationError.None && bookedExpense.RegistrationNumber==1,"expense starts shared sequence");
         var report=TaxiIncomeReportPolicy.FromPlatform(origin,new IncomeStatement("uber",month,
             month.AddMonths(1).AddDays(-1),"SEK",1060m,null,null,null,250m,60m,null,null,null,"synthetic")).Report!;
         TaxiIncomeIdentity Identity(TaxiIncomeEventKind kind)=>new(Guid.NewGuid(),origin,
@@ -76,18 +98,28 @@ internal static class TaxiJournalRegistrationChecks
             TaxiJournalRegistrationError.NeedsEvidence,"missing evidence blocked");
         var results=await Task.WhenAll(service.ExecuteAsync(request,ct),service.ExecuteAsync(request,ct));
         Check(results.Count(x=>x.Error==TaxiJournalRegistrationError.None)==1,"one concurrent registration succeeds");
-        Check(results.Single(x=>x.Error==TaxiJournalRegistrationError.None).RegistrationNumbers!.SequenceEqual(new long[]{1,2,3}),"shared registration sequence");
+        Check(results.Single(x=>x.Error==TaxiJournalRegistrationError.None).RegistrationNumbers!.SequenceEqual(new long[]{2,3,4}),"taxi entries continue expense registration sequence");
         var journal=await new GetAccountingJournal(new EfAccountingJournalReader(options)).ExecuteAsync(new(org,owner,date.Year,date.Month),ct);
-        Check(journal.Error==AccountingJournalError.None && journal.Page!.Entries.Count==3 &&
-            journal.Page.Entries.Select(e=>e.RegistrationNumber).SequenceEqual(new long[]{1,2,3}) &&
+        Check(journal.Error==AccountingJournalError.None && journal.Page!.Entries.Count==4 &&
+            journal.Page.Entries.Select(e=>e.RegistrationNumber).SequenceEqual(new long[]{1,2,3,4}) &&
             journal.Page.Entries.All(e=>e.TotalDebit==e.TotalCredit),"one journal contains all three balanced events");
-        var lines=journal.Page!.Entries.SelectMany(e=>e.Lines).ToArray();
+        var lines=journal.Page!.Entries.Where(e=>e.DocumentId==origin.ReportId).SelectMany(e=>e.Lines).ToArray();
         Check(lines.Where(l=>l.Account=="1580").Sum(l=>l.Debit-l.Credit)==0m &&
             lines.Single(l=>l.Account=="1931").Debit==810m &&
             lines.Single(l=>l.Account=="2631").Credit==60m &&
             lines.Single(l=>l.Account=="2641").Debit==50m,"clearing, bank and VAT exact");
         Check((await reserve.ReleaseAsync(new(org,owner,reservation),ct)).Error==TaxiPayoutReservationError.Conflict,"consumed reservation cannot release");
         Check((await service.ExecuteAsync(request,ct)).Error==TaxiJournalRegistrationError.AlreadyRegistered,"repeat blocked");
+        await using(var db=new TaxoraDb(options))
+        {
+            try
+            {
+                await db.AccountingDocuments.Where(d=>d.Id==origin.ReportId)
+                    .ExecuteUpdateAsync(s=>s.SetProperty(d=>d.Revision,Guid.NewGuid()),ct);
+                throw new Exception("Expected posted source guard");
+            }
+            catch(PostgresException e) when(e.SqlState=="23514") {}
+        }
         Console.WriteLine("Taxi journal registration and shared reader checks passed.");
     }
 }

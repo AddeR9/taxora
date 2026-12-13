@@ -191,6 +191,39 @@ public sealed class TaxiJournalRegistration : Migration
           FOR EACH ROW EXECUTE FUNCTION taxora_journal_immutable();
         CREATE TRIGGER "TR_TaxiJournalSettlements_NoTruncate" BEFORE TRUNCATE ON "TaxiJournalSettlements"
           FOR EACH STATEMENT EXECUTE FUNCTION taxora_journal_immutable();
+
+        -- Protect the source revision of a registered settlement from legacy
+        -- editing/removal paths. Other documents and no-op updates are unchanged.
+        CREATE FUNCTION taxora_taxi_registered_source_guard() RETURNS trigger LANGUAGE plpgsql AS $
+        BEGIN
+          IF EXISTS (SELECT 1 FROM "TaxiJournalSettlements" WHERE "ReportId"=OLD."Id" AND "OrganizationId"=OLD."OrganizationId") THEN
+            IF TG_OP='DELETE' THEN
+              RAISE EXCEPTION 'Registered taxi source requires audited correction' USING ERRCODE='23514';
+            END IF;
+            IF ROW(NEW."Id",NEW."OrganizationId",NEW."Revision",NEW."Period",NEW."Supplier",NEW."IncomeStatementJson",
+              NEW."Status",NEW."ExcludedAt",NEW."PostingJson",NEW."ReviewedAt",NEW."ObjectKey",NEW."Sha256",NEW."ByteLength",
+              NEW."AnalysisState",NEW."Currency")
+              IS DISTINCT FROM ROW(OLD."Id",OLD."OrganizationId",OLD."Revision",OLD."Period",OLD."Supplier",OLD."IncomeStatementJson",
+              OLD."Status",OLD."ExcludedAt",OLD."PostingJson",OLD."ReviewedAt",OLD."ObjectKey",OLD."Sha256",OLD."ByteLength",
+              OLD."AnalysisState",OLD."Currency") THEN
+              RAISE EXCEPTION 'Registered taxi source requires audited correction' USING ERRCODE='23514';
+            END IF;
+          END IF;
+          IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+          RETURN NEW;
+        END $;
+        CREATE TRIGGER "TR_TaxiJournalSettlements_SourceGuard" BEFORE UPDATE OR DELETE ON "AccountingDocuments"
+          FOR EACH ROW EXECUTE FUNCTION taxora_taxi_registered_source_guard();
+
+        CREATE FUNCTION taxora_taxi_legacy_journal_guard() RETURNS trigger LANGUAGE plpgsql AS $
+        BEGIN
+          IF EXISTS (SELECT 1 FROM "TaxiJournalSettlements" WHERE "ReportId"=NEW."DocumentId" AND "OrganizationId"=NEW."OrganizationId") THEN
+            RAISE EXCEPTION 'Taxi source already registered' USING ERRCODE='23514';
+          END IF;
+          RETURN NEW;
+        END $;
+        CREATE TRIGGER "TR_TaxiJournalSettlements_LegacyJournalGuard" BEFORE INSERT ON "JournalEntries"
+          FOR EACH ROW EXECUTE FUNCTION taxora_taxi_legacy_journal_guard();
         CREATE OR REPLACE FUNCTION taxora_taxi_payout_release_only() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
           IF TG_OP <> 'UPDATE' THEN RAISE EXCEPTION 'Preserve payout reservation history' USING ERRCODE='23514'; END IF;

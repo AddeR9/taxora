@@ -169,3 +169,8 @@ before any financial activation. New raw-SQL storage is deliberately internal
 like the existing registration-number registry; no EF mapped entity is added.
 Test fixtures use explicitly synthetic facts only. Migration 55 is not included
 in the existing staging allowlist and must not be deployed without review.
+
+The populated fixture first registers an existing expense, then verifies taxi
+entries receive numbers 2–4 in the same journal. Posted source provenance is
+protected by a narrow database guard until the audited income correction path
+is implemented; this is not a new confirmation requirement for unposted items.
