@@ -55,6 +55,7 @@ public sealed class GetTaxiIncomeOverview(ITaxiIncomeOverviewSource source)
                 TaxiIncomeHistory.LegacyOrConflicting => "legacy_review",
                 _ when s.Report is null => "source_review",
                 _ when overlap => "overlap_review",
+                _ when s.Provider is TaxiIncomeProvider.Uber or TaxiIncomeProvider.Bolt => "provider_evidence_missing",
                 _ => "payment_pending"
             }, s.Report?.Amounts.GrossFare)).ToArray();
         return new(Array.AsReadOnly(items), overlap);

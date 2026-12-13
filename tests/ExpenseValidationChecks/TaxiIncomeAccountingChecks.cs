@@ -100,6 +100,10 @@ internal static class TaxiIncomeAccountingChecks
         var second=new TaxiIncomeSource(Guid.NewGuid(),TaxiIncomeProvider.Uber,null);
         var single=GetTaxiIncomeOverview.Project([first]);
         Check(!single.PossibleOverlap&&single.Items[0].State=="payment_pending","single report is still unrecognized");
+        var platform=TaxiIncomeReportPolicy.FromPlatform(origin,new Taxora.Api.Accounting.IncomeStatement("uber",
+            month,month.AddMonths(1).AddDays(-1),"SEK",1060m,null,null,null,250m,60m,null,null,null,"fixture")).Report!;
+        Check(GetTaxiIncomeOverview.Project([new(origin.ReportId,TaxiIncomeProvider.Uber,platform)]).Items[0].State==
+            "provider_evidence_missing","platform report alone never authorizes payment or booking");
         var overlap=GetTaxiIncomeOverview.Project([first,second]);
         Check(overlap.PossibleOverlap&&overlap.Items[0].State=="overlap_review"&&
             overlap.Items[1].State=="source_review","unknown competing source blocks aggregation");

@@ -204,3 +204,14 @@ verify the original expense, all nine taxi journal entries, exact net account
 balances, one concurrent winner and the period lock. No production caller,
 HTTP endpoint or automatic booking. Corrected amounts, VAT, evidence, bank
 reassignment and subsequent corrections of a replacement remain unsupported.
+
+## Real monthly-source verification
+
+The existing staging-only income overview now verifies the original Uber/Bolt
+PDF length, SHA-256, tenant object key and exact production parser result against
+the stored extraction. It caps original reads at 25 MiB per file and 50 MiB per
+monthly request. Missing, changed, unreadable or stale parser output stays a
+source-review exception. Valid platform reports are explicitly marked as
+missing independent settlement evidence, not payment-confirmed. Original
+integrity establishes the stored bytes, not provider authenticity or correct
+payment/tax treatment. No event IDs or payout references are inferred.

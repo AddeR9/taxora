@@ -1,5 +1,4 @@
 using System.Data;
-using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Taxora.Api.Connections;
 using Taxora.Api.Data;
@@ -14,8 +13,8 @@ namespace Taxora.Api.Accounting;
 public sealed class TaxiIncomeOverviewSource(TaxoraDb db, IWebHostEnvironment env,
     LegacyCloudReportReader legacyReader, IAccountingObjectStore store) : ITaxiIncomeOverviewSource
 {
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private const int MaxSources = 50;
+    private const long MaxPlatformReadBytes = 50L * 1024 * 1024;
 
     public async Task<TaxiIncomeSourcesResult> ReadAsync(TaxiIncomeOverviewRequest request, CancellationToken ct)
     {
@@ -86,6 +85,7 @@ public sealed class TaxiIncomeOverviewSource(TaxoraDb db, IWebHostEnvironment en
             sources.Add(new(report.Id, TaxiIncomeProvider.Akarnet, normalized,
                 History(report.Id, report.SalesPostingJson != null || report.SalesPostingHistoryJson != null)));
         }
+        long remainingBytes=MaxPlatformReadBytes;
         foreach (var doc in docs)
         {
             TaxiIncomeProvider? provider = doc.Supplier?.ToLowerInvariant() switch
@@ -94,25 +94,30 @@ public sealed class TaxiIncomeOverviewSource(TaxoraDb db, IWebHostEnvironment en
             };
             TaxiIncomeReport? normalized = null;
             if (doc.AnalysisState == "manual_akarnet") provider = TaxiIncomeProvider.Akarnet;
-            else if (doc.AnalysisState == "income_review" && doc.IncomeStatementJson is { } json)
+            else if (doc.AnalysisState == "income_review" && doc.IncomeStatementJson is { } json &&
+                provider is TaxiIncomeProvider.Uber or TaxiIncomeProvider.Bolt &&
+                doc.ContentType=="application/pdf" && doc.Currency=="SEK" && store.IsConfigured &&
+                doc.ObjectKey==$"accounting/{org:N}/{doc.Id:N}" &&
+                doc.ByteLength is >0 and <=PlatformTaxiReportVerifier.MaxBytes &&
+                doc.ByteLength<=remainingBytes)
             {
+                remainingBytes-=doc.ByteLength;
+                // Never promote cached JSON to verified source facts. The
+                // original upload is immutable and tenant-scoped; changed
+                // parser output or missing originals remain review exceptions.
                 try
                 {
-                    using var parsed = JsonDocument.Parse(json);
-                    var root = parsed.RootElement;
-                    // Do not accept missing required numeric facts as default zero.
-                    if (root.ValueKind == JsonValueKind.Object &&
-                        new[] { "grossFare", "reportedVat", "platformFee" }.All(key =>
-                            root.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Number) &&
-                        root.Deserialize<IncomeStatement>(JsonOptions) is { } statement)
-                    {
-                        var result = TaxiIncomeReportPolicy.FromPlatform(new(org, doc.Id, doc.Revision), statement);
-                        if (result.Report is { } candidate && candidate.Month == request.Month &&
-                            candidate.Provider == provider)
-                            normalized = candidate;
-                    }
+                    var bytes=await store.ReadAsync(doc.ObjectKey,ct);
+                    var result=PlatformTaxiReportVerifier.Verify(new(org,doc.Id,doc.Revision),
+                        provider.Value,request.Month,bytes,doc.ByteLength,doc.Sha256,json);
+                    normalized=result.Report;
                 }
-                catch (JsonException) { /* Malformed source remains visible as an exception. */ }
+                catch(Exception ex) when(ex is not OperationCanceledException)
+                {
+                    // Source-local failure does not hide other monthly sources.
+                    // Do not log original text or provider identifiers.
+                    normalized=null;
+                }
             }
             sources.Add(new(doc.Id, provider, normalized,
                 History(doc.Id, doc.PostingJson != null || doc.ReviewedAt != null)));
