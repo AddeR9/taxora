@@ -456,6 +456,24 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
             b.HasIndex("CreatedByUserId");
             b.ToTable("ManualExpenseDrafts");
         });
+        modelBuilder.Entity<BankLedgerMappingRecord>(b =>
+        {
+            b.Property<Guid>("Id").ValueGeneratedNever().HasColumnType("uuid");
+            b.Property<Guid>("OrganizationId").HasColumnType("uuid");
+            b.Property<Guid>("BankAccountId").HasColumnType("uuid");
+            b.Property<string>("LedgerAccount").IsRequired().HasMaxLength(4).HasColumnType("character varying(4)");
+            b.Property<Guid>("AssignedBy").HasColumnType("uuid");
+            b.Property<DateTimeOffset>("AssignedAt").HasColumnType("timestamp with time zone");
+            b.HasKey("Id");
+            b.HasIndex("AssignedBy");
+            b.HasIndex("OrganizationId","BankAccountId").IsUnique().HasDatabaseName("IX_BankLedgerMappings_Bank");
+            b.HasIndex("OrganizationId","LedgerAccount").IsUnique().HasDatabaseName("IX_BankLedgerMappings_Ledger");
+            b.ToTable("BankLedgerMappings",t=>
+            {
+                t.HasCheckConstraint("CK_BankLedgerMappings_Id","\"Id\" <> '00000000-0000-0000-0000-000000000000'");
+                t.HasCheckConstraint("CK_BankLedgerMappings_Account","\"LedgerAccount\" ~ '^193[0-9]$'");
+            });
+        });
         modelBuilder.Entity<BankImportAccount>(b =>
         {
             b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
@@ -466,6 +484,7 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
             b.Property<Guid>("CreatedByUserId").HasColumnType("uuid");
             b.Property<DateTimeOffset>("CreatedAt").HasColumnType("timestamp with time zone");
             b.HasKey("Id");
+            b.HasAlternateKey("OrganizationId","Id").HasName("AK_BankImportAccounts_TenantId");
             b.HasIndex("OrganizationId","NormalizedLabel").IsUnique();
             b.Property<string>("BankIdentity").HasMaxLength(64).HasColumnType("character varying(64)");
             b.HasIndex("OrganizationId","BankIdentity").IsUnique();
@@ -1548,6 +1567,14 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
                 .HasConstraintName("FK_AccountingProfiles_Year").IsRequired();
             b.HasOne<TaxoraUser>().WithMany().HasForeignKey("AttestedBy")
                 .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_AccountingProfiles_Actor").IsRequired();
+        });
+        modelBuilder.Entity<BankLedgerMappingRecord>(b =>
+        {
+            b.HasOne<BankImportAccount>().WithMany().HasForeignKey("OrganizationId","BankAccountId")
+                .HasPrincipalKey("OrganizationId","Id").OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_BankLedgerMappings_Bank").IsRequired();
+            b.HasOne<TaxoraUser>().WithMany().HasForeignKey("AssignedBy").OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_BankLedgerMappings_Actor").IsRequired();
         });
     }
 }
