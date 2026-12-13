@@ -237,3 +237,10 @@ runtime automation. Synthetic PostgreSQL checks exercise the full write chain,
 late rollback, missing match, disabled automation, stale human edits, retry,
 concurrency, exact journal and subsequent correction. This is not a production
 integration test against real provider event exports.
+
+The one-settlement monthly pilot also requires the independently established
+fare and fee events to agree exactly with the corresponding reported amounts.
+Known nonzero tips, incentives, other income and inconsistent fare/fee VAT
+components are outside the pilot. This conservative comparison prevents a
+balanced partial settlement consuming the complete monthly report. It is not
+evidence of complete coverage or a provider-specific tax interpretation.

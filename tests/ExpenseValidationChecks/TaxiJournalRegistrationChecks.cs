@@ -97,6 +97,16 @@ internal static class TaxiJournalRegistrationChecks
         var request=new RegisterTaxiJournalRequest(new(org,owner,reservation,report,
             Facts(collection,1060m,60m,"3043"),Facts(fee,250m,50m,"6050"),Facts(payout,810m,0m,"1931")),profile,revision,true);
         var service=new RegisterTaxiJournal(new EfTaxiJournalRegistrationStore(options),clock);
+        var partial=request with {Settlement=request.Settlement with
+            {Collection=request.Settlement.Collection with {Amount=530m,Vat=30m},
+             Fee=request.Settlement.Fee! with {Amount=125m,Vat=25m},
+             Payout=request.Settlement.Payout with {Amount=405m}}};
+        Check((await service.ExecuteAsync(partial,ct)).Error==TaxiJournalRegistrationError.OutsidePilot,
+            "a balanced partial settlement cannot consume a full monthly report");
+        var mixed=TaxiIncomeReportPolicy.FromPlatform(origin,new IncomeStatement("uber",month,
+            month.AddMonths(1).AddDays(-1),"SEK",1060m,10m,null,null,250m,60m,null,null,null,"synthetic")).Report!;
+        Check(!RegisterTaxiJournal.InPilot(request.Settlement with {Report=mixed}),
+            "reported mixed income not silently omitted");
         if(!atomic)
         {
             Check((await service.ExecuteAsync(request with {Confirmed=false},ct)).Error==TaxiJournalRegistrationError.InvalidRequest,"explicit internal admission required");
