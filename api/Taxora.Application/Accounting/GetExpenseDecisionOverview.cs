@@ -96,6 +96,9 @@ public static class ExpenseDecisionProjection
 
                 if(item.Treatment is { } treatment)
                 {
+                    if(item.PaymentAccount is {State:PaymentAccountSuggestionState.Mapped,SuggestedAccount:string mapped} &&
+                        treatment.PaymentAccount is string verifiedAccount && mapped!=verifiedAccount)
+                        issues.Add(ExpenseDecisionIssue.ConflictingEvidence);
                     if(treatment.State is CashExpenseTreatmentState.Conflict or CashExpenseTreatmentState.InvalidContext)
                         issues.Add(ExpenseDecisionIssue.ConflictingEvidence);
                     else if(treatment.State==CashExpenseTreatmentState.Unsupported)
