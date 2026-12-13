@@ -112,6 +112,7 @@ internal static class TaxiIncomeAccountingChecks
         Check((await useCase.ExecuteAsync(new(Guid.NewGuid(),Guid.NewGuid(),month),default)).Error==
             TaxiIncomeOverviewError.InvalidRequest,"cross-tenant source rejected at application boundary");
         await TaxiPayoutBankChecks.RunAsync();
+        await PrepareTaxiSettlementChecks.RunAsync();
         Console.WriteLine("Taxi income accounting checks passed.");
     }
 

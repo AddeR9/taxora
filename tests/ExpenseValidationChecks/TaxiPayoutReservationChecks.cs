@@ -56,6 +56,14 @@ internal static class TaxiPayoutReservationChecks
         var winner=race[0].Error==TaxiPayoutReservationError.None?a:b;
         var loser=winner==a?b:a;
         Check((await service.ExecuteAsync(winner,ct)).ReservationId==winner.ReservationId,"same request is idempotent");
+        var evidenceReader=new EfTaxiPayoutEvidenceReader(options);
+        var bankEvidence=await evidenceReader.ReadAsync(new(org,owner,winner.ReservationId),ct);
+        Check(bankEvidence.State==TaxiPayoutEvidenceState.BankEvidenceComplete &&
+            bankEvidence.Snapshot?.Credit.TransactionId==credit.Id &&
+            bankEvidence.Snapshot.Credit.LedgerAccount=="1931" && !bankEvidence.Snapshot.Credit.Available,
+            "actual reserved bank movement and mapping revalidated");
+        Check((await evidenceReader.ReadAsync(new(Guid.NewGuid(),owner,winner.ReservationId),ct)).State==
+            TaxiPayoutEvidenceState.NotAuthorized,"evidence reader enforces tenant membership");
         var search=new FindTaxiPayouts(new EfTaxiPayoutBankSource(options));
         var match=await search.ExecuteAsync(new(org,owner,[winner.Candidate]),ct);
         Check(match.Matches?.Single().Match.State==TaxiPayoutMatchState.Conflict,"active bank claim hidden from suggestions");
@@ -67,7 +75,23 @@ internal static class TaxiPayoutReservationChecks
         }
         Check((await service.ReleaseAsync(new(org,owner,winner.ReservationId),ct)).Error==TaxiPayoutReservationError.None,
             "audited release before posting");
+        Check((await evidenceReader.ReadAsync(new(org,owner,winner.ReservationId),ct)).State==
+            TaxiPayoutEvidenceState.Released,"released evidence is never usable");
         Check((await service.ExecuteAsync(loser,ct)).Error==TaxiPayoutReservationError.None,"released bank credit can be reserved again");
+        // Later imported duplicates must invalidate the read evidence.
+        var duplicateBatch=new BankImportBatch{AccountId=account.Id,CreatedByUserId=owner,PeriodStart=date,PeriodEnd=date,
+            Fingerprint=Guid.NewGuid().ToString("N").PadRight(64,'0'),OriginalCsv="synthetic overlap",RowCount=1};
+        await using(var db=new TaxoraDb(options))
+        {
+            db.BankImportBatches.Add(duplicateBatch);
+            db.BankImportTransactions.Add(new(){BatchId=duplicateBatch.Id,RowNumber=1,Amount=810m,BookingDate=date,
+                Description=credit.Description});
+            await db.SaveChangesAsync(ct);
+        }
+        Check((await evidenceReader.ReadAsync(new(org,owner,loser.ReservationId),ct)).State==
+            TaxiPayoutEvidenceState.Conflict,"later duplicate invalidates reserved bank evidence");
+        Check((await service.ExecuteAsync(loser,ct)).Error==TaxiPayoutReservationError.Conflict,
+            "retry cannot hide new ambiguity");
         await using(var db=new TaxoraDb(options))
         {
             Check(await db.TaxiPayoutReservations.CountAsync(ct)==2 &&

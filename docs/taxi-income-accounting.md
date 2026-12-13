@@ -105,3 +105,21 @@ recognized; the current monthly report parsers cannot establish that. No API,
 background worker, or automatic booking path calls the store. A future journal
 admission must prohibit release after consumption and atomically consume the
 reservation in the same transaction. Both new migrations require reviewed rollout.
+
+## Current bank evidence and journal draft orchestration
+
+EfTaxiPayoutEvidenceReader checks the active reservation, current provider
+identity/revision, full matching bank window, account mapping and prior bank
+claims in one repeatable-read snapshot. A released or newly ambiguous bank
+credit never supplies evidence. The internal PrepareTaxiSettlement use case
+combines independently supplied event-level provider facts with this bank
+snapshot, persisted event identities, current cash/VAT profile and fiscal
+periods, producing event-level balanced journal drafts only. Existing legacy
+journal or source posting history blocks this pilot. Cross-year settlement
+preparation is deliberately excluded. No API accepts the event facts. No
+provider adapter currently supplies verified collection/fee/overlap facts;
+no draft is a durable posting or permission to register. The actual journal
+still requires a generalized admission and correction model sharing the
+existing registration sequence. Do not synthesize expense allocations to
+bypass that model. PostgreSQL checks cover bank evidence, release and later
+ambiguous import; orchestration uses synthetic trusted facts in tests.

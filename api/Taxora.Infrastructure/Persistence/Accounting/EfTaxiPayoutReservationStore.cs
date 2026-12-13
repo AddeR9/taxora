@@ -34,9 +34,15 @@ public sealed class EfTaxiPayoutReservationStore(DbContextOptions<TaxoraDb> opti
             var prior=await db.TaxiPayoutReservations.AsNoTracking().SingleOrDefaultAsync(x=>x.Id==r.ReservationId &&
                 x.OrganizationId==r.OrganizationId,ct);
             if(prior is not null)
-                return prior.ReleasedAt==null && prior.IdentityId==r.PayoutIdentityId && prior.TransactionId==r.TransactionId &&
-                    prior.Amount==e.Amount && prior.Reference==e.Reference && prior.Earliest==e.Earliest && prior.Latest==e.Latest
+            {
+                if(prior.ReleasedAt!=null || prior.IdentityId!=r.PayoutIdentityId || prior.TransactionId!=r.TransactionId ||
+                    prior.Amount!=e.Amount || prior.Reference!=e.Reference || prior.Earliest!=e.Earliest || prior.Latest!=e.Latest)
+                    return new(TaxiPayoutReservationError.Conflict);
+                var check=await EfTaxiPayoutEvidenceReader.ReadWithinSnapshotAsync(db,
+                    new(r.OrganizationId,r.ActorId,prior.Id),ct);
+                return check.State==TaxiPayoutEvidenceState.BankEvidenceComplete
                     ? new(TaxiPayoutReservationError.None,prior.Id) : new(TaxiPayoutReservationError.Conflict);
+            }
             var row=await (from t in db.BankImportTransactions.AsNoTracking()
                 join b in db.BankImportBatches.AsNoTracking() on t.BatchId equals b.Id
                 join a in db.BankImportAccounts.AsNoTracking() on b.AccountId equals a.Id

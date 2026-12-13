@@ -66,7 +66,7 @@ public sealed class EfTaxiIncomeIdentityStore(DbContextOptions<TaxoraDb> options
         { return new(TaxiIncomeIdentityError.Conflict); }
     }
 
-    private static async Task<bool> CurrentSource(TaxoraDb db, TaxiIncomeIdentity identity, CancellationToken ct)
+    internal static async Task<bool> CurrentSource(TaxoraDb db, TaxiIncomeIdentity identity, CancellationToken ct)
     {
         var o = identity.Origin;
         if (identity.Key.Provider == TaxiIncomeProvider.Akarnet)

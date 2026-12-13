@@ -73,7 +73,8 @@ public sealed class TaxiPayoutReservations : Migration
               AND "Supplier"=CASE event_row."Provider" WHEN 1 THEN 'Uber' WHEN 2 THEN 'Bolt' END FOR UPDATE;
             IF NOT FOUND THEN RAISE EXCEPTION 'Stale payout source' USING ERRCODE='23514'; END IF;
           END IF;
-          -- Shared bank-row lock coordinates with new review/link guards.
+          -- Shared bank-row write lock coordinates even direct SQL admission with review/link guards.
+          UPDATE "BankImportTransactions" SET "RowNumber"="RowNumber" WHERE "Id"=NEW."TransactionId" AND "Amount">0;
           PERFORM 1 FROM "BankImportTransactions" t JOIN "BankImportBatches" b ON b."Id"=t."BatchId"
             JOIN "BankImportAccounts" a ON a."Id"=b."AccountId"
             JOIN "BankLedgerMappings" m ON m."OrganizationId"=a."OrganizationId" AND m."BankAccountId"=a."Id"
