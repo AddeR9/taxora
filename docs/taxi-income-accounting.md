@@ -273,3 +273,25 @@ not a period close, and not a VAT reporting period calculator. The journal
 admission remains same-month and domestic-only. Foreign fee posting and
 cross-month persistence/corrections require separate reviewed storage changes.
 No runtime write path or new confirmation control is enabled.
+
+## Staging rollout for migrations 55–57
+
+Use a new verified logical backup after all writers have stopped. The API
+follows develop automatically; keep it in staging-only maintenance mode
+before merge until the schema is verified. Keep payment writes and the taxi
+income read pilot off. Inventory on the exact reviewed merge commit must show
+applied=54, pending=3, exact_prefix=True, and historical merchant schema valid.
+The pending list must be exactly TaxiJournalRegistration (20261213200000),
+TaxiJournalReversal (20261213210000), TaxiJournalReplacement (20261213220000).
+
+Use the one-shot command dotnet Taxora.Api.dll --staging-taxi-journal-migrate
+with CashAccounting__AllowStagingTaxiJournalUpgrade=true and the exact staging
+Railway environment ID. Older flags do not authorize this command. Require
+TAXI_JOURNAL_STAGING_UPGRADE_COMPLETE applied=57 pending_after=0 new_taxi_history=0.
+The final guard checks that the new tables and taxi registration kinds are empty;
+no financial writes are expected. If any failure or partial upgrade occurs,
+stop and inspect history; do not bypass the guard using the generic migrator.
+Disable the opt-in, restore --migration-inventory and confirm 57/0, exact prefix.
+Restore API normal operation only after schema and commit verification. Verify
+health and the read-only accounting pilot inventory, plus authenticated portal
+and journal when credentials are available. No automation or writer activation.
