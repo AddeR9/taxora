@@ -19,6 +19,8 @@ import type { Report, Notice } from './connectionApi';
 import { MonthlyReports } from './MonthlyReports';
 import { portalRequest } from './portalRequest';
 import './dashboard.css';
+import { CustomerNavigation, CustomerAccounting } from './CustomerNavigation';
+import type { CustomerPage } from './CustomerNavigation';
 
 function StatusPill({ tone, children }: { tone: string; children: ReactNode }) {
   return <span className={`taxora-chip taxora-chip-${tone}`}>
@@ -28,6 +30,12 @@ function StatusPill({ tone, children }: { tone: string; children: ReactNode }) {
 }
 
 export function Portal({ brand, user, onLogout, initialProfile }: { brand: ReactNode; user: AuthUser; onLogout: () => void; initialProfile: AccountProfile }) {
+  const [page, setPage] = useState<CustomerPage>('home');
+  const [uploadRequest, setUploadRequest] = useState(0);
+  const navigatePage = (next: CustomerPage) => {
+    setPage(next);
+    window.scrollTo({top:0});
+  };
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -125,7 +133,7 @@ export function Portal({ brand, user, onLogout, initialProfile }: { brand: React
   const agencyPending = agency?.status === 'pending_agency' || agency?.status === 'pending_email';
   const agencyName = agency?.agencyName || agency?.invitedEmail;
 
-  return <div className="portal-shell">
+  return <div className="portal-shell taxora-customer-shell">
     <header className="portal-header"><div className="portal-header-inner">
       {brand}<span className="portal-header-label">Kundportal</span>
       <div className="portal-header-actions taxora-header-tools">
@@ -135,7 +143,9 @@ export function Portal({ brand, user, onLogout, initialProfile }: { brand: React
         <button type="button" className="taxora-header-icon" aria-label={sv ? 'Öppna kontomeny' : 'Open account menu'} aria-haspopup="dialog" onClick={() => openPanel('menu')}><MenuIcon name="menu"/></button>
       </div>
     </div></header>
+    <div className="taxora-customer-layout">
     <main className="portal-main taxora-dashboard">
+      <div className="taxora-customer-home" hidden={page!=='home'}>
       <span className="eyebrow">MIN ÖVERSIKT</span>
       <h1>Översikt</h1>
       <p className="portal-intro">Ditt Taxora-konto och bokföringsunderlag samlat på ett ställe.<br/>
@@ -149,7 +159,7 @@ export function Portal({ brand, user, onLogout, initialProfile }: { brand: React
         <button className="taxora-header-icon" type="button" onClick={() => setHideNudge(true)} aria-label={sv ? 'Dölj påminnelsen' : 'Dismiss reminder'}><MenuIcon name="close"/></button>
       </section>}
       <div className="taxora-dashboard-grid">
-        <MonthlyReports reports={reports} reportsLoading={loading} reportsFailed={reportError}
+        <MonthlyReports uploadRequest={uploadRequest} reports={reports} reportsLoading={loading} reportsFailed={reportError}
           onRetryReports={()=>{setLoading(true);setReportError(false);setReportAttempt(n=>n+1);}}
           onReportsChanged={async () => {
             const generation=++reportGeneration.current;
@@ -163,7 +173,13 @@ export function Portal({ brand, user, onLogout, initialProfile }: { brand: React
             } finally {if(generation===reportGeneration.current)setLoading(false);}
           }}/>
       </div>
+      </div>
+      <div className="taxora-customer-accounting" hidden={page!=='accounting'}><CustomerAccounting sv={sv}/></div>
     </main>
+    <CustomerNavigation page={page} sv={sv} onHome={()=>navigatePage('home')}
+      onAttach={()=>{navigatePage('home');setUploadRequest(n=>n+1);}}
+      onAccounting={()=>navigatePage('accounting')} onSettings={()=>openPanel('menu')}/>
+    </div>
     <dialog ref={dialog} className="taxora-account-dialog" aria-labelledby="taxora-account-dialog-title" onClick={event => { if (event.target === event.currentTarget) closePanel(); }}>
       <div className="taxora-account-dialog-inner">
         <div className="taxora-account-dialog-head">
