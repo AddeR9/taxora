@@ -1,3 +1,4 @@
+using Taxora.Domain.Accounting;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -555,6 +556,10 @@ internal static class ManualPaymentChecks
             complete.ExpenseAccountHint=="5613" && complete.FiscalYearId==journalYearId &&
             complete.PeriodRevision==journalPeriod.Revision,
             "complete evidence exposes exact source but does not infer posting permission");
+        Check(complete.Treatment?.State==CashExpenseTreatmentState.Unresolved &&
+            complete.Treatment.Issues.Count==5 && complete.Treatment.PaymentAccount==null &&
+            complete.Treatment.DeductibleVat==null && complete.Treatment.PreviewLines==null,
+            "readiness explains missing authoritative treatment without default accounts or VAT");
         Check((await readiness.ExecuteAsync(new(org,viewer,[bridgeDoc]),CancellationToken.None)).Items!.Single().State==
             CashExpenseReadinessState.EvidenceComplete,"viewer may read evidence readiness");
         Check(!await read.AccountingEvents.AnyAsync(e=>e.AllocationId==bridgePayment.AllocationId) &&
