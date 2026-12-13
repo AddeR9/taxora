@@ -33,11 +33,12 @@ internal static class JournalReversalPersistenceChecks
         };
 
         async Task<JournalReversalRecord?> Insert(Guid actor, bool complete = true, bool wrongSide = false,
-            bool stale = false, bool wrongOriginalNumber = false)
+            bool stale = false, bool wrongOriginalNumber = false, bool missingReplacement = false)
         {
             await using var db = new TaxoraDb(options);
             await using var tx = await db.Database.BeginTransactionAsync(ct);
             var row = Header(actor);
+            row.ReplacementRequired = missingReplacement;
             if (stale) row.PeriodRevision = Guid.NewGuid();
             if (wrongOriginalNumber) row.OriginalRegistrationNumber++;
             try
@@ -64,6 +65,7 @@ internal static class JournalReversalPersistenceChecks
         Check(await Insert(owner, wrongOriginalNumber: true) is null, "wrong original number rejected");
         Check(await Insert(owner, complete: false) is null, "incomplete reversal rolls back");
         Check(await Insert(owner, wrongSide: true) is null, "reversal must mirror original lines");
+        Check(await Insert(owner, missingReplacement: true) is null, "paired reversal without replacement fails at commit");
         Check(!await read.JournalReversals.AnyAsync(r => r.OrganizationId == org &&
             r.OriginalEntryId == original.Id, ct), "failed reversals leave no history");
         var competing = await Task.WhenAll(Insert(owner), Insert(owner));
