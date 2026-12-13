@@ -497,6 +497,8 @@ internal static class ManualPaymentChecks
         var single=await reverseUseCase.ExecuteAsync(singleCorrection,CancellationToken.None);
         Check(single.Error==JournalCorrectionError.None && single.ReversalNumber==7 && single.ReplacementId==null,
             "standalone reversal uses shared sequence");
+        await AccountingJournalReadChecks.RunAsync(options,org,owner,viewer,journalYearId,Today,
+            thirdJournal.JournalEntryId,journalCorrection.ReversalId,replacement.ReplacementId);
         var proposalId=Guid.NewGuid();
         var proposalRev=Guid.NewGuid();
         var missingId=Guid.NewGuid();
