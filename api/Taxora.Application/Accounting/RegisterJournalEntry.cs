@@ -30,7 +30,13 @@ public sealed class RegisterJournalEntry(IJournalRegistrationStore store, TimePr
     {
         ArgumentNullException.ThrowIfNull(request);
         var now = clock.GetUtcNow();
-        if (!request.Confirmed || !request.ConfirmedCashMethod ||
+        if (!IsValid(request, now))
+            return Task.FromResult(new JournalRegistrationResult(JournalRegistrationError.InvalidRequest));
+
+        return store.RegisterAsync(request, now, ct);
+    }
+    internal static bool IsValid(RegisterJournalEntryRequest request, DateTimeOffset now) =>
+        !(!request.Confirmed || !request.ConfirmedCashMethod ||
             !request.ConfirmedOrdinaryDomesticExpense || !request.ConfirmedNoPriorRecognition ||
             request.OrganizationId == Guid.Empty || request.ActorId == Guid.Empty ||
             request.PostingId == Guid.Empty || request.EventId == Guid.Empty ||
@@ -40,9 +46,5 @@ public sealed class RegisterJournalEntry(IJournalRegistrationStore store, TimePr
             request.Description != request.Description.Trim() || request.Description.Any(char.IsControl) ||
             request.PaymentAccount is not ("1930" or "1910" or "2018") ||
             request.DeductibleVat < 0m || request.DeductibleVat > 9999999999999999.99m ||
-            decimal.Round(request.DeductibleVat, 2) != request.DeductibleVat)
-            return Task.FromResult(new JournalRegistrationResult(JournalRegistrationError.InvalidRequest));
-
-        return store.RegisterAsync(request, now, ct);
-    }
+            decimal.Round(request.DeductibleVat, 2) != request.DeductibleVat);
 }
