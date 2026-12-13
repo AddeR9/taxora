@@ -703,9 +703,19 @@ internal static class ManualPaymentChecks
             reverseLinks.Single(l=>l.ReleasedAt==null).SupplementalPaymentId==reverse.PaymentId &&
             await read.PaymentAllocations.CountAsync(a=>a.DocumentId==reverseDoc && a.ReleasedAt==null)==1,
             "bank-first conversion preserves original link and creates one active payment");
+        var reverseSource=(await ReadinessItem(reverseDoc)).PaymentSource;
+        Check(reverseSource?.Kind==PaymentSourceKind.BusinessBank &&
+            reverseSource.State==PaymentSourceKnowledgeState.Identified &&
+            reverseSource.BankAccountId==bankAccount.Id && reverseSource.SuggestedPaymentAccount==null &&
+            reverseSource.TransactionId==reverseBank.Id,
+            "bank source resolves exact company bank account without guessing BAS mapping");
+        Check((await ReadinessItem(bridgeDoc)).PaymentSource==null,
+            "booked history does not inherit mutable bank source suggestions");
         Check((await Undo(new(org,owner,reverseDoc,reverseRev,reverse.AllocationId,true))).Error==ManualPaymentError.None,
             "bank-first payment can be undone");
         Check(!await read.BankDocumentLinks.AnyAsync(l=>l.DocumentId==reverseDoc && l.ReleasedAt==null),"bank-first undo releases supplemental link");
+        Check((await ReadinessItem(reverseDoc)).PaymentSource?.Reason==PaymentSourceKnowledgeReason.NoCurrentBankEvidence,
+            "released link cannot establish a current payment source");
         var partialDoc=Guid.NewGuid();var partialRev=Guid.NewGuid();
         await using(var seed=new TaxoraDb(options))
         {
