@@ -194,7 +194,7 @@ public sealed class TaxiJournalRegistration : Migration
 
         -- Protect the source revision of a registered settlement from legacy
         -- editing/removal paths. Other documents and no-op updates are unchanged.
-        CREATE FUNCTION taxora_taxi_registered_source_guard() RETURNS trigger LANGUAGE plpgsql AS $
+        CREATE FUNCTION taxora_taxi_registered_source_guard() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
           IF EXISTS (SELECT 1 FROM "TaxiJournalSettlements" WHERE "ReportId"=OLD."Id" AND "OrganizationId"=OLD."OrganizationId") THEN
             IF TG_OP='DELETE' THEN
@@ -211,17 +211,17 @@ public sealed class TaxiJournalRegistration : Migration
           END IF;
           IF TG_OP='DELETE' THEN RETURN OLD; END IF;
           RETURN NEW;
-        END $;
+        END $$;
         CREATE TRIGGER "TR_TaxiJournalSettlements_SourceGuard" BEFORE UPDATE OR DELETE ON "AccountingDocuments"
           FOR EACH ROW EXECUTE FUNCTION taxora_taxi_registered_source_guard();
 
-        CREATE FUNCTION taxora_taxi_legacy_journal_guard() RETURNS trigger LANGUAGE plpgsql AS $
+        CREATE FUNCTION taxora_taxi_legacy_journal_guard() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
           IF EXISTS (SELECT 1 FROM "TaxiJournalSettlements" WHERE "ReportId"=NEW."DocumentId" AND "OrganizationId"=NEW."OrganizationId") THEN
             RAISE EXCEPTION 'Taxi source already registered' USING ERRCODE='23514';
           END IF;
           RETURN NEW;
-        END $;
+        END $$;
         CREATE TRIGGER "TR_TaxiJournalSettlements_LegacyJournalGuard" BEFORE INSERT ON "JournalEntries"
           FOR EACH ROW EXECUTE FUNCTION taxora_taxi_legacy_journal_guard();
         CREATE OR REPLACE FUNCTION taxora_taxi_payout_release_only() RETURNS trigger LANGUAGE plpgsql AS $$
