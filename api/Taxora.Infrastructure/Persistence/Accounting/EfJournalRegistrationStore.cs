@@ -79,17 +79,13 @@ public sealed class EfJournalRegistrationStore(DbContextOptions<TaxoraDb> option
             .ExecuteUpdateAsync(set => set.SetProperty(d => d.Revision, d => d.Revision), ct);
         if (locked != 1) return new(JournalRegistrationError.Conflict);
 
-        var hint = DocumentAssessment.ReadHint(doc);
         if (!request.Confirmed || !request.ConfirmedCashMethod ||
             !request.ConfirmedOrdinaryDomesticExpense || !request.ConfirmedNoPriorRecognition ||
-            doc.Kind is not ("receipt" or "invoice") || doc.Status != "needs_review" ||
-            doc.ExcludedAt != null || doc.ReviewedAt != null || doc.PostingJson != null ||
-            doc.IncomeStatementJson != null || doc.Currency != "SEK" || doc.AnalysisState != "sorted" ||
-            doc.PostingHintState != "done" || OwnerCategoryOverride.Describe(doc) is null ||
-            hint?.ExpenseAccount is not string expenseAccount || doc.GrossAmount is not decimal gross ||
-            doc.VatAmount is not decimal vat || doc.DocumentDate is not DateOnly documentDate ||
-            DocumentAssessment.Evaluate(doc).Validation?.IsStructurallyValid != true)
+            !CashExpenseAdmissionEvidence.IsOrdinaryDocument(doc))
             return new(JournalRegistrationError.UnsupportedEvidence);
+        var expenseAccount = DocumentAssessment.ReadHint(doc)!.ExpenseAccount!;
+        var gross = doc.GrossAmount!.Value;
+        var vat = doc.VatAmount!.Value;
         if (await db.JournalEntries.AnyAsync(j => j.OrganizationId == org && j.DocumentId == doc.Id, ct))
             return new(JournalRegistrationError.AlreadyRegistered);
 
@@ -100,14 +96,10 @@ public sealed class EfJournalRegistrationStore(DbContextOptions<TaxoraDb> option
         var snapshots = await db.SettlementDocuments.AsNoTracking().Where(d =>
             d.OrganizationId == org && d.DocumentId == doc.Id).Take(2).ToArrayAsync(ct);
         if (allocation is null || payment is null || snapshots.Length != 1 ||
-            allocation.ReleasedAt != null || allocation.PaymentId != payment.Id ||
-            allocation.DocumentId != doc.Id || allocation.DocumentRevision != doc.Revision ||
-            allocation.Direction != (int)PaymentDirection.Outgoing || payment.Direction != allocation.Direction ||
-            snapshots[0].Direction != allocation.Direction || snapshots[0].Revision != doc.Revision ||
-            allocation.Amount != gross || payment.Amount != gross || snapshots[0].GrossAmount != gross ||
-            payment.EvidenceId != economicRow.PaymentEvidenceId || payment.EvidenceId != payment.Id ||
-            payment.PaymentDate != economicRow.OccurredOn || payment.PaymentDate < documentDate ||
-            payment.PaymentDate > DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(now, "Europe/Stockholm").DateTime) ||
+            !CashExpenseAdmissionEvidence.IsFullManualSettlement(doc, allocation, payment, snapshots[0],
+                CashExpenseAdmissionEvidence.Today(now)) ||
+            payment.EvidenceId != economicRow.PaymentEvidenceId ||
+            payment.PaymentDate != economicRow.OccurredOn ||
             allocation.ConfirmedBy != economicRow.EvidenceConfirmedBy ||
             allocation.ConfirmedAt != economicRow.EvidenceConfirmedAt || now < economicRow.RegisteredAt ||
             !await db.ManualPaymentSources.AnyAsync(s => s.OrganizationId == org &&
