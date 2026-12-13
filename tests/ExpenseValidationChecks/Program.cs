@@ -718,6 +718,7 @@ PaymentStatusChecks.Run();
 DocumentPaymentProposalChecks.Run();
 
 CashAccountingPolicyChecks.Run();
+CashExpenseTreatmentPolicyChecks.Run();
 
 await MonthlyPaymentChecks.RunAsync();
 
