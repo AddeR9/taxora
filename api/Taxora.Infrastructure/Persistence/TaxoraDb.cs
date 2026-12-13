@@ -40,6 +40,7 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
     public DbSet<BankDocumentLink> BankDocumentLinks => Set<BankDocumentLink>();
     public DbSet<BankTransactionReview> BankTransactionReviews => Set<BankTransactionReview>();
     public DbSet<ManualExpenseDraft> ManualExpenseDrafts => Set<ManualExpenseDraft>();
+    public DbSet<BankLedgerMappingRecord> BankLedgerMappings => Set<BankLedgerMappingRecord>();
     public DbSet<BankImportAccount> BankImportAccounts => Set<BankImportAccount>();
     public DbSet<BankImportBatch> BankImportBatches => Set<BankImportBatch>();
     public DbSet<BankImportTransaction> BankImportTransactions => Set<BankImportTransaction>();
@@ -62,6 +63,7 @@ public sealed class TaxoraDb(DbContextOptions<TaxoraDb> options) : DbContext(opt
         modelBuilder.ApplyConfiguration(new BankTransactionReviewConfiguration());
         modelBuilder.ApplyConfiguration(new ManualExpenseDraftConfiguration());
         modelBuilder.ApplyConfiguration(new BankImportAccountConfiguration());
+        modelBuilder.ApplyConfiguration(new BankLedgerMappingRecordConfiguration());
         modelBuilder.ApplyConfiguration(new BankImportBatchConfiguration());
         modelBuilder.ApplyConfiguration(new BankImportTransactionConfiguration());
         modelBuilder.ApplyConfiguration(new BusinessVehicleConfiguration());
