@@ -75,12 +75,13 @@ export function StatusChip({ status }: { status: Status }) {
   </span>;
 }
 
-export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetryReports, onReportsChanged }: {
+export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetryReports, onReportsChanged, uploadRequest = 0 }: {
   reports: Report[];
   reportsLoading: boolean;
   reportsFailed: boolean;
   onRetryReports: () => void;
   onReportsChanged: () => Promise<void>;
+  uploadRequest?: number;
 }) {
   // Month boundaries follow Sweden, not the browser's current time zone.
   const currentParts = new Intl.DateTimeFormat('en-GB', {
@@ -347,7 +348,7 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
       {removedDocument&&<button type="button" className="taxora-bank-secondary" disabled={busy} onClick={undoDocumentRemoval}>Ångra</button>}
       <button type="button" className="taxora-doc-link" aria-label="Stäng meddelande" onClick={()=>{setRemovedDocument(null);setDocumentActionNotice('');}}>Stäng</button>
     </div>}
-    <DocumentUpload documents={documents} onAdd={addDocuments} onUpdate={updateDocument} onRemove={removeDocument} onRetry={retryDocument} months={documentMonths} busy={busy} error={error} uploadNotice={uploadNotice} onReload={reloadDocuments}/>
+    <DocumentUpload documents={documents} onAdd={addDocuments} onUpdate={updateDocument} onRemove={removeDocument} onRetry={retryDocument} months={documentMonths} busy={busy} error={error} uploadNotice={uploadNotice} onReload={reloadDocuments} uploadRequest={uploadRequest}/>
     {documentsLoading&&<p role="status" className="taxora-cost-caption">Hämtar tidigare underlag … Du kan bifoga nya filer under tiden.</p>}
     {documentsFailed&&<div role="alert" className="portal-feedback portal-feedback-error"><p>Listan över tidigare underlag kunde inte hämtas. Du kan fortfarande bifoga nya filer.</p><button type="button" className="portal-minor-action" disabled={busy} onClick={reloadDocuments}>Försök igen</button></div>}
     {pendingBanks.length>0&&<BankUpload key={pendingBanks[0].id} item={pendingBanks[0]} disabled={busy} onCancel={()=>setPendingBanks(old=>old.slice(1))} onComplete={result=>{setPendingBanks(old=>old.slice(1));setBankRevision(n=>n+1);setUploadNotice(result.alreadyImported?"Kontoutdraget finns redan. Ingen dubblett skapades.":`Kontoutdrag sparat · ${result.rowCount} transaktioner.`);}}/>}
