@@ -44,9 +44,30 @@ public sealed class EfCashExpenseReadinessReader(DbContextOptions<TaxoraDb> opti
         var manualSources = await db.ManualPaymentSources.AsNoTracking().Where(s =>
             s.OrganizationId == org && paymentIds.Contains(s.PaymentId)).ToListAsync(ct);
         var bankSources = await db.BankSettlementSources.AsNoTracking().Where(s =>
-            s.OrganizationId == org && paymentIds.Contains(s.PaymentId)).Select(s => s.PaymentId).ToListAsync(ct);
-        var bankLinked = await db.BankDocumentLinks.AsNoTracking().Where(l =>
-            ids.Contains(l.DocumentId) && l.ReleasedAt == null).Select(l => l.DocumentId).Distinct().ToListAsync(ct);
+            s.OrganizationId == org && paymentIds.Contains(s.PaymentId)).ToListAsync(ct);
+        var activeLinks = await db.BankDocumentLinks.AsNoTracking().Where(l =>
+            ids.Contains(l.DocumentId) && l.ReleasedAt == null).ToListAsync(ct);
+        var bankLinked = activeLinks.Select(l => l.DocumentId).Distinct().ToArray();
+        var transactionIds = activeLinks.Select(l => l.TransactionId).Distinct().ToArray();
+        // Tenant scope comes from the bank import account, never the supplied
+        // document/link identifiers alone.
+        var bankRows = await (from t in db.BankImportTransactions.AsNoTracking()
+            join b in db.BankImportBatches.AsNoTracking() on t.BatchId equals b.Id
+            join a in db.BankImportAccounts.AsNoTracking() on b.AccountId equals a.Id
+            where a.OrganizationId == org && transactionIds.Contains(t.Id)
+            select new { Transaction = t, Account = a }).ToDictionaryAsync(x => x.Transaction.Id,ct);
+        var ownedTransactionIds = bankRows.Keys.ToArray();
+        var reviews = await db.BankTransactionReviews.AsNoTracking()
+            .Where(r => ownedTransactionIds.Contains(r.TransactionId))
+            .ToListAsync(ct);
+        var latestReviews = reviews.GroupBy(r => r.TransactionId)
+            .ToDictionary(g => g.Key,g => g.OrderByDescending(r => r.Version).First());
+        var businessAccountCount = await db.BankImportAccounts.AsNoTracking()
+            .CountAsync(a => a.OrganizationId == org && a.Kind == "business",ct);
+        var legalForm = await db.Organizations.AsNoTracking().Where(o => o.Id == org)
+            .Select(o => o.LegalForm).SingleAsync(ct);
+        var bankSourceByPayment = bankSources.ToLookup(s => s.PaymentId);
+        var linksByDocument = activeLinks.ToLookup(l => l.DocumentId);
         var snapshots = await db.SettlementDocuments.AsNoTracking().Where(s =>
             s.OrganizationId == org && ids.Contains(s.DocumentId)).ToListAsync(ct);
         var allocationIds = allocations.Select(a => a.Id).ToArray();
@@ -71,7 +92,7 @@ public sealed class EfCashExpenseReadinessReader(DbContextOptions<TaxoraDb> opti
         var allocationsByPayment = allPaymentAllocations.ToLookup(a => a.PaymentId);
         var manualByPayment = manualSources.ToLookup(s => s.PaymentId);
         var snapshotByDoc = snapshots.ToLookup(s => s.DocumentId);
-        var bankPayments = bankSources.ToHashSet();
+        var bankPayments = bankSources.Select(s => s.PaymentId).ToHashSet();
         var bankDocs = bankLinked.ToHashSet();
         var existingEvents = events.ToHashSet();
         var yearByNumber = fiscalYears.ToLookup(y => y.Year);
@@ -135,7 +156,57 @@ public sealed class EfCashExpenseReadinessReader(DbContextOptions<TaxoraDb> opti
 
             var active = allocationsByDoc[id].ToArray();
             if (bankDocs.Contains(id) || active.Any(activeAllocation => bankPayments.Contains(activeAllocation.PaymentId)))
-            { items.Add(Item(CashExpenseReadinessState.OutsidePilot,CashExpenseReadinessReason.BankLinkedPayment)); continue; }
+            {
+                // A payment-account hint is useful even though bank-linked
+                // definitive recognition is still outside the writer's pilot.
+                var suggestion = AssessBankAccount();
+                items.Add(Item(CashExpenseReadinessState.OutsidePilot,CashExpenseReadinessReason.BankLinkedPayment)
+                    with { PaymentAccount = suggestion });
+                continue;
+            }
+
+            PaymentAccountSuggestion AssessBankAccount()
+            {
+                PaymentAccountSuggestion Unknown(PaymentAccountSuggestionReason reason) =>
+                    new(PaymentAccountSuggestionState.Unknown,reason);
+                if (active.Length != 1 || allocationsByPayment[active[0].PaymentId].Count() != 1)
+                    return Unknown(PaymentAccountSuggestionReason.MultipleOrPartialPayments);
+                var allocation = active[0];
+                if (!payments.TryGetValue(allocation.PaymentId,out var payment) ||
+                    allocation.DocumentRevision != doc.Revision || allocation.Direction != 0 ||
+                    payment.Direction != 0 || payment.Amount != doc.GrossAmount || allocation.Amount != payment.Amount ||
+                    payment.PaymentDate < doc.DocumentDate || payment.PaymentDate > today ||
+                    allocation.ConfirmedAt > now)
+                    return Unknown(PaymentAccountSuggestionReason.UnverifiedBankLink);
+                var stored = snapshotByDoc[id].ToArray();
+                if (stored.Length != 1 || stored[0].Revision != doc.Revision || stored[0].Direction != 0 ||
+                    stored[0].GrossAmount != payment.Amount)
+                    return Unknown(PaymentAccountSuggestionReason.UnverifiedBankLink);
+                var links = linksByDocument[id].ToArray();
+                if (links.Length != 1)
+                    return Unknown(PaymentAccountSuggestionReason.UnverifiedBankLink);
+                var link = links[0];
+                if (link.DocumentRevision != doc.Revision || link.ConfirmedAt > now ||
+                    !bankRows.TryGetValue(link.TransactionId,out var row) ||
+                    row.Transaction.Amount != -payment.Amount ||
+                    !latestReviews.TryGetValue(link.TransactionId,out var review) ||
+                    review.Version != link.ReviewVersion || review.Decision != "business" ||
+                    review.BusinessAmount != payment.Amount || review.ReviewedAt > now)
+                    return Unknown(PaymentAccountSuggestionReason.UnverifiedBankLink);
+
+                var direct = bankSourceByPayment[payment.Id].ToArray();
+                var isDirect = direct.Length == 1 && direct[0].LinkId == link.Id &&
+                    direct[0].TransactionId == link.TransactionId && direct[0].ReviewVersion == link.ReviewVersion &&
+                    direct[0].Direction == 0 && payment.EvidenceId == link.TransactionId && link.SupplementalPaymentId == null;
+                var isSupplemental = direct.Length == 0 && link.SupplementalPaymentId == payment.Id &&
+                    payment.EvidenceId == payment.Id && manualByPayment[payment.Id].Any(s =>
+                        s.DocumentId == id && s.DocumentRevision == doc.Revision && s.Direction == 0);
+                if (!isDirect && !isSupplemental)
+                    return Unknown(PaymentAccountSuggestionReason.UnverifiedBankLink);
+
+                return PaymentAccountSuggestionPolicy.FromMatchedBankAccount(row.Account.Kind,legalForm,
+                    businessAccountCount,row.Account.Id,link.Id,link.TransactionId);
+            }
             if (active.Length == 0)
             { items.Add(Item(CashExpenseReadinessState.AwaitingPayment,CashExpenseReadinessReason.NoConfirmedPayment)); continue; }
             if (active.Length != 1 || allocationsByPayment[active[0].PaymentId].Count() != 1)
@@ -173,7 +244,8 @@ public sealed class EfCashExpenseReadinessReader(DbContextOptions<TaxoraDb> opti
                 method is null ? Array.Empty<VerifiedCashExpenseTreatmentFacts>() : new[] { method });
             items.Add(Item(CashExpenseReadinessState.EvidenceComplete,
                 CashExpenseReadinessReason.AccountingTreatmentNotEstablished,a,p,year,period)
-                with { Treatment = treatment });
+                with { Treatment = treatment, PaymentAccount = new(PaymentAccountSuggestionState.Unknown,
+                    PaymentAccountSuggestionReason.NoPaymentSource) });
         }
         await tx.CommitAsync(ct);
         return new(CashExpenseReadinessError.None,items.AsReadOnly());
