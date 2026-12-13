@@ -7,26 +7,27 @@ namespace Taxora.Api.Composition;
 
 internal static class StartupMaintenance
 {
-    internal enum Mode { Normal, Migrate, ArchiveCheck, ArchiveApply, ArchiveInventory, MigrationInventory, StagingAccountingMigrate }
+    internal enum Mode { Normal, Migrate, ArchiveCheck, ArchiveApply, ArchiveInventory, MigrationInventory, StagingAccountingMigrate, AccountingPilotInventory }
 
     internal static Mode ParseMode(string[] args)
     {
+        var pilotInventory = args.Contains("--accounting-pilot-inventory", StringComparer.Ordinal);
         var migrateOnly = args.Contains("--migrate-only", StringComparer.Ordinal);
         var migrationInventory = args.Contains("--migration-inventory", StringComparer.Ordinal);
         var stagingAccountingMigrate = args.Contains("--staging-accounting-migrate", StringComparer.Ordinal);
         var archiveCheck = args.Contains("--archive-check", StringComparer.Ordinal);
         var archiveApply = args.Contains("--archive-apply", StringComparer.Ordinal);
         var archiveInventory = args.Contains("--archive-inventory", StringComparer.Ordinal);
-        if ((migrateOnly ? 1 : 0) + (archiveCheck ? 1 : 0) + (archiveApply ? 1 : 0) + (archiveInventory ? 1 : 0) + (migrationInventory ? 1 : 0) + (stagingAccountingMigrate ? 1 : 0) > 1)
+        if ((migrateOnly ? 1 : 0) + (archiveCheck ? 1 : 0) + (archiveApply ? 1 : 0) + (archiveInventory ? 1 : 0) + (migrationInventory ? 1 : 0) + (stagingAccountingMigrate ? 1 : 0) + (pilotInventory ? 1 : 0) > 1)
             throw new InvalidOperationException("Choose exactly one maintenance mode.");
-        return migrationInventory ? Mode.MigrationInventory : stagingAccountingMigrate ? Mode.StagingAccountingMigrate : migrateOnly ? Mode.Migrate : archiveCheck ? Mode.ArchiveCheck :
+        return pilotInventory ? Mode.AccountingPilotInventory : migrationInventory ? Mode.MigrationInventory : stagingAccountingMigrate ? Mode.StagingAccountingMigrate : migrateOnly ? Mode.Migrate : archiveCheck ? Mode.ArchiveCheck :
             archiveApply ? Mode.ArchiveApply : archiveInventory ? Mode.ArchiveInventory : Mode.Normal;
     }
 
     internal static WebApplicationBuilder CreateBuilder(string[] args, Mode mode)
     {
         var builder = WebApplication.CreateBuilder(args.Where(a =>
-            a is not ("--migrate-only" or "--archive-check" or "--archive-apply" or "--archive-inventory" or "--migration-inventory" or "--staging-accounting-migrate")).ToArray());
+            a is not ("--migrate-only" or "--archive-check" or "--archive-apply" or "--archive-inventory" or "--migration-inventory" or "--staging-accounting-migrate" or "--accounting-pilot-inventory")).ToArray());
 
         // Read the platform port directly, without shell expansion of the Docker command.
         // Explicit --urls / ASPNETCORE_URLS remain authoritative for local and test runs.
@@ -44,6 +45,11 @@ internal static class StartupMaintenance
 
     internal static async Task RunAsync(WebApplicationBuilder builder, Mode mode)
     {
+        if (mode == Mode.AccountingPilotInventory)
+        {
+            await AccountingPilotInventory.RunAsync(builder);
+            return;
+        }
         if (mode is Mode.MigrationInventory or Mode.StagingAccountingMigrate)
         {
             var target = builder.Configuration.GetConnectionString("TaxoraDb")
