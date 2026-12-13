@@ -128,7 +128,7 @@ public sealed class EfCashExpenseReadinessReader(DbContextOptions<TaxoraDb> opti
             { items.Add(Item(CashExpenseReadinessState.OutsidePilot,CashExpenseReadinessReason.UnsupportedDocumentTreatment)); continue; }
 
             var active = allocationsByDoc[id].ToArray();
-            if (bankDocs.Contains(id) || active.Any(a => bankPayments.Contains(a.PaymentId)))
+            if (bankDocs.Contains(id) || active.Any(activeAllocation => bankPayments.Contains(activeAllocation.PaymentId)))
             { items.Add(Item(CashExpenseReadinessState.OutsidePilot,CashExpenseReadinessReason.BankLinkedPayment)); continue; }
             if (active.Length == 0)
             { items.Add(Item(CashExpenseReadinessState.AwaitingPayment,CashExpenseReadinessReason.NoConfirmedPayment)); continue; }
