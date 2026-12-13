@@ -70,3 +70,21 @@ No HTTP route calls this internal use case yet; a provider settlement evidence
 adapter and atomic reservations are still required. Fake-source checks cover
 scope, mapping, ambiguity and malformed snapshots; live PostgreSQL behavior
 has not yet been verified for this adapter.
+
+## Stable event identity persistence
+
+Migration 20261213180000_TaxiIncomeIdentities creates an empty immutable registry
+for stable provider event identities. Uniqueness is scoped to organization,
+provider, provider account, event kind and external event key, independent of
+file revision and month. Internal serializable batch reservation validates
+owner scope and current source revision. Same-source/evidence retries return
+the stored identity; changed evidence blocks the batch pending an audited
+supersession design. Database triggers prevent mutation, enforce owner/source
+scope and reject stale source inserts. Keys are opaque printable ASCII; provider
+adapters must supply real canonical identities, never hashes of date/amount or
+monthly reports. No automatic backfill, HTTP route, runtime caller, journal entry
+or bank reservation is introduced. This registry does not establish recognition
+or cross-provider overlap. Its migration and concurrency checks run only
+in the existing disposable populated-upgrade CI database. The old staging
+migration allowlist is intentionally unchanged; a separate reviewed rollout
+is required before applying this migration to staging.
