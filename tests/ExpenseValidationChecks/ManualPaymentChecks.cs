@@ -565,6 +565,10 @@ internal static class ManualPaymentChecks
             complete.Treatment.PaymentAccount==null &&
             complete.Treatment.DeductibleVat==null && complete.Treatment.PreviewLines==null,
             "year profile resolves method but never defaults VAT or payment account");
+        Check(complete.VatAssessment?.State==TaxiVatState.NeedsEvidence &&
+            complete.VatAssessment.Issues.Contains(TaxiVatIssue.SourceDocument) &&
+            complete.VatAssessment.DeductibleVat==null,
+            "VAT-registered profile and extracted workshop VAT do not prove deduction");
         Check(complete.PaymentAccount?.State==PaymentAccountSuggestionState.Unknown &&
             complete.PaymentAccount.SuggestedAccount==null,
             "manual full payment alone never implies bank or cash account");
@@ -737,6 +741,9 @@ internal static class ManualPaymentChecks
             mappedHint.PaymentAccount.MappingId==mapping.Id &&
             mappedHint.PaymentAccount.BankAccountId==bankAccount.Id &&
             mappedHint.Treatment==null,"configured account reused without enabling bank posting");
+        Check(mappedHint.VatAssessment?.State==TaxiVatState.NeedsEvidence &&
+            mappedHint.VatAssessment.DeductibleVat==null,
+            "exact bank mapping still does not establish tax entitlement");
         Check((await Undo(new(org,owner,reverseDoc,reverseRev,reverse.AllocationId,true))).Error==ManualPaymentError.None,
             "bank-first payment can be undone");
         Check(!await read.BankDocumentLinks.AnyAsync(l=>l.DocumentId==reverseDoc && l.ReleasedAt==null),"bank-first undo releases supplemental link");
