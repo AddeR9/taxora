@@ -120,6 +120,35 @@ internal static class TaxiJournalRegistrationChecks
             }
             catch(PostgresException e) when(e.SqlState=="23514") {}
         }
-        Console.WriteLine("Taxi journal registration and shared reader checks passed.");
+        var correction=new ReverseTaxiJournalRequest(org,owner,reservation,Guid.NewGuid(),Guid.NewGuid(),Guid.NewGuid(),
+            revision,date,"Synthetic incorrect registration",true);
+        var reverser=new ReverseTaxiJournal(new EfTaxiJournalReversalStore(options),clock);
+        Check((await reverser.ExecuteAsync(correction with {Reason=""},ct)).Error==JournalCorrectionError.InvalidRequest,"reason mandatory");
+        Check((await reverser.ExecuteAsync(correction with {OrganizationId=Guid.NewGuid()},ct)).Error==JournalCorrectionError.NotAuthorized,"cross tenant reversal rejected");
+        Check((await reverser.ExecuteAsync(correction with {ExpectedPeriodRevision=Guid.NewGuid()},ct)).Error==JournalCorrectionError.StaleRevision,"stale reversal period blocked");
+        Check((await reverser.ExecuteAsync(correction with {FeeReversalId=null},ct)).Error==JournalCorrectionError.UnsupportedCorrection,"no partial reversal");
+        var corrections=await Task.WhenAll(reverser.ExecuteAsync(correction,ct),reverser.ExecuteAsync(correction,ct));
+        Check(corrections.Count(x=>x.Error==JournalCorrectionError.None)==1 &&
+            corrections.Single(x=>x.Error==JournalCorrectionError.None).RegistrationNumbers!.SequenceEqual(new long[]{5,6,7}),
+            "atomic reversal uses next shared numbers once");
+        var corrected=await new GetAccountingJournal(new EfAccountingJournalReader(options)).ExecuteAsync(new(org,owner,date.Year,date.Month),ct);
+        Check(corrected.Error==AccountingJournalError.None && corrected.Page!.Entries.Count==7,"originals and corrections retained");
+        var originalEntries=corrected.Page!.Entries.Where(e=>e.DocumentId==origin.ReportId && e.Kind==JournalEntryKind.Original).ToArray();
+        var reversalEntries=corrected.Page.Entries.Where(e=>e.Kind==JournalEntryKind.Reversal).ToArray();
+        Check(originalEntries.Length==3 && reversalEntries.Length==3 &&
+            reversalEntries.All(e=>originalEntries.Any(o=>o.Id==e.OriginalEntryId && o.ReversalId==e.Id &&
+                o.RegistrationNumber==e.OriginalRegistrationNumber && o.Lines.Count==e.Lines.Count &&
+                o.Lines.Zip(e.Lines).All(pair=>pair.First.Account==pair.Second.Account &&
+                    pair.First.Debit==pair.Second.Credit && pair.First.Credit==pair.Second.Debit))),"exact original line inverses and links");
+        Check(corrected.Page.Entries.Where(e=>e.DocumentId==origin.ReportId).SelectMany(e=>e.Lines)
+            .GroupBy(l=>l.Account).All(g=>g.Sum(l=>l.Debit-l.Credit)==0m),"reversal zeroes erroneous registration");
+        Check((await reserve.ReleaseAsync(new(org,owner,reservation),ct)).Error==TaxiPayoutReservationError.Conflict,"bank evidence stays consumed after reversal");
+        Check((await new EfTaxiPayoutEvidenceReader(options).ReadAsync(new(org,owner,reservation),ct)).State==
+            TaxiPayoutEvidenceState.Conflict,"consumed evidence not reusable");
+        Check((await reverser.ExecuteAsync(correction,ct)).Error==JournalCorrectionError.AlreadyReversed,"repeat correction blocked");
+        Check((await new AccountingWorkspace(new EfAccountingWorkspaceStore(options),clock)
+            .LockPeriodAsync(new(org,owner,year,date.Month,revision,Guid.NewGuid(),true),ct)).Error==
+            AccountingWorkspaceError.Conflict,"unresolved correction prevents period lock");
+        Console.WriteLine("Taxi journal registration, shared reader and full reversal checks passed.");
     }
 }

@@ -174,3 +174,17 @@ The populated fixture first registers an existing expense, then verifies taxi
 entries receive numbers 2–4 in the same journal. Posted source provenance is
 protected by a narrow database guard until the audited income correction path
 is implemented; this is not a new confirmation requirement for unposted items.
+
+## Audited full withdrawal (migration 56)
+
+Internal ReverseTaxiJournal admits exactly one full reversal of a registered
+settlement, with a reason, owner, explicit date and expected still-open period.
+The original month must be unchanged and the date cannot precede the payout
+or be in the future. All original lines are inverted through immutable views;
+new shared registration numbers link to each original. No refund is asserted,
+no original row is overwritten, no reservation is released. The reversal is an
+unresolved reconciliation exception; the original month cannot be locked until
+a reviewed replacement/reassignment workflow exists. This deliberately does not
+solve corrected provider evidence, cross-period VAT corrections or replacement
+of a real bank receipt. No endpoint, automation or new UI button activates it.
+Both migrations remain unapplied in staging and need explicit rollout review.

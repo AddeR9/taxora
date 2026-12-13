@@ -36,6 +36,12 @@ public sealed class EfTaxiPayoutEvidenceReader(DbContextOptions<TaxoraDb> option
             x.Id==r.ReservationId,ct);
         if(claim is null) return new(TaxiPayoutEvidenceState.Missing);
         if(claim.ReleasedAt is not null) return new(TaxiPayoutEvidenceState.Released);
+        // A registered settlement (including a later reversal) has permanently
+        // consumed this reservation. Never return it as reusable evidence.
+        if(await db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS(SELECT 1 FROM "TaxiJournalSettlements" WHERE "OrganizationId"={org}
+                AND "ReservationId"={r.ReservationId}) AS "Value"
+            """).SingleAsync(ct)) return new(TaxiPayoutEvidenceState.Conflict);
         var stored=await db.TaxiIncomeIdentities.AsNoTracking().SingleOrDefaultAsync(i=>i.OrganizationId==org &&
             i.Id==claim.IdentityId && i.Kind==(int)TaxiIncomeEventKind.Payout,ct);
         if(stored is null) return new(TaxiPayoutEvidenceState.Conflict);
