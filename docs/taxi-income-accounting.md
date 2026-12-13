@@ -123,3 +123,28 @@ still requires a generalized admission and correction model sharing the
 existing registration sequence. Do not synthesize expense allocations to
 bypass that model. PostgreSQL checks cover bank evidence, release and later
 ambiguous import; orchestration uses synthetic trusted facts in tests.
+
+## Staging rollout for migrations 53–54
+
+This is a manual, operator-controlled rollout, not automatic startup migration.
+The staging API follows develop; it may deploy as soon as the PR is merged.
+Keep the API in its existing staging-only accounting maintenance mode and stop
+any other writers before changing schema. Take and verify a fresh database
+backup after quiescence. Use the exact reviewed feature or merge commit for
+both the migration inventory and the one-shot migrator. Confirm that inventory
+reports applied=52, pending=2, exact_prefix=True, with precisely the two taxi
+income migrations, and the historical merchant schema is valid.
+
+New explicit command: dotnet Taxora.Api.dll --staging-taxi-income-migrate
+Requires CashAccounting__AllowStagingTaxiIncomeUpgrade=true and the existing
+exact staging environment ID. It refuses any other migration baseline or
+pending list, and checks all 54 migrations afterward. The existing upgrade
+flag and earlier maintenance command do not authorize this upgrade.
+If migration fails or only one migration applies, do not bypass the guard
+with a general migrator; inspect the actual history and review a recovery plan.
+After success, disable the new opt-in and rerun --migration-inventory. Restore
+the API only after checking applied=54, pending=0 and the desired commit.
+Keep payment writes and taxi income read pilot settings disabled unless
+separately approved; no financial journal writer is enabled by these migrations.
+Verify health, monthly overview, existing expense workflow and journal read
+with the designated staging test organization. Never reset customer data.
