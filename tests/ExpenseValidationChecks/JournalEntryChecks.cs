@@ -70,6 +70,68 @@ internal static class JournalEntryChecks
         var locked = period.Lock(period.Revision, Guid.NewGuid(), owner, time.AddMinutes(3));
         Reject<InvalidOperationException>(() => Prepare(locked, locked.Revision), "locked period");
         Check(entry.PeriodRevision == period.Revision, "historical entry unchanged by period lock");
+        // Reversal uses a new registration number and exact opposite lines,
+        // never a fabricated payment or a mutation of the original journal.
+        var reversalId = Guid.NewGuid();
+        var reversalDate = new DateOnly(2026, 12, 12);
+        var reversalTime = time.AddMinutes(5);
+        JournalReversal Reverse(FiscalPeriod p, Guid revision, long number = 2,
+            string reason = "Wrong amount", Guid? by = null, DateTimeOffset? at = null,
+            DateOnly? date = null, Guid? newId = null) =>
+            JournalReversal.PrepareRegistration(newId ?? reversalId, entry, p, revision,
+                number, date ?? reversalDate, reason, by ?? actor, at ?? reversalTime);
+
+        var reversal = Reverse(period, period.Revision);
+        Check(reversal.Id == reversalId && reversal.OriginalEntryId == entry.Id &&
+            reversal.OriginalFiscalYearId == entry.FiscalYearId &&
+            reversal.OriginalRegistrationNumber == entry.RegistrationNumber &&
+            reversal.OrganizationId == org && reversal.RegistrationNumber == 2 &&
+            reversal.FiscalYearId == year.Id && reversal.FiscalYear == 2026 &&
+            reversal.Month == 12 && reversal.PeriodRevision == period.Revision,
+            "reversal retains original identity and independent registration");
+        Check(reversal.AccountingDate == reversalDate && reversal.Reason == "Wrong amount" &&
+            reversal.RegisteredBy == actor && reversal.RegisteredAt == reversalTime,
+            "reversal explicit date, reason and audit");
+        Check(reversal.Lines.Count == entry.Lines.Count &&
+            reversal.Lines.Zip(entry.Lines).All(pair => pair.First.Account == pair.Second.Account &&
+                pair.First.Debit == pair.Second.Credit && pair.First.Credit == pair.Second.Debit),
+            "reversal exactly mirrors every original line");
+        Check(reversal.TotalDebit == entry.TotalCredit && reversal.TotalCredit == entry.TotalDebit &&
+            entry.Lines.Concat(reversal.Lines).GroupBy(l => l.Account)
+                .All(g => g.Sum(l => l.Debit - l.Credit) == 0m), "original plus reversal nets to zero per account");
+        Check(entry.RegistrationNumber == 1 && entry.Lines[0].Side == PostingSide.Debit,
+            "original entry unchanged");
+        Reject<NotSupportedException>(() => ((IList<PostingLine>)reversal.Lines)[0] = lines[0],
+            "reversal lines read only");
+        Reject<ArgumentException>(() => Reverse(period, period.Revision, newId: entry.Id), "distinct identity");
+        Reject<ArgumentException>(() => Reverse(period, period.Revision, by: Guid.Empty), "reversal actor");
+        Reject<ArgumentException>(() => Reverse(period, period.Revision, reason: " "), "reversal reason");
+        Reject<ArgumentException>(() => Reverse(period, period.Revision, reason: new string('x', 501)), "reason limit");
+        Reject<ArgumentOutOfRangeException>(() => Reverse(period, period.Revision, number: 1), "number after original");
+        Reject<ArgumentOutOfRangeException>(() => Reverse(period, period.Revision, at: time), "audit chronology");
+        Reject<InvalidOperationException>(() => Reverse(period, Guid.NewGuid()), "stale correction period");
+        Reject<InvalidOperationException>(() => Reverse(locked, locked.Revision), "locked correction period");
+        Reject<InvalidOperationException>(() => Reverse(foreign, foreign.Revision), "foreign correction tenant");
+        Reject<InvalidOperationException>(() => Reverse(otherMonth, otherMonth.Revision), "wrong correction period");
+        Reject<InvalidOperationException>(() => Reverse(period, period.Revision, date: accountingDate.AddDays(-1)),
+            "correction cannot predate original");
+        var nextYear = new FiscalYear(Guid.NewGuid(), org, 2027).OpenMonth(1, Guid.NewGuid());
+        Reject<InvalidOperationException>(() => Reverse(nextYear, nextYear.Revision, date: new DateOnly(2027, 1, 1)),
+            "cross-year corrections deferred");
+
+        // A later open month of the same year is valid even when the original
+        // month is closed; the original snapshot is never reopened or changed.
+        var earlierPeriod = year.OpenMonth(11, Guid.NewGuid());
+        var earlierPosting = new Posting(Guid.NewGuid(), ev, new DateOnly(2026, 11, 30),
+            "journal-test-v1", posting.Lines);
+        var earlier = JournalEntry.PrepareRegistration(Guid.NewGuid(), earlierPosting.Confirm(owner, time.AddMinutes(1)),
+            earlierPeriod, earlierPeriod.Revision, 1, "Earlier entry", actor, time.AddMinutes(2));
+        var earlierLocked = earlierPeriod.Lock(earlierPeriod.Revision, Guid.NewGuid(), owner, time.AddMinutes(3));
+        var laterCorrection = JournalReversal.PrepareRegistration(Guid.NewGuid(), earlier, period,
+            period.Revision, 3, reversalDate, "Correction in open month", actor, reversalTime);
+        Check(earlierLocked.IsLocked && laterCorrection.Month == 12 &&
+            earlier.Month == 11 && laterCorrection.OriginalEntryId == earlier.Id,
+            "later open correction month does not reopen original");
         Console.WriteLine("Journal entry domain checks passed.");
     }
 }
