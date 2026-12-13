@@ -132,6 +132,20 @@ internal static class JournalEntryChecks
         Check(earlierLocked.IsLocked && laterCorrection.Month == 12 &&
             earlier.Month == 11 && laterCorrection.OriginalEntryId == earlier.Id,
             "later open correction month does not reopen original");
+        var cashPosting = new Posting(Guid.NewGuid(), ev, accountingDate, CashRecognitionPolicy.RuleVersion,
+            [new("5611",PostingSide.Debit,new(1000m)),new("2641",PostingSide.Debit,new(250m)),
+                new("1930",PostingSide.Credit,new(1250m))]);
+        var cashOriginal = JournalEntry.PrepareRegistration(Guid.NewGuid(), cashPosting.Confirm(owner,time.AddMinutes(1)),
+            period,period.Revision,1,"Cash expense",actor,time.AddMinutes(2));
+        var replacementLines = JournalReplacement.BuildLines(cashOriginal,"5613");
+        Check(replacementLines.Count==3 && replacementLines[0].Account=="5613" &&
+            replacementLines[0].Debit==1000m && replacementLines[1].Account=="2641" &&
+            replacementLines[1].Debit==250m && replacementLines[2].Account=="1930" &&
+            replacementLines[2].Credit==1250m && cashOriginal.Lines[0].Account=="5611",
+            "replacement changes only expense account");
+        Reject<InvalidOperationException>(()=>JournalReplacement.BuildLines(cashOriginal,"5611"),"same account");
+        Reject<InvalidOperationException>(()=>JournalReplacement.BuildLines(cashOriginal,"2641"),"unsupported account");
+        Reject<InvalidOperationException>(()=>JournalReplacement.BuildLines(entry,"5613"),"unsupported original rule");
         Console.WriteLine("Journal entry domain checks passed.");
     }
 }
