@@ -708,12 +708,12 @@ internal static class ManualPaymentChecks
             "bank-first conversion preserves original link and creates one active payment");
         var bankHint = await ReadinessItem(reverseDoc);
         Check(bankHint.State==CashExpenseReadinessState.OutsidePilot &&
-            bankHint.PaymentAccount?.State==PaymentAccountSuggestionState.Suggested &&
-            bankHint.PaymentAccount.SuggestedAccount=="1930" &&
+            bankHint.PaymentAccount?.State==PaymentAccountSuggestionState.NeedsMapping &&
+            bankHint.PaymentAccount.SuggestedAccount==null &&
             bankHint.PaymentAccount.BankAccountId==bankAccount.Id &&
             bankHint.PaymentAccount.BankTransactionId==reverseBank.Id &&
             bankHint.PaymentAccount.BankLinkId==reverseLinks.Single(l=>l.ReleasedAt==null).Id &&
-            bankHint.Treatment==null,"exact bank source proposes account but does not enable posting");
+            bankHint.Treatment==null,"exact bank source identifies account without inventing ledger mapping");
         var additionalAccount = new BankImportAccount {OrganizationId=org,CreatedByUserId=owner,
             Label="Second bank fixture",NormalizedLabel="SECOND BANK FIXTURE",Kind="business"};
         await using(var extra=new TaxoraDb(options))
@@ -729,6 +729,14 @@ internal static class ManualPaymentChecks
         Check((await readiness.ExecuteAsync(new(org,viewer,[reverseDoc]),CancellationToken.None))
             .Items!.Single().PaymentAccount?.State==PaymentAccountSuggestionState.NeedsMapping,
             "authorized viewer can read source suggestion");
+        var mapping=await BankLedgerMappingChecks.RunAsync(options,org,owner,viewer,bankAccount.Id,additionalAccount.Id);
+        var mappedHint=await ReadinessItem(reverseDoc);
+        Check(mappedHint.State==CashExpenseReadinessState.OutsidePilot &&
+            mappedHint.PaymentAccount?.State==PaymentAccountSuggestionState.Mapped &&
+            mappedHint.PaymentAccount.SuggestedAccount=="1932" &&
+            mappedHint.PaymentAccount.MappingId==mapping.Id &&
+            mappedHint.PaymentAccount.BankAccountId==bankAccount.Id &&
+            mappedHint.Treatment==null,"configured account reused without enabling bank posting");
         Check((await Undo(new(org,owner,reverseDoc,reverseRev,reverse.AllocationId,true))).Error==ManualPaymentError.None,
             "bank-first payment can be undone");
         Check(!await read.BankDocumentLinks.AnyAsync(l=>l.DocumentId==reverseDoc && l.ReleasedAt==null),"bank-first undo releases supplemental link");
