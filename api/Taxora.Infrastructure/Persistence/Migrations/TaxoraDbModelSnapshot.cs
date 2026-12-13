@@ -49,6 +49,28 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
             b.HasIndex("OrganizationId", "DocumentId", "DocumentRevision", "Direction").HasDatabaseName("IX_ManualPaymentSources_Document");
             b.ToTable("ManualPaymentSources", t => t.HasCheckConstraint("CK_ManualPaymentSources_Direction", "\"Direction\" = 0"));
         });
+        modelBuilder.Entity<OrganizationAccountingProfileRecord>(b =>
+        {
+            b.Property<Guid>("Id").ValueGeneratedNever().HasColumnType("uuid");
+            b.Property<Guid>("OrganizationId").HasColumnType("uuid");
+            b.Property<Guid>("FiscalYearId").HasColumnType("uuid");
+            b.Property<int>("Version").HasColumnType("integer");
+            b.Property<int>("Method").HasColumnType("integer");
+            b.Property<int>("VatRegistration").HasColumnType("integer");
+            b.Property<int>("VatPeriod").HasColumnType("integer");
+            b.Property<Guid>("AttestedBy").HasColumnType("uuid");
+            b.Property<DateTimeOffset>("AttestedAt").HasColumnType("timestamp with time zone");
+            b.HasKey("Id");
+            b.HasIndex("AttestedBy");
+            b.HasIndex("OrganizationId","FiscalYearId","Version").IsUnique();
+            b.ToTable("OrganizationAccountingProfiles", t =>
+            {
+                t.HasCheckConstraint("CK_AccountingProfiles_Identity", "\"Id\" <> '00000000-0000-0000-0000-000000000000'");
+                t.HasCheckConstraint("CK_AccountingProfiles_Version", "\"Version\" > 0");
+                t.HasCheckConstraint("CK_AccountingProfiles_Method", "\"Method\" IN (0,1,2)");
+                t.HasCheckConstraint("CK_AccountingProfiles_Vat", "\"VatRegistration\" IN (0,1,2) AND \"VatPeriod\" IN (0,1,2,3) AND (\"VatRegistration\" = 1 OR \"VatPeriod\" = 0)");
+            });
+        });
         modelBuilder.Entity<FiscalYearRecord>(b =>
         {
             b.Property<Guid>("Id").ValueGeneratedNever().HasColumnType("uuid");
@@ -1518,6 +1540,14 @@ public sealed class TaxoraDbModelSnapshot : ModelSnapshot
             b.HasOne<PaymentRecord>().WithMany().HasForeignKey("OrganizationId", "PaymentId", "Direction").HasPrincipalKey("OrganizationId", "Id", "Direction").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_BankSettlementSources_Payments").IsRequired();
             b.HasOne<BankDocumentLink>().WithMany().HasForeignKey("LinkId").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_BankSettlementSources_Links").IsRequired();
             b.HasOne<BankImportTransaction>().WithMany().HasForeignKey("TransactionId").OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_BankSettlementSources_Transactions").IsRequired();
+        });
+        modelBuilder.Entity<OrganizationAccountingProfileRecord>(b =>
+        {
+            b.HasOne<FiscalYearRecord>().WithMany().HasForeignKey("OrganizationId","FiscalYearId")
+                .HasPrincipalKey("OrganizationId","Id").OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_AccountingProfiles_Year").IsRequired();
+            b.HasOne<TaxoraUser>().WithMany().HasForeignKey("AttestedBy")
+                .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_AccountingProfiles_Actor").IsRequired();
         });
     }
 }
