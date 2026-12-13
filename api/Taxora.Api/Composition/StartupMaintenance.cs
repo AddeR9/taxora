@@ -67,6 +67,35 @@ internal static class StartupMaintenance
             foreach (var id in applied) Console.WriteLine($"APPLIED_MIGRATION {id}");
             foreach (var id in pending) Console.WriteLine($"PENDING_MIGRATION {id}");
             if (!exactPrefix) throw new InvalidOperationException("Unexpected database migration history.");
+            // The pre-existing raw-SQL merchant migration was deployed on
+            // staging before its feature branch was integrated. Check the
+            // table contract without reading or logging merchant data.
+            if (applied.Contains("20261201090000_SharedMerchantKnowledge",StringComparer.Ordinal))
+            {
+                var merchantSchema = await db.Database.SqlQueryRaw<bool>("""
+                    SELECT (
+                        (SELECT count(*) FROM information_schema.columns
+                         WHERE table_schema=current_schema() AND table_name='SharedMerchantVersions')=6
+                        AND (SELECT count(*) FROM information_schema.columns
+                         WHERE table_schema=current_schema() AND table_name='SharedMerchantVersions'
+                         AND is_nullable='NO' AND (
+                            (column_name='Alias' AND data_type='character varying' AND character_maximum_length=80) OR
+                            (column_name='Category' AND data_type='character varying' AND character_maximum_length=40) OR
+                            (column_name='Version' AND data_type='integer') OR
+                            (column_name='Active' AND data_type='boolean') OR
+                            (column_name='ActorId' AND data_type='uuid') OR
+                            (column_name='CreatedAt' AND data_type='timestamp with time zone')
+                         ))=6
+                        AND EXISTS (
+                            SELECT 1 FROM pg_constraint
+                            WHERE conrelid=to_regclass('"SharedMerchantVersions"') AND contype='p'
+                              AND pg_get_constraintdef(oid)='PRIMARY KEY ("Alias", "Version")'
+                        )
+                    ) AS "Value"
+                    """).SingleAsync();
+                Console.WriteLine($"HISTORICAL_MERCHANT_SCHEMA_VALID {merchantSchema}");
+                if (!merchantSchema) throw new InvalidOperationException("Historical merchant schema differs from preserved migration.");
+            }
             if (mode == Mode.MigrationInventory) return;
             // Deliberate, narrowly scoped staging upgrade. Operator must verify
             // backup and quiescence before invoking this one-shot mode.
