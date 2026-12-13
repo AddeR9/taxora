@@ -9,6 +9,7 @@ internal sealed class JournalReversalRecordConfiguration : IEntityTypeConfigurat
     public void Configure(EntityTypeBuilder<JournalReversalRecord> entity)
     {
         entity.HasKey(x => x.Id);
+        entity.Property(x => x.ReplacementRequired).HasDefaultValue(false);
         entity.Property(x => x.Id).ValueGeneratedNever();
         entity.Property(x => x.Reason).IsRequired().HasMaxLength(500);
         entity.Property(x => x.TotalDebit).HasColumnType("numeric");
