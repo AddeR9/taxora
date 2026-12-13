@@ -565,6 +565,9 @@ internal static class ManualPaymentChecks
             complete.Treatment.PaymentAccount==null &&
             complete.Treatment.DeductibleVat==null && complete.Treatment.PreviewLines==null,
             "year profile resolves method but never defaults VAT or payment account");
+        Check(complete.PaymentAccount?.State==PaymentAccountSuggestionState.Unknown &&
+            complete.PaymentAccount.SuggestedAccount==null,
+            "manual full payment alone never implies bank or cash account");
         Check((await readiness.ExecuteAsync(new(org,viewer,[bridgeDoc]),CancellationToken.None)).Items!.Single().State==
             CashExpenseReadinessState.EvidenceComplete,"viewer may read evidence readiness");
         Check(!await read.AccountingEvents.AnyAsync(e=>e.AllocationId==bridgePayment.AllocationId) &&
@@ -703,9 +706,34 @@ internal static class ManualPaymentChecks
             reverseLinks.Single(l=>l.ReleasedAt==null).SupplementalPaymentId==reverse.PaymentId &&
             await read.PaymentAllocations.CountAsync(a=>a.DocumentId==reverseDoc && a.ReleasedAt==null)==1,
             "bank-first conversion preserves original link and creates one active payment");
+        var bankHint = await ReadinessItem(reverseDoc);
+        Check(bankHint.State==CashExpenseReadinessState.OutsidePilot &&
+            bankHint.PaymentAccount?.State==PaymentAccountSuggestionState.Suggested &&
+            bankHint.PaymentAccount.SuggestedAccount=="1930" &&
+            bankHint.PaymentAccount.BankAccountId==bankAccount.Id &&
+            bankHint.PaymentAccount.BankTransactionId==reverseBank.Id &&
+            bankHint.PaymentAccount.BankLinkId==reverseLinks.Single(l=>l.ReleasedAt==null).Id &&
+            bankHint.Treatment==null,"exact bank source proposes account but does not enable posting");
+        var additionalAccount = new BankImportAccount {OrganizationId=org,CreatedByUserId=owner,
+            Label="Second bank fixture",NormalizedLabel="SECOND BANK FIXTURE",Kind="business"};
+        await using(var extra=new TaxoraDb(options))
+        {
+            extra.BankImportAccounts.Add(additionalAccount);
+            await extra.SaveChangesAsync();
+        }
+        var multipleAccounts = await ReadinessItem(reverseDoc);
+        Check(multipleAccounts.PaymentAccount?.State==PaymentAccountSuggestionState.NeedsMapping &&
+            multipleAccounts.PaymentAccount.SuggestedAccount==null &&
+            multipleAccounts.PaymentAccount.BankAccountId==bankAccount.Id,
+            "multiple business accounts never collapse silently onto 1930");
+        Check((await readiness.ExecuteAsync(new(org,viewer,[reverseDoc]),CancellationToken.None))
+            .Items!.Single().PaymentAccount?.State==PaymentAccountSuggestionState.NeedsMapping,
+            "authorized viewer can read source suggestion");
         Check((await Undo(new(org,owner,reverseDoc,reverseRev,reverse.AllocationId,true))).Error==ManualPaymentError.None,
             "bank-first payment can be undone");
         Check(!await read.BankDocumentLinks.AnyAsync(l=>l.DocumentId==reverseDoc && l.ReleasedAt==null),"bank-first undo releases supplemental link");
+        Check((await ReadinessItem(reverseDoc)).PaymentAccount?.SuggestedAccount==null,
+            "released payment evidence never supplies an account hint");
         var partialDoc=Guid.NewGuid();var partialRev=Guid.NewGuid();
         await using(var seed=new TaxoraDb(options))
         {
