@@ -62,6 +62,9 @@ public sealed class EfCashExpenseReadinessReader(DbContextOptions<TaxoraDb> opti
             .ToListAsync(ct);
         var latestReviews = reviews.GroupBy(r => r.TransactionId)
             .ToDictionary(g => g.Key,g => g.OrderByDescending(r => r.Version).First());
+        var matchedBankAccountIds = bankRows.Values.Select(r=>r.Account.Id).Distinct().ToArray();
+        var mappings = await db.BankLedgerMappings.AsNoTracking().Where(m=>m.OrganizationId==org &&
+            matchedBankAccountIds.Contains(m.BankAccountId)).ToDictionaryAsync(m=>m.BankAccountId,ct);
         var businessAccountCount = await db.BankImportAccounts.AsNoTracking()
             .CountAsync(a => a.OrganizationId == org && a.Kind == "business",ct);
         var legalForm = await db.Organizations.AsNoTracking().Where(o => o.Id == org)
@@ -204,8 +207,10 @@ public sealed class EfCashExpenseReadinessReader(DbContextOptions<TaxoraDb> opti
                 if (!isDirect && !isSupplemental)
                     return Unknown(PaymentAccountSuggestionReason.UnverifiedBankLink);
 
+                var mapping = mappings.TryGetValue(row.Account.Id,out var savedMapping) &&
+                    savedMapping.AssignedAt <= now ? EfBankLedgerMappingStore.ToDomain(savedMapping) : null;
                 return PaymentAccountSuggestionPolicy.FromMatchedBankAccount(row.Account.Kind,legalForm,
-                    businessAccountCount,row.Account.Id,link.Id,link.TransactionId);
+                    businessAccountCount,row.Account.Id,link.Id,link.TransactionId,mapping);
             }
             if (active.Length == 0)
             { items.Add(Item(CashExpenseReadinessState.AwaitingPayment,CashExpenseReadinessReason.NoConfirmedPayment)); continue; }
