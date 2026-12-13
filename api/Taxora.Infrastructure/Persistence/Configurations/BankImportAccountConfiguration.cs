@@ -9,6 +9,7 @@ internal sealed class BankImportAccountConfiguration : IEntityTypeConfiguration<
     public void Configure(EntityTypeBuilder<BankImportAccount> entity)
     {
         entity.HasKey(x=>x.Id);
+        entity.HasAlternateKey(x=>new {x.OrganizationId,x.Id}).HasName("AK_BankImportAccounts_TenantId");
         entity.Property(x=>x.Label).HasMaxLength(80);
         entity.Property(x=>x.NormalizedLabel).HasMaxLength(80);
         entity.Property(x=>x.Kind).HasMaxLength(16);
