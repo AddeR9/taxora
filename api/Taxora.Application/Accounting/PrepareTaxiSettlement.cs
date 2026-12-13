@@ -38,7 +38,8 @@ public sealed record TaxiIncomeJournalDraft(TaxiIncomeReportOrigin Origin, Guid 
     DateOnly AccountingDate, string RuleVersion, IReadOnlyList<PostingLine> Lines);
 public enum TaxiSettlementPreparationState { NeedsEvidence, Conflict, OutsidePilot, PreviewReady, NotAuthorized }
 public sealed record TaxiSettlementPreparationResult(TaxiSettlementPreparationState State,
-    IReadOnlyList<TaxiIncomeJournalDraft>? Drafts = null);
+    IReadOnlyList<TaxiIncomeJournalDraft>? Drafts = null,
+    IReadOnlyList<TaxiSettlementMonthBalance>? PeriodBalances = null);
 
 public sealed class PrepareTaxiSettlement(ITaxiSettlementContextReader reader)
 {
@@ -91,6 +92,10 @@ public sealed class PrepareTaxiSettlement(ITaxiSettlementContextReader reader)
             // The context reader established the current profile, not the caller.
             inputs.Add(new(ev with {CashMethodVerified=true,YearEndTreatmentVerified=null},periods[0]));
         }
+        // All event periods must belong to the same fiscal year, even when
+        // their months/revisions differ. Year-end treatment is a separate path.
+        if(inputs.Select(i=>i.Period.FiscalYearId).Distinct().Count()!=1)
+            return new(TaxiSettlementPreparationState.Conflict);
         // The reservation is already active. The reader revalidated the complete
         // bank-reference window; do not treat it as available to other payouts.
         var credit=evidence.Credit with {Available=true};
@@ -105,9 +110,11 @@ public sealed class PrepareTaxiSettlement(ITaxiSettlementContextReader reader)
                 TaxiIncomePreviewState.NeedsEvidence=>TaxiSettlementPreparationState.NeedsEvidence,
                 _=>TaxiSettlementPreparationState.Conflict
             });
+        var balances=TaxiSettlementPeriodProjection.Project(plan,r.Collection.ClearingAccount);
+        if(balances is null) return new(TaxiSettlementPreparationState.Conflict);
         return new(TaxiSettlementPreparationState.PreviewReady,Array.AsReadOnly(inputs.Select((input,i)=>
             new TaxiIncomeJournalDraft(r.Report.Origin,input.Facts.EventId,input.Facts.EvidenceId,
                 input.Period.FiscalYearId,input.Period.PeriodRevision,input.Facts.Kind,input.Facts.OccurredOn,
-                TaxiIncomeSettlementPolicy.RuleVersion,plan.Events[i].Lines!)).ToArray()));
+                TaxiIncomeSettlementPolicy.RuleVersion,plan.Events[i].Lines!)).ToArray()),balances);
     }
 }

@@ -244,3 +244,32 @@ Known nonzero tips, incentives, other income and inconsistent fare/fee VAT
 components are outside the pilot. This conservative comparison prevents a
 balanced partial settlement consuming the complete monthly report. It is not
 evidence of complete coverage or a provider-specific tax interpretation.
+
+## Foreign service fees and cross-month clearing (read-only)
+
+TaxiForeignFeeVatPolicy assesses an independently verified foreign platform
+service invoice in SEK under the Swedish 25% reverse-charge main rule with
+full input VAT deduction. It requires verified supplier VAT territory, buyer
+and supplier status, invoice, zero supplier-charged VAT, treatment, full
+deduction, currency/base, no prior VAT recognition and independently established
+tax recognition date in an open scoped period. It outputs proposed VAT fields
+21 (other EU VAT territory) or 22 (outside), 30 and 48; amounts remain separate
+from the payout. It does not generate journal lines or submit a return. Missing
+facts, nonzero supplier VAT, FX, partial/no deduction and cross-year cases
+are blocked. No inference from provider brand or report date.
+
+Official references (checked 2026-12-13):
+- https://www.skatteverket.se/foretagochorganisationer/moms/kopavarorochtjanster/inkopfranandraeulander/kopatjansterfranandraeulander.4.361dc8c15312eff6fd1d011.html
+- https://www.skatteverket.se/foretagochorganisationer/moms/kopavarorochtjanster/inkopfranlanderutanforeu/kopatjansterfranlanderutanforeu.4.361dc8c15312eff6fd33a46.html
+- https://www.skatteverket.se/foretag/moms/deklareramoms/narskajagdeklareramoms.html
+- https://www.skatteverket.se/foretag/moms/deklareramoms/fyllaimomsdeklarationen.4.3a2a542410ab40a421c80004214.html
+
+The existing domestic settlement preparation now includes an exact monthly
+roll-forward of that settlement's clearing-account contribution, including
+empty intervening months. It retains each independently verified event date
+and fiscal period revision, rejects inconsistent fiscal-year identities and
+requires zero final settlement residual. It is not a general-ledger balance,
+not a period close, and not a VAT reporting period calculator. The journal
+admission remains same-month and domestic-only. Foreign fee posting and
+cross-month persistence/corrections require separate reviewed storage changes.
+No runtime write path or new confirmation control is enabled.

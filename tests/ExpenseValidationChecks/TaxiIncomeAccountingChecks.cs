@@ -117,6 +117,7 @@ internal static class TaxiIncomeAccountingChecks
             TaxiIncomeOverviewError.InvalidRequest,"cross-tenant source rejected at application boundary");
         await TaxiPayoutBankChecks.RunAsync();
         await PrepareTaxiSettlementChecks.RunAsync();
+        TaxiForeignFeeVatChecks.Run();
         Console.WriteLine("Taxi income accounting checks passed.");
     }
 
