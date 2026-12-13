@@ -1,41 +1,52 @@
-# Taxi income accounting — first boundary
+# Taxi income accounting — pilot boundary
 
-This phase introduces a pure domain normalization policy for existing Åkarnet
-and Uber/Bolt monthly reports. It does not modify any existing read/write path,
-journal registration, payment data, or migrations. The existing parser outputs
-remain the original source facts.
+## Implemented
 
-## Source adapters and identity
+- Existing Åkarnet source reader and stored Uber/Bolt parser results feed an
+  organization-scoped read-only Application overview. The Åkarnet reader
+  verifies original bytes; platform JSON is previously extracted report data,
+  not a reverified original or payment source.
+- Missing, excluded, malformed, duplicate and overlapping sources cannot be
+  treated as recognized revenue. Multiple sources in a selected month are
+  shown separately; no complete sales total is inferred. Existing document
+  removal/undo controls remain the human override; no extra confirmation.
+- The overview checks existing journal entries and reversal/replacement history
+  by source ID and flags legacy postings. This is history awareness, not new
+  journal admission, and does not prove that all recognized events were found.
+- Pure event-level policies preview direct Swedish passenger fares (6% output
+  VAT), intermediary collection into a verified clearing account, a verified
+  domestic fully deductible fee offset (25% VAT) and a payout transfer. All
+  require independent scoped evidence, no prior recognition and an open
+  period. The event date is not inferred from the report month or payout.
+- Exact-reference, amount and bounded-date payout matching policy requires an
+  independently verified settlement and available business bank credit. It
+  does not infer a payout from a monthly summary, or create a bank link.
+- The month accordion has an optional, read-only status panel. It is gated by
+  CashAccounting:TaxiIncomeReadEnabled (default off), Staging:PreviewPassword,
+  and CashAccounting:PreviewOrganizationId. No writer is registered.
 
-- Åkarnet: MonthlyReport.Id, SourceDocument.Id and OrganizationId, the selected
-  month, and the existing AkarnetSummary paid gross/net/VAT and BOM. The source
-  reader must verify tenant scope, checksum, selected period and latest revision
-  before normalization. Shift month is not a payment date. A rounding difference
-  between gross and net + VAT is unresolved, not silently repaired.
-- Uber/Bolt: AccountingDocument.Id, exact Revision and OrganizationId, with the
-  existing IncomeStatement from the supported parser. A subsequent adapter must
-  verify the document, provider, parser provenance, status and current revision.
-- Normalization preserves nullable components, explicit zeros, source-reported
-  totals and the original source/version. It does not calculate net payout or
-  assume the inclusion/tax treatment of tips, incentives, fees or BOM. Negative
-  adjustments and other currencies are outside this first nonnegative SEK scope.
+## Open boundaries before financial activation
 
-A normalized report is not payment evidence, proof of month completeness,
-evidence of distinct sales, a VAT decision or authorization to post.
+The current monthly files do not establish event-level collection timestamps,
+payout references, platform fee invoices, offsets, coverage or prior
+recognition across providers. Trusted production adapters for those facts,
+bank-credit reservation across competing settlements and the event identity
+ledger are still required. The preview/matching policies are tested in isolation
+and are not called by the monthly read adapter. Actual platform fee VAT may
+involve foreign/reverse-charge treatment; the domestic fee example is not an
+assumption about Uber/Bolt. Mixed receipts, tips, incentives, BOM, refunds,
+partial payments, year-end and currency conversion are outside this first
+preview scope.
 
-## Subsequent slices
+Existing JournalEntry/AccountingEvent admission is one gross settlement of one
+document allocation and expense-oriented. It cannot safely register these
+multi-event flows or reuse the expense-only replacement path. A separate
+explicit journal admission design, append-only reversal/replacement policy,
+atomic unique recognition and persistence integration are required before
+posting. The read-only overview deliberately offers no book/confirm button.
+No migrations, writes, posting flags, existing monthly totals or production
+deployment changes in this pilot.
 
-1. Read-only application adapter using authorized current source revisions;
-   retain original reports when a structural validation exception occurs.
-2. Establish coverage and overlap across providers before aggregation; protect
-   against duplicates, reuploads, stale revisions and already recognized events.
-3. Establish actual payment/collection and clearing evidence under the cash
-   method, including year-end and any intermediary collection arrangements.
-   Never substitute report month end or bank payout date indiscriminately.
-4. Resolve separate revenue, output VAT and platform fee/fee VAT treatments
-   (including foreign/reverse-charge cases), and reconcile actual payouts.
-5. Produce preliminary balanced proposals for eligible cases, then integrate
-   with journal admission and proper corrections under an explicit rollout gate.
-
-Keep exceptions visible without mandatory per-report confirmation. The
-existing definitive writer remains disabled; no UI changes in this slice.
+Official tax guidance:
+- Skatteverket: https://www.skatteverket.se/foretag/moms/momssatser.4.58d555751259e4d66168000409.html
+- BFN: https://www.bfn.se/redovisningsregler/vagledningar/

@@ -11,6 +11,7 @@ import { IncomeSourceIcon } from '@/shared/ui/IncomeSourceIcon';
 import { ReportActionsMenu } from '@/shared/ui/ReportActionsMenu';
 import { MonthlyPaymentConfirmation } from '@/features/documents/MonthlyPaymentConfirmation';
 import { ExpenseDecisionSummary } from './ExpenseDecisionSummary';
+import { TaxiIncomeStatus } from './TaxiIncomeStatus';
 import { currentMonthlyCost, formatDocumentAmount } from '@/features/documents/costSummary';
 import type { MonthlyCostSnapshot } from '@/features/documents/costSummary';
 import { DocumentUpload, MonthlyDocuments, isIncomeDocument } from '@/features/documents/AccountingDocuments';
@@ -466,6 +467,7 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
                 </div>}
                 {incomeDocuments.map(doc => <IncomeStatementCard key={doc.id} json={doc.incomeStatementJson} fileName={doc.fileName} originalUrl={'/api/accounting-documents/' + encodeURIComponent(doc.id) + '/original'} busy={busy} onRetry={doc.status === "needs_review" ? () => retryDocument(doc.id) : undefined} onRemove={doc.status === "needs_review" ? () => removeDocument(doc.id) : undefined}/>)}
                 {possibleOverlap && <small className="taxora-overlap-note">Intäkter visas separat tills eventuella överlappningar har kontrollerats.</small>}
+                {!busy && <TaxiIncomeStatus month={row.key} refreshKey={JSON.stringify([row.report?.id,detail?.status,detail?.summary, incomeDocuments.map(d=>[d.id,d.revision,d.status,d.incomeStatementJson]),paymentRefresh,bankRevision])}/> }
               </section>}
               {bankMonth&&<BankReconciliationSummary month={bankMonth}/>}
               {!hasDocuments && <p className="taxora-doc-empty">Inga underlag ännu.</p>}

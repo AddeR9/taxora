@@ -72,6 +72,8 @@ internal static class ServiceRegistration
         builder.Services.AddScoped<ICashExpenseReadinessReader, EfCashExpenseReadinessReader>();
         builder.Services.AddScoped(sp => new GetCashExpenseReadiness(sp.GetRequiredService<ICashExpenseReadinessReader>(), TimeProvider.System));
         builder.Services.AddScoped<GetExpenseDecisionOverview>();
+        builder.Services.AddScoped<ITaxiIncomeOverviewSource, TaxiIncomeOverviewSource>();
+        builder.Services.AddScoped<GetTaxiIncomeOverview>();
         builder.Services.AddScoped<IMonthlyCostSource, EfMonthlyCostSource>();
         builder.Services.AddScoped<IDocumentPostingPreviewSource, EfDocumentPostingPreviewSource>();
         builder.Services.AddScoped<PreviewExpensePosting>();
