@@ -15,7 +15,8 @@ public sealed record TaxiIncomeEventFacts(TaxiIncomeReportOrigin Origin, Guid Ev
     TaxiIncomeEventKind Kind, DateOnly OccurredOn, decimal Amount, decimal? Vat,
     string? Account, string? ClearingAccount, bool? CashMethodVerified = null,
     bool? TreatmentVerified = null, bool? NoPriorRecognition = null,
-    bool? DistinctEventVerified = null, bool? AccountsVerified = null);
+    bool? DistinctEventVerified = null, bool? AccountsVerified = null,
+    bool? YearEndTreatmentVerified = null);
 
 public sealed record TaxiIncomePostingPreview(TaxiIncomePreviewState State,
     Guid? EventId = null, DateOnly? AccountingDate = null, Guid? PeriodRevision = null,
@@ -47,6 +48,9 @@ public static class TaxiIncomeSettlementPolicy
             facts.DistinctEventVerified != true || facts.NoPriorRecognition != true ||
             facts.AccountsVerified != true)
             return new(TaxiIncomePreviewState.NeedsEvidence);
+
+        if (facts.OccurredOn.Year != report.Month.Year && facts.YearEndTreatmentVerified != true)
+            return new(TaxiIncomePreviewState.OutsidePilot);
 
         // Only a verified Swedish passenger fare at 6%, and a verified fully
         // deductible domestic 25% fee are modeled here. The reported VAT is

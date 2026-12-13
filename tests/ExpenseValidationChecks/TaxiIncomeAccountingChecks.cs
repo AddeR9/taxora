@@ -16,7 +16,7 @@ internal static class TaxiIncomeAccountingChecks
         var period=new TaxiIncomePeriodEvidence(org,Guid.NewGuid(),Guid.NewGuid(),2025,1,true);
         var facts=new TaxiIncomeEventFacts(origin,Guid.NewGuid(),Guid.NewGuid(),
             TaxiIncomeEventKind.IntermediaryCollection,date,1060m,60m,"3043","1580",
-            true,true,true,true,true);
+            true,true,true,true,true,YearEndTreatmentVerified:true);
         var preview=TaxiIncomeSettlementPolicy.Preview(report,facts,period);
         Check(preview.State==TaxiIncomePreviewState.PreviewReady && preview.AccountingDate==date &&
             preview.PeriodRevision==period.PeriodRevision && preview.Lines!.Sum(l=>l.Debit)==1060m &&
@@ -34,6 +34,8 @@ internal static class TaxiIncomeAccountingChecks
             "locked period rejected");
         Check(TaxiIncomeSettlementPolicy.Preview(report,facts,period with {Year=2024}).Lines==null,
             "report month not substituted for event date");
+        Check(TaxiIncomeSettlementPolicy.Preview(report,facts with {YearEndTreatmentVerified=null},period).Lines==null,
+            "cross-year event requires separate year-end evidence");
         Check(TaxiIncomeSettlementPolicy.Preview(report,facts with {Vat=0m},period).Lines==null,
             "unexpected VAT not adjusted");
         var fee=TaxiIncomeSettlementPolicy.Preview(report,facts with {EventId=Guid.NewGuid(),
@@ -57,6 +59,32 @@ internal static class TaxiIncomeAccountingChecks
             .State==TaxiPayoutMatchState.NoMatch,"foreign bank row not matched");
         Check(TaxiPayoutMatching.Find(report,expectation,[credit with {Available=false}])
             .State==TaxiPayoutMatchState.Conflict,"consumed credit not reused");
+
+        var competing=expectation with {SettlementId=Guid.NewGuid()};
+        var batch=TaxiPayoutBatchMatching.Find([new(report,expectation),new(report,competing)],[credit]);
+        Check(batch.All(m=>m.Match.State==TaxiPayoutMatchState.Ambiguous),
+            "same bank credit cannot be suggested across two settlements");
+        var extra=credit with {TransactionId=Guid.NewGuid(),BookingDate=date.AddDays(1)};
+        var ambiguous=TaxiPayoutBatchMatching.Find([new(report,expectation),
+            new(report,competing with {Latest=date})],[credit,extra]);
+        Check(ambiguous.All(m=>m.Match.State==TaxiPayoutMatchState.Ambiguous),
+            "ambiguous wider expectation still competes for credit");
+        var unique=TaxiPayoutBatchMatching.Find([new(report,expectation)],[credit]);
+        var collectionInput=new TaxiSettlementEventInput(facts,period);
+        var feeInput=new TaxiSettlementEventInput(facts with {EventId=Guid.NewGuid(),
+            Kind=TaxiIncomeEventKind.DomesticFeeOffset,Amount=250m,Vat=50m,Account="6050"},period);
+        var payoutInput=new TaxiSettlementEventInput(facts with {EventId=Guid.NewGuid(),
+            Kind=TaxiIncomeEventKind.Payout,Amount=810m,Vat=0m,Account="1930"},period);
+        var plan=TaxiSettlementPlanPolicy.Preview(report,expectation,credit,unique,collectionInput,feeInput,payoutInput);
+        Check(plan.State==TaxiIncomePreviewState.PreviewReady && plan.Events?.Count==3,
+            "verified gross, fee and payout reconcile as separate events");
+        Check(TaxiSettlementPlanPolicy.Preview(report,expectation,credit,batch,collectionInput,feeInput,payoutInput)
+            .State==TaxiIncomePreviewState.Conflict,"competing payout blocks complete plan");
+        Check(TaxiSettlementPlanPolicy.Preview(report,expectation,credit,unique,collectionInput,null,payoutInput)
+            .State==TaxiIncomePreviewState.Conflict,"unexplained clearing residual rejected");
+        Check(TaxiSettlementPlanPolicy.Preview(report,expectation,credit,unique,collectionInput,feeInput,
+            payoutInput with {Facts=payoutInput.Facts with {EventId=facts.EventId}})
+            .State==TaxiIncomePreviewState.Conflict,"reused event identity rejected");
 
         var first=new TaxiIncomeSource(origin.ReportId,TaxiIncomeProvider.Akarnet,report);
         var second=new TaxiIncomeSource(Guid.NewGuid(),TaxiIncomeProvider.Uber,null);

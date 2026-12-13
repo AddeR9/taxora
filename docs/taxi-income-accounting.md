@@ -20,7 +20,12 @@
   period. The event date is not inferred from the report month or payout.
 - Exact-reference, amount and bounded-date payout matching policy requires an
   independently verified settlement and available business bank credit. It
-  does not infer a payout from a monthly summary, or create a bank link.
+  does not infer a payout from a monthly summary, or create a bank link. A batch
+  matcher suppresses competing settlements for a single credit. A narrow full
+  clearing plan verifies collection = fee + payout, distinct event IDs, bank
+  credit date and a zero clearing balance. Cross-year previews require explicit
+  year-end evidence. The plan is still advisory and requires atomic reservation
+  before registration.
 - The month accordion has an optional, read-only status panel. It is gated by
   CashAccounting:TaxiIncomeReadEnabled (default off), Staging:PreviewPassword,
   and CashAccounting:PreviewOrganizationId. No writer is registered.
