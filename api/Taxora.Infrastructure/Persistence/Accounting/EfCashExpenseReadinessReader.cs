@@ -64,6 +64,8 @@ public sealed class EfCashExpenseReadinessReader(DbContextOptions<TaxoraDb> opti
         var latestProfiles = profileRows.GroupBy(p => p.FiscalYearId)
             .ToDictionary(g => g.Key,g => g.OrderByDescending(p => p.Version).First());
 
+        var sourceKnowledge = await BankPaymentSourceKnowledgeQuery.ReadAsync(db,org,documents.Values,now,ct);
+
         var journalByDoc = journal.ToLookup(j => j.DocumentId);
         var reversalByEntry = reversals.ToLookup(r => r.OriginalEntryId);
         var replacementByReversal = replacements.ToLookup(p => p.ReversalId);
@@ -176,6 +178,11 @@ public sealed class EfCashExpenseReadinessReader(DbContextOptions<TaxoraDb> opti
                 with { Treatment = treatment });
         }
         await tx.CommitAsync(ct);
-        return new(CashExpenseReadinessError.None,items.AsReadOnly());
+        // Source observations are explanatory only. The bank-linked pilot
+        // exclusion remains in force; never feed a suggestion to the writer.
+        var projected = items.Select(item => item.State is CashExpenseReadinessState.Booked or
+            CashExpenseReadinessState.Reversed or CashExpenseReadinessState.Excluded ? item :
+            sourceKnowledge.TryGetValue(item.DocumentId,out var source) ? item with {PaymentSource=source} : item).ToArray();
+        return new(CashExpenseReadinessError.None,Array.AsReadOnly(projected));
     }
 }
