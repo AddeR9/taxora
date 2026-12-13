@@ -55,3 +55,18 @@ deployment changes in this pilot.
 Official tax guidance:
 - Skatteverket: https://www.skatteverket.se/foretag/moms/momssatser.4.58d555751259e4d66168000409.html
 - BFN: https://www.bfn.se/redovisningsregler/vagledningar/
+
+## Bank credit adapter
+
+The internal FindTaxiPayouts use case reads real imported bank credits through
+EfTaxiPayoutBankSource, scoped to a member organization and a bounded consistent
+snapshot. It checks active links, prior bank settlement claims and any review;
+no claim is overwritten. A complete exact bank description may only be compared
+to an independently established expected reference. No expected references
+are currently derived from monthly reports. Mapped accounts 1930–1939 are
+preserved and the clearing plan rejects a different payout account. Unknown
+mapping, competing rows and oversized snapshots are not auto-selected.
+No HTTP route calls this internal use case yet; a provider settlement evidence
+adapter and atomic reservations are still required. Fake-source checks cover
+scope, mapping, ambiguity and malformed snapshots; live PostgreSQL behavior
+has not yet been verified for this adapter.

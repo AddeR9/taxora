@@ -60,7 +60,8 @@ public static class TaxiSettlementPlanPolicy
             (f is not null && f.Origin != report.Origin) ||
             c.EventId == p.EventId || (f is not null && (f.EventId == c.EventId || f.EventId == p.EventId)) ||
             c.ClearingAccount != p.ClearingAccount || (f is not null && f.ClearingAccount != c.ClearingAccount) ||
-            p.Account != "1930" || p.OccurredOn != credit.BookingDate ||
+            !TaxiIncomeSettlementPolicy.IsBankLedgerAccount(credit.LedgerAccount) ||
+            p.Account != credit.LedgerAccount || p.OccurredOn != credit.BookingDate ||
             p.Amount != expectation.Amount || p.OccurredOn < c.OccurredOn ||
             (f is not null && (f.OccurredOn < c.OccurredOn || f.OccurredOn > p.OccurredOn)))
             return new(TaxiIncomePreviewState.Conflict);

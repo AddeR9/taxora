@@ -48,7 +48,7 @@ internal static class TaxiIncomeAccountingChecks
             payout.Lines.All(l=>l.Account is "1930" or "1580"),"payout is transfer, no repeated income");
 
         var expectation=new TaxiPayoutExpectation(origin,Guid.NewGuid(),810m,date,date.AddDays(4),"verified-ref",true);
-        var credit=new TaxiBankCredit(org,Guid.NewGuid(),Guid.NewGuid(),810m,date,"verified-ref",true,true);
+        var credit=new TaxiBankCredit(org,Guid.NewGuid(),Guid.NewGuid(),810m,date,"verified-ref",true,true,"1930");
         Check(TaxiPayoutMatching.Find(report,expectation,[credit]).TransactionId==credit.TransactionId,
             "unique independently verified payout can be suggested");
         Check(TaxiPayoutMatching.Find(report,null,[credit]).State==TaxiPayoutMatchState.NeedsEvidence,
@@ -86,6 +86,16 @@ internal static class TaxiIncomeAccountingChecks
             payoutInput with {Facts=payoutInput.Facts with {EventId=facts.EventId}})
             .State==TaxiIncomePreviewState.Conflict,"reused event identity rejected");
 
+        var secondaryCredit=credit with {LedgerAccount="1931"};
+        var secondaryPlan=TaxiSettlementPlanPolicy.Preview(report,expectation,secondaryCredit,unique,
+            collectionInput,feeInput,payoutInput with {Facts=payoutInput.Facts with {Account="1931"}});
+        Check(secondaryPlan.State==TaxiIncomePreviewState.PreviewReady &&
+            secondaryPlan.Events![2].Lines!.Any(l=>l.Account=="1931"&&l.Debit==810m),
+            "payout uses mapped secondary bank ledger account");
+        Check(TaxiSettlementPlanPolicy.Preview(report,expectation,secondaryCredit,unique,
+            collectionInput,feeInput,payoutInput).State==TaxiIncomePreviewState.Conflict,
+            "wrong mapped ledger account blocks preview");
+
         var first=new TaxiIncomeSource(origin.ReportId,TaxiIncomeProvider.Akarnet,report);
         var second=new TaxiIncomeSource(Guid.NewGuid(),TaxiIncomeProvider.Uber,null);
         var single=GetTaxiIncomeOverview.Project([first]);
@@ -101,6 +111,7 @@ internal static class TaxiIncomeAccountingChecks
             "application projection from source");
         Check((await useCase.ExecuteAsync(new(Guid.NewGuid(),Guid.NewGuid(),month),default)).Error==
             TaxiIncomeOverviewError.InvalidRequest,"cross-tenant source rejected at application boundary");
+        await TaxiPayoutBankChecks.RunAsync();
         Console.WriteLine("Taxi income accounting checks passed.");
     }
 

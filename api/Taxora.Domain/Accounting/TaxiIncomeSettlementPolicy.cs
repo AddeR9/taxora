@@ -103,7 +103,9 @@ public static class TaxiIncomeSettlementPolicy
     private static bool Money(decimal amount) => ExpensePostingPolicy.IsValidMoney(amount);
     private static bool AccountIn(string? value, params char[] prefix) =>
         value is { Length: 4 } && prefix.Contains(value[0]) && value.All(c => c is >= '0' and <= '9');
-    private static bool Liquid(string? account) => account is "1910" or "1930";
+    private static bool Liquid(string? account) => account == "1910" || IsBankLedgerAccount(account);
+    public static bool IsBankLedgerAccount(string? account) => account is {Length:4} &&
+        account.StartsWith("193", StringComparison.Ordinal) && account[3] is >= '0' and <= '9';
     private static bool Clearing(string? account) => AccountIn(account, '1') &&
         account!.StartsWith("15", StringComparison.Ordinal);
 }
@@ -115,7 +117,8 @@ public enum TaxiPayoutMatchState { NeedsEvidence, NoMatch, Ambiguous, Suggested,
 public sealed record TaxiPayoutExpectation(TaxiIncomeReportOrigin Origin, Guid SettlementId,
     decimal Amount, DateOnly Earliest, DateOnly Latest, string Reference, bool EvidenceVerified);
 public sealed record TaxiBankCredit(Guid OrganizationId, Guid TransactionId, Guid BankAccountId,
-    decimal Amount, DateOnly BookingDate, string? VerifiedReference, bool Available, bool BusinessAccount);
+    decimal Amount, DateOnly BookingDate, string? VerifiedReference, bool Available, bool BusinessAccount,
+    string? LedgerAccount = null);
 public sealed record TaxiPayoutMatch(TaxiPayoutMatchState State, Guid? TransactionId = null);
 
 public static class TaxiPayoutMatching
