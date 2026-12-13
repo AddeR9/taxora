@@ -80,6 +80,11 @@ internal static class ExpenseDecisionOverviewChecks
             conflict.Issues.Contains(ExpenseDecisionIssue.ConflictingEvidence),"contradictory VAT blocks preview");
         Check(Project(resolved with {VatAssessment=null}).State==ExpenseDecisionState.SystemReview,
             "missing independent VAT assessment blocks preview");
+        var accountConflict=Project(resolved with {PaymentAccount=new(PaymentAccountSuggestionState.Mapped,
+            PaymentAccountSuggestionReason.ConfiguredMapping,"1932",BankAccountId:bank,MappingId:Guid.NewGuid())});
+        Check(accountConflict.State==ExpenseDecisionState.SystemReview &&
+            accountConflict.Issues.Contains(ExpenseDecisionIssue.ConflictingEvidence),
+            "saved account mapping and verified treatment must agree");
         Check(Project(resolved with {State=CashExpenseReadinessState.OutsidePilot,
             Reason=CashExpenseReadinessReason.BankLinkedPayment}).State==ExpenseDecisionState.OutsidePilot,
             "resolved preview does not bypass unsupported writer");
