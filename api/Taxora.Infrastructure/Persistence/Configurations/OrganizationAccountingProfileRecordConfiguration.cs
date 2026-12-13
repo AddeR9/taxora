@@ -10,7 +10,7 @@ internal sealed class OrganizationAccountingProfileRecordConfiguration : IEntity
     {
         entity.HasKey(x => x.Id);
         entity.Property(x => x.Id).ValueGeneratedNever();
-        entity.HasIndex(x => new { x.OrganizationId, x.FiscalYearId, x.Version }).IsUnique();
+        entity.HasIndex(x => new { x.OrganizationId, x.FiscalYearId, x.Version }).IsUnique().HasDatabaseName("IX_AccountingProfiles_YearVersion");
         entity.HasOne<FiscalYearRecord>().WithMany().HasForeignKey(x => new { x.OrganizationId, x.FiscalYearId })
             .HasPrincipalKey(x => new { x.OrganizationId, x.Id }).OnDelete(DeleteBehavior.Restrict)
             .HasConstraintName("FK_AccountingProfiles_Year");
