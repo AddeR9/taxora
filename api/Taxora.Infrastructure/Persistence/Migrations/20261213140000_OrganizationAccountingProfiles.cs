@@ -28,7 +28,7 @@ public sealed class OrganizationAccountingProfiles : Migration
           CONSTRAINT "CK_AccountingProfiles_Method" CHECK ("Method" IN (0,1,2)),
           CONSTRAINT "CK_AccountingProfiles_Vat" CHECK ("VatRegistration" IN (0,1,2) AND "VatPeriod" IN (0,1,2,3) AND ("VatRegistration" = 1 OR "VatPeriod" = 0))
         );
-        CREATE UNIQUE INDEX "IX_OrganizationAccountingProfiles_OrganizationId_FiscalYearId_Version"
+        CREATE UNIQUE INDEX "IX_AccountingProfiles_YearVersion"
           ON "OrganizationAccountingProfiles" ("OrganizationId","FiscalYearId","Version");
         CREATE INDEX "IX_OrganizationAccountingProfiles_AttestedBy" ON "OrganizationAccountingProfiles" ("AttestedBy");
 
