@@ -6,7 +6,7 @@ using Taxora.Domain.Accounting;
 
 namespace Taxora.Infrastructure.Persistence.Accounting;
 
-// One consistent snapshot for authorization, all three header kinds and lines.
+// One consistent snapshot for authorization, all header kinds and lines.
 // Read immutable journal data only; never join to mutable expense suggestions.
 public sealed class EfAccountingJournalReader(DbContextOptions<TaxoraDb> options) : IAccountingJournalReader
 {
@@ -55,6 +55,12 @@ public sealed class EfAccountingJournalReader(DbContextOptions<TaxoraDb> options
                 JOIN "JournalReversals" r ON r."OrganizationId" = p."OrganizationId" AND r."Id" = p."ReversalId"
                 JOIN "JournalEntries" j ON j."OrganizationId" = r."OrganizationId" AND j."Id" = r."OriginalEntryId"
                 WHERE p."OrganizationId" = {org} AND r."FiscalYear" = {year}
+                UNION ALL
+                SELECT t."Id",t."FiscalYearId",t."FiscalYear",t."Month",t."RegistrationNumber",
+                    0 AS "Kind",t."AccountingDate",t."AccountingDate",t."Description",NULL::text,
+                    'taxi-income-settlement-v1'::text,t."DocumentId",t."DocumentRevision",t."RegisteredBy",t."RegisteredAt",
+                    NULL::uuid,NULL::bigint,NULL::uuid,NULL::uuid,t."Total",t."Total"
+                FROM "TaxiJournalEntries" t WHERE t."OrganizationId"={org} AND t."FiscalYear"={year}
             ) AS entries
             WHERE ({month} = 0 OR entries."Month" = {month})
                 AND entries."RegistrationNumber" > {after}
@@ -71,7 +77,7 @@ public sealed class EfAccountingJournalReader(DbContextOptions<TaxoraDb> options
                 Array.Empty<AccountingJournalEntry>(), null));
         }
 
-        // All three kinds use globally distinct journal IDs. Limit line reads to
+        // All kinds use globally distinct journal IDs. Limit line reads to
         // this bounded page and the authorized organization.
         var ids = headers.Select(h => h.Id).ToArray();
         var rows = await db.Database.SqlQuery<LineRow>($"""
@@ -86,6 +92,9 @@ public sealed class EfAccountingJournalReader(DbContextOptions<TaxoraDb> options
             SELECT "JournalReplacementId", "LineNumber", "Account", "Side", "Amount"
             FROM "JournalReplacementLines"
             WHERE "OrganizationId" = {org} AND "JournalReplacementId" = ANY ({ids})
+            UNION ALL
+            SELECT "EntryId","LineNumber","Account","Side","Amount" FROM "TaxiJournalEntryLines"
+            WHERE "OrganizationId"={org} AND "EntryId"=ANY({ids})
             """).ToListAsync(ct);
 
         var byEntry = rows.ToLookup(l => l.EntryId);

@@ -148,3 +148,24 @@ Keep payment writes and taxi income read pilot settings disabled unless
 separately approved; no financial journal writer is enabled by these migrations.
 Verify health, monthly overview, existing expense workflow and journal read
 with the designated staging test organization. Never reset customer data.
+
+## Definitive journal admission: narrow internal pilot
+
+Migration 55 (TaxiJournalRegistration) adds one immutable typed settlement row
+and deterministic journal header/line views. It uses the existing shared
+JournalRegistrationNumbers allocator and existing journal reader, not a second
+ledger or fabricated expense allocation. The whole collection, optional domestic
+fee and payout register in one serializable transaction. SQL revalidates the
+current profile, period, event identities, source revision, exact bank evidence,
+owner, and registration-number integrity. Consumed reservations cannot be released.
+The pilot admits only one full platform settlement/report per open month with no
+other income source in that month, positive fare VAT and positive VAT for any
+fee. It deliberately excludes Åkarnet direct payments, foreign fees, mixed/tips,
+partial and cross-month cases. The trusted event facts remain a separate adapter
+contract; a monthly PDF or bank description does not establish them. No HTTP
+writer, runtime caller, automatic booking, or UI confirmation control is added.
+Corrections and safe lifecycle of a posted source still require implementation
+before any financial activation. New raw-SQL storage is deliberately internal
+like the existing registration-number registry; no EF mapped entity is added.
+Test fixtures use explicitly synthetic facts only. Migration 55 is not included
+in the existing staging allowlist and must not be deployed without review.
