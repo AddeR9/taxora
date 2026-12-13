@@ -121,6 +121,22 @@ internal static class AccountingWorkspaceChecks
         var originalJournal = await read.JournalEntries.AsNoTracking().SingleAsync(j =>
             j.OrganizationId == org && j.PostingId == proposal.PostingId, ct);
         await JournalReversalPersistenceChecks.RunAsync(options, originalJournal, november, owner, viewer, 2);
+        // A correction in a later open month retains the original reference even
+        // when the original is outside the requested month.
+        var journalQuery = new GetAccountingJournal(new EfAccountingJournalReader(options));
+        var octJournal = await journalQuery.ExecuteAsync(new(org,owner,2026,10),ct);
+        var novJournal = await journalQuery.ExecuteAsync(new(org,owner,2026,11),ct);
+        Check(octJournal.Error == AccountingJournalError.None && novJournal.Error == AccountingJournalError.None &&
+            octJournal.Page!.Entries.Count == 1 && novJournal.Page!.Entries.Count == 1,
+            "journal month filters use each entry accounting date");
+        var oldEntry = octJournal.Page!.Entries.Single();
+        var laterReversal = novJournal.Page!.Entries.Single();
+        Check(oldEntry.Id == originalJournal.Id && laterReversal.Kind == JournalEntryKind.Reversal &&
+            laterReversal.OriginalEntryId == oldEntry.Id && oldEntry.ReversalId == laterReversal.Id,
+            "correction links survive filtering across months");
+        Check((await journalQuery.ExecuteAsync(new(org,outsider,2026),ct)).Error == AccountingJournalError.NotAuthorized,
+            "existing outsider user cannot read journal");
+
         var header = await read.PostingProposals.AsNoTracking().SingleAsync(p => p.Id == proposal.PostingId, ct);
         var lines = await read.PostingProposalLines.AsNoTracking().Where(l => l.PostingId == header.Id).ToArrayAsync(ct);
         var restored = AccountingWorkspaceMapper.ToDomain(header, lines, economic, lockedRow, year);
