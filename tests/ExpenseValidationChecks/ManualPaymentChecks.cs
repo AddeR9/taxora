@@ -385,6 +385,8 @@ internal static class ManualPaymentChecks
         }
         var journalPeriod = await read.FiscalPeriods.AsNoTracking().SingleAsync(p =>
             p.FiscalYearId == journalYearId && p.Month == Today.Month);
+        // Reuse a single owner-attested yearly profile throughout the journal fixture.
+        var profile = await OrganizationAccountingProfileChecks.RunAsync(options,org,owner,viewer,journalYearId,Today.Year);
         async Task<RegisterJournalEntryRequest> PrepareJournal(MonthlyPaymentItem item)
         {
             var id = Guid.NewGuid();
@@ -557,15 +559,22 @@ internal static class ManualPaymentChecks
             complete.PeriodRevision==journalPeriod.Revision,
             "complete evidence exposes exact source but does not infer posting permission");
         Check(complete.Treatment?.State==CashExpenseTreatmentState.Unresolved &&
-            complete.Treatment.Issues.Count==5 && complete.Treatment.PaymentAccount==null &&
+            complete.Treatment.Issues.Count==4 &&
+            !complete.Treatment.Issues.Contains(CashExpenseTreatmentIssue.AccountingMethod) &&
+            complete.Treatment.EvidenceIds!.SequenceEqual(new[]{profile.Id}) &&
+            complete.Treatment.PaymentAccount==null &&
             complete.Treatment.DeductibleVat==null && complete.Treatment.PreviewLines==null,
-            "readiness explains missing authoritative treatment without default accounts or VAT");
+            "year profile resolves method but never defaults VAT or payment account");
         Check((await readiness.ExecuteAsync(new(org,viewer,[bridgeDoc]),CancellationToken.None)).Items!.Single().State==
             CashExpenseReadinessState.EvidenceComplete,"viewer may read evidence readiness");
         Check(!await read.AccountingEvents.AnyAsync(e=>e.AllocationId==bridgePayment.AllocationId) &&
             !await read.JournalEntries.AnyAsync(j=>j.DocumentId==bridgeDoc),
             "readiness evaluation creates no accounting history");
 
+        var profileUseCase = new OrganizationAccountingProfiles(new EfOrganizationAccountingProfileStore(options),TimeProvider.System);
+        Check((await profileUseCase.SaveAsync(new(org,owner,journalYearId,Guid.NewGuid(),profile.Id,
+            profile.Settings with {Method=AccountingMethod.Invoice},true),CancellationToken.None)).Error==
+            AccountingProfileError.PeriodUnavailable,"existing definitive history blocks historical profile change");
         var bridge=new BookCashExpense(new EfCashExpenseBookingStore(options),TimeProvider.System);
         var bridgeRegistration=new RegisterJournalEntryRequest(org,owner,Guid.NewGuid(),Guid.NewGuid(),
             bridgeRevision,journalPeriod.Revision,Guid.NewGuid(),"Atomic workshop expense","1930",20m,true,true,true,true);
