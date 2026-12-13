@@ -10,6 +10,7 @@ import { IncomeStatementCard, readIncome } from '@/features/documents/IncomeStat
 import { IncomeSourceIcon } from '@/shared/ui/IncomeSourceIcon';
 import { ReportActionsMenu } from '@/shared/ui/ReportActionsMenu';
 import { MonthlyPaymentConfirmation } from '@/features/documents/MonthlyPaymentConfirmation';
+import { ExpenseDecisionSummary } from './ExpenseDecisionSummary';
 import { currentMonthlyCost, formatDocumentAmount } from '@/features/documents/costSummary';
 import type { MonthlyCostSnapshot } from '@/features/documents/costSummary';
 import { DocumentUpload, MonthlyDocuments, isIncomeDocument } from '@/features/documents/AccountingDocuments';
@@ -468,6 +469,8 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
               </section>}
               {bankMonth&&<BankReconciliationSummary month={bankMonth}/>}
               {!hasDocuments && <p className="taxora-doc-empty">Inga underlag ännu.</p>}
+              {!busy && !documentsLoading && !documentsFailed && <ExpenseDecisionSummary month={row.key}
+                documents={documents} refresh={paymentRefresh+bankRevision}/>}
               <MonthlyPaymentConfirmation month={row.key} documents={documents} refresh={paymentRefresh+bankRevision}
                 busy={busy} onChanged={paymentChanged}/>
               {hasDocuments && <MonthlyDocuments paymentRefresh={paymentRefresh} onPaymentChanged={paymentChanged} documents={otherDocuments} summary={costs} months={documentMonths} onUpdate={updateDocument} onRemove={removeDocument} busy={busy} onAllocate={allocateDocument} onConfirmLoan={confirmLoanDocument} onConfirmLease={confirmLeaseDocument} onCorrectCategory={correctCategory} bankMonth={row.key} bankRefresh={bankRevision} onBankChanged={paymentChanged}/>}
