@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { DragEvent } from 'react';
 import { IncomeStatementCard } from './IncomeStatementCard';
 import { CostCategoryIcon, TaxoraIcon } from './TaxoraIcon';
@@ -28,7 +28,7 @@ const supported = /\.(pdf|jpe?g|png|webp|xls|xlsx|csv)$/i;
 export const isIncomeDocument = (doc: DraftDocument) => doc.analysisState === 'income_review' || !!doc.incomeStatementJson;
 const manualReport = (doc: DraftDocument) => doc.analysisState === "manual_akarnet";
 
-export function DocumentUpload({ documents, onAdd, onUpdate, onRemove, onRetry, months, busy, error, uploadNotice, onReload }: {
+export function DocumentUpload({ documents, onAdd, onUpdate, onRemove, onRetry, months, busy, error, uploadNotice, onReload, uploadRequest = 0 }: {
   documents: DraftDocument[];
   onAdd: (files: File[]) => void;
   busy: boolean; error: string; uploadNotice: string; onReload: () => void;
@@ -36,9 +36,23 @@ export function DocumentUpload({ documents, onAdd, onUpdate, onRemove, onRetry, 
   onRemove: (id: string) => void;
   onRetry: (id: string) => void;
   months: string[];
+  uploadRequest?: number;
 }) {
   const fileInput = useRef<HTMLInputElement>(null);
   const cameraInput = useRef<HTMLInputElement>(null);
+  const attachDialog = useRef<HTMLDialogElement>(null);
+  const seenUploadRequest = useRef(uploadRequest);
+  const openAttach = () => { if (!attachDialog.current?.open) attachDialog.current?.showModal(); };
+  useEffect(() => {
+    if (uploadRequest === seenUploadRequest.current) return;
+    seenUploadRequest.current = uploadRequest;
+    if (!attachDialog.current?.open) attachDialog.current?.showModal();
+  }, [uploadRequest]);
+  const chooseAttachment = (input: HTMLInputElement | null) => {
+    if (busy) return;
+    attachDialog.current?.close();
+    input?.click();
+  };
   const [dragging, setDragging] = useState(false);
   const [notice, setNotice] = useState('');
   const processing = documents.filter(doc => doc.analysisState === 'queued' || doc.analysisState === 'processing');
@@ -69,8 +83,13 @@ export function DocumentUpload({ documents, onAdd, onUpdate, onRemove, onRetry, 
       <span>Dra och släpp dina filer. Taxora sorterar dem åt dig.</span>
       <input ref={fileInput} type="file" hidden multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.xls,.xlsx,.csv" onChange={event => { add(event.target.files); event.target.value = ''; }} />
       <input ref={cameraInput} type="file" hidden accept="image/*" capture="environment" onChange={event => { add(event.target.files); event.target.value = ''; }} />
-      <button type="button" className="taxora-doc-primary" disabled={busy} onClick={() => fileInput.current?.click()}><TaxoraIcon name="plus" size={18}/> Välj filer</button>
-      <button type="button" className="taxora-doc-link" disabled={busy} onClick={() => cameraInput.current?.click()}><TaxoraIcon name="camera" size={18}/> Fotografera kvitto</button>
+      <button type="button" className="taxora-doc-primary taxora-doc-confirm taxora-attach-trigger" disabled={busy} aria-haspopup="dialog" onClick={openAttach}><TaxoraIcon name="camera" size={20}/><TaxoraIcon name="document" size={20}/> Bifoga underlag</button>
+      <dialog ref={attachDialog} className="taxora-attach-dialog" aria-labelledby="taxora-attach-title" onClick={event => { if (event.target === event.currentTarget) attachDialog.current?.close(); }}>
+        <div className="taxora-attach-dialog-head"><h2 id="taxora-attach-title">Bifoga underlag</h2><button type="button" className="taxora-attach-dialog-close" aria-label="Stäng" onClick={() => attachDialog.current?.close()}>×</button></div>
+        <button type="button" className="taxora-attach-dialog-choice" disabled={busy} onClick={() => chooseAttachment(cameraInput.current)}><TaxoraIcon name="camera" size={24}/> Fotografera kvitto</button>
+        <button type="button" className="taxora-attach-dialog-choice" disabled={busy} onClick={() => chooseAttachment(fileInput.current)}><TaxoraIcon name="document" size={24}/> Välj filer</button>
+        {busy && <p role="status">Bearbetar underlag …</p>}
+      </dialog>
       <small>PDF, bilder, Excel och CSV · Max 25 MB (kontoutdrag Excel 2 MB)</small>
     </div>
     <p className="taxora-doc-preview-note">Dina underlag sparas. Om du har en ansluten redovisningsbyrå delas de även med byrån.</p>
