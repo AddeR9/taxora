@@ -429,6 +429,23 @@ internal static class ManualPaymentChecks
         Check(await read.PaymentAllocations.AnyAsync(a=>a.Id==batchItemA.AllocationId && a.ReleasedAt==null) &&
             await read.PostingProposals.AnyAsync(p=>p.Id==journalA.PostingId && p.CancelledAt==null),
             "booked allocation and proposal retained");
+        // Normal registrations 1 and 2, reversal 3, then normal registration 4.
+        await JournalReversalPersistenceChecks.RunAsync(options, journalRows[0], journalPeriod, owner, viewer, 3);
+        var thirdDoc = Guid.NewGuid();
+        var thirdRevision = Guid.NewGuid();
+        await using (var seed = new TaxoraDb(options))
+        {
+            seed.AccountingDocuments.Add(BatchDoc(thirdDoc, thirdRevision));
+            await seed.SaveChangesAsync();
+        }
+        var thirdItem = new MonthlyPaymentItem(thirdDoc,thirdRevision,Guid.NewGuid(),Guid.NewGuid(),Today,100m);
+        Check((await Register(req with { DocumentId=thirdDoc, DocumentRevision=thirdRevision,
+            PaymentId=thirdItem.PaymentId, AllocationId=thirdItem.AllocationId, PaymentDate=Today }))
+            .Error==ManualPaymentError.None, "new expense after reversal");
+        var thirdJournal = await PrepareJournal(thirdItem);
+        var thirdBooked = await Book(thirdJournal);
+        Check(thirdBooked.Error==JournalRegistrationError.None && thirdBooked.RegistrationNumber==4,
+            "normal journal continues shared sequence after reversal");
         var proposalId=Guid.NewGuid();
         var proposalRev=Guid.NewGuid();
         var missingId=Guid.NewGuid();
