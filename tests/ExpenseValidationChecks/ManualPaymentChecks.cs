@@ -547,6 +547,15 @@ internal static class ManualPaymentChecks
         Check(mixedRead.Items[5].ReplacementId==replacement.ReplacementId &&
             mixedRead.Items[6].ReversalId==singleCorrection.ReversalId,
             "corrected and reversed documents preserve links without becoming candidates");
+        var decisions=new GetExpenseDecisionOverview(readiness);
+        var overview=await decisions.ExecuteAsync(new(org,owner,mixedIds),CancellationToken.None);
+        Check(overview.Error==CashExpenseReadinessError.None && overview.Overview!.Items.Select(i=>i.State)
+            .SequenceEqual(new[]{ExpenseDecisionState.DocumentReview,ExpenseDecisionState.Processing,
+                ExpenseDecisionState.Excluded,ExpenseDecisionState.SystemReview,ExpenseDecisionState.OutsidePilot,
+                ExpenseDecisionState.Booked,ExpenseDecisionState.Reversed}) &&
+            overview.Overview.SharedSetup.Count==0,"decision overview projects actual tenant-scoped readiness");
+        Check((await decisions.ExecuteAsync(new(Guid.NewGuid(),owner,mixedIds),CancellationToken.None)).Error==
+            CashExpenseReadinessError.NotAuthorized,"decision overview preserves tenant authorization");
         var bridgePayment=req with {DocumentId=bridgeDoc,DocumentRevision=bridgeRevision,
             PaymentId=Guid.NewGuid(),AllocationId=Guid.NewGuid(),PaymentDate=Today};
         Check((await Register(bridgePayment)).Error==ManualPaymentError.None,"bridge payment confirmed independently");
@@ -569,6 +578,11 @@ internal static class ManualPaymentChecks
             complete.VatAssessment.Issues.Contains(TaxiVatIssue.SourceDocument) &&
             complete.VatAssessment.DeductibleVat==null,
             "VAT-registered profile and extracted workshop VAT do not prove deduction");
+        var bridgeDecision=await decisions.ExecuteAsync(new(org,owner,[bridgeDoc]),CancellationToken.None);
+        Check(bridgeDecision.Overview!.Items.Single().State==ExpenseDecisionState.SystemReview &&
+            bridgeDecision.Overview.Items.Single().Issues.Contains(ExpenseDecisionIssue.VatEvidenceUnresolved) &&
+            bridgeDecision.Overview.SharedSetup.Count==0,
+            "existing profile reused; missing tax facts remain system review without new setup");
         Check(complete.PaymentAccount?.State==PaymentAccountSuggestionState.Unknown &&
             complete.PaymentAccount.SuggestedAccount==null,
             "manual full payment alone never implies bank or cash account");
