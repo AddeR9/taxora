@@ -507,9 +507,60 @@ internal static class ManualPaymentChecks
             seed.AccountingDocuments.Add(BatchDoc(bridgeDoc,bridgeRevision));
             await seed.SaveChangesAsync();
         }
+        var readiness=new GetCashExpenseReadiness(new EfCashExpenseReadinessReader(options),TimeProvider.System);
+        Task<CashExpenseReadinessResult> Readiness(params Guid[] ids) =>
+            readiness.ExecuteAsync(new(org,owner,ids),CancellationToken.None);
+        async Task<CashExpenseReadinessItem> ReadinessItem(Guid id) =>
+            (await Readiness(id)).Items!.Single();
+        Check((await readiness.ExecuteAsync(new(org,owner,[bridgeDoc,bridgeDoc]),CancellationToken.None)).Error==
+            CashExpenseReadinessError.InvalidRequest,"duplicate readiness input rejected");
+        Check((await readiness.ExecuteAsync(new(org,Guid.NewGuid(),[bridgeDoc]),CancellationToken.None)).Error==
+            CashExpenseReadinessError.NotAuthorized,"readiness nonmember denied");
+        Check((await readiness.ExecuteAsync(new(Guid.NewGuid(),owner,[bridgeDoc]),CancellationToken.None)).Error==
+            CashExpenseReadinessError.NotAuthorized,"readiness foreign scope denied");
+        Check((await ReadinessItem(Guid.NewGuid())).State==CashExpenseReadinessState.NotFound,
+            "unknown document does not disclose another tenant");
+        Check((await ReadinessItem(bridgeDoc)).State==CashExpenseReadinessState.AwaitingPayment,
+            "unconfirmed payment is not inferred");
+        var missingFacts=BatchDoc(Guid.NewGuid(),Guid.NewGuid());missingFacts.VatAmount=null;
+        var pendingAnalysis=BatchDoc(Guid.NewGuid(),Guid.NewGuid());pendingAnalysis.AnalysisState="processing";
+        var excludedDoc=BatchDoc(Guid.NewGuid(),Guid.NewGuid());excludedDoc.ExcludedAt=DateTimeOffset.UtcNow;
+        var legacyDoc=BatchDoc(Guid.NewGuid(),Guid.NewGuid());legacyDoc.Status="reviewed";
+        var incomeDoc=BatchDoc(Guid.NewGuid(),Guid.NewGuid());incomeDoc.Kind="other";
+        await using(var seed=new TaxoraDb(options))
+        {
+            seed.AccountingDocuments.AddRange(missingFacts,pendingAnalysis,excludedDoc,legacyDoc,incomeDoc);
+            await seed.SaveChangesAsync();
+        }
+        var mixedIds=new[]{missingFacts.Id,pendingAnalysis.Id,excludedDoc.Id,legacyDoc.Id,incomeDoc.Id,
+            thirdDoc,journalRows[1].DocumentId};
+        var mixedRead=await Readiness(mixedIds);
+        Check(mixedRead.Error==CashExpenseReadinessError.None && mixedRead.Items!.Select(i=>i.DocumentId).SequenceEqual(mixedIds) &&
+            mixedRead.Items.Select(i=>i.State).SequenceEqual(new[]{
+                CashExpenseReadinessState.NeedsEvidence,CashExpenseReadinessState.Processing,
+                CashExpenseReadinessState.Excluded,CashExpenseReadinessState.SystemReview,
+                CashExpenseReadinessState.OutsidePilot,CashExpenseReadinessState.Booked,
+                CashExpenseReadinessState.Reversed}),"readiness separates missing evidence, processing, legacy, and definitive history");
+        Check(mixedRead.Items[5].ReplacementId==replacement.ReplacementId &&
+            mixedRead.Items[6].ReversalId==singleCorrection.ReversalId,
+            "corrected and reversed documents preserve links without becoming candidates");
         var bridgePayment=req with {DocumentId=bridgeDoc,DocumentRevision=bridgeRevision,
             PaymentId=Guid.NewGuid(),AllocationId=Guid.NewGuid(),PaymentDate=Today};
         Check((await Register(bridgePayment)).Error==ManualPaymentError.None,"bridge payment confirmed independently");
+        var complete=await ReadinessItem(bridgeDoc);
+        Check(complete.State==CashExpenseReadinessState.EvidenceComplete &&
+            complete.Reason==CashExpenseReadinessReason.AccountingTreatmentNotEstablished &&
+            complete.AllocationId==bridgePayment.AllocationId && complete.PaymentId==bridgePayment.PaymentId &&
+            complete.PaymentDate==Today && complete.Gross==100m && complete.StatedVat==20m &&
+            complete.ExpenseAccountHint=="5613" && complete.FiscalYearId==journalYearId &&
+            complete.PeriodRevision==journalPeriod.Revision,
+            "complete evidence exposes exact source but does not infer posting permission");
+        Check((await readiness.ExecuteAsync(new(org,viewer,[bridgeDoc]),CancellationToken.None)).Items!.Single().State==
+            CashExpenseReadinessState.EvidenceComplete,"viewer may read evidence readiness");
+        Check(!await read.AccountingEvents.AnyAsync(e=>e.AllocationId==bridgePayment.AllocationId) &&
+            !await read.JournalEntries.AnyAsync(j=>j.DocumentId==bridgeDoc),
+            "readiness evaluation creates no accounting history");
+
         var bridge=new BookCashExpense(new EfCashExpenseBookingStore(options),TimeProvider.System);
         var bridgeRegistration=new RegisterJournalEntryRequest(org,owner,Guid.NewGuid(),Guid.NewGuid(),
             bridgeRevision,journalPeriod.Revision,Guid.NewGuid(),"Atomic workshop expense","1930",20m,true,true,true,true);
@@ -563,6 +614,10 @@ internal static class ManualPaymentChecks
             bridgeRead.Page.Entries[0].Id==bridgeBooked.Id && bridgeRead.Page.Entries[0].DocumentId==bridgeDoc &&
             bridgeRead.Page.Entries[0].TotalDebit==100m &&
             bridgeRead.Page.Entries[0].Lines[0].Account=="5613","atomic bridge is immediately visible in definitive journal");
+        var bookedReadiness=await ReadinessItem(bridgeDoc);
+        Check(bookedReadiness.State==CashExpenseReadinessState.Booked &&
+            bookedReadiness.JournalEntryId==bridgeBooked.Id && bookedReadiness.RegistrationNumber==8,
+            "readiness reflects actual committed journal, not document status");
         var proposalId=Guid.NewGuid();
         var proposalRev=Guid.NewGuid();
         var missingId=Guid.NewGuid();
@@ -657,6 +712,8 @@ internal static class ManualPaymentChecks
             var details=await DocumentPaymentDetailsQuery.ReadAsync(q,org,partialDoc,Today,CancellationToken.None,true);
             Check(details?.Amount==100m && details.Payments?.Count==2 && details.RemainingAmount==0m,"partial payments projected individually");
         }
+        Check((await ReadinessItem(partialDoc)).Reason==CashExpenseReadinessReason.MultipleAllocations,
+            "partial payments are not treated as ordinary full settlement");
         var debitA=new BankImportTransaction {BatchId=bankBatch.Id,RowNumber=3,BookingDate=Today,Description="Workshop AB",Amount=-40m};
         var debitB=new BankImportTransaction {BatchId=bankBatch.Id,RowNumber=4,BookingDate=Today,Description="Workshop AB",Amount=-60m};
         await using(var seed=new TaxoraDb(options))
@@ -673,6 +730,8 @@ internal static class ManualPaymentChecks
         Check(await Attach(new(org,owner,debitB.Id,1,partialDoc,partialRev,remainder.PaymentId,Guid.NewGuid(),true,
             Today,ExplicitSelection:true))==AttachBankEvidenceError.None,
             "second partial bank evidence attaches to same document");
+        Check((await ReadinessItem(partialDoc)).Reason==CashExpenseReadinessReason.BankLinkedPayment,
+            "bank-linked costs are a system capability gap, not a new confirmation");
         Check(await read.BankDocumentLinks.CountAsync(l=>l.DocumentId==partialDoc && l.ReleasedAt==null)==2 &&
             await read.PaymentAllocations.CountAsync(a=>a.DocumentId==partialDoc && a.ReleasedAt==null)==2,
             "multiple evidence links do not create extra payments");
