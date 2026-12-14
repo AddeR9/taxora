@@ -46,7 +46,7 @@ public static class BankTableImport
                             if(row is null || rows.Count>=5001 || row.Length>32)throw new FormatException();
                             rows.Add(row);
                         }
-                        var result=Make(rows,"csv:"+delimiter);
+                        var result=MakeCsv(rows,"csv:"+delimiter);
                         if(result is not null)candidates.Add(result);
                     }
                     catch(Exception ex) when(ex is FormatException or MalformedLineException or ArgumentException){}
@@ -95,6 +95,68 @@ public static class BankTableImport
         catch(Exception ex) when(ex is not OutOfMemoryException and not OperationCanceledException)
         {return new(null,"invalid_table");}
     }
+    // Only explicitly labelled metadata may precede the header. Never search
+    // arbitrarily for a header: that could silently discard transaction rows.
+    private static BankTable? MakeCsv(List<string[]> rows,string layout)
+    {
+        var index=0;
+        while(index<rows.Count && index<12 && IsMetadata(rows[index]))
+        {
+            var label=rows[index][0].Trim().TrimEnd(':').ToLowerInvariant();
+            if(label is ("valuta" or "currency") && rows[index][1].Trim()!="SEK")return null;
+            index++;
+        }
+        if(index==0)return Make(rows,layout);
+        if(index==rows.Count)return null;
+        return Make(rows.Skip(index).ToList(),layout+":metadata");
+    }
+
+    private static bool IsMetadata(string[] row)
+    {
+        if(row.Length==0)return false;
+        var label=row[0].Trim().TrimEnd(':').ToLowerInvariant();
+        return label is ("konto" or "kontonummer" or "personkonto" or "bank" or "valuta" or "clearingnummer" or "account" or "account number" or "currency")
+            && row.Length>=2 && !string.IsNullOrWhiteSpace(row[1])
+            && row.Skip(2).All(string.IsNullOrWhiteSpace)
+            && row[1].Length<=100 && !row[1].Any(char.IsControl);
+    }
+
+    // Display-only clues; neither filename nor bank name is proof of ownership.
+    public static string? BankHint(string fileName,BankTable? table)
+    {
+        var known=new[]{"Nordea","Swedbank","Skandia","SEB","Handelsbanken","Danske Bank","Länsförsäkringar"};
+        var hints=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var clearingBank=SwedishClearingRegistry.FromFileName(fileName);
+        if(clearingBank is not null)hints.Add(clearingBank);
+        foreach(var bank in known)
+            if(Regex.IsMatch(fileName,@"(?<![\p{L}\p{N}])"+Regex.Escape(bank)+@"(?![\p{L}\p{N}])",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant))
+                hints.Add(bank);
+        if(Regex.IsMatch(fileName,@"^personkonto(?:\s|_|-)",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant))
+            hints.Add("Nordea");
+        if(table is not null)
+        {
+            var source=Array.FindIndex(table.Headers,h=>h is "bank" or "banknamn" or "bank name");
+            if(source>=0)
+            {
+                var values=table.Rows.Select(r=>r[source].Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                if(values.Length!=1)return null;
+                var bank=known.FirstOrDefault(b=>string.Equals(b,values[0],StringComparison.OrdinalIgnoreCase));
+                if(bank is null)return null;
+                hints.Add(bank);
+            }
+            var clearing=Array.FindIndex(table.Headers,h=>h is "clearingnummer" or "clearing number" or "clearing");
+            if(clearing>=0)
+            {
+                var values=table.Rows.Select(r=>r[clearing].Trim()).Distinct(StringComparer.Ordinal).ToArray();
+                if(values.Length!=1)return null;
+                var institute=SwedishClearingRegistry.Find(values[0]);
+                if(institute is null)return null;
+                hints.Add(institute);
+            }
+        }
+        return hints.Count==1?hints.Single():null;
+    }
+
     private static BankTable? Make(List<string[]> rows,string layout)
     {
         if(rows.Count<2)return null;

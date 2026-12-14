@@ -30,3 +30,17 @@ export function bankIdentity(code?:string|null): BankIdentity {
 export function bankFromWorkbookFormat(format?:string|null): BankIdentity {
   return format==='skandia-v1'?'skandia':'unknown';
 }
+
+// Exact reviewed or explicitly labelled institute names; presentation only.
+export function bankFromInstitute(name?:string|null): BankIdentity {
+  if(!name)return 'unknown';
+  const aliases: Record<string,BankIdentity> = {
+    'skandiabanken':'skandia','länsförsäkringar bank':'lansforsakringar',
+    'resurs bank ab':'resurs','dnb bank asa, filial sverige':'dnb',
+    'dnb bank':'dnb','northmill ab':'northmill','lunar bank':'lunar',
+    'revolut bank uab':'revolut'
+  };
+  const normalized=name.trim().toLowerCase();
+  if(Object.prototype.hasOwnProperty.call(aliases,normalized))return aliases[normalized];
+  return (Object.keys(bankIdentities) as BankIdentity[]).find(k=>k!=='unknown'&&bankIdentities[k].name.toLowerCase()===normalized)??'unknown';
+}
