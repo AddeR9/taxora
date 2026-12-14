@@ -20,6 +20,14 @@ internal static class BankTableImportChecks
         Check(BankTableImport.Project(table,map with {Amount=map.Date},today).Error=="invalid_mapping","duplicate column blocked");
         Check(BankTableImport.Project(table,map with {DecimalMark="."},today).Error=="invalid_row","explicit numeric culture");
         Check(Read("Date;Text;Amount\n2026-11-02;\"Taxi; fee\";-2").Table?.Rows[0][1]=="Taxi; fee","quoted delimiter preserved");
-        Console.WriteLine("Bank table mapping and observed period checks passed.");
+        var accountCsv="Date;Text;Amount;Bank;Kontonummer;Valuta\n2026-11-02;Taxi;-20;Example Bank;001234567890;SEK\n2026-11-03;Taxi;30;Example Bank;001234567890;SEK";
+        var withIdentity=Read(accountCsv).Table!;var im=BankTableImport.Suggest(withIdentity)!;var org=Guid.NewGuid();
+        var key=BankTableImport.VerifiedIdentityKey(withIdentity,im,org);
+        Check(key is not null&&key!=BankTableImport.VerifiedIdentityKey(withIdentity,im,Guid.NewGuid()),"account binding is tenant scoped");
+        Check(key!=BankTableImport.VerifiedIdentityKey(Read(accountCsv.Replace("001234567890","001234567891")).Table!,im,org),"full account identity matters");
+        Check(BankTableImport.VerifiedIdentityKey(Read(accountCsv.Replace("SEK","EUR")).Table!,im,org) is null,"foreign currency cannot bind");
+        Check(BankTableImport.Project(Read(accountCsv.Replace("SEK","EUR")).Table!,im,today).Error=="currency_mismatch","foreign currency cannot import");
+        Check(BankTableImport.VerifiedIdentityKey(table,map,org) is null,"format alone does not establish account");
+        Console.WriteLine("Bank table mapping, observed period and scoped identity checks passed.");
     }
 }

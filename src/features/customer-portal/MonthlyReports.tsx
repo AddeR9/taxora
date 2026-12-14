@@ -244,7 +244,7 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
     let importedBanks=0;
     let intakeReceived=0;
     const receiveForReview=async(file:File)=>{
-      try{const result=await bankIntake.receive(file);if(result.alreadyPresent)duplicates++;else {intakeReceived++;setIntakePending(n=>n+1);}}
+      try{const result=await bankIntake.receive(file);if(result.alreadyPresent||result.duplicate)duplicates++;else if(result.imported)importedBanks++;else {intakeReceived++;setIntakePending(n=>n+1);}}
       catch(e){failed.push(file.name+': '+(e instanceof Error?e.message:'Underlaget kunde inte sparas.'));}
     };
     const queueBank=async(file:File)=>{

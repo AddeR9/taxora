@@ -1,5 +1,5 @@
 export type BankIntakeStatus={pending:number;resolved:number;items:{id:string;createdAt:string;resolvedAt:string|null}[]};
-export type BankIntakeReceipt={id:string;alreadyPresent:boolean};
+export type BankIntakeReceipt={id:string;alreadyPresent:boolean;imported?:boolean;duplicate?:boolean};
 export async function intakeRequest<T>(path:string,method='GET',body?:unknown):Promise<T>{
   const headers:Record<string,string>={};
   if(method!=='GET'){

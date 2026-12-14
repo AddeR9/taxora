@@ -1,18 +1,18 @@
 import { useEffect,useState } from 'react';
 import { intakeRequest } from '@/features/bank/bankIntakeApi';
-type Mapping={date:number;description:number;amount:number;balance:number|null;dateFormat:string;decimalMark:string};
+type Mapping={date:number;description:number;amount:number;balance:number|null;dateFormat:string;decimalMark:string;source:number|null;account:number|null;currency:number|null};
 type Entry={id:string;fileName:string;organization:string;createdAt:string};
 type Detail={id:string;fileName:string;revision:string;headers:string[]|null;signature:string|null;error:string|null;version:number;approved:boolean;proposal:Mapping|null;accounts:{id:string;label:string;kind:string}[]};
-type Preview={start:string;end:string;count:number;debit:number;credit:number;previewHash:string;sample:{bookingDate:string;description:string;amount:number}[]};
+type Preview={start:string;end:string;count:number;debit:number;credit:number;previewHash:string;canBind:boolean;sample:{bookingDate:string;description:string;amount:number}[]};
 type Format={signature:string;version:number;enabled:boolean;createdAt:string};
 const base='/api/admin/bank-intake';
-const empty:Mapping={date:-1,description:-1,amount:-1,balance:null,dateFormat:'yyyy-MM-dd',decimalMark:','};
+const empty:Mapping={date:-1,description:-1,amount:-1,balance:null,dateFormat:'yyyy-MM-dd',decimalMark:',',source:null,account:null,currency:null};
 export function BankIntakeWorkbench(){
   const [items,setItems]=useState<Entry[]>([]);const [total,setTotal]=useState(0);
   const [formats,setFormats]=useState<Format[]>([]);
   const [detail,setDetail]=useState<Detail|null>(null);const [map,setMap]=useState<Mapping>(empty);
   const [account,setAccount]=useState('');const [reason,setReason]=useState('');const [confirmed,setConfirmed]=useState(false);
-  const [preview,setPreview]=useState<Preview|null>(null);
+  const [preview,setPreview]=useState<Preview|null>(null);const [bindAccount,setBindAccount]=useState(false);
   const [busy,setBusy]=useState(false);const [error,setError]=useState('');const [message,setMessage]=useState('');
   const [view,setView]=useState<'queue'|'formats'>('queue');
   const reload=async()=>{
@@ -23,13 +23,13 @@ export function BankIntakeWorkbench(){
   const action=async(fn:()=>Promise<void>)=>{if(busy)return;setBusy(true);setError('');setMessage('');try{await fn();}catch(e){setError(e instanceof Error?e.message:'Åtgärden misslyckades.');}finally{setBusy(false);}};
   const open=(id:string)=>void action(async()=>{
     const row=await intakeRequest<Detail>(base+'/'+id);setDetail(row);setMap(row.proposal??empty);
-    setPreview(null);setConfirmed(false);setReason('');setAccount('');
+    setPreview(null);setConfirmed(false);setBindAccount(false);setReason('');setAccount('');
   });
-  const edit=(change:Partial<Mapping>)=>{setMap(old=>({...old,...change}));setPreview(null);setConfirmed(false);};
+  const edit=(change:Partial<Mapping>)=>{setMap(old=>({...old,...change}));setPreview(null);setConfirmed(false);setBindAccount(false);};
   const validate=()=>void action(async()=>{if(!detail)return;setPreview(null);setConfirmed(false);setPreview(await intakeRequest<Preview>(base+'/'+detail.id+'/preview','POST',{revision:detail.revision,mapping:map}));});
   const resolve=()=>void action(async()=>{if(!detail||!preview||!confirmed||!account||!reason.trim())return;
     const result=await intakeRequest<{message:string}>(base+'/'+detail.id+'/resolve','POST',{revision:detail.revision,mapping:map,accountId:account,
-      expectedVersion:detail.version,previewHash:preview.previewHash,reason:reason.trim(),confirmed});
+      expectedVersion:detail.version,previewHash:preview.previewHash,reason:reason.trim(),confirmed,bindAccount});
     setDetail(null);setPreview(null);setMessage(result.message);await reload();
   });
   const revise=(f:Format,restoreVersion:number|null)=>void action(async()=>{
@@ -56,7 +56,7 @@ export function BankIntakeWorkbench(){
       <h2>{detail.fileName}</h2><a href={base+'/'+detail.id+'/original'} download>Ladda ned original</a>
       {!detail.headers?<p>Formatet kräver en annan adapter. Originalet ligger kvar i kön.</p>:<>
         <p>{detail.approved?'Tidigare godkänd importmall':'Föreslagen kolumnmappning'} · Kontrollera mot originalet.</p>
-        <div className="support-fields">{([['date','Bokföringsdatum'],['description','Beskrivning'],['amount','Signerat belopp'],['balance','Saldo (valfritt)']] as const).map(([field,label])=><label key={field}>{label}<select disabled={busy} value={map[field]??-1} onChange={e=>edit({[field]:field==='balance'&&Number(e.target.value)<0?null:Number(e.target.value)})}><option value={-1}>{field==='balance'?'Saknas':'Välj kolumn'}</option>{detail.headers!.map((h,i)=><option value={i} key={i}>{h}</option>)}</select></label>)}
+        <div className="support-fields">{([['date','Bokföringsdatum'],['description','Beskrivning'],['amount','Signerat belopp'],['balance','Saldo (valfritt)'],['source','Bank (uttryckligt fält)'],['account','Fullständigt konto (uttryckligt fält)'],['currency','Valuta (uttryckligt fält)']] as const).map(([field,label])=><label key={field}>{label}<select disabled={busy} value={map[field]??-1} onChange={e=>edit({[field]:['balance','source','account','currency'].includes(field)&&Number(e.target.value)<0?null:Number(e.target.value)})}><option value={-1}>{['balance','source','account','currency'].includes(field)?'Saknas':'Välj kolumn'}</option>{detail.headers!.map((h,i)=><option value={i} key={i}>{h}</option>)}</select></label>)}
           <label>Datumformat<select disabled={busy} value={map.dateFormat} onChange={e=>edit({dateFormat:e.target.value})}>{['yyyy-MM-dd','yyyyMMdd','dd.MM.yyyy','dd/MM/yyyy'].map(s=><option key={s}>{s}</option>)}</select></label>
           <label>Decimaltecken<select disabled={busy} value={map.decimalMark} onChange={e=>edit({decimalMark:e.target.value})}><option value=",">Komma</option><option value=".">Punkt</option></select></label>
         </div>
@@ -67,6 +67,7 @@ export function BankIntakeWorkbench(){
           {!detail.accounts.length&&<p>Inget befintligt konto. Kontot måste först identifieras med företagaren.</p>}
           <label>Underlag för beslut (utan kontonummer)<input disabled={busy} maxLength={500} value={reason} onChange={e=>{setReason(e.target.value);setConfirmed(false);}}/></label>
           <label><input type="checkbox" checked={confirmed} disabled={busy} onChange={e=>setConfirmed(e.target.checked)}/> Jag har kontrollerat att detta är ett kontoutdrag i SEK, att kontot, datum, alla rader, beloppstecken och eventuellt saldo stämmer mot originalet. Mappningen får återanvändas globalt.</label>
+          {preview.canBind&&<label><input type="checkbox" checked={bindAccount} disabled={busy} onChange={e=>{setBindAccount(e.target.checked);setConfirmed(false);}}/> Återanvänd verifierad kontoidentitet för framtida filer från samma konto (endast denna organisation).</label>}
           <button type="button" disabled={busy||!confirmed||!account||!reason.trim()} onClick={resolve}>Godkänn mall och importera</button>
         </section>}
       </>}

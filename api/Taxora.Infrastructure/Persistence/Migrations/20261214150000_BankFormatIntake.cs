@@ -39,12 +39,36 @@ public sealed class BankFormatIntake : Migration
           CHECK (("BatchId" IS NULL AND "ResolvedAt" IS NULL AND "ResolvedBy" IS NULL AND "FormatSignature" IS NULL AND "FormatVersion" IS NULL AND "ResolutionReason" IS NULL)
             OR ("BatchId" IS NOT NULL AND "ResolvedAt" IS NOT NULL AND "ResolvedBy" IS NOT NULL AND "FormatSignature" IS NOT NULL AND "FormatVersion" IS NOT NULL AND "ResolutionReason" IS NOT NULL))
         );
+        CREATE TABLE "BankIntakeAccountBindings" (
+          "OrganizationId" uuid NOT NULL REFERENCES "Organizations"("Id") ON DELETE RESTRICT,
+          "Signature" varchar(64) COLLATE "C" NOT NULL,
+          "Version" integer NOT NULL,
+          "IdentityKey" varchar(64) COLLATE "C" NOT NULL CHECK ("IdentityKey" ~ '^[0-9A-F]{64}$'),
+          "AccountId" uuid NOT NULL REFERENCES "BankImportAccounts"("Id") ON DELETE RESTRICT,
+          "ActorId" uuid NOT NULL REFERENCES "Users"("Id") ON DELETE RESTRICT,
+          "CreatedAt" timestamptz NOT NULL,
+          PRIMARY KEY ("OrganizationId","Signature","Version","IdentityKey"),
+          FOREIGN KEY ("Signature","Version") REFERENCES "BankImportFormatVersions"("Signature","Version") ON DELETE RESTRICT
+        );
+        CREATE FUNCTION taxora_bank_intake_binding_scope() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          IF NOT EXISTS (SELECT 1 FROM "BankImportAccounts" a WHERE a."Id"=NEW."AccountId" AND a."OrganizationId"=NEW."OrganizationId") THEN
+            RAISE EXCEPTION 'Intake account scope mismatch' USING ERRCODE='23514';
+          END IF;
+          RETURN NEW;
+        END; $$;
+        CREATE TRIGGER "TR_BankIntakeAccountBindings_Scope" BEFORE INSERT ON "BankIntakeAccountBindings"
+          FOR EACH ROW EXECUTE FUNCTION taxora_bank_intake_binding_scope();
         CREATE INDEX "IX_BankIntakeCases_Queue" ON "BankIntakeCases" ("CreatedAt","Id") WHERE "ResolvedAt" IS NULL;
         CREATE FUNCTION taxora_bank_format_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN RAISE EXCEPTION 'Format history is immutable' USING ERRCODE='23514'; END; $$;
         CREATE TRIGGER "TR_BankImportFormatVersions_Immutable" BEFORE UPDATE OR DELETE ON "BankImportFormatVersions"
           FOR EACH ROW EXECUTE FUNCTION taxora_bank_format_immutable();
         CREATE TRIGGER "TR_BankImportFormatVersions_NoTruncate" BEFORE TRUNCATE ON "BankImportFormatVersions"
+          FOR EACH STATEMENT EXECUTE FUNCTION taxora_bank_format_immutable();
+        CREATE TRIGGER "TR_BankIntakeAccountBindings_Immutable" BEFORE UPDATE OR DELETE ON "BankIntakeAccountBindings"
+          FOR EACH ROW EXECUTE FUNCTION taxora_bank_format_immutable();
+        CREATE TRIGGER "TR_BankIntakeAccountBindings_NoTruncate" BEFORE TRUNCATE ON "BankIntakeAccountBindings"
           FOR EACH STATEMENT EXECUTE FUNCTION taxora_bank_format_immutable();
         CREATE FUNCTION taxora_bank_intake_guard() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN

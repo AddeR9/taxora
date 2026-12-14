@@ -57,7 +57,7 @@ public static class BankIntakeEndpoints
     }
     public sealed record PreviewInput(Guid Revision,BankTableMapping? Mapping);
     public sealed record ResolveInput(Guid Revision,BankTableMapping? Mapping,Guid AccountId,int ExpectedVersion,
-        string? PreviewHash,string? Reason,bool Confirmed);
+        string? PreviewHash,string? Reason,bool Confirmed,bool BindAccount=false);
     public sealed record FormatInput(int ExpectedVersion,int? RestoreVersion);
     private static DateOnly Today()=>DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow,"Europe/Stockholm").DateTime);
     private static Guid? Actor(HttpContext http)=>Guid.TryParse(http.User.FindFirstValue(ClaimTypes.NameIdentifier),out var id)?id:null;
@@ -80,6 +80,60 @@ public static class BankIntakeEndpoints
         Hash(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new{row.Id,row.Revision,row.Sha256,mapping,result.Csv},JsonOptions)));
     private static BankTableMapping? Mapping(FormatRow? version)=>version is {Enabled:true}
         ?JsonSerializer.Deserialize<BankTableMapping>(version.MappingJson,JsonOptions):null;
+
+
+    private static Task<Guid> BoundAccount(TaxoraDb db,Guid org,string signature,int version,string identity,CancellationToken ct)=>
+        db.Database.SqlQuery<Guid>($"""
+            SELECT "AccountId" AS "Value" FROM "BankIntakeAccountBindings"
+            WHERE "OrganizationId"={org} AND "Signature"={signature} AND "Version"={version} AND "IdentityKey"={identity}
+            """).SingleOrDefaultAsync(ct);
+
+    // One writer for both admin and automatic paths. Caller owns the serializable
+    // transaction; no mutations occur on overlap/account conflict.
+    private sealed record Published(Guid BatchId,bool Duplicate);
+    private static async Task<Published?> Publish(TaxoraDb db,CaseRow row,Guid account,Guid actor,
+        BankTable table,BankTableProjection p,int version,string reason,bool notify,CancellationToken ct)
+    {
+        var today=Today();var start=p.Start!.Value;var end=p.End!.Value;
+        var parsed=BankCsvImport.Parse(p.Csv,start,end,today);
+        if(parsed.Error is not null||parsed.Rows.Count!=p.Count)return null;
+        if(!await db.BankImportAccounts.AnyAsync(a=>a.Id==account&&a.OrganizationId==row.OrganizationId,ct))return null;
+        var existing=await db.BankImportBatches.AsNoTracking().SingleOrDefaultAsync(b=>b.AccountId==account&&b.Fingerprint==parsed.Fingerprint,ct);
+        if(await (from b in db.BankImportBatches join a in db.BankImportAccounts on b.AccountId equals a.Id
+            where a.OrganizationId==row.OrganizationId&&a.Id!=account&&b.Fingerprint==parsed.Fingerprint select b.Id).AnyAsync(ct))
+            return null;
+        Guid batchId;
+        if(existing is not null)batchId=existing.Id;
+        else
+        {
+            if(await db.BankImportBatches.AnyAsync(b=>b.AccountId==account&&b.PeriodStart<=end&&b.PeriodEnd>=start,ct))return null;
+            var batch=new BankImportBatch{AccountId=account,PeriodStart=start,PeriodEnd=end,
+                Fingerprint=parsed.Fingerprint!,OriginalCsv=p.Csv!,WorkbookFormat="mapped-table-v1",
+                RowCount=parsed.Rows.Count,CreatedByUserId=actor};
+            db.BankImportBatches.Add(batch);
+            db.BankImportTransactions.AddRange(parsed.Rows.Select((x,i)=>new BankImportTransaction{BatchId=batch.Id,RowNumber=i+1,
+                BookingDate=x.BookingDate,Description=x.Description,Amount=x.Amount}));
+            await db.SaveChangesAsync(ct);
+            batchId=batch.Id;
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO "BankAiJobs" ("BatchId","State","UpdatedAt") VALUES ({batchId},'queued',now())
+                ON CONFLICT ("BatchId") DO NOTHING
+                """,ct);
+        }
+        var now=DateTimeOffset.UtcNow;
+        var changed=await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE "BankIntakeCases" SET "BatchId"={batchId},"ResolvedAt"={now},"ResolvedBy"={actor},
+                "FormatSignature"={table.Signature},"FormatVersion"={version},"ResolutionReason"={reason},"Revision"={Guid.NewGuid()}
+            WHERE "Id"={row.Id} AND "Revision"={row.Revision} AND "ResolvedAt" IS NULL
+            """,ct);
+        if(changed!=1)throw new DBConcurrencyException("Intake revision changed");
+        if(notify)
+        {
+            db.ReportNotices.Add(new ReportNotice{UserId=row.UploadedBy,Message="Ditt kontoutdrag är kontrollerat och transaktionerna finns nu i Taxora."});
+            await db.SaveChangesAsync(ct);
+        }
+        return new(batchId,existing is not null);
+    }
 
     public static void MapBankIntakeEndpoints(this WebApplication app)
     {
@@ -126,10 +180,32 @@ public static class BankIntakeEndpoints
                     INSERT INTO "BankIntakeCases" ("Id","OrganizationId","UploadedBy","FileName","Extension","Sha256","Original","Revision","CreatedAt")
                     VALUES ({id},{org},{user},{name},{ext},{sha},{bytes},{rev},{now})
                     """,ct);
+
+                // A previously approved exact structure and explicitly verified
+                // tenant binding are both necessary. Otherwise retain the case.
+                var read=BankTableImport.Read(bytes,ext);
+                Published? imported=null;
+                if(read.Table is { } table)
+                {
+                    var version=await Latest(db,table.Signature,ct);
+                    var mapping=Mapping(version);
+                    if(version is {Enabled:true}&&mapping is not null)
+                    {
+                        var projection=BankTableImport.Project(table,mapping,Today());
+                        var key=projection.Error is null?BankTableImport.VerifiedIdentityKey(table,mapping,org):null;
+                        if(key is not null)
+                        {
+                            var account=await BoundAccount(db,org,table.Signature,version.Version,key,ct);
+                            if(account!=Guid.Empty)
+                                imported=await Publish(db,new CaseRow{Id=id,OrganizationId=org,UploadedBy=user,Revision=rev},
+                                    account,user,table,projection,version.Version,"Automatisk import med godkänd mall och verifierat konto",false,ct);
+                        }
+                    }
+                }
                 await tx.CommitAsync(ct);
-                return Results.Ok(new{id,alreadyPresent=false});
+                return Results.Ok(new{id,alreadyPresent=false,imported=imported is not null,duplicate=imported?.Duplicate??false});
             }
-            catch(Exception e) when(e is PostgresException {SqlState:"23505" or "40001" or "40P01"} ||
+            catch(Exception e) when(e is DBConcurrencyException || e is PostgresException {SqlState:"23505" or "40001" or "40P01"} ||
                  e is DbUpdateException {InnerException:PostgresException {SqlState:"23505" or "40001" or "40P01"}})
             {return Results.Conflict(new{message="En samtidig uppladdning ändrade uppgifterna. Försök igen."});}
         }).RequireRateLimiting("profile-update").WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(3_000_000));
@@ -190,7 +266,8 @@ public static class BankIntakeEndpoints
             if(p.Error is not null)return Results.BadRequest(new{message="Valideringen misslyckades: "+p.Error});
             var parsed=BankCsvImport.Parse(p.Csv,p.Start!.Value,p.End!.Value,Today());
             if(parsed.Error is not null)return Results.BadRequest();
-            return Results.Ok(new{p.Start,p.End,p.Count,previewHash=PreviewHash(row,input.Mapping,p),
+            return Results.Ok(new{p.Start,p.End,p.Count,canBind=BankTableImport.VerifiedIdentityKey(table,input.Mapping,row.OrganizationId) is not null,
+                previewHash=PreviewHash(row,input.Mapping,p),
                 debit=parsed.Rows.Where(x=>x.Amount<0).Sum(x=>x.Amount),credit=parsed.Rows.Where(x=>x.Amount>0).Sum(x=>x.Amount),
                 sample=parsed.Rows.Take(5).Select(x=>new{x.BookingDate,x.Description,x.Amount})});
         }).RequireRateLimiting("profile-update");
@@ -229,41 +306,23 @@ public static class BankIntakeEndpoints
                         VALUES ({table.Signature},{next},{mappingJson},true,{actor},{now})
                         """,ct);
                 }
-                var existing=await db.BankImportBatches.AsNoTracking().SingleOrDefaultAsync(b=>b.AccountId==account.Id&&b.Fingerprint==parsed.Fingerprint,ct);
-                if(await (from b in db.BankImportBatches join a in db.BankImportAccounts on b.AccountId equals a.Id
-                    where a.OrganizationId==row.OrganizationId&&a.Id!=account.Id&&b.Fingerprint==parsed.Fingerprint select b.Id).AnyAsync(ct))
-                    return Results.Conflict(new{message="Samma transaktioner finns på ett annat konto. Utred överlappningen."});
-                Guid batchId;
-                if(existing is not null)batchId=existing.Id;
-                else
+                if(input.BindAccount)
                 {
-                    if(await db.BankImportBatches.AnyAsync(b=>b.AccountId==account.Id&&b.PeriodStart<=end&&b.PeriodEnd>=start,ct))
-                        return Results.Conflict(new{message="Överlappande utdrag behöver stämmas av. Ingen transaktion importerades."});
-                    var batch=new BankImportBatch{AccountId=account.Id,PeriodStart=start,PeriodEnd=end,
-                        Fingerprint=parsed.Fingerprint!,OriginalCsv=p.Csv!,WorkbookFormat="mapped-table-v1",
-                        RowCount=parsed.Rows.Count,CreatedByUserId=actor};
-                    db.BankImportBatches.Add(batch);
-                    db.BankImportTransactions.AddRange(parsed.Rows.Select((x,i)=>new BankImportTransaction{BatchId=batch.Id,RowNumber=i+1,
-                        BookingDate=x.BookingDate,Description=x.Description,Amount=x.Amount}));
-                    await db.SaveChangesAsync(ct);
-                    batchId=batch.Id;
-                    await db.Database.ExecuteSqlInterpolatedAsync($"""
-                        INSERT INTO "BankAiJobs" ("BatchId","State","UpdatedAt") VALUES ({batchId},'queued',now())
-                        ON CONFLICT ("BatchId") DO NOTHING
+                    var key=BankTableImport.VerifiedIdentityKey(table,input.Mapping,row.OrganizationId);
+                    if(key is null)return Results.BadRequest(new{message="Explicit bank, full kontoidentitet och SEK saknas. Ingen automatisk koppling kan skapas."});
+                    var bound=await BoundAccount(db,row.OrganizationId,table.Signature,next,key,ct);
+                    if(bound!=Guid.Empty&&bound!=account.Id)return Results.Conflict(new{message="Kontoidentiteten är redan kopplad till ett annat konto."});
+                    if(bound==Guid.Empty)await db.Database.ExecuteSqlInterpolatedAsync($"""
+                        INSERT INTO "BankIntakeAccountBindings" ("OrganizationId","Signature","Version","IdentityKey","AccountId","ActorId","CreatedAt")
+                        VALUES ({row.OrganizationId},{table.Signature},{next},{key},{account.Id},{actor},{now})
                         """,ct);
                 }
-                var changed=await db.Database.ExecuteSqlInterpolatedAsync($"""
-                    UPDATE "BankIntakeCases" SET "BatchId"={batchId},"ResolvedAt"={now},"ResolvedBy"={actor},
-                        "FormatSignature"={table.Signature},"FormatVersion"={next},"ResolutionReason"={input.Reason},"Revision"={Guid.NewGuid()}
-                    WHERE "Id"={id} AND "Revision"={row.Revision} AND "ResolvedAt" IS NULL
-                    """,ct);
-                if(changed!=1)return Results.Conflict();
-                db.ReportNotices.Add(new ReportNotice{UserId=row.UploadedBy,Message="Ditt kontoutdrag är kontrollerat och transaktionerna finns nu i Taxora."});
-                await db.SaveChangesAsync(ct);
+                var published=await Publish(db,row,account.Id,actor,table,p,next,input.Reason,true,ct);
+                if(published is null)return Results.Conflict(new{message="Överlappande utdrag eller kontokonflikt. Ingen transaktion importerades."});
                 await tx.CommitAsync(ct);
-                return Results.Ok(new{message="Kontoutdraget är granskat och importerat. Företagaren har fått ett meddelande.",batchId,version=next});
+                return Results.Ok(new{message="Kontoutdraget är granskat och importerat. Företagaren har fått ett meddelande.",batchId=published.BatchId,version=next});
             }
-            catch(Exception e) when(e is PostgresException {SqlState:"23505" or "40001" or "40P01" or "23514"} ||
+            catch(Exception e) when(e is DBConcurrencyException || e is PostgresException {SqlState:"23505" or "40001" or "40P01" or "23514"} ||
                  e is DbUpdateException {InnerException:PostgresException {SqlState:"23505" or "40001" or "40P01" or "23514"}})
             {return Results.Conflict(new{message="Ärendet ändrades samtidigt. Ingen ny import sparades."});}
         }).RequireRateLimiting("profile-update");

@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.IO.Compression;
+using System.Text.RegularExpressions;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -9,8 +11,9 @@ namespace Taxora.Api.Accounting;
 
 // Deliberately narrow configurable table format. No source or account identity
 // follows from matching a column structure. Never execute expressions/macros.
-public sealed record BankTable(string Signature,string[] Headers,string[][] Rows);
-public sealed record BankTableMapping(int Date,int Description,int Amount,int? Balance,string DateFormat,string DecimalMark);
+public sealed record BankTable(string Signature,string[] Headers,string[][] Rows,string Layout);
+public sealed record BankTableMapping(int Date,int Description,int Amount,int? Balance,string DateFormat,string DecimalMark,
+    int? Source=null,int? Account=null,int? Currency=null);
 public sealed record BankTableRead(BankTable? Table,string? Error);
 public sealed record BankTableProjection(string? Csv,DateOnly? Start,DateOnly? End,int Count,string? Error);
 public static class BankTableImport
@@ -24,7 +27,10 @@ public static class BankTableImport
             if(extension==".csv")
             {
                 if(bytes.Length>1_000_000)return new(null,"file_size");
-                var text=new UTF8Encoding(false,true).GetString(bytes).TrimStart('\uFEFF');
+                Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+                string text;
+                try{text=new UTF8Encoding(false,true).GetString(bytes).TrimStart('\uFEFF');}
+                catch(DecoderFallbackException){text=Encoding.GetEncoding(1252).GetString(bytes);}
                 if(text.Contains('\0'))return new(null,"invalid_table");
                 var candidates=new List<BankTable>();
                 foreach(var delimiter in new[]{";",",","\t"})
@@ -50,12 +56,20 @@ public static class BankTableImport
             if(extension is not (".xls" or ".xlsx"))return new(null,"unsupported_table");
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
             using var stream=new MemoryStream(bytes,false);
+            if(BankWorkbookImport.IsXlsx(bytes))
+            {
+                using(var archive=new ZipArchive(stream,ZipArchiveMode.Read,true))
+                    if(archive.Entries.Count>200||archive.Entries.Sum(e=>e.Length)>32_000_000L)return new(null,"file_size");
+                stream.Position=0;
+            }
+            else if(!bytes.AsSpan().StartsWith(new byte[]{0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1}))return new(null,"invalid_table");
             using var excel=ExcelReaderFactory.CreateReader(stream);
             if(excel.ResultsCount!=1 || excel.FieldCount is <3 or >32)return new(null,"unsupported_table");
             var list=new List<string[]>();
+            var physicalRows=0;
             while(excel.Read())
             {
-                if(list.Count>=5001)return new(null,"row_limit");
+                if(++physicalRows>5100||list.Count>=5001)return new(null,"row_limit");
                 var row=new string[excel.FieldCount];
                 for(int i=0;i<row.Length;i++)
                 {
@@ -90,7 +104,7 @@ public static class BankTableImport
             rows.Skip(1).Any(row=>row.Length!=headers.Length||row.Any(s=>s.Length>1000||s.Any(char.IsControl))))return null;
         // Only the structural digest is shared. No header text/values in registry.
         var sig=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new[]{layout}.Concat(headers).ToArray()))));
-        return new(sig,headers,rows.Skip(1).ToArray());
+        return new(sig,headers,rows.Skip(1).ToArray(),layout);
     }
     public static BankTableMapping? Suggest(BankTable table)
     {
@@ -104,17 +118,39 @@ public static class BankTableImport
         var amount=Find("amount","belopp");
         var balance=Find("saldo","balance");
         if(date<0||description<0||amount<0)return null;
+        var source=Find("bank","banknamn","bank name");
+        var account=Find("kontonummer","account number","account");
+        var currency=Find("valuta","currency");
         var m=new BankTableMapping(date,description,amount,balance<0?null:balance,"yyyy-MM-dd",
-            table.Rows.Any(row=>row[amount].Contains(','))?",":".");
+            table.Rows.Any(row=>row[amount].Contains(','))?",":".",source<0?null:source,account<0?null:account,currency<0?null:currency);
         return m;
+    }
+    // Only explicit, constant CSV source/account/currency columns can participate
+    // in automatic account binding. No filename, suffix, row amounts, or inferred
+    // provider. Excel numeric cells may lose account leading zeroes, so not used.
+    public static string? VerifiedIdentityKey(BankTable table,BankTableMapping mapping,Guid org)
+    {
+        if(org==Guid.Empty||!table.Layout.StartsWith("csv:",StringComparison.Ordinal)||
+           mapping.Source is not int source||mapping.Account is not int account||mapping.Currency is not int currency||
+           new[]{source,account,currency}.Distinct().Count()!=3||
+           new[]{source,account,currency}.Any(i=>i<0||i>=table.Headers.Length)||table.Rows.Length==0)return null;
+        var bank=table.Rows[0][source].Trim().Normalize(NormalizationForm.FormKC).ToLowerInvariant();
+        var reference=BankWorkbookImport.NormalizeAccount(table.Rows[0][account]);
+        if(bank.Length is <2 or >80||!Regex.IsMatch(bank,@"^[\p{L}][\p{L} .&-]+$")||reference is null)return null;
+        if(table.Rows.Any(r=>r[source].Trim().Normalize(NormalizationForm.FormKC).ToLowerInvariant()!=bank||
+            BankWorkbookImport.NormalizeAccount(r[account])!=reference||r[currency].Trim()!="SEK"))return null;
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("bank-intake-binding-v1|"+org.ToString("N")+"|"+table.Signature+"|"+bank+"|"+reference)));
     }
     public static BankTableProjection Project(BankTable table,BankTableMapping? mapping,DateOnly today)
     {
         static BankTableProjection Fail(string code)=>new(null,null,null,0,code);
         if(mapping is null || mapping.DateFormat is not ("yyyy-MM-dd" or "yyyyMMdd" or "dd.MM.yyyy" or "dd/MM/yyyy") ||
             mapping.DecimalMark is not ("." or ","))return Fail("invalid_mapping");
-        var columns=new[]{mapping.Date,mapping.Description,mapping.Amount}.Concat(mapping.Balance is int balanceColumn?new[]{balanceColumn}:Array.Empty<int>()).ToArray();
+        var columns=new[]{mapping.Date,mapping.Description,mapping.Amount}.Concat(
+            new[]{mapping.Balance,mapping.Source,mapping.Account,mapping.Currency}.Where(x=>x.HasValue).Select(x=>x!.Value)).ToArray();
         if(columns.Any(i=>i<0||i>=table.Headers.Length)||columns.Distinct().Count()!=columns.Length)return Fail("invalid_mapping");
+        if(mapping.Currency is int currencyColumn && table.Rows.Any(row=>!string.Equals(row[currencyColumn].Trim(),"SEK",StringComparison.Ordinal)))
+            return Fail("currency_mismatch");
         var culture=(CultureInfo)Invariant.Clone();
         culture.NumberFormat.NumberDecimalSeparator=mapping.DecimalMark;
         bool Money(string s,out decimal value)=>decimal.TryParse(s.Trim(),NumberStyles.AllowLeadingSign|NumberStyles.AllowDecimalPoint,culture,out value)
