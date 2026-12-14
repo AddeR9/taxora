@@ -200,6 +200,20 @@ public static class BankTableImport
     private static BankTable? Make(List<string[]> rows,string layout)
     {
         if(rows.Count<2)return null;
+        // Some CSV exporters terminate every record with an extra delimiter.
+        // Remove only trailing columns that are empty in EVERY record, never
+        // discard a column containing data or repair inconsistent row widths.
+        if(layout.StartsWith("csv:",StringComparison.Ordinal) &&
+            rows.All(r=>r.Length==rows[0].Length))
+        {
+            var width=rows[0].Length;
+            while(width>3 && rows.All(r=>string.IsNullOrWhiteSpace(r[width-1])))width--;
+            if(width!=rows[0].Length)
+            {
+                rows=rows.Select(r=>r.Take(width).ToArray()).ToList();
+                layout+=":empty-tail";
+            }
+        }
         var headers=rows[0].Select(s=>s.Trim().Normalize(NormalizationForm.FormKC).ToLowerInvariant()).ToArray();
         if(headers.Length is <3 or >32 || headers.Any(h=>h.Length is <1 or >80||h.Any(char.IsControl)) ||
             headers.Distinct(StringComparer.Ordinal).Count()!=headers.Length ||
@@ -223,7 +237,7 @@ public static class BankTableImport
         var source=Find("bank","banknamn","bank name");
         var account=Find("kontonummer","account number","account");
         var currency=Find("valuta","currency");
-        var dateFormat=new[]{"yyyy-MM-dd","yyyyMMdd","dd.MM.yyyy","dd/MM/yyyy","dd-MM-yyyy"}.FirstOrDefault(f=>table.Rows.All(r=>DateOnly.TryParseExact(r[date].Trim(),f,Invariant,DateTimeStyles.None,out _)))??"yyyy-MM-dd";
+        var dateFormat=new[]{"yyyy-MM-dd","yyyyMMdd","dd.MM.yyyy","dd/MM/yyyy","dd-MM-yyyy","yyyy/MM/dd"}.FirstOrDefault(f=>table.Rows.All(r=>DateOnly.TryParseExact(r[date].Trim(),f,Invariant,DateTimeStyles.None,out _)))??"yyyy-MM-dd";
         var m=new BankTableMapping(date,description,amount,balance<0?null:balance,dateFormat,
             table.Rows.Any(row=>row[amount].Contains(','))?",":".",source<0?null:source,account<0?null:account,currency<0?null:currency);
         return m;
@@ -247,7 +261,7 @@ public static class BankTableImport
     public static BankTableProjection Project(BankTable table,BankTableMapping? mapping,DateOnly today)
     {
         static BankTableProjection Fail(string code)=>new(null,null,null,0,code);
-        if(mapping is null || mapping.DateFormat is not ("yyyy-MM-dd" or "yyyyMMdd" or "dd.MM.yyyy" or "dd/MM/yyyy" or "dd-MM-yyyy") ||
+        if(mapping is null || mapping.DateFormat is not ("yyyy-MM-dd" or "yyyyMMdd" or "dd.MM.yyyy" or "dd/MM/yyyy" or "dd-MM-yyyy" or "yyyy/MM/dd") ||
             mapping.DecimalMark is not ("." or ","))return Fail("invalid_mapping");
         var columns=new[]{mapping.Date,mapping.Description,mapping.Amount}.Concat(
             new[]{mapping.Balance,mapping.Source,mapping.Account,mapping.Currency}.Where(x=>x.HasValue).Select(x=>x!.Value)).ToArray();
