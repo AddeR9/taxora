@@ -100,7 +100,12 @@ public static class BankTableImport
     private static BankTable? MakeCsv(List<string[]> rows,string layout)
     {
         var index=0;
-        while(index<rows.Count && index<12 && IsMetadata(rows[index])) index++;
+        while(index<rows.Count && index<12 && IsMetadata(rows[index]))
+        {
+            var label=rows[index][0].Trim().TrimEnd(':').ToLowerInvariant();
+            if(label is ("valuta" or "currency") && rows[index][1].Trim()!="SEK")return null;
+            index++;
+        }
         if(index==0)return Make(rows,layout);
         if(index==rows.Count)return null;
         return Make(rows.Skip(index).ToList(),layout+":metadata");
