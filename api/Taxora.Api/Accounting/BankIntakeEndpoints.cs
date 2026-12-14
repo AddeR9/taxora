@@ -269,7 +269,7 @@ public static class BankIntakeEndpoints
             var accounts=await db.BankImportAccounts.AsNoTracking().Where(a=>a.OrganizationId==row.OrganizationId)
                 .OrderBy(a=>a.Label).Select(a=>new{a.Id,a.Label,a.Kind}).Take(100).ToListAsync(ct);
             return Results.Ok(new{row.Id,row.FileName,row.Revision,row.CreatedAt,
-                headers=table?.Headers,signature=table?.Signature,error=read.Error,version=version?.Version??0,
+                headers=table?.Headers,signature=table?.Signature,error=read.Error,bankHint=BankTableImport.BankHint(row.FileName,table),version=version?.Version??0,
                 approved=version?.Enabled==true,aiEnabled=new BankFormatAiProposer(config,clients).Enabled,proposal=table is null?null:Mapping(version)??BankTableImport.Suggest(table),
                 accounts});
         });
