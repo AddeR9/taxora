@@ -25,13 +25,20 @@ public static class BankTableImport
     // Display-only clues; neither filename nor bank name is proof of ownership.
     public static string? BankHint(string fileName,BankTable? table)
     {
-        var known=new[]{"Nordea","Swedbank","Skandia","SEB","Handelsbanken","Danske Bank","Länsförsäkringar"};
+        var known=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Nordea"]="Nordea",["Swedbank"]="Swedbank",["Skandia"]="Skandiabanken",
+            ["Skandiabanken"]="Skandiabanken",["SEB"]="SEB",["Handelsbanken"]="Handelsbanken",
+            ["Danske Bank"]="Danske Bank",["Länsförsäkringar"]="Länsförsäkringar Bank",
+            ["Länsförsäkringar Bank"]="Länsförsäkringar Bank"
+        };
+        foreach(var institute in SwedishClearingRegistry.Institutes())known.TryAdd(institute,institute);
         var hints=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var clearingBank=SwedishClearingRegistry.FromFileName(fileName);
         if(clearingBank is not null)hints.Add(clearingBank);
         foreach(var bank in known)
-            if(Regex.IsMatch(fileName,@"(?<![\p{L}\p{N}])"+Regex.Escape(bank)+@"(?![\p{L}\p{N}])",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant))
-                hints.Add(bank);
+            if(Regex.IsMatch(fileName,@"(?<![\p{L}\p{N}])"+Regex.Escape(bank.Key)+@"(?![\p{L}\p{N}])",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant))
+                hints.Add(bank.Value);
         if(Regex.IsMatch(fileName,@"^personkonto(?:\s|_|-)",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant))
             hints.Add("Nordea");
         if(table is not null)
@@ -41,8 +48,7 @@ public static class BankTableImport
             {
                 var values=table.Rows.Select(r=>r[source].Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
                 if(values.Length!=1)return null;
-                var bank=known.FirstOrDefault(b=>string.Equals(b,values[0],StringComparison.OrdinalIgnoreCase));
-                if(bank is null)return null;
+                if(!known.TryGetValue(values[0],out var bank))return null;
                 hints.Add(bank);
             }
             var clearing=Array.FindIndex(table.Headers,h=>h is "clearingnummer" or "clearing number" or "clearing");
