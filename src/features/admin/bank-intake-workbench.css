@@ -1,0 +1,27 @@
+/* Scoped bank intake layout; no global overrides. */
+.bi-review{display:grid;gap:18px;min-width:0;margin-top:16px}
+.bi-toolbar,.bi-heading,.bi-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.bi-toolbar a{font-size:14px;color:#395b80;text-decoration:underline}
+.bi-bank{display:flex;align-items:center;gap:12px;min-width:0}
+.bi-bank>div{min-width:0}.bi-bank h2{margin:0 0 4px;font-size:23px}
+.bi-bank small{display:block;color:#52677b;overflow-wrap:anywhere;font-size:12px}
+.bi-state{border-radius:20px;padding:7px 12px;background:#eef2f6;color:#41566d;font-size:13px;font-weight:600}
+.bi-state.bi-ok{background:#e8f4ec;color:#166534}
+.bi-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:10px}
+.bi-metrics>div{display:grid;gap:5px;border:1px solid #dfe5ec;border-radius:8px;padding:14px;min-width:0;background:#f8fafc}
+.bi-metrics small{font-size:12px;color:#52677b}.bi-metrics strong{font-size:17px;overflow-wrap:anywhere}
+.bi-analysis,.bi-preview,.bi-advanced,.bi-decision{border:1px solid #d7dde6;border-radius:9px;padding:16px;min-width:0}
+.bi-analysis{display:grid;gap:8px}.bi-analysis p,.bi-preview p{margin:0;color:#52677b;line-height:1.5}
+.bi-analysis button,.bi-decision button{justify-self:start}
+.bi-advanced summary,.bi-original summary{cursor:pointer;font-weight:600;color:#395b80}
+.bi-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(205px,100%),1fr));gap:14px;margin-top:14px}
+.bi-fields label,.bi-field{display:grid;gap:6px;min-width:0;font-size:13px;font-weight:600;color:#39516b}
+.bi-review :is(select,input:not([type=checkbox])){width:100%;min-width:0;box-sizing:border-box;font:inherit;border:1px solid #b8c5d3;border-radius:6px;padding:9px;background:#fff;color:#0c2344}
+.bi-review :is(select,input,summary):focus-visible{outline:2px solid #395b80;outline-offset:2px}
+.bi-original{margin-top:16px}.bi-original td:last-child{white-space:pre-wrap;overflow-wrap:anywhere;min-width:180px}
+.bi-preview,.bi-decision{display:grid;gap:12px}.bi-preview h3,.bi-decision h3{margin:0;font-size:17px}
+.bi-decision{background:#f8fafc}.bi-check{display:flex;align-items:flex-start;gap:8px;font-size:14px;line-height:1.5}
+.bi-check input{flex:none;margin-top:4px;accent-color:#167044}
+.taxora-admin .bi-primary{background:#167044;color:#fff;border-color:#167044;font-weight:600}
+.taxora-admin .bi-primary:disabled{opacity:.5;cursor:not-allowed}
+@media(max-width:600px){.bi-review{gap:12px}.bi-analysis,.bi-preview,.bi-advanced,.bi-decision{padding:12px}.bi-metrics{grid-template-columns:1fr}.bi-bank h2{font-size:19px}}

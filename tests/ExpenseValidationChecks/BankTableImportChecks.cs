@@ -45,6 +45,16 @@ internal static class BankTableImportChecks
         var safeProbe=System.Text.Json.JsonSerializer.Serialize(probes);
         Check(!safeProbe.Contains("001234567890")&&!safeProbe.Contains("Synthetic secret")&&!safeProbe.Contains("2026/12/05")&&!safeProbe.Contains("100,00"),"raw structural probe excludes customer values");
         Check(probes.Single().HeaderRecord==2,"raw probe identifies bounded metadata prefix");
+        var multiYear="Bokföringsdag;Belopp;Rubrik;Saldo;Valuta;\n2026/12/05;-100,00;Synthetic A;900,00;SEK;\n2025/01/02;200,00;Synthetic B;1000,00;SEK;\n2024/12/31;50,00;Synthetic C;800,00;SEK;";
+        var multiYearTable=Read(multiYear).Table!;
+        var multiYearMap=BankTableImport.Suggest(multiYearTable)!;
+        var multiYearProjection=BankTableImport.Project(multiYearTable,multiYearMap,today);
+        Check(multiYearProjection.Error is null&&multiYearProjection.Count==3&&multiYearProjection.Start==new DateOnly(2024,12,31)&&multiYearProjection.End==new DateOnly(2026,12,5),"multi-year statement uses actual dates and validates balance");
+        var multiYearCanonical=BankCsvImport.Parse(multiYearProjection.Csv,multiYearProjection.Start!.Value,multiYearProjection.End!.Value,today);
+        Check(multiYearCanonical.Error is null&&multiYearCanonical.Rows.Count==3,"canonical CSV retains every transaction across years");
+        Check(BankCsvImport.Parse(multiYearProjection.Csv,multiYearProjection.Start.Value,new DateOnly(2026,12,1),today).Error=="invalid_date","canonical import still rejects transactions outside declared dates");
+        Check(BankTableImport.Project(Read(multiYear.Replace("2026/12/05","2027/12/05")).Table!,multiYearMap,today).Error=="invalid_row","future dates remain rejected");
+        Check(BankTableImport.Project(Read(multiYear.Replace("900,00","901,00")).Table!,multiYearMap,today).Error=="balance_mismatch","balance integrity remains enforced for multi-year statements");
         var table=Read(data).Table!;
         var map=BankTableImport.Suggest(table)!;
         var parsed=BankTableImport.Project(table,map,today);

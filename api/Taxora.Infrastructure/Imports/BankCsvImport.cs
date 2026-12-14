@@ -19,7 +19,7 @@ public static class BankCsvImport
     public static BankCsvResult Parse(string? csv, DateOnly start, DateOnly end, DateOnly today)
     {
         static BankCsvResult Invalid(string error) => new(Array.Empty<BankCsvRow>(), null, error);
-        if (start.Year < 2000 || end < start || end > today || end.DayNumber - start.DayNumber > 365)
+        if (start.Year < 2000 || end < start || end > today)
             return Invalid("invalid_period");
         if (string.IsNullOrWhiteSpace(csv) || csv.Length > MaxCharacters ||
             csv.Any(c => char.IsControl(c) && c is not ('\r' or '\n' or '\t')))
