@@ -1,0 +1,82 @@
+import { useEffect,useState } from 'react';
+import { intakeRequest } from '@/features/bank/bankIntakeApi';
+type Mapping={date:number;description:number;amount:number;balance:number|null;dateFormat:string;decimalMark:string;source:number|null;account:number|null;currency:number|null};
+type Entry={id:string;fileName:string;organization:string;createdAt:string};
+type Detail={id:string;fileName:string;revision:string;headers:string[]|null;signature:string|null;error:string|null;version:number;approved:boolean;aiEnabled:boolean;proposal:Mapping|null;accounts:{id:string;label:string;kind:string}[]};
+type Preview={start:string;end:string;count:number;debit:number;credit:number;previewHash:string;canBind:boolean;sample:{bookingDate:string;description:string;amount:number}[]};
+type Format={signature:string;version:number;enabled:boolean;createdAt:string};
+const base='/api/admin/bank-intake';
+const empty:Mapping={date:-1,description:-1,amount:-1,balance:null,dateFormat:'yyyy-MM-dd',decimalMark:',',source:null,account:null,currency:null};
+export function BankIntakeWorkbench(){
+  const [items,setItems]=useState<Entry[]>([]);const [total,setTotal]=useState(0);
+  const [formats,setFormats]=useState<Format[]>([]);
+  const [detail,setDetail]=useState<Detail|null>(null);const [map,setMap]=useState<Mapping>(empty);
+  const [account,setAccount]=useState('');const [reason,setReason]=useState('');const [confirmed,setConfirmed]=useState(false);
+  const [preview,setPreview]=useState<Preview|null>(null);const [bindAccount,setBindAccount]=useState(false);
+  const [busy,setBusy]=useState(false);const [error,setError]=useState('');const [message,setMessage]=useState('');
+  const [view,setView]=useState<'queue'|'formats'>('queue');
+  const reload=async()=>{
+    const [queue,registry]=await Promise.all([intakeRequest<{items:Entry[];total:number}>(base),intakeRequest<Format[]>('/api/admin/bank-formats')]);
+    setItems(queue.items);setTotal(queue.total);setFormats(registry);
+  };
+  useEffect(()=>{void reload().catch(e=>setError(e.message));},[]);
+  const action=async(fn:()=>Promise<void>)=>{if(busy)return;setBusy(true);setError('');setMessage('');try{await fn();}catch(e){setError(e instanceof Error?e.message:'Åtgärden misslyckades.');}finally{setBusy(false);}};
+  const open=(id:string)=>void action(async()=>{
+    const row=await intakeRequest<Detail>(base+'/'+id);setDetail(row);setMap(row.proposal??empty);
+    setPreview(null);setConfirmed(false);setBindAccount(false);setReason('');setAccount('');
+  });
+  const edit=(change:Partial<Mapping>)=>{setMap(old=>({...old,...change}));setPreview(null);setConfirmed(false);setBindAccount(false);};
+  const suggest=()=>void action(async()=>{if(!detail)return;const result=await intakeRequest<{proposal:Mapping|null}>(base+'/'+detail.id+'/suggest','POST',{revision:detail.revision,mapping:null});if(result.proposal){setMap(result.proposal);setPreview(null);setConfirmed(false);setBindAccount(false);setMessage('AI har föreslagit en mappning. Kontrollera mot originalet.');}else setMessage('Ingen tillförlitlig AI-mappning. Välj kolumner manuellt.');});
+  const validate=()=>void action(async()=>{if(!detail)return;setPreview(null);setConfirmed(false);setPreview(await intakeRequest<Preview>(base+'/'+detail.id+'/preview','POST',{revision:detail.revision,mapping:map}));});
+  const resolve=()=>void action(async()=>{if(!detail||!preview||!confirmed||!account||!reason.trim())return;
+    const result=await intakeRequest<{message:string}>(base+'/'+detail.id+'/resolve','POST',{revision:detail.revision,mapping:map,accountId:account,
+      expectedVersion:detail.version,previewHash:preview.previewHash,reason:reason.trim(),confirmed,bindAccount});
+    setDetail(null);setPreview(null);setMessage(result.message);await reload();
+  });
+  const revise=(f:Format,restoreVersion:number|null)=>void action(async()=>{
+    const current=formats.filter(x=>x.signature===f.signature).reduce((max,x)=>Math.max(max,x.version),0);
+    await intakeRequest('/api/admin/bank-formats/'+f.signature+'/revision','POST',{expectedVersion:current,restoreVersion});await reload();
+    setMessage(restoreVersion===null?'Importmallen har pausats.':'En ny version med tidigare godkänd mappning har sparats.');
+  });
+  const money=(n:number)=>n.toLocaleString('sv-SE',{style:'currency',currency:'SEK'});
+  return <section className="taxora-admin-panel">
+    <div className="taxora-admin-work-filters">
+      <button type="button" aria-pressed={view==='queue'} onClick={()=>{setView('queue');setDetail(null);}}>Underlag att kontrollera ({total})</button>
+      <button type="button" aria-pressed={view==='formats'} onClick={()=>{setView('formats');setDetail(null);}}>Mallhistorik</button>
+    </div>
+    {error&&<p role="alert" className="taxora-admin-error">{error}</p>}
+    {message&&<p role="status">{message}</p>}
+    {busy&&<p role="status">Bearbetar …</p>}
+    {view==='formats'?<div className="taxora-admin-document-list">
+      {!formats.length&&<p>Inga godkända mallar ännu.</p>}
+      {formats.map(f=>{const latest=Math.max(...formats.filter(x=>x.signature===f.signature).map(x=>x.version));
+        return <article key={f.signature+f.version} className="taxora-admin-action-row"><span><strong>Format {f.signature.slice(0,12)} · v{f.version}</strong><small>{f.version===latest?(f.enabled?'Aktiv':'Pausad'):'Historik'}</small></span>
+          {f.enabled&&<button type="button" disabled={busy} onClick={()=>revise(f,f.version===latest?null:f.version)}>{f.version===latest?'Pausa':'Återställ som ny version'}</button>}</article>;})}
+    </div>:detail?<div className="support-card">
+      <button type="button" disabled={busy} onClick={()=>{setDetail(null);setPreview(null);}}>Tillbaka till kön</button>
+      <h2>{detail.fileName}</h2><a href={base+'/'+detail.id+'/original'} download>Ladda ned original</a>
+      {!detail.headers?<p>Formatet kräver en annan adapter. Originalet ligger kvar i kön.</p>:<>
+        <p>{detail.approved?'Tidigare godkänd importmall':'Föreslagen kolumnmappning'} · Kontrollera mot originalet.</p>
+        {detail.aiEnabled&&!detail.approved&&<button type="button" disabled={busy} onClick={suggest}>Föreslå med AI</button>}
+        <div className="support-fields">{([['date','Bokföringsdatum'],['description','Beskrivning'],['amount','Signerat belopp'],['balance','Saldo (valfritt)'],['source','Bank (uttryckligt fält)'],['account','Fullständigt konto (uttryckligt fält)'],['currency','Valuta (uttryckligt fält)']] as const).map(([field,label])=><label key={field}>{label}<select disabled={busy} value={map[field]??-1} onChange={e=>edit({[field]:['balance','source','account','currency'].includes(field)&&Number(e.target.value)<0?null:Number(e.target.value)})}><option value={-1}>{['balance','source','account','currency'].includes(field)?'Saknas':'Välj kolumn'}</option>{detail.headers!.map((h,i)=><option value={i} key={i}>{h}</option>)}</select></label>)}
+          <label>Datumformat<select disabled={busy} value={map.dateFormat} onChange={e=>edit({dateFormat:e.target.value})}>{['yyyy-MM-dd','yyyyMMdd','dd.MM.yyyy','dd/MM/yyyy'].map(s=><option key={s}>{s}</option>)}</select></label>
+          <label>Decimaltecken<select disabled={busy} value={map.decimalMark} onChange={e=>edit({decimalMark:e.target.value})}><option value=",">Komma</option><option value=".">Punkt</option></select></label>
+        </div>
+        <button type="button" disabled={busy||[map.date,map.description,map.amount].some(i=>i<0)} onClick={validate}>Validera hela filen</button>
+        {preview&&<section className="support-card"><h3>Förhandsgranskning</h3><p>{preview.count} transaktioner · {preview.start} – {preview.end} (observerat datumintervall)</p><p>Ut: {money(preview.debit)} · In: {money(preview.credit)}</p>
+          <div className="taxora-admin-scroll"><table><thead><tr><th>Datum</th><th>Text</th><th>Belopp</th></tr></thead><tbody>{preview.sample.map((row,i)=><tr key={i}><td>{row.bookingDate}</td><td>{row.description}</td><td>{money(row.amount)}</td></tr>)}</tbody></table></div>
+          <label>Verifierat kundkonto<select disabled={busy} value={account} onChange={e=>{setAccount(e.target.value);setConfirmed(false);}}><option value="">Välj verifierat konto</option>{detail.accounts.map(a=><option value={a.id} key={a.id}>{a.label} · {a.kind}</option>)}</select></label>
+          {!detail.accounts.length&&<p>Inget befintligt konto. Kontot måste först identifieras med företagaren.</p>}
+          <label>Underlag för beslut (utan kontonummer)<input disabled={busy} maxLength={500} value={reason} onChange={e=>{setReason(e.target.value);setConfirmed(false);}}/></label>
+          <label><input type="checkbox" checked={confirmed} disabled={busy} onChange={e=>setConfirmed(e.target.checked)}/> Jag har kontrollerat att detta är ett kontoutdrag i SEK, att kontot, datum, alla rader, beloppstecken och eventuellt saldo stämmer mot originalet. Mappningen får återanvändas globalt.</label>
+          {preview.canBind&&<label><input type="checkbox" checked={bindAccount} disabled={busy} onChange={e=>{setBindAccount(e.target.checked);setConfirmed(false);}}/> Återanvänd verifierad kontoidentitet för framtida filer från samma konto (endast denna organisation).</label>}
+          <button type="button" disabled={busy||!confirmed||!account||!reason.trim()} onClick={resolve}>Godkänn mall och importera</button>
+        </section>}
+      </>}
+    </div>:<div className="taxora-admin-document-list">
+      {!items.length&&<p>Inga underlag väntar på kontroll.</p>}
+      {items.map(item=><button type="button" className="taxora-admin-document-row" disabled={busy} key={item.id} onClick={()=>open(item.id)}><span className="taxora-admin-document-icon" aria-hidden="true">▤</span><span className="taxora-admin-document-identity"><strong>{item.fileName}</strong><small>{item.organization}</small></span><span>Granska ›</span></button>)}
+      {total>items.length&&<p>Visar de {items.length} äldsta ärendena.</p>}
+    </div>}
+  </section>;
+}

@@ -721,6 +721,7 @@ CashAccountingPolicyChecks.Run();
 CashExpenseTreatmentPolicyChecks.Run();
 PaymentAccountSuggestionChecks.Run();
 TaxiVatPolicyChecks.Run();
+BankTableImportChecks.Run();
 await TaxiIncomeAccountingChecks.RunAsync();
 ExpenseDecisionOverviewChecks.Run();
 

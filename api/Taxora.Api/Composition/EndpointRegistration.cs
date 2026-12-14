@@ -27,6 +27,7 @@ internal static class EndpointRegistration
         app.MapBusinessLoanEndpoints();
         app.MapBusinessVehicleEndpoints();
         app.MapBankImportEndpoints();
+        app.MapBankIntakeEndpoints();
         app.MapAdminSession();
         app.MapAdminEndpoints();
 

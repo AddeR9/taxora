@@ -69,3 +69,27 @@ Explicit single or bulk confirmation records an immutable transaction/document r
 
 ## Accounting Core: invoice due-date proposals
 The same version-checked reconciliation link flow now supports a second date anchor: the current invoice's proposed due date, provided the hint is done, its issue date agrees with stored metadata, and the due date is at most 120 days after issue. The existing +/-3 day tolerance, exact gross SEK amount, merchant identity and mutual uniqueness still apply. The expanded bounded document/payment queries include competing payments across months; overflow disables suggestions. Due-only matches require individual confirmation and are not included in bulk linking. Existing separate document and payment totals are unchanged. This supersedes the earlier issue-date-only limitation for these narrowly scoped cases; very late payments and installments remain out of scope.
+
+## Exception-driven intake and feedback
+The first UI increment uses actual upload and analysis states, distinguishes
+received files from processing and remaining account choice, and never claims
+that a saved file has been definitively booked. No artificial progress timer.
+Target: preserve supported but unrecognized originals in tenant-scoped
+intake storage before creating a durable support case. Customer sees a calm
+received/under review status and no technical parser labels. Exclude unresolved
+items from cost/income projections. Admin verifies source type, format, data,
+scope and account identity; publish only through ordinary validated import.
+An unknown source may be an expense, income, bank statement or private item.
+Global template knowledge contains only validated structural mapping rules and
+synthetic fixtures; customer originals and account binding remain tenant-scoped.
+Version, preview, approval, rollback, access/audit and idempotent retry required.
+Infer observed transaction span, not full statement coverage. Keep account choice
+when no trustworthy account identity exists. Until durable intake and review exist,
+do not hide rejected uploads or imply support received an unsaved file.
+This UI increment does not implement that persistence/admin workflow.
+
+### Bank intake pilot (PR 112)
+
+The next implementation supersedes the memory-only fallback for unknown supported bank files when BankIntake:Enabled and the admin preview are enabled. Migration 58 creates an immutable organization-owned intake case with original bytes, versioned structural mappings, version-bound account bindings and completion push outbox. The customer can withdraw pending cases; original and audit history remain. Review requires an existing verified account and current MFA admin. The date interval is inferred from validated transaction dates, not proof of full statement coverage. Admin reviews all rows, signs and currency before publication. Publication writes the normal bank batch, review job, case resolution and completion inbox/outbox in one serializable transaction; it never creates journal entries. Exact same-account duplicate batches are reused; conflicting overlap remains pending. Only explicitly verified bank/full-account/SEK columns in CSV support unattended repeat import with the latest approved mapping. No bank or account inference from file names or suffixes. The registry shares schema, never transaction rows or customer account bindings. AI suggestions are opt-in via AccountingAI:BankFormatEnabled and admin action; only allowlisted column labels go to the model. Real unsupported formats, separate debit/credit, multi-sheet layouts and missing account evidence still need manual work or adapters. Ordinary document failures use the existing protected correction workflow. In-app completion is durable; device push is attempted at most once when enabled and subscribed. No delivery claim on transport failure.
+
+Staging rollout: keep feature disabled, verify backup and quiescence, inventory exact 57 applied and only migration 20261214150000_BankFormatIntake pending, run --staging-bank-intake-migrate with BankIntake:AllowStagingUpgrade=true, verify 58/0, restore read-only maintenance command and remove upgrade flag. Enable BankIntake:Enabled only after deployment and authenticated pilot validation. Existing reset script predates migration 58 and must not be used unchanged. Synthetic fixtures are not real bank-export verification.

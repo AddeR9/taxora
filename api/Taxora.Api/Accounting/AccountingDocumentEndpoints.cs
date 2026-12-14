@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Taxora.Api.Data;
 using Taxora.Api.Connections;
+using Taxora.Api.Admin;
 using Taxora.Application.Documents;
 using Taxora.Application.Payments;
 using Taxora.Infrastructure.Persistence.Payments;
@@ -115,7 +116,7 @@ public static class AccountingDocumentEndpoints
         return LoanRegistrationRules.Match(proposal,candidates);
     }
 
-    private static object Dto(AccountingDocument d)
+    private static object Dto(AccountingDocument d,bool reviewEnabled=false)
     {
         var assessment = DocumentAssessment.Evaluate(d);
         var allocation = AllocationView(d);
@@ -126,6 +127,7 @@ public static class AccountingDocumentEndpoints
         {
             d.Id, d.FileName, d.ContentType, d.ByteLength, d.Kind, d.Period, d.Status, d.CreatedAt,
             d.AnalysisState, d.DocumentDate, d.Supplier, d.Currency, d.GrossAmount, d.VatAmount, d.ReviewedAt,
+            adminReviewPending=reviewEnabled&&AdminDocumentDiagnostics.CanCorrect(d,DocumentAssessment.ReadHint(d)),
             d.IncomeStatementJson, isExpenseCandidate = assessment.LegacyExpenseCandidate,
             expenseValidation = assessment.Validation, expenseAccountHint = assessment.AccountHint,
             expenseGuidance = assessment.Guidance, d.Revision, hasPosting = assessment.HasPosting,
@@ -159,7 +161,7 @@ public static class AccountingDocumentEndpoints
             var docs = await db.AccountingDocuments.AsNoTracking()
                 .Where(d => d.OrganizationId == owner.Value.Organization && d.ExcludedAt == null)
                 .OrderByDescending(d => d.CreatedAt).ThenBy(d => d.Id).Skip((page ?? 0) * 200).Take(200).ToListAsync(ct);
-            return Results.Ok(docs.Select(Dto));
+            return Results.Ok(docs.Select(d=>Dto(d,BankIntakeEndpoints.Enabled(http))));
         });
 
         api.MapGet("/{id:guid}/payment-details", async (Guid id, Guid revision, HttpContext http, TaxoraDb db, IConfiguration config, CancellationToken ct) =>
@@ -371,7 +373,7 @@ public static class AccountingDocumentEndpoints
                 return Results.Conflict(new { code = "duplicate_document", message = "Underlaget finns redan. Ingen dubblett skapades." });
             }
             http.Response.Headers.CacheControl = "no-store";
-            return Results.Created($"/api/accounting-documents/{id}/original", Dto(doc));
+            return Results.Created($"/api/accounting-documents/{id}/original", Dto(doc,BankIntakeEndpoints.Enabled(http)));
         }).WithMetadata(new RequestSizeLimitAttribute(MaxBytes + 1024 * 1024)).RequireRateLimiting("profile-update");
 
         // Explicit repair of an already stored misclassified notice. No new original,

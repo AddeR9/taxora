@@ -153,6 +153,7 @@ internal static class AccountingUpgradeChecks
         await using(var db=new TaxoraDb(options))
             Check(await db.JournalEntries.CountAsync(j=>j.OrganizationId==org,ct)==2,
                 "re-running migration does not duplicate history");
+        await BankIntakePersistenceChecks.RunAsync(options,org,owner,date);
         await TaxiIncomeIdentityPersistenceChecks.RunAsync(options,org,owner,date);
         await TaxiPayoutReservationChecks.RunAsync(options,org,owner,date);
         await TaxiJournalRegistrationChecks.RunAsync(options,date);
