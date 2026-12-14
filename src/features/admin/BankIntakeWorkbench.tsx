@@ -92,8 +92,8 @@ export function BankIntakeWorkbench(){
   const money=(n:number)=>n.toLocaleString('sv-SE',{style:'currency',currency:'SEK'});
   return <section className="taxora-admin-panel">
     <div className="taxora-admin-work-filters">
-      <button type="button" aria-pressed={view==='queue'} onClick={()=>{setView('queue');setDetail(null);}}>Underlag att kontrollera ({queueLoaded?total:'–'})</button>
-      <button type="button" aria-pressed={view==='formats'} onClick={()=>{setView('formats');setDetail(null);}}>Gemensam bankkunskap</button>
+      <button type="button" aria-pressed={view==='queue'} disabled={busy} onClick={()=>{setView('queue');setDetail(null);setError('');setMessage('');}}>Underlag att kontrollera ({queueLoaded?total:'–'})</button>
+      <button type="button" aria-pressed={view==='formats'} disabled={busy} onClick={()=>{setView('formats');setDetail(null);setError('');setMessage('');}}>Gemensam bankkunskap</button>
     </div>
     {(queueError||formatError)&&<div role="alert"><p>{queueError||formatError}</p><button type="button" disabled={busy} onClick={()=>void action(reload)}>Försök igen</button></div>}
     {error&&<p role="alert" className="taxora-admin-error">{error}</p>}
@@ -140,7 +140,7 @@ export function BankIntakeWorkbench(){
           {!detail.accounts.length&&<p>Inget befintligt konto. Kontot måste först identifieras med företagaren.</p>}
           <label className="bi-field">Underlag för beslut (utan kontonummer)<input disabled={busy} maxLength={500} value={reason} onChange={e=>{setReason(e.target.value);setConfirmed(false);}}/></label>
           <label className="bi-check"><input type="checkbox" checked={confirmed} disabled={busy} onChange={e=>setConfirmed(e.target.checked)}/> Jag har kontrollerat att detta är ett kontoutdrag i SEK, att kontot, datum, alla rader, beloppstecken och eventuellt saldo stämmer mot originalet. Mappningen får återanvändas globalt.</label>
-          {preview.canBind&&<label><input type="checkbox" checked={bindAccount} disabled={busy} onChange={e=>{setBindAccount(e.target.checked);setConfirmed(false);}}/> Återanvänd verifierad kontoidentitet för framtida filer från samma konto (endast denna organisation).</label>}
+          {preview.canBind&&<label className="bi-check"><input type="checkbox" checked={bindAccount} disabled={busy} onChange={e=>{setBindAccount(e.target.checked);setConfirmed(false);}}/> Återanvänd verifierad kontoidentitet för framtida filer från samma konto (endast denna organisation).</label>}
           <button type="button" disabled={busy||!confirmed||!account||!reason.trim()} onClick={resolve} className="bi-primary">{unchangedApproved?'Importera till verifierat konto':'Godkänn mall och importera'}</button>
           </div>
         </section>}
