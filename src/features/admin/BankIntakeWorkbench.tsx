@@ -1,4 +1,5 @@
 import { useEffect,useState } from 'react';
+import './bank-intake-workbench.css';
 import { BankSourceIcon } from '@/shared/ui/BankSourceIcon';
 import { bankFromInstitute } from '@/shared/ui/bankIdentity';
 import { intakeRequest } from '@/features/bank/bankIntakeApi';
@@ -18,6 +19,7 @@ export function BankIntakeWorkbench(){
   const [account,setAccount]=useState('');const [reason,setReason]=useState('');const [confirmed,setConfirmed]=useState(false);
   const [formatConfirmed,setFormatConfirmed]=useState(false);
   const [preview,setPreview]=useState<Preview|null>(null);const [bindAccount,setBindAccount]=useState(false);
+  const [analysis,setAnalysis]=useState<'idle'|'ai'|'fallback'|'approved'|'manual'|'unreadable'>('idle');
   const [busy,setBusy]=useState(false);const [error,setError]=useState('');const [message,setMessage]=useState('');
   const [view,setView]=useState<'queue'|'formats'>('queue');
   const reload=async()=>{
@@ -31,6 +33,7 @@ export function BankIntakeWorkbench(){
   const loadDetail=async(id:string,signature?:string,selectedInstitute?:string)=>{
     const params=new URLSearchParams();if(signature)params.set('signature',signature);if(selectedInstitute!==undefined)params.set('institute',selectedInstitute);
     const row=await intakeRequest<Detail>(base+'/'+id+(params.size?'?'+params.toString():''));
+    setAnalysis(row.approved?'approved':row.proposal?'fallback':row.headers?'manual':'unreadable');
     setDetail(row);setMap(row.proposal??empty);setInstitute(row.selectedInstitute??'');
     setPreview(null);setConfirmed(false);setFormatConfirmed(false);setBindAccount(false);setReason('');setAccount('');
     if(row.approved&&row.proposal&&row.signature){
@@ -39,21 +42,31 @@ export function BankIntakeWorkbench(){
     }
     return row;
   };
+  const previewMapping=async(row:Detail,mapping:Mapping)=>{
+    setPreview(null);setConfirmed(false);setFormatConfirmed(false);setBindAccount(false);
+    if(!row.signature||[mapping.date,mapping.description,mapping.amount].some(i=>i<0))return;
+    setPreview(await intakeRequest<Preview>(base+'/'+row.id+'/preview','POST',{revision:row.revision,mapping,signature:row.signature}));
+  };
   const propose=async(row:Detail,selectedOnly=false)=>{
+    let selected=row;let mapping=row.proposal;
     const result=await intakeRequest<{proposal:Mapping|null;signature:string|null}>(base+'/'+row.id+'/suggest','POST',{revision:row.revision,mapping:null,signature:selectedOnly?row.signature:null});
     if(result.proposal&&result.signature){
-      if(result.signature!==row.signature)await loadDetail(row.id,result.signature,row.selectedInstitute??undefined);
-      setMap(result.proposal);setPreview(null);setConfirmed(false);setFormatConfirmed(false);setBindAccount(false);
-      setMessage('AI har tolkat filstrukturen. Kontrollera förslaget mot originalet.');
-    }else setMessage('AI hittade ingen validerad tolkning. Originalet ligger kvar för kontroll.');
+      if(result.signature!==row.signature)selected=await loadDetail(row.id,result.signature,row.selectedInstitute??undefined);
+      mapping=result.proposal;setMap(mapping);setAnalysis('ai');
+    }else{
+      setAnalysis(mapping?'fallback':row.headers?'manual':'unreadable');
+      setMap(mapping??empty);
+    }
+    if(mapping)await previewMapping(selected,mapping);
   };
   const open=(id:string,signature?:string)=>void action(async()=>{
     const row=await loadDetail(id,signature);
     if(!signature&&!row.approved&&row.aiEnabled)await propose(row);
+    else if(!row.approved&&row.proposal)await previewMapping(row,row.proposal);
   });
-  const edit=(change:Partial<Mapping>)=>{setMap(old=>({...old,...change}));setFormatConfirmed(false);setPreview(null);setConfirmed(false);setBindAccount(false);};
+  const edit=(change:Partial<Mapping>)=>{setMap(old=>({...old,...change}));setAnalysis('manual');setFormatConfirmed(false);setPreview(null);setConfirmed(false);setBindAccount(false);};
   const suggest=()=>void action(async()=>{if(detail)await propose(detail,Boolean(detail.signature));});
-  const validate=()=>void action(async()=>{if(!detail)return;setPreview(null);setConfirmed(false);setFormatConfirmed(false);setPreview(await intakeRequest<Preview>(base+'/'+detail.id+'/preview','POST',{revision:detail.revision,mapping:map,signature:detail.signature}));});
+  const validate=()=>void action(async()=>{if(detail)await previewMapping(detail,map);});
   const replayPending=async()=>{
     const result=await intakeRequest<{imported:number;conflicts:number;checkedCount:number}>(base+'/replay','POST',{});
     await reload();return result;
@@ -61,7 +74,7 @@ export function BankIntakeWorkbench(){
   const replay=()=>void action(async()=>{const r=await replayPending();setMessage(`${r.checkedCount} underlag kontrollerade, ${r.imported} importerade automatiskt, ${r.conflicts} samtidiga konflikter.`);});
   const learn=()=>void action(async()=>{if(!detail||!preview||!formatConfirmed)return;
     const result=await intakeRequest<{version:number;message:string}>(base+'/'+detail.id+'/learn','POST',{revision:detail.revision,mapping:map,accountId:'00000000-0000-0000-0000-000000000000',expectedVersion:detail.version,previewHash:preview.previewHash,confirmed:true,instituteHint:institute||null,signature:detail.signature});
-    setDetail({...detail,version:result.version,approved:true,proposal:map,learnedInstitute:institute||null});setMessage(result.message);setFormatConfirmed(false);await reload();
+    setDetail({...detail,version:result.version,approved:true,proposal:map,learnedInstitute:institute||null});setAnalysis('approved');setMessage(result.message);setFormatConfirmed(false);await reload();
     try{const r=await replayPending();if(r.imported){setDetail(null);setPreview(null);setMessage(result.message+' '+r.imported+' väntande underlag importerades automatiskt.');}}catch{setMessage(result.message+' Återbearbetningen kunde inte slutföras. Använd Kontrollera väntande underlag igen.');}
   });
   const resolve=()=>void action(async()=>{if(!detail||!preview||!confirmed||!account||!reason.trim())return;
@@ -91,34 +104,45 @@ export function BankIntakeWorkbench(){
       {[...formats].sort((a,b)=>(a.instituteHint||'').localeCompare(b.instituteHint||'','sv')||a.signature.localeCompare(b.signature)||b.version-a.version).map(f=>{const latest=Math.max(...formats.filter(x=>x.signature===f.signature).map(x=>x.version));
         return <article key={f.signature+f.version} className="taxora-admin-action-row"><span>{f.instituteHint&&<BankSourceIcon bank={bankFromInstitute(f.instituteHint)}/>}<strong>{f.instituteHint||"Format"} {f.signature.slice(0,12)} · v{f.version}</strong><small>{f.version===latest?(f.enabled?'Aktiv':'Pausad'):'Historik'}</small></span>
           {f.enabled&&<button type="button" disabled={busy} onClick={()=>revise(f,f.version===latest?null:f.version)}>{f.version===latest?'Pausa':'Återställ som ny version'}</button>}</article>;})}
-    </div>:detail?<div className="support-card">
-      <button type="button" disabled={busy} onClick={()=>{setDetail(null);setPreview(null);}}>Tillbaka till kön</button>
-      <h2>{detail.fileName}</h2><a href={base+'/'+detail.id+'/original'} download>Ladda ned original</a>
-      {detail.bankHint&&<p><BankSourceIcon bank={bankFromInstitute(detail.bankHint)}/> <strong>Möjlig bank: {detail.bankHint}</strong> · Kontrollera mot originalet. Förslaget verifierar inte kundkontot.</p>}
-      {detail.learnedInstitute&&<p><BankSourceIcon bank={bankFromInstitute(detail.learnedInstitute)}/> Tidigare granskat format: {detail.learnedInstitute}. Samma filstruktur kan användas av flera banker.</p>}
-      {detail.raw&&<details open={!detail.headers}><summary>Inspektera originalfil · {detail.raw.encoding}</summary><div className="taxora-admin-scroll"><table><thead><tr><th>Rad</th><th>Originalinnehåll</th></tr></thead><tbody>{detail.raw.lines.map((line,i)=><tr key={i}><td>{i+1}</td><td style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{line}</td></tr>)}</tbody></table></div>{detail.raw.truncated&&<small>Begränsad förhandsvisning. Ladda ned originalet för samtliga rader.</small>}</details>}
-      {Boolean(detail.layouts?.length)&&<label>Filstruktur<select disabled={busy} value={detail.signature||''} onChange={e=>open(detail.id,e.target.value)}><option value="" disabled>Välj tolkning</option>{detail.layouts!.map(l=><option key={l.signature} value={l.signature}>{l.layout.replace('\t','tabb')} · {l.headers.length} kolumner · {l.rowCount} rader</option>)}</select></label>}
-      {detail.aiEnabled&&!detail.approved&&<button type="button" disabled={busy} onClick={suggest}>Tolka med AI</button>}
-      {!detail.headers?<p role="status">Filstrukturen kunde inte läsas säkert ({detail.error||'okänt format'}). Originalet ligger kvar i kön. Inspektera raderna ovan för att identifiera formatet; ingen import eller mall har godkänts.</p>:<>
-        <label>Bank / institut (valfritt, verifiera mot originalet)<select disabled={busy} value={institute} onChange={e=>{const selected=e.target.value;void action(async()=>{await loadDetail(detail.id,detail.signature??undefined,selected);});}}><option value="">Ingen gemensam bankledtråd</option>{detail.institutes.map(n=><option key={n} value={n}>{n}</option>)}</select></label>
-        <p>{detail.approved?'Tidigare godkänd importmall':'Föreslagen kolumnmappning'} · Kontrollera mot originalet.</p>
-        <div className="support-fields">{([['date','Bokföringsdatum'],['description','Beskrivning'],['amount','Signerat belopp'],['balance','Saldo (valfritt)'],['source','Bank (uttryckligt fält)'],['account','Fullständigt konto (uttryckligt fält)'],['currency','Valuta (uttryckligt fält)']] as const).map(([field,label])=><label key={field}>{label}<select disabled={busy} value={map[field]??-1} onChange={e=>edit({[field]:['balance','source','account','currency'].includes(field)&&Number(e.target.value)<0?null:Number(e.target.value)})}><option value={-1}>{['balance','source','account','currency'].includes(field)?'Saknas':'Välj kolumn'}</option>{detail.headers!.map((h,i)=><option value={i} key={i}>{h}</option>)}</select></label>)}
+    </div>:detail?<div className="bi-review">
+      <div className="bi-toolbar"><button type="button" disabled={busy} onClick={()=>{setDetail(null);setPreview(null);setError('');setMessage('');}}>‹ Tillbaka</button><a href={base+'/'+detail.id+'/original'} download>Originalfil ↓</a></div>
+      <header className="bi-heading">
+        <div className="bi-bank"><BankSourceIcon bank={bankFromInstitute(institute||detail.bankHint||'')}/><div><h2>{institute||detail.bankHint||'Kontoutdrag'}</h2><small>{detail.fileName}</small></div></div>
+        <span className={'bi-state '+(preview?'bi-ok':'')}>{busy?'Analyserar…':preview?'Validerat underlag':detail.headers?'Format identifierat':'Behöver kontroll'}</span>
+      </header>
+      <div className="bi-metrics">
+        <div><small>Transaktioner i filen</small><strong>{preview?.count??detail.layouts?.find(l=>l.signature===detail.signature)?.rowCount??'–'}</strong></div>
+        <div><small>Validering</small><strong>{preview?'Godkänd':'Ej klar'}</strong></div>
+        <div><small>Gemensam bankkunskap</small><strong>{unchangedApproved?'Godkänt format':'Nytt format'}</strong></div>
+      </div>
+      <div className="bi-analysis" role="status"><strong>{busy?'Bearbetar underlaget':analysis==='ai'?'AI-tolkning':analysis==='approved'?'Godkänd bankmall':analysis==='fallback'?'Automatiskt formatförslag':analysis==='manual'?'Manuell tolkning':'Formatet behöver granskas'}</strong>
+      <p>{busy?'Taxora analyserar och kontrollerar filen.':analysis==='fallback'?'AI gav inget validerat förslag. Taxora använder den identifierade kolumnstrukturen.':analysis==='ai'?'AI har föreslagit en mappning.':analysis==='approved'?'Tidigare godkänd kunskap återanvänds.':analysis==='unreadable'?'Ingen säker filstruktur hittades. Originalet ligger kvar.':'Kontrollera tolkningen innan import.'}{!busy&&preview?' Samtliga transaktioner har validerats.':''}</p>
+      {!busy&&detail.aiEnabled&&!detail.approved&&<button type="button" onClick={suggest}>Tolka med AI igen</button>}</div>
+      <details className="bi-advanced" open={!detail.headers||undefined}><summary>Avancerat · justera tolkning</summary>
+      <div className="bi-fields">
+        <label>Bank / institut<select disabled={busy} value={institute} onChange={e=>{const selected=e.target.value;void action(async()=>{const row=await loadDetail(detail.id,detail.signature??undefined,selected);if(!row.approved&&row.proposal)await previewMapping(row,row.proposal);});}}><option value="">Okänd bank</option>{detail.institutes.map(n=><option key={n} value={n}>{n}</option>)}</select></label>
+        {Boolean(detail.layouts?.length)&&<label>Filstruktur<select disabled={busy} value={detail.signature||''} onChange={e=>open(detail.id,e.target.value)}><option value="" disabled>Välj tolkning</option>{detail.layouts!.map(l=><option key={l.signature} value={l.signature}>{l.layout.replace('\t','tabb')} · {l.headers.length} kolumner</option>)}</select></label>}
+        {detail.headers&&<>{([['date','Bokföringsdatum'],['description','Beskrivning'],['amount','Signerat belopp'],['balance','Saldo (valfritt)'],['source','Bank (uttryckligt fält)'],['account','Fullständigt konto'],['currency','Valuta']] as const).map(([field,label])=><label key={field}>{label}<select disabled={busy} value={map[field]??-1} onChange={e=>edit({[field]:['balance','source','account','currency'].includes(field)&&Number(e.target.value)<0?null:Number(e.target.value)})}><option value={-1}>{['balance','source','account','currency'].includes(field)?'Saknas':'Välj kolumn'}</option>{detail.headers!.map((h,i)=><option value={i} key={i}>{h}</option>)}</select></label>)}
           <label>Datumformat<select disabled={busy} value={map.dateFormat} onChange={e=>edit({dateFormat:e.target.value})}>{(detail.dateFormats??[map.dateFormat]).map(s=><option key={s}>{s}</option>)}</select></label>
-          <label>Decimaltecken<select disabled={busy} value={map.decimalMark} onChange={e=>edit({decimalMark:e.target.value})}><option value=",">Komma</option><option value=".">Punkt</option></select></label>
-        </div>
-        <button type="button" disabled={busy||[map.date,map.description,map.amount].some(i=>i<0)} onClick={validate}>Validera hela filen</button>
-        {preview&&<section className="support-card"><h3>Förhandsgranskning</h3><p>{preview.count} transaktioner · {preview.start} – {preview.end} (observerat datumintervall)</p><p>Ut: {money(preview.debit)} · In: {money(preview.credit)}</p>
+          <label>Decimaltecken<select disabled={busy} value={map.decimalMark} onChange={e=>edit({decimalMark:e.target.value})}><option value=",">Komma</option><option value=".">Punkt</option></select></label></>}
+      </div>
+      {detail.raw&&<details className="bi-original"><summary>Originalets rader · {detail.raw.encoding}</summary><div className="taxora-admin-scroll"><table><thead><tr><th>Rad</th><th>Originalinnehåll</th></tr></thead><tbody>{detail.raw.lines.map((line,i)=><tr key={i}><td>{i+1}</td><td>{line}</td></tr>)}</tbody></table></div>{detail.raw.truncated&&<small>Begränsad förhandsvisning.</small>}</details>}
+      </details>
+      {detail.headers&&<>
+        {!preview&&<div className="bi-actions"><button className="bi-primary" type="button" disabled={busy||[map.date,map.description,map.amount].some(i=>i<0)} onClick={validate}>Validera hela filen</button></div>}
+        {preview&&<section className="bi-preview"><h3>Förhandsgranskning</h3><p>{preview.start} – {preview.end}</p><div className="bi-metrics"><div><small>Utbetalningar</small><strong>{money(preview.debit)}</strong></div><div><small>Inbetalningar</small><strong>{money(preview.credit)}</strong></div></div>
           <div className="taxora-admin-scroll"><table><thead><tr><th>Datum</th><th>Text</th><th>Belopp</th></tr></thead><tbody>{preview.sample.map((row,i)=><tr key={i}><td>{row.bookingDate}</td><td>{row.description}</td><td>{money(row.amount)}</td></tr>)}</tbody></table></div>
-          {!unchangedApproved&&<><label><input type="checkbox" checked={formatConfirmed} disabled={busy} onChange={e=>setFormatConfirmed(e.target.checked)}/> Jag har kontrollerat SEK, samtliga rader, datum och beloppstecken mot originalet. Formatet kan återanvändas globalt.</label>
-          <button type="button" disabled={busy||!formatConfirmed} onClick={learn}>Spara gemensam importmall</button></>}
+          {!unchangedApproved&&<div className="bi-decision"><h3>Gemensam bankkunskap</h3><label className="bi-check"><input type="checkbox" checked={formatConfirmed} disabled={busy} onChange={e=>setFormatConfirmed(e.target.checked)}/> Jag har kontrollerat SEK, samtliga rader, datum och beloppstecken mot originalet. Formatet kan återanvändas globalt.</label>
+          <button type="button" disabled={busy||!formatConfirmed} onClick={learn} className="bi-primary">Spara gemensam importmall</button></div>}
           {unchangedApproved&&<p role="status">Godkänd bankmall återanvänds. Ingen ny formatgranskning behövs.</p>}
-          <h3>Importera till kundkonto</h3>
-          <label>Verifierat kundkonto<select disabled={busy} value={account} onChange={e=>{setAccount(e.target.value);setConfirmed(false);}}><option value="">Välj verifierat konto</option>{detail.accounts.map(a=><option value={a.id} key={a.id}>{a.label} · {a.kind}</option>)}</select></label>
+          <div className="bi-decision"><h3>Importera till kundkonto</h3>
+          <label className="bi-field">Verifierat kundkonto<select disabled={busy} value={account} onChange={e=>{setAccount(e.target.value);setConfirmed(false);}}><option value="">Välj verifierat konto</option>{detail.accounts.map(a=><option value={a.id} key={a.id}>{a.label} · {a.kind}</option>)}</select></label>
           {!detail.accounts.length&&<p>Inget befintligt konto. Kontot måste först identifieras med företagaren.</p>}
-          <label>Underlag för beslut (utan kontonummer)<input disabled={busy} maxLength={500} value={reason} onChange={e=>{setReason(e.target.value);setConfirmed(false);}}/></label>
-          <label><input type="checkbox" checked={confirmed} disabled={busy} onChange={e=>setConfirmed(e.target.checked)}/> Jag har kontrollerat att detta är ett kontoutdrag i SEK, att kontot, datum, alla rader, beloppstecken och eventuellt saldo stämmer mot originalet. Mappningen får återanvändas globalt.</label>
+          <label className="bi-field">Underlag för beslut (utan kontonummer)<input disabled={busy} maxLength={500} value={reason} onChange={e=>{setReason(e.target.value);setConfirmed(false);}}/></label>
+          <label className="bi-check"><input type="checkbox" checked={confirmed} disabled={busy} onChange={e=>setConfirmed(e.target.checked)}/> Jag har kontrollerat att detta är ett kontoutdrag i SEK, att kontot, datum, alla rader, beloppstecken och eventuellt saldo stämmer mot originalet. Mappningen får återanvändas globalt.</label>
           {preview.canBind&&<label><input type="checkbox" checked={bindAccount} disabled={busy} onChange={e=>{setBindAccount(e.target.checked);setConfirmed(false);}}/> Återanvänd verifierad kontoidentitet för framtida filer från samma konto (endast denna organisation).</label>}
-          <button type="button" disabled={busy||!confirmed||!account||!reason.trim()} onClick={resolve}>{unchangedApproved?'Importera till verifierat konto':'Godkänn mall och importera'}</button>
+          <button type="button" disabled={busy||!confirmed||!account||!reason.trim()} onClick={resolve} className="bi-primary">{unchangedApproved?'Importera till verifierat konto':'Godkänn mall och importera'}</button>
+          </div>
         </section>}
       </>}
     </div>:<div className="taxora-admin-document-list">
