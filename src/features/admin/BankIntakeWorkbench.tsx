@@ -4,7 +4,7 @@ import { bankFromInstitute } from '@/shared/ui/bankIdentity';
 import { intakeRequest } from '@/features/bank/bankIntakeApi';
 type Mapping={date:number;description:number;amount:number;balance:number|null;dateFormat:string;decimalMark:string;source:number|null;account:number|null;currency:number|null};
 type Entry={id:string;fileName:string;organization:string;createdAt:string};
-type Detail={layouts?:{signature:string;layout:string;headers:string[];rowCount:number}[];raw?:{encoding:string;lines:string[];truncated:boolean}|null;id:string;fileName:string;revision:string;headers:string[]|null;signature:string|null;error:string|null;bankHint?:string|null;learnedInstitute?:string|null;institutes:string[];version:number;approved:boolean;aiEnabled:boolean;proposal:Mapping|null;accounts:{id:string;label:string;kind:string}[]};
+type Detail={dateFormats:string[];layouts?:{signature:string;layout:string;headers:string[];rowCount:number}[];raw?:{encoding:string;lines:string[];truncated:boolean}|null;id:string;fileName:string;revision:string;headers:string[]|null;signature:string|null;error:string|null;bankHint?:string|null;learnedInstitute?:string|null;institutes:string[];version:number;approved:boolean;aiEnabled:boolean;proposal:Mapping|null;accounts:{id:string;label:string;kind:string}[]};
 type Preview={start:string;end:string;count:number;debit:number;credit:number;previewHash:string;canBind:boolean;sample:{bookingDate:string;description:string;amount:number}[]};
 type Format={instituteHint?:string|null;signature:string;version:number;enabled:boolean;createdAt:string};
 const base='/api/admin/bank-intake';
@@ -28,12 +28,26 @@ export function BankIntakeWorkbench(){
   };
   useEffect(()=>{void reload().catch(e=>setError(e.message));},[]);
   const action=async(fn:()=>Promise<void>)=>{if(busy)return;setBusy(true);setError('');setMessage('');try{await fn();}catch(e){setError(e instanceof Error?e.message:'Åtgärden misslyckades.');}finally{setBusy(false);}};
+  const loadDetail=async(id:string,signature?:string)=>{
+    const row=await intakeRequest<Detail>(base+'/'+id+(signature?'?signature='+encodeURIComponent(signature):''));
+    setDetail(row);setMap(row.proposal??empty);setInstitute(row.learnedInstitute??row.bankHint??'');
+    setPreview(null);setConfirmed(false);setFormatConfirmed(false);setBindAccount(false);setReason('');setAccount('');
+    return row;
+  };
+  const propose=async(row:Detail)=>{
+    const result=await intakeRequest<{proposal:Mapping|null;signature:string|null}>(base+'/'+row.id+'/suggest','POST',{revision:row.revision,mapping:null,signature:row.signature});
+    if(result.proposal&&result.signature){
+      if(result.signature!==row.signature)await loadDetail(row.id,result.signature);
+      setMap(result.proposal);setPreview(null);setConfirmed(false);setFormatConfirmed(false);setBindAccount(false);
+      setMessage('AI har tolkat filstrukturen. Kontrollera förslaget mot originalet.');
+    }else setMessage('AI hittade ingen validerad tolkning. Originalet ligger kvar för kontroll.');
+  };
   const open=(id:string,signature?:string)=>void action(async()=>{
-    const row=await intakeRequest<Detail>(base+'/'+id+(signature?'?signature='+encodeURIComponent(signature):''));setDetail(row);setMap(row.proposal??empty);setInstitute(row.learnedInstitute??'');setFormatConfirmed(false);
-    setPreview(null);setConfirmed(false);setBindAccount(false);setReason('');setAccount('');
+    const row=await loadDetail(id,signature);
+    if(!signature&&!row.approved&&row.aiEnabled)await propose(row);
   });
   const edit=(change:Partial<Mapping>)=>{setMap(old=>({...old,...change}));setFormatConfirmed(false);setPreview(null);setConfirmed(false);setBindAccount(false);};
-  const suggest=()=>void action(async()=>{if(!detail)return;const result=await intakeRequest<{proposal:Mapping|null}>(base+'/'+detail.id+'/suggest','POST',{revision:detail.revision,mapping:null,signature:detail.signature});if(result.proposal){setMap(result.proposal);setPreview(null);setConfirmed(false);setFormatConfirmed(false);setBindAccount(false);setMessage('AI har föreslagit en mappning. Kontrollera mot originalet.');}else setMessage('Ingen tillförlitlig AI-mappning. Välj kolumner manuellt.');});
+  const suggest=()=>void action(async()=>{if(detail)await propose(detail);});
   const validate=()=>void action(async()=>{if(!detail)return;setPreview(null);setConfirmed(false);setFormatConfirmed(false);setPreview(await intakeRequest<Preview>(base+'/'+detail.id+'/preview','POST',{revision:detail.revision,mapping:map,signature:detail.signature}));});
   const learn=()=>void action(async()=>{if(!detail||!preview||!formatConfirmed)return;
     const result=await intakeRequest<{version:number;message:string}>(base+'/'+detail.id+'/learn','POST',{revision:detail.revision,mapping:map,accountId:'00000000-0000-0000-0000-000000000000',expectedVersion:detail.version,previewHash:preview.previewHash,confirmed:true,instituteHint:institute||null,signature:detail.signature});
@@ -53,7 +67,7 @@ export function BankIntakeWorkbench(){
   return <section className="taxora-admin-panel">
     <div className="taxora-admin-work-filters">
       <button type="button" aria-pressed={view==='queue'} onClick={()=>{setView('queue');setDetail(null);}}>Underlag att kontrollera ({queueLoaded?total:'–'})</button>
-      <button type="button" aria-pressed={view==='formats'} onClick={()=>{setView('formats');setDetail(null);}}>Mallhistorik</button>
+      <button type="button" aria-pressed={view==='formats'} onClick={()=>{setView('formats');setDetail(null);}}>Gemensam bankkunskap</button>
     </div>
     {(queueError||formatError)&&<div role="alert"><p>{queueError||formatError}</p><button type="button" disabled={busy} onClick={()=>void action(reload)}>Försök igen</button></div>}
     {error&&<p role="alert" className="taxora-admin-error">{error}</p>}
@@ -61,7 +75,7 @@ export function BankIntakeWorkbench(){
     {busy&&<p role="status">Bearbetar …</p>}
     {view==='formats'?<div className="taxora-admin-document-list">
       {!formatError&&!formats.length&&<p>Inga godkända mallar ännu.</p>}
-      {formats.map(f=>{const latest=Math.max(...formats.filter(x=>x.signature===f.signature).map(x=>x.version));
+      {[...formats].sort((a,b)=>(a.instituteHint||'').localeCompare(b.instituteHint||'','sv')||a.signature.localeCompare(b.signature)||b.version-a.version).map(f=>{const latest=Math.max(...formats.filter(x=>x.signature===f.signature).map(x=>x.version));
         return <article key={f.signature+f.version} className="taxora-admin-action-row"><span>{f.instituteHint&&<BankSourceIcon bank={bankFromInstitute(f.instituteHint)}/>}<strong>{f.instituteHint||"Format"} {f.signature.slice(0,12)} · v{f.version}</strong><small>{f.version===latest?(f.enabled?'Aktiv':'Pausad'):'Historik'}</small></span>
           {f.enabled&&<button type="button" disabled={busy} onClick={()=>revise(f,f.version===latest?null:f.version)}>{f.version===latest?'Pausa':'Återställ som ny version'}</button>}</article>;})}
     </div>:detail?<div className="support-card">
@@ -71,12 +85,12 @@ export function BankIntakeWorkbench(){
       {detail.learnedInstitute&&<p><BankSourceIcon bank={bankFromInstitute(detail.learnedInstitute)}/> Tidigare granskat format: {detail.learnedInstitute}. Samma filstruktur kan användas av flera banker.</p>}
       {detail.raw&&<details open={!detail.headers}><summary>Inspektera originalfil · {detail.raw.encoding}</summary><div className="taxora-admin-scroll"><table><thead><tr><th>Rad</th><th>Originalinnehåll</th></tr></thead><tbody>{detail.raw.lines.map((line,i)=><tr key={i}><td>{i+1}</td><td style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{line}</td></tr>)}</tbody></table></div>{detail.raw.truncated&&<small>Begränsad förhandsvisning. Ladda ned originalet för samtliga rader.</small>}</details>}
       {Boolean(detail.layouts?.length)&&<label>Filstruktur<select disabled={busy} value={detail.signature||''} onChange={e=>open(detail.id,e.target.value)}><option value="" disabled>Välj tolkning</option>{detail.layouts!.map(l=><option key={l.signature} value={l.signature}>{l.layout.replace('\t','tabb')} · {l.headers.length} kolumner · {l.rowCount} rader</option>)}</select></label>}
+      {detail.aiEnabled&&!detail.approved&&<button type="button" disabled={busy} onClick={suggest}>Tolka med AI</button>}
       {!detail.headers?<p role="status">Filstrukturen kunde inte läsas säkert ({detail.error||'okänt format'}). Originalet ligger kvar i kön. Inspektera raderna ovan för att identifiera formatet; ingen import eller mall har godkänts.</p>:<>
         <label>Bank / institut (valfritt, verifiera mot originalet)<select disabled={busy} value={institute} onChange={e=>{setInstitute(e.target.value);setConfirmed(false);setFormatConfirmed(false);}}><option value="">Ingen gemensam bankledtråd</option>{detail.institutes.map(n=><option key={n} value={n}>{n}</option>)}</select></label>
         <p>{detail.approved?'Tidigare godkänd importmall':'Föreslagen kolumnmappning'} · Kontrollera mot originalet.</p>
-        {detail.aiEnabled&&!detail.approved&&<button type="button" disabled={busy} onClick={suggest}>Föreslå med AI</button>}
         <div className="support-fields">{([['date','Bokföringsdatum'],['description','Beskrivning'],['amount','Signerat belopp'],['balance','Saldo (valfritt)'],['source','Bank (uttryckligt fält)'],['account','Fullständigt konto (uttryckligt fält)'],['currency','Valuta (uttryckligt fält)']] as const).map(([field,label])=><label key={field}>{label}<select disabled={busy} value={map[field]??-1} onChange={e=>edit({[field]:['balance','source','account','currency'].includes(field)&&Number(e.target.value)<0?null:Number(e.target.value)})}><option value={-1}>{['balance','source','account','currency'].includes(field)?'Saknas':'Välj kolumn'}</option>{detail.headers!.map((h,i)=><option value={i} key={i}>{h}</option>)}</select></label>)}
-          <label>Datumformat<select disabled={busy} value={map.dateFormat} onChange={e=>edit({dateFormat:e.target.value})}>{['yyyy-MM-dd','yyyyMMdd','dd.MM.yyyy','dd/MM/yyyy','dd-MM-yyyy'].map(s=><option key={s}>{s}</option>)}</select></label>
+          <label>Datumformat<select disabled={busy} value={map.dateFormat} onChange={e=>edit({dateFormat:e.target.value})}>{(detail.dateFormats??[map.dateFormat]).map(s=><option key={s}>{s}</option>)}</select></label>
           <label>Decimaltecken<select disabled={busy} value={map.decimalMark} onChange={e=>edit({decimalMark:e.target.value})}><option value=",">Komma</option><option value=".">Punkt</option></select></label>
         </div>
         <button type="button" disabled={busy||[map.date,map.description,map.amount].some(i=>i<0)} onClick={validate}>Validera hela filen</button>
