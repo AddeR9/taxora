@@ -20,6 +20,16 @@ internal static class BankTableImportChecks
         var alternative=Read("Datum;Rubrik;Belopp\n02-11-2026;Taxi;-20,00").Table!;
         Check(BankTableImport.Project(alternative,BankTableImport.Suggest(alternative),today).Count==1,"additional date and header aliases");
         Check(BankTableImport.Candidates(Encoding.UTF8.GetBytes("unknown;metadata\n"+data),".csv").Length==0,"no arbitrary row discard");
+        // Synthetic fixture matching the observed export structure, no customer data.
+        var nordea="Bokföringsdag;Belopp;Avsändare;Mottagare;Namn;Rubrik;Saldo;Valuta;\n2026/12/05;-100,00;example;;;Test debit;900,00;SEK;\n2026/12/04;200,00;;example;;Test credit;1000,00;SEK;";
+        var nordeaTable=Read(nordea).Table;
+        Check(nordeaTable is not null&&nordeaTable.Headers.Length==8&&nordeaTable.Rows.Length==2,"uniform empty trailing field");
+        var nordeaMap=BankTableImport.Suggest(nordeaTable!);
+        Check(nordeaMap is {DateFormat:"yyyy/MM/dd",Date:0,Amount:1,Description:5,Balance:6,Currency:7},"Nordea style column mapping");
+        Check(BankTableImport.Project(nordeaTable!,nordeaMap,today).Count==2,"reverse chronological slash dates and decimal comma");
+        Check(Read(nordea+"unexpected").Table is null,"nonempty unnamed trailing field rejected");
+        Check(Read(nordea+"\n2026/12/03;-20;example;;;Test;800;SEK").Table is null,"inconsistent width rejected");
+        Check(Read(nordea.Replace("SEK;","EUR;")).Table is { } foreign&&BankTableImport.Project(foreign,nordeaMap,today).Error=="currency_mismatch","foreign currency rejected");
         var table=Read(data).Table!;
         var map=BankTableImport.Suggest(table)!;
         var parsed=BankTableImport.Project(table,map,today);
