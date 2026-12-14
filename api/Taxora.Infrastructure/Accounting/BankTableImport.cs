@@ -130,7 +130,6 @@ public static class BankTableImport
         }
         if(rows.Count==0)return Fail("empty_table");
         var start=rows.Min(x=>x.Date);var end=rows.Max(x=>x.Date);
-        if(end.DayNumber-start.DayNumber>365)return Fail("period_limit");
         if(mapping.Balance is not null)
         {
             var asc=true;var desc=true;
