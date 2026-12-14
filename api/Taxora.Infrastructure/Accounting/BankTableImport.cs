@@ -113,7 +113,7 @@ public static class BankTableImport
         static BankTableProjection Fail(string code)=>new(null,null,null,0,code);
         if(mapping is null || mapping.DateFormat is not ("yyyy-MM-dd" or "yyyyMMdd" or "dd.MM.yyyy" or "dd/MM/yyyy") ||
             mapping.DecimalMark is not ("." or ","))return Fail("invalid_mapping");
-        var columns=new[]{mapping.Date,mapping.Description,mapping.Amount}.Concat(mapping.Balance is int b?[b]:Array.Empty<int>()).ToArray();
+        var columns=new[]{mapping.Date,mapping.Description,mapping.Amount}.Concat(mapping.Balance is int balanceColumn?new[]{balanceColumn}:Array.Empty<int>()).ToArray();
         if(columns.Any(i=>i<0||i>=table.Headers.Length)||columns.Distinct().Count()!=columns.Length)return Fail("invalid_mapping");
         var culture=(CultureInfo)Invariant.Clone();
         culture.NumberFormat.NumberDecimalSeparator=mapping.DecimalMark;

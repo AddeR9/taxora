@@ -59,7 +59,7 @@ test('upload status is released after request completion even on failure',async(
   const monthly=await readFile(new URL('../src/features/customer-portal/MonthlyReports.tsx',import.meta.url),'utf8');
   const upload=await readFile(new URL('../src/features/documents/AccountingDocuments.tsx',import.meta.url),'utf8');
   assert.match(monthly,/setUploadProgress\(\{completed:0,total:files.length\}\)/);
-  assert.match(monthly,/finally \{setUploadProgress\(null\);\}/);
+  assert.match(monthly,/finally \{setUploadProgress\(null\);setIntakeRefresh\(n=>n\+1\);\}/);
   assert.match(upload,/aria-busy=\{!!uploadProgress\}/);
   assert.match(upload,/feedback.tone==='working'/);
 });

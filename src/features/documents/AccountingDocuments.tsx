@@ -29,11 +29,11 @@ export { kindLabels, monthLabel, isIncomeDocument } from '@/features/documents/d
 const supported = /\.(pdf|jpe?g|png|webp|xls|xlsx|csv)$/i;
 const manualReport = (doc: DraftDocument) => doc.analysisState === "manual_akarnet";
 
-export function DocumentUpload({ documents, onAdd, onUpdate, onRemove, onRetry, months, busy, error, uploadNotice, uploadProgress, pendingBankCount, onReload, uploadRequest = 0 }: {
+export function DocumentUpload({ documents, onAdd, onUpdate, onRemove, onRetry, months, busy, error, uploadNotice, uploadProgress, pendingBankCount, intakePending, onReload, uploadRequest = 0 }: {
   documents: DraftDocument[];
   onAdd: (files: File[]) => void;
   busy: boolean; error: string; uploadNotice: string; onReload: () => void;
-  uploadProgress:UploadProgress|null;pendingBankCount:number;
+  uploadProgress:UploadProgress|null;pendingBankCount:number;intakePending:number;
   onUpdate: (id: string, changes: Partial<Pick<DraftDocument, 'month' | 'kind'>>) => void;
   onRemove: (id: string) => void;
   onRetry: (id: string) => void;
