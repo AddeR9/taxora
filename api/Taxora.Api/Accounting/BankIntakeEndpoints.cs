@@ -312,7 +312,8 @@ public static class BankIntakeEndpoints
             var ai=new BankFormatAiProposer(config,clients);
             if(!ai.Enabled)return Results.NotFound();
             var bankHint=BankTableImport.BankHint(row.FileName,candidates.Length==1?candidates[0]:null);
-            var proposal=await ai.ProposeCandidatesAsync(candidates,bankHint,Today(),ct);
+            var proposal=await ai.ProposeCandidatesAsync(candidates,bankHint,Today(),ct,
+                input.Signature is null&&row.Extension==".csv"?row.Original:null);
             if(Actor(http) is not Guid actor||await AdminSession.ActiveRole(http,actor,config)!="superadmin")return Results.Forbid();
             // The mapping is a proposal only. No registry or import writes.
             return Results.Ok(new{proposal=proposal?.Mapping,signature=proposal?.Signature,source=proposal is null?"none":"ai"});
