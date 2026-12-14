@@ -55,29 +55,8 @@ public static class BankTableImport
         {
             if(extension==".csv")
             {
-                if(bytes.Length>1_000_000)return new(null,"file_size");
-                var (text,_)=DecodeCsv(bytes);
-                if(text.Contains('\0'))return new(null,"invalid_table");
-                var candidates=new List<BankTable>();
-                foreach(var delimiter in new[]{";",",","\t"})
-                {
-                    try
-                    {
-                        using var reader=new TextFieldParser(new StringReader(text));
-                        reader.SetDelimiters(delimiter);reader.HasFieldsEnclosedInQuotes=true;reader.TrimWhiteSpace=false;
-                        var rows=new List<string[]>();
-                        while(!reader.EndOfData)
-                        {
-                            var row=reader.ReadFields();
-                            if(row is null || rows.Count>=5001 || row.Length>32)throw new FormatException();
-                            rows.Add(row);
-                        }
-                        var result=MakeCsv(rows,"csv:"+delimiter);
-                        if(result is not null)candidates.Add(result);
-                    }
-                    catch(Exception ex) when(ex is FormatException or MalformedLineException or ArgumentException){}
-                }
-                return candidates.Count==1?new(candidates[0],null):new(null,"unsupported_table");
+                var candidates=Candidates(bytes,extension);
+                return candidates.Length==1?new(candidates[0],null):new(null,"unsupported_table");
             }
             if(extension is not (".xls" or ".xlsx"))return new(null,"unsupported_table");
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
@@ -236,15 +215,16 @@ public static class BankTableImport
             var matches=table.Headers.Select((h,i)=>(h,i)).Where(x=>labels.Contains(x.h,StringComparer.Ordinal)).ToArray();
             return matches.Length==1?matches[0].i:-1;
         }
-        var date=Find("date","bokföringsdag","bokföringsdatum","booking date");
-        var description=Find("description","text","beskrivning","transaktionstext");
+        var date=Find("date","datum","bokföringsdag","bokföringsdatum","booking date");
+        var description=Find("description","text","beskrivning","transaktionstext","rubrik");
         var amount=Find("amount","belopp");
         var balance=Find("saldo","balance");
         if(date<0||description<0||amount<0)return null;
         var source=Find("bank","banknamn","bank name");
         var account=Find("kontonummer","account number","account");
         var currency=Find("valuta","currency");
-        var m=new BankTableMapping(date,description,amount,balance<0?null:balance,"yyyy-MM-dd",
+        var dateFormat=new[]{"yyyy-MM-dd","yyyyMMdd","dd.MM.yyyy","dd/MM/yyyy","dd-MM-yyyy"}.FirstOrDefault(f=>table.Rows.All(r=>DateOnly.TryParseExact(r[date].Trim(),f,Invariant,DateTimeStyles.None,out _)))??"yyyy-MM-dd";
+        var m=new BankTableMapping(date,description,amount,balance<0?null:balance,dateFormat,
             table.Rows.Any(row=>row[amount].Contains(','))?",":".",source<0?null:source,account<0?null:account,currency<0?null:currency);
         return m;
     }
@@ -267,7 +247,7 @@ public static class BankTableImport
     public static BankTableProjection Project(BankTable table,BankTableMapping? mapping,DateOnly today)
     {
         static BankTableProjection Fail(string code)=>new(null,null,null,0,code);
-        if(mapping is null || mapping.DateFormat is not ("yyyy-MM-dd" or "yyyyMMdd" or "dd.MM.yyyy" or "dd/MM/yyyy") ||
+        if(mapping is null || mapping.DateFormat is not ("yyyy-MM-dd" or "yyyyMMdd" or "dd.MM.yyyy" or "dd/MM/yyyy" or "dd-MM-yyyy") ||
             mapping.DecimalMark is not ("." or ","))return Fail("invalid_mapping");
         var columns=new[]{mapping.Date,mapping.Description,mapping.Amount}.Concat(
             new[]{mapping.Balance,mapping.Source,mapping.Account,mapping.Currency}.Where(x=>x.HasValue).Select(x=>x!.Value)).ToArray();
