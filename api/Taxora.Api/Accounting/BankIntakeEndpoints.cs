@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Taxora.Api.Data;
 using Taxora.Api.Admin;
+using Taxora.Api.Notifications;
 
 namespace Taxora.Api.Accounting;
 
@@ -59,6 +60,8 @@ public static class BankIntakeEndpoints
     public sealed record ResolveInput(Guid Revision,BankTableMapping? Mapping,Guid AccountId,int ExpectedVersion,
         string? PreviewHash,string? Reason,bool Confirmed,bool BindAccount=false);
     public sealed record FormatInput(int ExpectedVersion,int? RestoreVersion);
+    internal static bool Enabled(HttpContext http)=>http.RequestServices.GetRequiredService<IConfiguration>().GetValue<bool>("BankIntake:Enabled")&&
+        AdminSession.Enabled(http.RequestServices.GetRequiredService<IConfiguration>(),http.RequestServices.GetRequiredService<IWebHostEnvironment>());
     private static DateOnly Today()=>DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow,"Europe/Stockholm").DateTime);
     private static Guid? Actor(HttpContext http)=>Guid.TryParse(http.User.FindFirstValue(ClaimTypes.NameIdentifier),out var id)?id:null;
     private static async Task<Guid?> Organization(TaxoraDb db,Guid user,CancellationToken ct)
@@ -129,8 +132,8 @@ public static class BankIntakeEndpoints
         if(changed!=1)throw new DBConcurrencyException("Intake revision changed");
         if(notify)
         {
-            db.ReportNotices.Add(new ReportNotice{UserId=row.UploadedBy,Message="Ditt kontoutdrag är kontrollerat och transaktionerna finns nu i Taxora."});
-            await db.SaveChangesAsync(ct);
+            await ReviewCompletionNotifications.AddAsync(db,row.OrganizationId,row.UploadedBy,
+                "Ditt kontoutdrag är kontrollerat och transaktionerna finns nu i Taxora.",ct);
         }
         return new(batchId,existing is not null);
     }
@@ -141,6 +144,7 @@ public static class BankIntakeEndpoints
         group.MapGet("",async(HttpContext http,TaxoraDb db,CancellationToken ct)=>{
             http.Response.Headers.CacheControl="no-store, private";
             if(Actor(http) is not Guid user || await Organization(db,user,ct) is not Guid org)return Results.Forbid();
+            if(!Enabled(http))return Results.Ok(new{enabled=false,pending=0,resolved=0,items=Array.Empty<object>()});
             // Count all pending cases, independent of the recent list limit.
             var pending=await db.Database.SqlQuery<int>($"""SELECT count(*)::int AS "Value" FROM "BankIntakeCases" WHERE "OrganizationId"={org} AND "ResolvedAt" IS NULL""").SingleAsync(ct);
             var items=await db.Database.SqlQuery<CaseSummary>($"""
@@ -149,11 +153,12 @@ public static class BankIntakeEndpoints
                 """).ToListAsync(ct);
             // Do not expose filename/account details in the customer's status feed.
             var resolved=await db.Database.SqlQuery<int>($"""SELECT count(*)::int AS "Value" FROM "BankIntakeCases" WHERE "OrganizationId"={org} AND "ResolvedAt" IS NOT NULL""").SingleAsync(ct);
-            return Results.Ok(new{pending,resolved,items=items.Select(i=>new{i.Id,i.CreatedAt,i.ResolvedAt})});
+            return Results.Ok(new{enabled=true,pending,resolved,items=items.Select(i=>new{i.Id,i.CreatedAt,i.ResolvedAt})});
         });
         group.MapPost("",async(HttpContext http,IAntiforgery csrf,TaxoraDb db,CancellationToken ct)=>{
             http.Response.Headers.CacheControl="no-store, private";
             if(Actor(http) is not Guid user || await Organization(db,user,ct) is not Guid org)return Results.Forbid();
+            if(!Enabled(http))return Results.NotFound();
             if(!await csrf.IsRequestValidAsync(http)||!http.Request.HasFormContentType)return Results.BadRequest();
             var form=await http.Request.ReadFormAsync(ct);
             if(form.Files.Count!=1)return Results.BadRequest();
@@ -212,6 +217,7 @@ public static class BankIntakeEndpoints
         group.MapGet("/{id:guid}/original",async(Guid id,HttpContext http,TaxoraDb db,CancellationToken ct)=>{
             http.Response.Headers.CacheControl="no-store, private";
             if(Actor(http) is not Guid user||await Organization(db,user,ct) is not Guid org)return Results.Forbid();
+            if(!Enabled(http))return Results.NotFound();
             // Tenant predicate before fetching the original.
             var row=await db.Database.SqlQuery<CaseRow>($"""
                 SELECT "Id","OrganizationId","UploadedBy","FileName","Extension","Sha256","Original","Revision","CreatedAt","BatchId","ResolvedAt"
@@ -225,8 +231,10 @@ public static class BankIntakeEndpoints
     }
 
     // Mounted inside the existing current-MFA superadmin filter.
-    public static void MapAdmin(RouteGroupBuilder group)
+    public static void MapAdmin(RouteGroupBuilder parent)
     {
+        var group=parent.MapGroup("");
+        group.AddEndpointFilter(async(context,next)=>!Enabled(context.HttpContext)?Results.NotFound():await next(context));
         group.MapGet("/bank-intake",async(TaxoraDb db,CancellationToken ct)=>{
             var items=await db.Database.SqlQuery<AdminSummary>($"""
                 SELECT c."Id",c."FileName",c."CreatedAt",o."DisplayName" AS "Organization"

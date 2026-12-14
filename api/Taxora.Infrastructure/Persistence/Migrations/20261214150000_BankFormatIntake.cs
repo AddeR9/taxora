@@ -59,6 +59,14 @@ public sealed class BankFormatIntake : Migration
         END; $$;
         CREATE TRIGGER "TR_BankIntakeAccountBindings_Scope" BEFORE INSERT ON "BankIntakeAccountBindings"
           FOR EACH ROW EXECUTE FUNCTION taxora_bank_intake_binding_scope();
+        CREATE TABLE "ReviewCompletionPush" (
+          "NoticeId" uuid PRIMARY KEY REFERENCES "ReportNotices"("Id") ON DELETE RESTRICT,
+          "OrganizationId" uuid NOT NULL REFERENCES "Organizations"("Id") ON DELETE RESTRICT,
+          "UserId" uuid NOT NULL REFERENCES "Users"("Id") ON DELETE RESTRICT,
+          "CreatedAt" timestamptz NOT NULL,
+          "HandledAt" timestamptz
+        );
+        CREATE INDEX "IX_ReviewCompletionPush_Queue" ON "ReviewCompletionPush" ("CreatedAt") WHERE "HandledAt" IS NULL;
         CREATE INDEX "IX_BankIntakeCases_Queue" ON "BankIntakeCases" ("CreatedAt","Id") WHERE "ResolvedAt" IS NULL;
         CREATE FUNCTION taxora_bank_format_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN RAISE EXCEPTION 'Format history is immutable' USING ERRCODE='23514'; END; $$;

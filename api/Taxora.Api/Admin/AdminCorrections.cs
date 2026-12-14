@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.EntityFrameworkCore;
 using Taxora.Api.Accounting;
 using Taxora.Api.Data;
+using Taxora.Api.Notifications;
 
 namespace Taxora.Api.Admin;
 
@@ -146,8 +147,14 @@ public static class AdminCorrections
             if(!test && input.Kind is ("receipt" or "invoice") && category!="unknown" &&
                 await db.OrganizationMembers.AnyAsync(m=>m.OrganizationId==doc.OrganizationId&&m.UserId==doc.UploadedByUserId,ct))
             {
-                db.ReportNotices.Add(new ReportNotice{UserId=doc.UploadedByUserId,Message="Ditt underlag har kontrollerats och finns nu uppdaterat i Taxora."});
-                await db.SaveChangesAsync(ct);
+                if(BankIntakeEndpoints.Enabled(http))
+                    await ReviewCompletionNotifications.AddAsync(db,doc.OrganizationId,doc.UploadedByUserId,
+                        "Ditt underlag har kontrollerats och finns nu uppdaterat i Taxora.",ct);
+                else
+                {
+                    db.ReportNotices.Add(new ReportNotice{UserId=doc.UploadedByUserId,Message="Ditt underlag har kontrollerats och finns nu uppdaterat i Taxora."});
+                    await db.SaveChangesAsync(ct);
+                }
             }
             await tx.CommitAsync(ct);
             loggerFactory.CreateLogger("Taxora.Admin.Corrections").LogInformation("Admin corrected document: actor={ActorId}, document={DocumentId}", actor, id);

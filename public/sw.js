@@ -26,6 +26,13 @@ self.addEventListener('push', event => {
       }
     } catch { /* legacy or malformed payload: show generic reminder */ }
   }
+  if (payload.type === 'review_complete') {
+    event.waitUntil(self.registration.showNotification('Ditt underlag är granskat', {
+      body: 'Öppna Taxora för att se uppdateringen.',
+      icon: '/taxora-192.png', tag: 'review-' + String(payload.noticeId || 'notice').slice(0,40)
+    }));
+    return;
+  }
   if (payload.type === 'agency_notice') {
     const title = payload.kind === 'request' ? 'Ny kundförfrågan' : payload.kind === 'report' ? 'Ny månadsrapport' : 'Nya bokföringsunderlag';
     event.waitUntil(self.registration.showNotification(title, {

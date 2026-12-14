@@ -66,6 +66,7 @@ internal static class ServiceRegistration
         builder.Services.AddHostedService<AccountingAnalysisWorker>();
         builder.Services.AddHostedService<BankAiWorker>();
         builder.Services.AddHostedService<AgencyNoticeWorker>();
+        builder.Services.AddHostedService<ReviewCompletionPushWorker>();
         builder.Services.AddDbContext<TaxoraDb>(options => options.UseNpgsql(dbConnection));
         builder.Services.AddScoped<IAccountingJournalReader, EfAccountingJournalReader>();
         builder.Services.AddScoped<GetAccountingJournal>();

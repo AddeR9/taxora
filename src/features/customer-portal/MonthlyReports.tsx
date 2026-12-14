@@ -131,6 +131,7 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
   const [bankRevision,setBankRevision]=useState(0);
   const [intakePending,setIntakePending]=useState(0);
   const intakeResolved=useRef<number|null>(null);
+  const intakeEnabled=useRef<boolean|null>(null);
   const [intakeRefresh,setIntakeRefresh]=useState(0);
   const [paymentRefresh,setPaymentRefresh]=useState(0);
   const paymentChanged=()=>{setPaymentRefresh(n=>n+1);setBankRevision(n=>n+1);};
@@ -151,6 +152,7 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
       try{
         const status=await bankIntake.status();
         if(!active||locked.current||generation!==revision.current)return;
+        intakeEnabled.current=status.enabled;
         setIntakePending(status.pending);
         if(intakeResolved.current!==null&&status.resolved!==intakeResolved.current)setBankRevision(n=>n+1);
         intakeResolved.current=status.resolved;
@@ -243,7 +245,9 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
     let importedMonths = 0;
     let importedBanks=0;
     let intakeReceived=0;
+    if(intakeEnabled.current===null){try{intakeEnabled.current=(await bankIntake.status()).enabled;}catch{/* preserve existing path until capability is known */}}
     const receiveForReview=async(file:File)=>{
+      if(intakeEnabled.current!==true){failed.push(file.name+': Underlaget kunde inte tolkas. Kontakta support.');return;}
       try{const result=await bankIntake.receive(file);if(result.alreadyPresent||result.duplicate)duplicates++;else if(result.imported)importedBanks++;else {intakeReceived++;setIntakePending(n=>n+1);}}
       catch(e){failed.push(file.name+': '+(e instanceof Error?e.message:'Underlaget kunde inte sparas.'));}
     };
@@ -257,7 +261,7 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
     };
     for (const file of files) {
       try {
-      if(/\.csv$/i.test(file.name)){await receiveForReview(file);continue;}
+      if(/\.csv$/i.test(file.name)){if(intakeEnabled.current===true)await receiveForReview(file);else await queueBank(file);continue;}
       try {
         const result = await uploadDocument(file);
         if (result.reportImported) {
