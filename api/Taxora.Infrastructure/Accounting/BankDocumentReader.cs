@@ -91,18 +91,29 @@ public static class BankDocumentReader
         catch(Exception ex) when(ex is not OutOfMemoryException and not OperationCanceledException)
         {return new(null,"invalid_table");}
     }
-    // Only explicitly labelled metadata may precede the header. Never search
-    // arbitrarily for a header: that could silently discard transaction rows.
-    // Enumerate only lossless interpretations: every nonblank record is
-    // retained, except explicitly recognized metadata. No arbitrary row skipping.
-    public static BankTable[] Candidates(byte[] bytes,string extension)
+    // Bounded declarative CSV recipe: no code execution or arbitrary row deletion.
+    public sealed record CsvRecipe(string Delimiter,int HeaderRecord);
+    public sealed record CsvProbe(string Delimiter,int HeaderRecord,string[][] Records);
+    private static readonly string[] Delimiters=[";",",","\t","|","^","~"];
+    private sealed record CsvRecords(string Delimiter,List<string[]> Rows,bool Directive);
+    private static CsvRecords[] ReadCsvRecords(byte[] bytes)
     {
-        if(extension!=".csv"){var table=Read(bytes,extension).Table;return table is null?[]:[table];}
         if(bytes.Length is <1 or >1_000_000)return [];
         string text;try{(text,_)=DecodeCsv(bytes);}catch(DecoderFallbackException){return [];}
         if(text.Contains('\0'))return [];
-        var candidates=new List<BankTable>();
-        foreach(var delimiter in new[]{";",",","\t","|"})
+        // Excel-style separator directive is a transport instruction, not a row.
+        string? declared=null;
+        using(var lines=new StringReader(text))
+        {
+            var first=lines.ReadLine();
+            if(first is {Length:5}&&first.StartsWith("sep=",StringComparison.OrdinalIgnoreCase)&&Delimiters.Contains(first[4..]))
+            {
+                declared=first[4..];
+                text=lines.ReadToEnd();
+            }
+        }
+        var result=new List<CsvRecords>();
+        foreach(var delimiter in declared is null?Delimiters:new[]{declared})
         {
             try
             {
@@ -115,12 +126,37 @@ public static class BankDocumentReader
                     if(row is null||rows.Count>=5001||row.Length>32)throw new FormatException();
                     rows.Add(row);
                 }
-                var table=MakeCsv(rows,"csv:"+delimiter);
-                if(table is not null)candidates.Add(table);
+                result.Add(new(delimiter,rows,declared is not null));
             }
             catch(Exception ex) when(ex is FormatException or MalformedLineException or ArgumentException){}
         }
-        return candidates.ToArray();
+        return result.ToArray();
+    }
+    // Probe before requiring a rectangular table. The caller must mask all cells.
+    public static CsvProbe[] ProbeCsv(byte[] bytes,Func<string,string> mask)
+        =>ReadCsvRecords(bytes).Select(r=>new CsvProbe(r.Delimiter,HeaderRecord(r.Rows),
+            r.Rows.Take(16).Select(row=>row.Select(mask).ToArray()).ToArray())).ToArray();
+
+    public static BankTable[] Candidates(byte[] bytes,string extension)
+    {
+        if(extension!=".csv"){var table=Read(bytes,extension).Table;return table is null?[]:[table];}
+        return ReadCsvRecords(bytes).Select(r=>ApplyRecipe(r,new(r.Delimiter,HeaderRecord(r.Rows))))
+            .OfType<BankTable>().ToArray();
+    }
+    public static BankTable? ReadRecipe(byte[] bytes,CsvRecipe recipe)
+    {
+        if(!Delimiters.Contains(recipe.Delimiter)||recipe.HeaderRecord is <0 or >12)return null;
+        var records=ReadCsvRecords(bytes).SingleOrDefault(r=>r.Delimiter==recipe.Delimiter);
+        return records is null?null:ApplyRecipe(records,recipe);
+    }
+    private static BankTable? ApplyRecipe(CsvRecords records,CsvRecipe recipe)
+    {
+        var index=HeaderRecord(records.Rows);
+        // Only a prefix of recognized metadata may be omitted. An AI-selected
+        // later record can never silently discard a transaction.
+        if(recipe.HeaderRecord!=index||index<0||index>=records.Rows.Count)return null;
+        var layout="csv:"+records.Delimiter+(records.Directive?":directive":"")+(index>0?":metadata":"");
+        return Make(records.Rows.Skip(index).ToList(),layout);
     }
     public static BankTable? Select(byte[] bytes,string extension,string? signature)
         => signature is null?Read(bytes,extension).Table:Candidates(bytes,extension).SingleOrDefault(t=>t.Signature==signature);
@@ -128,28 +164,36 @@ public static class BankDocumentReader
     {
         try{return !DecodeCsv(bytes).Text.Contains('\0');}catch(DecoderFallbackException){return false;}
     }
-    private static BankTable? MakeCsv(List<string[]> rows,string layout)
+    private static int HeaderRecord(List<string[]> rows)
     {
         var index=0;
-        while(index<rows.Count && index<12 && IsMetadata(rows[index]))
+        while(index<rows.Count&&index<12&&TryMetadata(rows[index],out var label,out var value))
         {
-            var label=rows[index][0].Trim().TrimEnd(':').ToLowerInvariant();
-            if(label is ("valuta" or "currency") && rows[index][1].Trim()!="SEK")return null;
+            if(label is ("valuta" or "currency")&&value!="SEK")return -1;
             index++;
         }
-        if(index==0)return Make(rows,layout);
-        if(index==rows.Count)return null;
-        return Make(rows.Skip(index).ToList(),layout+":metadata");
+        return index;
     }
-
-    private static bool IsMetadata(string[] row)
+    private static bool TryMetadata(string[] row,out string label,out string value)
     {
+        label="";value="";
         if(row.Length==0)return false;
-        var label=row[0].Trim().TrimEnd(':').ToLowerInvariant();
+        // Generic key:value or key;value metadata, never arbitrary preamble text.
+        if(row.Skip(1).All(string.IsNullOrWhiteSpace))
+        {
+            var colon=row[0].IndexOf(':');
+            if(colon<=0)return false;
+            label=row[0][..colon].Trim().ToLowerInvariant();
+            value=row[0][(colon+1)..].Trim();
+        }
+        else
+        {
+            if(row.Length<2||row.Skip(2).Any(s=>!string.IsNullOrWhiteSpace(s)))return false;
+            label=row[0].Trim().TrimEnd(':').ToLowerInvariant();
+            value=row[1].Trim();
+        }
         return label is ("konto" or "kontonummer" or "personkonto" or "bank" or "valuta" or "clearingnummer" or "account" or "account number" or "currency")
-            && row.Length>=2 && !string.IsNullOrWhiteSpace(row[1])
-            && row.Skip(2).All(string.IsNullOrWhiteSpace)
-            && row[1].Length<=100 && !row[1].Any(char.IsControl);
+            &&value.Length is >0 and <=100&&!value.Any(char.IsControl);
     }
 
     private static BankTable? Make(List<string[]> rows,string layout)
