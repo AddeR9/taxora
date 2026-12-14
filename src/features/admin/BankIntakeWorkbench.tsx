@@ -4,7 +4,7 @@ import { bankFromInstitute } from '@/shared/ui/bankIdentity';
 import { intakeRequest } from '@/features/bank/bankIntakeApi';
 type Mapping={date:number;description:number;amount:number;balance:number|null;dateFormat:string;decimalMark:string;source:number|null;account:number|null;currency:number|null};
 type Entry={id:string;fileName:string;organization:string;createdAt:string};
-type Detail={id:string;fileName:string;revision:string;headers:string[]|null;signature:string|null;error:string|null;bankHint?:string|null;learnedInstitute?:string|null;institutes:string[];version:number;approved:boolean;aiEnabled:boolean;proposal:Mapping|null;accounts:{id:string;label:string;kind:string}[]};
+type Detail={raw?:{encoding:string;lines:string[];truncated:boolean}|null;id:string;fileName:string;revision:string;headers:string[]|null;signature:string|null;error:string|null;bankHint?:string|null;learnedInstitute?:string|null;institutes:string[];version:number;approved:boolean;aiEnabled:boolean;proposal:Mapping|null;accounts:{id:string;label:string;kind:string}[]};
 type Preview={start:string;end:string;count:number;debit:number;credit:number;previewHash:string;canBind:boolean;sample:{bookingDate:string;description:string;amount:number}[]};
 type Format={instituteHint?:string|null;signature:string;version:number;enabled:boolean;createdAt:string};
 const base='/api/admin/bank-intake';
@@ -64,7 +64,8 @@ export function BankIntakeWorkbench(){
       <h2>{detail.fileName}</h2><a href={base+'/'+detail.id+'/original'} download>Ladda ned original</a>
       {detail.bankHint&&<p><BankSourceIcon bank={bankFromInstitute(detail.bankHint)}/> <strong>Möjlig bank: {detail.bankHint}</strong> · Kontrollera mot originalet. Förslaget verifierar inte kundkontot.</p>}
       {detail.learnedInstitute&&<p><BankSourceIcon bank={bankFromInstitute(detail.learnedInstitute)}/> Tidigare granskat format: {detail.learnedInstitute}. Samma filstruktur kan användas av flera banker.</p>}
-      {!detail.headers?<p>Filstrukturen kunde inte läsas säkert. Originalet ligger kvar i kön för vidare kontroll.</p>:<>
+      {detail.raw&&<details open={!detail.headers}><summary>Inspektera originalfil · {detail.raw.encoding}</summary><div className="taxora-admin-scroll"><table><thead><tr><th>Rad</th><th>Originalinnehåll</th></tr></thead><tbody>{detail.raw.lines.map((line,i)=><tr key={i}><td>{i+1}</td><td style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{line}</td></tr>)}</tbody></table></div>{detail.raw.truncated&&<small>Begränsad förhandsvisning. Ladda ned originalet för samtliga rader.</small>}</details>}
+      {!detail.headers?<p role="status">Filstrukturen kunde inte läsas säkert ({detail.error||'okänt format'}). Originalet ligger kvar i kön. Inspektera raderna ovan för att identifiera formatet; ingen import eller mall har godkänts.</p>:<>
         <label>Bank / institut (valfritt, verifiera mot originalet)<select disabled={busy} value={institute} onChange={e=>{setInstitute(e.target.value);setConfirmed(false);}}><option value="">Ingen gemensam bankledtråd</option>{detail.institutes.map(n=><option key={n} value={n}>{n}</option>)}</select></label>
         <p>{detail.approved?'Tidigare godkänd importmall':'Föreslagen kolumnmappning'} · Kontrollera mot originalet.</p>
         {detail.aiEnabled&&!detail.approved&&<button type="button" disabled={busy} onClick={suggest}>Föreslå med AI</button>}
