@@ -109,6 +109,22 @@ internal static class StartupMaintenance
             if (mode == Mode.StagingBankIntakeMigrate)
             {
                 const string expectedIntake = "20261214150000_BankFormatIntake";
+                const string expectedInstitute = "20261214181000_BankFormatInstituteHint";
+                // Additive upgrade on an already populated intake schema. Do not
+                // require empty intake tables or modify existing accounting data.
+                if (applied.LastOrDefault()==expectedIntake &&
+                    pending.SequenceEqual(new[]{expectedInstitute},StringComparer.Ordinal))
+                {
+                    if (builder.Configuration["RAILWAY_ENVIRONMENT_ID"] != "77a0b6e9-011c-45c5-8ece-41a4e8c7c2fe" ||
+                        builder.Configuration["BankIntake:AllowStagingUpgrade"] != "true")
+                        throw new InvalidOperationException("Bank institute upgrade refused: environment or opt-in differs.");
+                    await db.Database.MigrateAsync(expectedInstitute);
+                    var afterInstitute = (await db.Database.GetAppliedMigrationsAsync()).OrderBy(id=>id,StringComparer.Ordinal).ToArray();
+                    if (!afterInstitute.SequenceEqual(known,StringComparer.Ordinal) || (await db.Database.GetPendingMigrationsAsync()).Any())
+                        throw new InvalidOperationException("Bank institute migration verification failed.");
+                    Console.WriteLine("BANK_INSTITUTE_STAGING_UPGRADE_COMPLETE pending_after=0");
+                    return;
+                }
                 if (builder.Configuration["RAILWAY_ENVIRONMENT_ID"] != "77a0b6e9-011c-45c5-8ece-41a4e8c7c2fe" ||
                     builder.Configuration["BankIntake:AllowStagingUpgrade"] != "true" ||
                     applied.Length != 57 || applied.LastOrDefault() != "20261213220000_TaxiJournalReplacement" ||
