@@ -15,6 +15,7 @@ public sealed record BankTable(string Signature,string[] Headers,string[][] Rows
 public sealed record BankTableMapping(int Date,int Description,int Amount,int? Balance,string DateFormat,string DecimalMark,
     int? Source=null,int? Account=null,int? Currency=null);
 public sealed record BankTableRead(BankTable? Table,string? Error);
+public sealed record BankLayoutOption(string Signature,string Layout,string[] Headers,int RowCount);
 public sealed record BankRawInspection(string Encoding,string[] Lines,bool Truncated);
 public sealed record BankTableProjection(string? Csv,DateOnly? Start,DateOnly? End,int Count,string? Error);
 public static class BankTableImport
@@ -122,6 +123,41 @@ public static class BankTableImport
     }
     // Only explicitly labelled metadata may precede the header. Never search
     // arbitrarily for a header: that could silently discard transaction rows.
+    // Enumerate only lossless interpretations: every nonblank record is
+    // retained, except explicitly recognized metadata. No arbitrary row skipping.
+    public static BankTable[] Candidates(byte[] bytes,string extension)
+    {
+        if(extension!=".csv"){var table=Read(bytes,extension).Table;return table is null?[]:[table];}
+        if(bytes.Length is <1 or >1_000_000)return [];
+        string text;try{(text,_)=DecodeCsv(bytes);}catch(DecoderFallbackException){return [];}
+        if(text.Contains('\0'))return [];
+        var candidates=new List<BankTable>();
+        foreach(var delimiter in new[]{";",",","\t"})
+        {
+            try
+            {
+                using var reader=new TextFieldParser(new StringReader(text));
+                reader.SetDelimiters(delimiter);reader.HasFieldsEnclosedInQuotes=true;reader.TrimWhiteSpace=false;
+                var rows=new List<string[]>();
+                while(!reader.EndOfData)
+                {
+                    var row=reader.ReadFields();
+                    if(row is null||rows.Count>=5001||row.Length>32)throw new FormatException();
+                    rows.Add(row);
+                }
+                var table=MakeCsv(rows,"csv:"+delimiter);
+                if(table is not null)candidates.Add(table);
+            }
+            catch(Exception ex) when(ex is FormatException or MalformedLineException or ArgumentException){}
+        }
+        return candidates.ToArray();
+    }
+    public static BankTable? Select(byte[] bytes,string extension,string? signature)
+        => signature is null?Read(bytes,extension).Table:Candidates(bytes,extension).SingleOrDefault(t=>t.Signature==signature);
+    public static bool IsCsvText(byte[] bytes)
+    {
+        try{return !DecodeCsv(bytes).Text.Contains('\0');}catch(DecoderFallbackException){return false;}
+    }
     private static BankTable? MakeCsv(List<string[]> rows,string layout)
     {
         var index=0;
