@@ -1,4 +1,6 @@
 import { useEffect,useState } from 'react';
+import { BankSourceIcon } from '@/shared/ui/BankSourceIcon';
+import { bankFromInstitute } from '@/shared/ui/bankIdentity';
 import { intakeRequest } from '@/features/bank/bankIntakeApi';
 type Mapping={date:number;description:number;amount:number;balance:number|null;dateFormat:string;decimalMark:string;source:number|null;account:number|null;currency:number|null};
 type Entry={id:string;fileName:string;organization:string;createdAt:string};
@@ -51,13 +53,13 @@ export function BankIntakeWorkbench(){
     {view==='formats'?<div className="taxora-admin-document-list">
       {!formats.length&&<p>Inga godkända mallar ännu.</p>}
       {formats.map(f=>{const latest=Math.max(...formats.filter(x=>x.signature===f.signature).map(x=>x.version));
-        return <article key={f.signature+f.version} className="taxora-admin-action-row"><span><strong>{f.instituteHint||"Format"} {f.signature.slice(0,12)} · v{f.version}</strong><small>{f.version===latest?(f.enabled?'Aktiv':'Pausad'):'Historik'}</small></span>
+        return <article key={f.signature+f.version} className="taxora-admin-action-row"><span>{f.instituteHint&&<BankSourceIcon bank={bankFromInstitute(f.instituteHint)}/>}<strong>{f.instituteHint||"Format"} {f.signature.slice(0,12)} · v{f.version}</strong><small>{f.version===latest?(f.enabled?'Aktiv':'Pausad'):'Historik'}</small></span>
           {f.enabled&&<button type="button" disabled={busy} onClick={()=>revise(f,f.version===latest?null:f.version)}>{f.version===latest?'Pausa':'Återställ som ny version'}</button>}</article>;})}
     </div>:detail?<div className="support-card">
       <button type="button" disabled={busy} onClick={()=>{setDetail(null);setPreview(null);}}>Tillbaka till kön</button>
       <h2>{detail.fileName}</h2><a href={base+'/'+detail.id+'/original'} download>Ladda ned original</a>
-      {detail.bankHint&&<p><strong>Möjlig bank: {detail.bankHint}</strong> · Kontrollera mot originalet. Förslaget verifierar inte kundkontot.</p>}
-      {detail.learnedInstitute&&<p>Tidigare granskat format: {detail.learnedInstitute}. Samma filstruktur kan användas av flera banker.</p>}
+      {detail.bankHint&&<p><BankSourceIcon bank={bankFromInstitute(detail.bankHint)}/> <strong>Möjlig bank: {detail.bankHint}</strong> · Kontrollera mot originalet. Förslaget verifierar inte kundkontot.</p>}
+      {detail.learnedInstitute&&<p><BankSourceIcon bank={bankFromInstitute(detail.learnedInstitute)}/> Tidigare granskat format: {detail.learnedInstitute}. Samma filstruktur kan användas av flera banker.</p>}
       {!detail.headers?<p>Filstrukturen kunde inte läsas säkert. Originalet ligger kvar i kön för vidare kontroll.</p>:<>
         <label>Bank / institut (valfritt, verifiera mot originalet)<select disabled={busy} value={institute} onChange={e=>{setInstitute(e.target.value);setConfirmed(false);}}><option value="">Ingen gemensam bankledtråd</option>{detail.institutes.map(n=><option key={n} value={n}>{n}</option>)}</select></label>
         <p>{detail.approved?'Tidigare godkänd importmall':'Föreslagen kolumnmappning'} · Kontrollera mot originalet.</p>
