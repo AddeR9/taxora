@@ -20,6 +20,13 @@ internal static class BankTableImportChecks
         Check(BankTableImport.Project(table,map with {Amount=map.Date},today).Error=="invalid_mapping","duplicate column blocked");
         Check(BankTableImport.Project(table,map with {DecimalMark="."},today).Error=="invalid_row","explicit numeric culture");
         Check(Read("Date;Text;Amount\n2026-11-02;\"Taxi; fee\";-2").Table?.Rows[0][1]=="Taxi; fee","quoted delimiter preserved");
+        var metadata=Read("Personkonto;001234567890\nValuta;SEK\n"+data).Table;
+        Check(metadata is not null&&metadata.Rows.Length==2,"labelled metadata before header");
+        Check(metadata is not null&&BankTableImport.Project(metadata,map,today).Error is null,"metadata table projects");
+        Check(Read("unrecognized;metadata\n"+data).Table is null,"unknown preamble not discarded");
+        Check(BankTableImport.BankHint("PERSONKONTO example.csv",table)=="Nordea","filename hint only");
+        Check(BankTableImport.BankHint("PERSONKONTO Swedbank.csv",table) is null,"conflicting hints remain unknown");
+        Check(BankTableImport.BankHint("statement.csv",table) is null,"structure alone not a bank hint");
         var accountCsv="Date;Text;Amount;Bank;Kontonummer;Valuta\n2026-11-02;Taxi;-20;Example Bank;001234567890;SEK\n2026-11-03;Taxi;30;Example Bank;001234567890;SEK";
         var withIdentity=Read(accountCsv).Table!;var im=BankTableImport.Suggest(withIdentity)!;var org=Guid.NewGuid();
         var key=BankTableImport.VerifiedIdentityKey(withIdentity,im,org);
