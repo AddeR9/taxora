@@ -11,6 +11,7 @@ const base='/api/admin/bank-intake';
 const empty:Mapping={date:-1,description:-1,amount:-1,balance:null,dateFormat:'yyyy-MM-dd',decimalMark:',',source:null,account:null,currency:null};
 export function BankIntakeWorkbench(){
   const [items,setItems]=useState<Entry[]>([]);const [total,setTotal]=useState(0);
+  const [queueLoaded,setQueueLoaded]=useState(false);const [queueError,setQueueError]=useState('');const [formatError,setFormatError]=useState('');
   const [formats,setFormats]=useState<Format[]>([]);
   const [detail,setDetail]=useState<Detail|null>(null);const [map,setMap]=useState<Mapping>(empty);
   const [institute,setInstitute]=useState('');
@@ -19,8 +20,10 @@ export function BankIntakeWorkbench(){
   const [busy,setBusy]=useState(false);const [error,setError]=useState('');const [message,setMessage]=useState('');
   const [view,setView]=useState<'queue'|'formats'>('queue');
   const reload=async()=>{
-    const [queue,registry]=await Promise.all([intakeRequest<{items:Entry[];total:number}>(base),intakeRequest<Format[]>('/api/admin/bank-formats')]);
-    setItems(queue.items);setTotal(queue.total);setFormats(registry);
+    await Promise.all([
+      intakeRequest<{items:Entry[];total:number}>(base).then(queue=>{setItems(queue.items);setTotal(queue.total);setQueueLoaded(true);setQueueError('');}).catch(()=>{setQueueLoaded(false);setQueueError('Importkön kunde inte hämtas. Försök igen.');}),
+      intakeRequest<Format[]>('/api/admin/bank-formats').then(registry=>{setFormats(registry);setFormatError('');}).catch(()=>setFormatError('Mallhistoriken kunde inte hämtas. Försök igen.'))
+    ]);
   };
   useEffect(()=>{void reload().catch(e=>setError(e.message));},[]);
   const action=async(fn:()=>Promise<void>)=>{if(busy)return;setBusy(true);setError('');setMessage('');try{await fn();}catch(e){setError(e instanceof Error?e.message:'Åtgärden misslyckades.');}finally{setBusy(false);}};
@@ -44,14 +47,15 @@ export function BankIntakeWorkbench(){
   const money=(n:number)=>n.toLocaleString('sv-SE',{style:'currency',currency:'SEK'});
   return <section className="taxora-admin-panel">
     <div className="taxora-admin-work-filters">
-      <button type="button" aria-pressed={view==='queue'} onClick={()=>{setView('queue');setDetail(null);}}>Underlag att kontrollera ({total})</button>
+      <button type="button" aria-pressed={view==='queue'} onClick={()=>{setView('queue');setDetail(null);}}>Underlag att kontrollera ({queueLoaded?total:'–'})</button>
       <button type="button" aria-pressed={view==='formats'} onClick={()=>{setView('formats');setDetail(null);}}>Mallhistorik</button>
     </div>
+    {(queueError||formatError)&&<div role="alert"><p>{queueError||formatError}</p><button type="button" disabled={busy} onClick={()=>void action(reload)}>Försök igen</button></div>}
     {error&&<p role="alert" className="taxora-admin-error">{error}</p>}
     {message&&<p role="status">{message}</p>}
     {busy&&<p role="status">Bearbetar …</p>}
     {view==='formats'?<div className="taxora-admin-document-list">
-      {!formats.length&&<p>Inga godkända mallar ännu.</p>}
+      {!formatError&&!formats.length&&<p>Inga godkända mallar ännu.</p>}
       {formats.map(f=>{const latest=Math.max(...formats.filter(x=>x.signature===f.signature).map(x=>x.version));
         return <article key={f.signature+f.version} className="taxora-admin-action-row"><span>{f.instituteHint&&<BankSourceIcon bank={bankFromInstitute(f.instituteHint)}/>}<strong>{f.instituteHint||"Format"} {f.signature.slice(0,12)} · v{f.version}</strong><small>{f.version===latest?(f.enabled?'Aktiv':'Pausad'):'Historik'}</small></span>
           {f.enabled&&<button type="button" disabled={busy} onClick={()=>revise(f,f.version===latest?null:f.version)}>{f.version===latest?'Pausa':'Återställ som ny version'}</button>}</article>;})}
@@ -80,7 +84,7 @@ export function BankIntakeWorkbench(){
         </section>}
       </>}
     </div>:<div className="taxora-admin-document-list">
-      {!items.length&&<p>Inga underlag väntar på kontroll.</p>}
+      {queueLoaded&&!items.length&&<p>Inga underlag väntar på kontroll.</p>}
       {items.map(item=><button type="button" className="taxora-admin-document-row" disabled={busy} key={item.id} onClick={()=>open(item.id)}><span className="taxora-admin-document-icon" aria-hidden="true">▤</span><span className="taxora-admin-document-identity"><strong>{item.fileName}</strong><small>{item.organization}</small></span><span>Granska ›</span></button>)}
       {total>items.length&&<p>Visar de {items.length} äldsta ärendena.</p>}
     </div>}
