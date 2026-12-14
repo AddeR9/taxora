@@ -2,15 +2,16 @@ import { useEffect,useState } from 'react';
 import { intakeRequest } from '@/features/bank/bankIntakeApi';
 type Mapping={date:number;description:number;amount:number;balance:number|null;dateFormat:string;decimalMark:string;source:number|null;account:number|null;currency:number|null};
 type Entry={id:string;fileName:string;organization:string;createdAt:string};
-type Detail={id:string;fileName:string;revision:string;headers:string[]|null;signature:string|null;error:string|null;bankHint?:string|null;version:number;approved:boolean;aiEnabled:boolean;proposal:Mapping|null;accounts:{id:string;label:string;kind:string}[]};
+type Detail={id:string;fileName:string;revision:string;headers:string[]|null;signature:string|null;error:string|null;bankHint?:string|null;learnedInstitute?:string|null;institutes:string[];version:number;approved:boolean;aiEnabled:boolean;proposal:Mapping|null;accounts:{id:string;label:string;kind:string}[]};
 type Preview={start:string;end:string;count:number;debit:number;credit:number;previewHash:string;canBind:boolean;sample:{bookingDate:string;description:string;amount:number}[]};
-type Format={signature:string;version:number;enabled:boolean;createdAt:string};
+type Format={instituteHint?:string|null;signature:string;version:number;enabled:boolean;createdAt:string};
 const base='/api/admin/bank-intake';
 const empty:Mapping={date:-1,description:-1,amount:-1,balance:null,dateFormat:'yyyy-MM-dd',decimalMark:',',source:null,account:null,currency:null};
 export function BankIntakeWorkbench(){
   const [items,setItems]=useState<Entry[]>([]);const [total,setTotal]=useState(0);
   const [formats,setFormats]=useState<Format[]>([]);
   const [detail,setDetail]=useState<Detail|null>(null);const [map,setMap]=useState<Mapping>(empty);
+  const [institute,setInstitute]=useState('');
   const [account,setAccount]=useState('');const [reason,setReason]=useState('');const [confirmed,setConfirmed]=useState(false);
   const [preview,setPreview]=useState<Preview|null>(null);const [bindAccount,setBindAccount]=useState(false);
   const [busy,setBusy]=useState(false);const [error,setError]=useState('');const [message,setMessage]=useState('');
@@ -22,7 +23,7 @@ export function BankIntakeWorkbench(){
   useEffect(()=>{void reload().catch(e=>setError(e.message));},[]);
   const action=async(fn:()=>Promise<void>)=>{if(busy)return;setBusy(true);setError('');setMessage('');try{await fn();}catch(e){setError(e instanceof Error?e.message:'Åtgärden misslyckades.');}finally{setBusy(false);}};
   const open=(id:string)=>void action(async()=>{
-    const row=await intakeRequest<Detail>(base+'/'+id);setDetail(row);setMap(row.proposal??empty);
+    const row=await intakeRequest<Detail>(base+'/'+id);setDetail(row);setMap(row.proposal??empty);setInstitute('');
     setPreview(null);setConfirmed(false);setBindAccount(false);setReason('');setAccount('');
   });
   const edit=(change:Partial<Mapping>)=>{setMap(old=>({...old,...change}));setPreview(null);setConfirmed(false);setBindAccount(false);};
@@ -30,7 +31,7 @@ export function BankIntakeWorkbench(){
   const validate=()=>void action(async()=>{if(!detail)return;setPreview(null);setConfirmed(false);setPreview(await intakeRequest<Preview>(base+'/'+detail.id+'/preview','POST',{revision:detail.revision,mapping:map}));});
   const resolve=()=>void action(async()=>{if(!detail||!preview||!confirmed||!account||!reason.trim())return;
     const result=await intakeRequest<{message:string}>(base+'/'+detail.id+'/resolve','POST',{revision:detail.revision,mapping:map,accountId:account,
-      expectedVersion:detail.version,previewHash:preview.previewHash,reason:reason.trim(),confirmed,bindAccount});
+      expectedVersion:detail.version,previewHash:preview.previewHash,reason:reason.trim(),confirmed,bindAccount,instituteHint:institute||null});
     setDetail(null);setPreview(null);setMessage(result.message);await reload();
   });
   const revise=(f:Format,restoreVersion:number|null)=>void action(async()=>{
@@ -50,13 +51,15 @@ export function BankIntakeWorkbench(){
     {view==='formats'?<div className="taxora-admin-document-list">
       {!formats.length&&<p>Inga godkända mallar ännu.</p>}
       {formats.map(f=>{const latest=Math.max(...formats.filter(x=>x.signature===f.signature).map(x=>x.version));
-        return <article key={f.signature+f.version} className="taxora-admin-action-row"><span><strong>Format {f.signature.slice(0,12)} · v{f.version}</strong><small>{f.version===latest?(f.enabled?'Aktiv':'Pausad'):'Historik'}</small></span>
+        return <article key={f.signature+f.version} className="taxora-admin-action-row"><span><strong>{f.instituteHint||"Format"} {f.signature.slice(0,12)} · v{f.version}</strong><small>{f.version===latest?(f.enabled?'Aktiv':'Pausad'):'Historik'}</small></span>
           {f.enabled&&<button type="button" disabled={busy} onClick={()=>revise(f,f.version===latest?null:f.version)}>{f.version===latest?'Pausa':'Återställ som ny version'}</button>}</article>;})}
     </div>:detail?<div className="support-card">
       <button type="button" disabled={busy} onClick={()=>{setDetail(null);setPreview(null);}}>Tillbaka till kön</button>
       <h2>{detail.fileName}</h2><a href={base+'/'+detail.id+'/original'} download>Ladda ned original</a>
       {detail.bankHint&&<p><strong>Möjlig bank: {detail.bankHint}</strong> · Kontrollera mot originalet. Förslaget verifierar inte kundkontot.</p>}
+      {detail.learnedInstitute&&<p>Tidigare granskat format: {detail.learnedInstitute}. Samma filstruktur kan användas av flera banker.</p>}
       {!detail.headers?<p>Filstrukturen kunde inte läsas säkert. Originalet ligger kvar i kön för vidare kontroll.</p>:<>
+        <label>Bank / institut (valfritt, verifiera mot originalet)<select disabled={busy} value={institute} onChange={e=>{setInstitute(e.target.value);setConfirmed(false);}}><option value="">Ingen gemensam bankledtråd</option>{detail.institutes.map(n=><option key={n} value={n}>{n}</option>)}</select></label>
         <p>{detail.approved?'Tidigare godkänd importmall':'Föreslagen kolumnmappning'} · Kontrollera mot originalet.</p>
         {detail.aiEnabled&&!detail.approved&&<button type="button" disabled={busy} onClick={suggest}>Föreslå med AI</button>}
         <div className="support-fields">{([['date','Bokföringsdatum'],['description','Beskrivning'],['amount','Signerat belopp'],['balance','Saldo (valfritt)'],['source','Bank (uttryckligt fält)'],['account','Fullständigt konto (uttryckligt fält)'],['currency','Valuta (uttryckligt fält)']] as const).map(([field,label])=><label key={field}>{label}<select disabled={busy} value={map[field]??-1} onChange={e=>edit({[field]:['balance','source','account','currency'].includes(field)&&Number(e.target.value)<0?null:Number(e.target.value)})}><option value={-1}>{['balance','source','account','currency'].includes(field)?'Saknas':'Välj kolumn'}</option>{detail.headers!.map((h,i)=><option value={i} key={i}>{h}</option>)}</select></label>)}
