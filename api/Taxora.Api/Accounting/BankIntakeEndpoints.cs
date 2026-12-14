@@ -96,8 +96,8 @@ public static class BankIntakeEndpoints
 
     // One writer for both admin and automatic paths. Caller owns the serializable
     // transaction; no mutations occur on overlap/account conflict.
-    private sealed record Published(Guid BatchId,bool Duplicate);
-    private static async Task<Published?> Publish(TaxoraDb db,CaseRow row,Guid account,Guid actor,
+    internal sealed record Published(Guid BatchId,bool Duplicate);
+    internal static async Task<Published?> Publish(TaxoraDb db,CaseRow row,Guid account,Guid actor,
         BankTable table,BankTableProjection p,int version,string reason,bool notify,CancellationToken ct)
     {
         var today=Today();var start=p.Start!.Value;var end=p.End!.Value;

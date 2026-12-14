@@ -6,6 +6,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="ExpenseValidationChecks" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../Taxora.Domain/Taxora.Domain.csproj" />
     <ProjectReference Include="../Taxora.Application/Taxora.Application.csproj" />
     <ProjectReference Include="../Taxora.Infrastructure/Taxora.Infrastructure.csproj" />

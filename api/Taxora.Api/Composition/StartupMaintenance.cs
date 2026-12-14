@@ -7,7 +7,7 @@ namespace Taxora.Api.Composition;
 
 internal static class StartupMaintenance
 {
-    internal enum Mode { Normal, Migrate, ArchiveCheck, ArchiveApply, ArchiveInventory, MigrationInventory, StagingAccountingMigrate, StagingTaxiIncomeMigrate, StagingTaxiJournalMigrate, AccountingPilotInventory }
+    internal enum Mode { Normal, Migrate, ArchiveCheck, ArchiveApply, ArchiveInventory, MigrationInventory, StagingAccountingMigrate, StagingTaxiIncomeMigrate, StagingTaxiJournalMigrate, StagingBankIntakeMigrate, AccountingPilotInventory }
 
     internal static Mode ParseMode(string[] args)
     {
@@ -17,19 +17,20 @@ internal static class StartupMaintenance
         var stagingAccountingMigrate = args.Contains("--staging-accounting-migrate", StringComparer.Ordinal);
         var stagingTaxiIncomeMigrate = args.Contains("--staging-taxi-income-migrate", StringComparer.Ordinal);
         var stagingTaxiJournalMigrate = args.Contains("--staging-taxi-journal-migrate", StringComparer.Ordinal);
+        var stagingBankIntakeMigrate = args.Contains("--staging-bank-intake-migrate", StringComparer.Ordinal);
         var archiveCheck = args.Contains("--archive-check", StringComparer.Ordinal);
         var archiveApply = args.Contains("--archive-apply", StringComparer.Ordinal);
         var archiveInventory = args.Contains("--archive-inventory", StringComparer.Ordinal);
-        if ((migrateOnly ? 1 : 0) + (archiveCheck ? 1 : 0) + (archiveApply ? 1 : 0) + (archiveInventory ? 1 : 0) + (migrationInventory ? 1 : 0) + (stagingAccountingMigrate ? 1 : 0) + (stagingTaxiIncomeMigrate ? 1 : 0) + (stagingTaxiJournalMigrate ? 1 : 0) + (pilotInventory ? 1 : 0) > 1)
+        if ((migrateOnly ? 1 : 0) + (archiveCheck ? 1 : 0) + (archiveApply ? 1 : 0) + (archiveInventory ? 1 : 0) + (migrationInventory ? 1 : 0) + (stagingAccountingMigrate ? 1 : 0) + (stagingTaxiIncomeMigrate ? 1 : 0) + (stagingTaxiJournalMigrate ? 1 : 0) + (pilotInventory ? 1 : 0) + (stagingBankIntakeMigrate ? 1 : 0) > 1)
             throw new InvalidOperationException("Choose exactly one maintenance mode.");
-        return pilotInventory ? Mode.AccountingPilotInventory : migrationInventory ? Mode.MigrationInventory : stagingAccountingMigrate ? Mode.StagingAccountingMigrate : stagingTaxiIncomeMigrate ? Mode.StagingTaxiIncomeMigrate : stagingTaxiJournalMigrate ? Mode.StagingTaxiJournalMigrate : migrateOnly ? Mode.Migrate : archiveCheck ? Mode.ArchiveCheck :
+        return stagingBankIntakeMigrate ? Mode.StagingBankIntakeMigrate : pilotInventory ? Mode.AccountingPilotInventory : migrationInventory ? Mode.MigrationInventory : stagingAccountingMigrate ? Mode.StagingAccountingMigrate : stagingTaxiIncomeMigrate ? Mode.StagingTaxiIncomeMigrate : stagingTaxiJournalMigrate ? Mode.StagingTaxiJournalMigrate : migrateOnly ? Mode.Migrate : archiveCheck ? Mode.ArchiveCheck :
             archiveApply ? Mode.ArchiveApply : archiveInventory ? Mode.ArchiveInventory : Mode.Normal;
     }
 
     internal static WebApplicationBuilder CreateBuilder(string[] args, Mode mode)
     {
         var builder = WebApplication.CreateBuilder(args.Where(a =>
-            a is not ("--migrate-only" or "--archive-check" or "--archive-apply" or "--archive-inventory" or "--migration-inventory" or "--staging-accounting-migrate" or "--staging-taxi-income-migrate" or "--staging-taxi-journal-migrate" or "--accounting-pilot-inventory")).ToArray());
+            a is not ("--migrate-only" or "--archive-check" or "--archive-apply" or "--archive-inventory" or "--migration-inventory" or "--staging-accounting-migrate" or "--staging-taxi-income-migrate" or "--staging-taxi-journal-migrate" or "--accounting-pilot-inventory" or "--staging-bank-intake-migrate")).ToArray());
 
         // Read the platform port directly, without shell expansion of the Docker command.
         // Explicit --urls / ASPNETCORE_URLS remain authoritative for local and test runs.
@@ -52,7 +53,7 @@ internal static class StartupMaintenance
             await AccountingPilotInventory.RunAsync(builder);
             return;
         }
-        if (mode is Mode.MigrationInventory or Mode.StagingAccountingMigrate or Mode.StagingTaxiIncomeMigrate or Mode.StagingTaxiJournalMigrate)
+        if (mode is Mode.MigrationInventory or Mode.StagingAccountingMigrate or Mode.StagingTaxiIncomeMigrate or Mode.StagingTaxiJournalMigrate or Mode.StagingBankIntakeMigrate)
         {
             var target = builder.Configuration.GetConnectionString("TaxoraDb")
                 ?? throw new InvalidOperationException("Migration database connection missing.");
@@ -105,6 +106,28 @@ internal static class StartupMaintenance
                 if (!merchantSchema) throw new InvalidOperationException("Historical merchant schema differs from preserved migration.");
             }
             if (mode == Mode.MigrationInventory) return;
+            if (mode == Mode.StagingBankIntakeMigrate)
+            {
+                const string expectedIntake = "20261214150000_BankFormatIntake";
+                if (builder.Configuration["RAILWAY_ENVIRONMENT_ID"] != "77a0b6e9-011c-45c5-8ece-41a4e8c7c2fe" ||
+                    builder.Configuration["BankIntake:AllowStagingUpgrade"] != "true" ||
+                    applied.Length != 57 || applied.LastOrDefault() != "20261213220000_TaxiJournalReplacement" ||
+                    !pending.SequenceEqual(new[]{expectedIntake},StringComparer.Ordinal))
+                    throw new InvalidOperationException("Bank intake upgrade refused: environment or expected migration baseline differs.");
+                await db.Database.MigrateAsync(expectedIntake);
+                var afterIntake = (await db.Database.GetAppliedMigrationsAsync()).OrderBy(id=>id,StringComparer.Ordinal).ToArray();
+                if (!afterIntake.SequenceEqual(known,StringComparer.Ordinal) || (await db.Database.GetPendingMigrationsAsync()).Any())
+                    throw new InvalidOperationException("Bank intake migration history verification failed.");
+                var empty = await db.Database.SqlQueryRaw<bool>("""
+                    SELECT (NOT EXISTS (SELECT 1 FROM "BankIntakeCases")
+                        AND NOT EXISTS (SELECT 1 FROM "BankImportFormatVersions")
+                        AND NOT EXISTS (SELECT 1 FROM "BankIntakeAccountBindings")
+                        AND NOT EXISTS (SELECT 1 FROM "ReviewCompletionPush")) AS "Value"
+                    """).SingleAsync();
+                if(!empty)throw new InvalidOperationException("Unexpected records after intake schema upgrade.");
+                Console.WriteLine("BANK_INTAKE_STAGING_UPGRADE_COMPLETE applied=58 pending_after=0");
+                return;
+            }
             if (mode == Mode.StagingTaxiJournalMigrate)
             {
                 // Independent staging-only opt-in for the three new journal migrations.
