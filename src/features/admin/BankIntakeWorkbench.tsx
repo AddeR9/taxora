@@ -33,6 +33,10 @@ export function BankIntakeWorkbench(){
     const row=await intakeRequest<Detail>(base+'/'+id+(params.size?'?'+params.toString():''));
     setDetail(row);setMap(row.proposal??empty);setInstitute(row.selectedInstitute??'');
     setPreview(null);setConfirmed(false);setFormatConfirmed(false);setBindAccount(false);setReason('');setAccount('');
+    if(row.approved&&row.proposal&&row.signature){
+      try{setPreview(await intakeRequest<Preview>(base+'/'+row.id+'/preview','POST',{revision:row.revision,mapping:row.proposal,signature:row.signature}));}
+      catch{setMessage('Den godkända mallen kunde inte validera detta underlag. Kontrollera avvikelsen.');}
+    }
     return row;
   };
   const propose=async(row:Detail)=>{
@@ -57,7 +61,7 @@ export function BankIntakeWorkbench(){
   const replay=()=>void action(async()=>{const r=await replayPending();setMessage(`${r.checkedCount} underlag kontrollerade, ${r.imported} importerade automatiskt, ${r.conflicts} samtidiga konflikter.`);});
   const learn=()=>void action(async()=>{if(!detail||!preview||!formatConfirmed)return;
     const result=await intakeRequest<{version:number;message:string}>(base+'/'+detail.id+'/learn','POST',{revision:detail.revision,mapping:map,accountId:'00000000-0000-0000-0000-000000000000',expectedVersion:detail.version,previewHash:preview.previewHash,confirmed:true,instituteHint:institute||null,signature:detail.signature});
-    setDetail({...detail,version:result.version,approved:true,learnedInstitute:institute||null});setMessage(result.message);setFormatConfirmed(false);await reload();
+    setDetail({...detail,version:result.version,approved:true,proposal:map,learnedInstitute:institute||null});setMessage(result.message);setFormatConfirmed(false);await reload();
     try{const r=await replayPending();if(r.imported){setDetail(null);setPreview(null);setMessage(result.message+' '+r.imported+' väntande underlag importerades automatiskt.');}}catch{setMessage(result.message+' Återbearbetningen kunde inte slutföras. Använd Kontrollera väntande underlag igen.');}
   });
   const resolve=()=>void action(async()=>{if(!detail||!preview||!confirmed||!account||!reason.trim())return;
@@ -71,6 +75,7 @@ export function BankIntakeWorkbench(){
     await intakeRequest('/api/admin/bank-formats/'+f.signature+'/revision','POST',{expectedVersion:current,restoreVersion});await reload();
     setMessage(restoreVersion===null?'Importmallen har pausats.':'En ny version med tidigare godkänd mappning har sparats.');
   });
+  const unchangedApproved=Boolean(detail?.approved&&detail.proposal&&JSON.stringify(detail.proposal)===JSON.stringify(map));
   const money=(n:number)=>n.toLocaleString('sv-SE',{style:'currency',currency:'SEK'});
   return <section className="taxora-admin-panel">
     <div className="taxora-admin-work-filters">
@@ -104,15 +109,16 @@ export function BankIntakeWorkbench(){
         <button type="button" disabled={busy||[map.date,map.description,map.amount].some(i=>i<0)} onClick={validate}>Validera hela filen</button>
         {preview&&<section className="support-card"><h3>Förhandsgranskning</h3><p>{preview.count} transaktioner · {preview.start} – {preview.end} (observerat datumintervall)</p><p>Ut: {money(preview.debit)} · In: {money(preview.credit)}</p>
           <div className="taxora-admin-scroll"><table><thead><tr><th>Datum</th><th>Text</th><th>Belopp</th></tr></thead><tbody>{preview.sample.map((row,i)=><tr key={i}><td>{row.bookingDate}</td><td>{row.description}</td><td>{money(row.amount)}</td></tr>)}</tbody></table></div>
-          <label><input type="checkbox" checked={formatConfirmed} disabled={busy} onChange={e=>setFormatConfirmed(e.target.checked)}/> Jag har kontrollerat SEK, samtliga rader, datum och beloppstecken mot originalet. Formatet kan återanvändas globalt.</label>
-          <button type="button" disabled={busy||!formatConfirmed} onClick={learn}>Spara gemensam importmall</button>
+          {!unchangedApproved&&<><label><input type="checkbox" checked={formatConfirmed} disabled={busy} onChange={e=>setFormatConfirmed(e.target.checked)}/> Jag har kontrollerat SEK, samtliga rader, datum och beloppstecken mot originalet. Formatet kan återanvändas globalt.</label>
+          <button type="button" disabled={busy||!formatConfirmed} onClick={learn}>Spara gemensam importmall</button></>}
+          {unchangedApproved&&<p role="status">Godkänd bankmall återanvänds. Ingen ny formatgranskning behövs.</p>}
           <h3>Importera till kundkonto</h3>
           <label>Verifierat kundkonto<select disabled={busy} value={account} onChange={e=>{setAccount(e.target.value);setConfirmed(false);}}><option value="">Välj verifierat konto</option>{detail.accounts.map(a=><option value={a.id} key={a.id}>{a.label} · {a.kind}</option>)}</select></label>
           {!detail.accounts.length&&<p>Inget befintligt konto. Kontot måste först identifieras med företagaren.</p>}
           <label>Underlag för beslut (utan kontonummer)<input disabled={busy} maxLength={500} value={reason} onChange={e=>{setReason(e.target.value);setConfirmed(false);}}/></label>
           <label><input type="checkbox" checked={confirmed} disabled={busy} onChange={e=>setConfirmed(e.target.checked)}/> Jag har kontrollerat att detta är ett kontoutdrag i SEK, att kontot, datum, alla rader, beloppstecken och eventuellt saldo stämmer mot originalet. Mappningen får återanvändas globalt.</label>
           {preview.canBind&&<label><input type="checkbox" checked={bindAccount} disabled={busy} onChange={e=>{setBindAccount(e.target.checked);setConfirmed(false);}}/> Återanvänd verifierad kontoidentitet för framtida filer från samma konto (endast denna organisation).</label>}
-          <button type="button" disabled={busy||!confirmed||!account||!reason.trim()} onClick={resolve}>Godkänn mall och importera</button>
+          <button type="button" disabled={busy||!confirmed||!account||!reason.trim()} onClick={resolve}>{unchangedApproved?'Importera till verifierat konto':'Godkänn mall och importera'}</button>
         </section>}
       </>}
     </div>:<div className="taxora-admin-document-list">
