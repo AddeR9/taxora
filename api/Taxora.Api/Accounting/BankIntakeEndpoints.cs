@@ -35,6 +35,8 @@ public static class BankIntakeEndpoints
     {
         public Guid Id {get;set;}
         public string FileName {get;set;}="";
+        public string Extension {get;set;}="";
+        public Guid Revision {get;set;}
         public DateTimeOffset CreatedAt {get;set;}
         public DateTimeOffset? ResolvedAt {get;set;}
     }
@@ -57,6 +59,7 @@ public static class BankIntakeEndpoints
         public DateTimeOffset CreatedAt {get;set;}
     }
     public sealed record PreviewInput(Guid Revision,BankTableMapping? Mapping);
+    public sealed record WithdrawInput(Guid Revision);
     public sealed record ResolveInput(Guid Revision,BankTableMapping? Mapping,Guid AccountId,int ExpectedVersion,
         string? PreviewHash,string? Reason,bool Confirmed,bool BindAccount=false);
     public sealed record FormatInput(int ExpectedVersion,int? RestoreVersion);
@@ -71,7 +74,7 @@ public static class BankIntakeEndpoints
     }
     private static Task<CaseRow?> Case(TaxoraDb db,Guid id,CancellationToken ct)=>db.Database.SqlQuery<CaseRow>($"""
         SELECT "Id","OrganizationId","UploadedBy","FileName","Extension","Sha256","Original","Revision","CreatedAt","BatchId","ResolvedAt"
-        FROM "BankIntakeCases" WHERE "Id"={id}
+        FROM "BankIntakeCases" WHERE "Id"={id} AND "WithdrawnAt" IS NULL
         """).SingleOrDefaultAsync(ct);
     private static Task<FormatRow?> Latest(TaxoraDb db,string signature,CancellationToken ct)=>db.Database.SqlQuery<FormatRow>($"""
         SELECT "Signature","Version","MappingJson","Enabled","CreatedAt" FROM "BankImportFormatVersions"
@@ -127,7 +130,7 @@ public static class BankIntakeEndpoints
         var changed=await db.Database.ExecuteSqlInterpolatedAsync($"""
             UPDATE "BankIntakeCases" SET "BatchId"={batchId},"ResolvedAt"={now},"ResolvedBy"={actor},
                 "FormatSignature"={table.Signature},"FormatVersion"={version},"ResolutionReason"={reason},"Revision"={Guid.NewGuid()}
-            WHERE "Id"={row.Id} AND "Revision"={row.Revision} AND "ResolvedAt" IS NULL
+            WHERE "Id"={row.Id} AND "Revision"={row.Revision} AND "ResolvedAt" IS NULL AND "WithdrawnAt" IS NULL
             """,ct);
         if(changed!=1)throw new DBConcurrencyException("Intake revision changed");
         if(notify)
@@ -146,14 +149,14 @@ public static class BankIntakeEndpoints
             if(Actor(http) is not Guid user || await Organization(db,user,ct) is not Guid org)return Results.Forbid();
             if(!Enabled(http))return Results.Ok(new{enabled=false,pending=0,resolved=0,items=Array.Empty<object>()});
             // Count all pending cases, independent of the recent list limit.
-            var pending=await db.Database.SqlQuery<int>($"""SELECT count(*)::int AS "Value" FROM "BankIntakeCases" WHERE "OrganizationId"={org} AND "ResolvedAt" IS NULL""").SingleAsync(ct);
+            var pending=await db.Database.SqlQuery<int>($"""SELECT count(*)::int AS "Value" FROM "BankIntakeCases" WHERE "OrganizationId"={org} AND "ResolvedAt" IS NULL AND "WithdrawnAt" IS NULL""").SingleAsync(ct);
             var items=await db.Database.SqlQuery<CaseSummary>($"""
-                SELECT "Id","FileName","CreatedAt","ResolvedAt" FROM "BankIntakeCases"
-                WHERE "OrganizationId"={org} ORDER BY "CreatedAt" DESC,"Id" LIMIT 100
+                SELECT "Id","FileName","Extension","Revision","CreatedAt","ResolvedAt" FROM "BankIntakeCases"
+                WHERE "OrganizationId"={org} AND "WithdrawnAt" IS NULL ORDER BY "CreatedAt" DESC,"Id" LIMIT 100
                 """).ToListAsync(ct);
             // Do not expose filename/account details in the customer's status feed.
             var resolved=await db.Database.SqlQuery<int>($"""SELECT count(*)::int AS "Value" FROM "BankIntakeCases" WHERE "OrganizationId"={org} AND "ResolvedAt" IS NOT NULL""").SingleAsync(ct);
-            return Results.Ok(new{enabled=true,pending,resolved,items=items.Select(i=>new{i.Id,i.CreatedAt,i.ResolvedAt})});
+            return Results.Ok(new{enabled=true,pending,resolved,items=items.Select(i=>new{i.Id,i.Extension,i.Revision,i.CreatedAt,i.ResolvedAt})});
         });
         group.MapPost("",async(HttpContext http,IAntiforgery csrf,TaxoraDb db,CancellationToken ct)=>{
             http.Response.Headers.CacheControl="no-store, private";
@@ -177,9 +180,9 @@ public static class BankIntakeEndpoints
             {
                 await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
                 if(await Organization(db,user,ct)!=org)return Results.Forbid();
-                var existing=await db.Database.SqlQuery<Guid>($"""SELECT "Id" AS "Value" FROM "BankIntakeCases" WHERE "OrganizationId"={org} AND "Sha256"={sha}""").SingleOrDefaultAsync(ct);
+                var existing=await db.Database.SqlQuery<Guid>($"""SELECT "Id" AS "Value" FROM "BankIntakeCases" WHERE "OrganizationId"={org} AND "Sha256"={sha} AND "WithdrawnAt" IS NULL""").SingleOrDefaultAsync(ct);
                 if(existing!=Guid.Empty){await tx.CommitAsync(ct);return Results.Ok(new{id=existing,alreadyPresent=true});}
-                var count=await db.Database.SqlQuery<int>($"""SELECT count(*)::int AS "Value" FROM "BankIntakeCases" WHERE "OrganizationId"={org} AND "ResolvedAt" IS NULL""").SingleAsync(ct);
+                var count=await db.Database.SqlQuery<int>($"""SELECT count(*)::int AS "Value" FROM "BankIntakeCases" WHERE "OrganizationId"={org} AND "ResolvedAt" IS NULL AND "WithdrawnAt" IS NULL""").SingleAsync(ct);
                 if(count>=100)return Results.Conflict(new{message="Du har redan flera underlag under kontroll. Kontakta support."});
                 await db.Database.ExecuteSqlInterpolatedAsync($"""
                     INSERT INTO "BankIntakeCases" ("Id","OrganizationId","UploadedBy","FileName","Extension","Sha256","Original","Revision","CreatedAt")
@@ -214,6 +217,19 @@ public static class BankIntakeEndpoints
                  e is DbUpdateException {InnerException:PostgresException {SqlState:"23505" or "40001" or "40P01"}})
             {return Results.Conflict(new{message="En samtidig uppladdning ändrade uppgifterna. Försök igen."});}
         }).RequireRateLimiting("profile-update").WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(3_000_000));
+        group.MapPost("/{id:guid}/withdraw",async(Guid id,WithdrawInput input,HttpContext http,IAntiforgery csrf,TaxoraDb db,CancellationToken ct)=>{
+            if(Actor(http) is not Guid user||await Organization(db,user,ct) is not Guid org)return Results.Forbid();
+            if(!Enabled(http))return Results.NotFound();
+            if(!await csrf.IsRequestValidAsync(http)||input.Revision==Guid.Empty)return Results.BadRequest();
+            var changed=await db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE "BankIntakeCases" SET "WithdrawnAt"={DateTimeOffset.UtcNow},"WithdrawnBy"={user},"Revision"={Guid.NewGuid()}
+                WHERE "Id"={id} AND "OrganizationId"={org} AND "Revision"={input.Revision}
+                  AND "ResolvedAt" IS NULL AND "WithdrawnAt" IS NULL
+                  AND EXISTS (SELECT 1 FROM "OrganizationMembers" m WHERE m."OrganizationId"={org} AND m."UserId"={user}
+                    AND m."Role" IN ('owner','admin'))
+                """,ct);
+            return changed==1?Results.Ok(new{withdrawn=true}):Results.Conflict(new{message="Underlaget har ändrats eller redan importerats."});
+        }).RequireRateLimiting("profile-update");
         group.MapGet("/{id:guid}/original",async(Guid id,HttpContext http,TaxoraDb db,CancellationToken ct)=>{
             http.Response.Headers.CacheControl="no-store, private";
             if(Actor(http) is not Guid user||await Organization(db,user,ct) is not Guid org)return Results.Forbid();
@@ -239,9 +255,9 @@ public static class BankIntakeEndpoints
             var items=await db.Database.SqlQuery<AdminSummary>($"""
                 SELECT c."Id",c."FileName",c."CreatedAt",o."DisplayName" AS "Organization"
                 FROM "BankIntakeCases" c JOIN "Organizations" o ON o."Id"=c."OrganizationId"
-                WHERE c."ResolvedAt" IS NULL ORDER BY c."CreatedAt",c."Id" LIMIT 100
+                WHERE c."ResolvedAt" IS NULL AND c."WithdrawnAt" IS NULL ORDER BY c."CreatedAt",c."Id" LIMIT 100
                 """).ToListAsync(ct);
-            var total=await db.Database.SqlQuery<int>($"""SELECT count(*)::int AS "Value" FROM "BankIntakeCases" WHERE "ResolvedAt" IS NULL""").SingleAsync(ct);
+            var total=await db.Database.SqlQuery<int>($"""SELECT count(*)::int AS "Value" FROM "BankIntakeCases" WHERE "ResolvedAt" IS NULL AND "WithdrawnAt" IS NULL""").SingleAsync(ct);
             return Results.Ok(new{items,total});
         });
         group.MapGet("/bank-intake/{id:guid}",async(Guid id,TaxoraDb db,IConfiguration config,IHttpClientFactory clients,CancellationToken ct)=>{

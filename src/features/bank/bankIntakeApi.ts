@@ -1,4 +1,5 @@
-export type BankIntakeStatus={enabled:boolean;pending:number;resolved:number;items:{id:string;createdAt:string;resolvedAt:string|null}[]};
+export type BankIntakeItem={id:string;extension:string;revision:string;createdAt:string;resolvedAt:string|null};
+export type BankIntakeStatus={enabled:boolean;pending:number;resolved:number;items:BankIntakeItem[]};
 export type BankIntakeReceipt={id:string;alreadyPresent:boolean;imported?:boolean;duplicate?:boolean};
 export async function intakeRequest<T>(path:string,method='GET',body?:unknown):Promise<T>{
   const headers:Record<string,string>={};
@@ -18,5 +19,6 @@ export async function intakeRequest<T>(path:string,method='GET',body?:unknown):P
 }
 export const bankIntake={
   status:()=>intakeRequest<BankIntakeStatus>('/api/bank-intake'),
+  withdraw:(id:string,revision:string)=>intakeRequest<{withdrawn:boolean}>('/api/bank-intake/'+encodeURIComponent(id)+'/withdraw','POST',{revision}),
   receive:(file:File)=>{const form=new FormData();form.append('file',file);return intakeRequest<BankIntakeReceipt>('/api/bank-intake','POST',form);}
 };

@@ -30,15 +30,18 @@ public sealed class BankFormatIntake : Migration
           "CreatedAt" timestamptz NOT NULL,
           "BatchId" uuid REFERENCES "BankImportBatches"("Id") ON DELETE RESTRICT,
           "ResolvedAt" timestamptz,
+          "WithdrawnAt" timestamptz,
+          "WithdrawnBy" uuid REFERENCES "Users"("Id") ON DELETE RESTRICT,
           "ResolvedBy" uuid REFERENCES "Users"("Id") ON DELETE RESTRICT,
           "FormatSignature" varchar(64) COLLATE "C",
           "FormatVersion" integer,
           "ResolutionReason" varchar(500),
-          UNIQUE ("OrganizationId","Sha256"),
+          CHECK (("WithdrawnAt" IS NULL AND "WithdrawnBy" IS NULL) OR ("WithdrawnAt" IS NOT NULL AND "WithdrawnBy" IS NOT NULL AND "ResolvedAt" IS NULL)),
           FOREIGN KEY ("FormatSignature","FormatVersion") REFERENCES "BankImportFormatVersions"("Signature","Version") ON DELETE RESTRICT,
           CHECK (("BatchId" IS NULL AND "ResolvedAt" IS NULL AND "ResolvedBy" IS NULL AND "FormatSignature" IS NULL AND "FormatVersion" IS NULL AND "ResolutionReason" IS NULL)
             OR ("BatchId" IS NOT NULL AND "ResolvedAt" IS NOT NULL AND "ResolvedBy" IS NOT NULL AND "FormatSignature" IS NOT NULL AND "FormatVersion" IS NOT NULL AND "ResolutionReason" IS NOT NULL))
         );
+        CREATE UNIQUE INDEX "UX_BankIntakeCases_ActiveHash" ON "BankIntakeCases" ("OrganizationId","Sha256") WHERE "WithdrawnAt" IS NULL;
         CREATE TABLE "BankIntakeAccountBindings" (
           "OrganizationId" uuid NOT NULL REFERENCES "Organizations"("Id") ON DELETE RESTRICT,
           "Signature" varchar(64) COLLATE "C" NOT NULL,
@@ -67,7 +70,7 @@ public sealed class BankFormatIntake : Migration
           "HandledAt" timestamptz
         );
         CREATE INDEX "IX_ReviewCompletionPush_Queue" ON "ReviewCompletionPush" ("CreatedAt") WHERE "HandledAt" IS NULL;
-        CREATE INDEX "IX_BankIntakeCases_Queue" ON "BankIntakeCases" ("CreatedAt","Id") WHERE "ResolvedAt" IS NULL;
+        CREATE INDEX "IX_BankIntakeCases_Queue" ON "BankIntakeCases" ("CreatedAt","Id") WHERE "ResolvedAt" IS NULL AND "WithdrawnAt" IS NULL;
         CREATE FUNCTION taxora_bank_format_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN RAISE EXCEPTION 'Format history is immutable' USING ERRCODE='23514'; END; $$;
         CREATE TRIGGER "TR_BankImportFormatVersions_Immutable" BEFORE UPDATE OR DELETE ON "BankImportFormatVersions"
@@ -81,12 +84,13 @@ public sealed class BankFormatIntake : Migration
         CREATE FUNCTION taxora_bank_intake_guard() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
           IF TG_OP='DELETE' OR TG_OP='TRUNCATE' THEN RAISE EXCEPTION 'Intake history is immutable' USING ERRCODE='23514'; END IF;
-          IF OLD."ResolvedAt" IS NOT NULL OR NEW."Id"<>OLD."Id" OR NEW."OrganizationId"<>OLD."OrganizationId"
+          IF OLD."ResolvedAt" IS NOT NULL OR OLD."WithdrawnAt" IS NOT NULL OR NEW."Id"<>OLD."Id" OR NEW."OrganizationId"<>OLD."OrganizationId"
             OR NEW."UploadedBy"<>OLD."UploadedBy" OR NEW."Sha256"<>OLD."Sha256" OR NEW."Original"<>OLD."Original"
             OR NEW."FileName"<>OLD."FileName" OR NEW."Extension"<>OLD."Extension" OR NEW."CreatedAt"<>OLD."CreatedAt"
-            OR NEW."ResolvedAt" IS NULL OR NEW."Revision"=OLD."Revision" THEN
+            OR (NEW."ResolvedAt" IS NULL AND NEW."WithdrawnAt" IS NULL) OR NEW."Revision"=OLD."Revision" THEN
             RAISE EXCEPTION 'Invalid intake resolution' USING ERRCODE='23514';
           END IF;
+          IF NEW."WithdrawnAt" IS NOT NULL THEN RETURN NEW; END IF;
           IF NOT EXISTS (SELECT 1 FROM "BankImportBatches" b JOIN "BankImportAccounts" a ON a."Id"=b."AccountId"
             WHERE b."Id"=NEW."BatchId" AND a."OrganizationId"=NEW."OrganizationId") THEN
             RAISE EXCEPTION 'Intake batch scope mismatch' USING ERRCODE='23514';

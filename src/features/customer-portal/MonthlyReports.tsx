@@ -17,6 +17,7 @@ import type { MonthlyCostSnapshot } from '@/features/documents/costSummary';
 import { DocumentUpload, MonthlyDocuments, isIncomeDocument } from '@/features/documents/AccountingDocuments';
 import type { UploadProgress } from '@/features/documents/uploadFeedback';
 import { bankIntake } from '@/features/bank/bankIntakeApi';
+import type { BankIntakeItem } from '@/features/bank/bankIntakeApi';
 import { BankRequestError } from '@/features/bank/bankApi';
 import type { DraftDocument } from '@/features/documents/AccountingDocuments';
 import { listDocuments, listMonthlyCostSummaries, uploadDocument, saveDocument, correctDocumentCategory, repairVehicleTaxNotice, excludeDocument, restoreDocument, retryIncomeDocument, DocumentRequestError, saveInvoiceAllocation, confirmLoan, confirmLease } from '@/features/documents/accountingDocumentsApi';
@@ -130,6 +131,7 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
   const [pendingBanks,setPendingBanks]=useState<PendingBankUpload[]>([]);
   const [bankRevision,setBankRevision]=useState(0);
   const [intakePending,setIntakePending]=useState(0);
+  const [intakeItems,setIntakeItems]=useState<BankIntakeItem[]>([]);
   const intakeResolved=useRef<number|null>(null);
   const intakeEnabled=useRef<boolean|null>(null);
   const [intakeRefresh,setIntakeRefresh]=useState(0);
@@ -153,7 +155,7 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
         const status=await bankIntake.status();
         if(!active||locked.current||generation!==revision.current)return;
         intakeEnabled.current=status.enabled;
-        setIntakePending(status.pending);
+        setIntakePending(status.pending);setIntakeItems(status.items.filter(x=>!x.resolvedAt));
         if(intakeResolved.current!==null&&status.resolved!==intakeResolved.current)setBankRevision(n=>n+1);
         intakeResolved.current=status.resolved;
       }catch{/* an unavailable read never asserts receipt */}
@@ -420,6 +422,15 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
       <button type="button" className="taxora-doc-link" aria-label="Stäng meddelande" onClick={()=>{setRemovedDocument(null);setDocumentActionNotice('');}}>Stäng</button>
     </div>}
     <DocumentUpload documents={documents} onAdd={addDocuments} onUpdate={updateDocument} onRemove={removeDocument} onRetry={retryDocument} months={documentMonths} busy={busy} error={error} uploadNotice={uploadNotice} uploadProgress={uploadProgress} pendingBankCount={pendingBanks.length} intakePending={intakePending} onReload={reloadDocuments} uploadRequest={uploadRequest}/>
+    {intakeItems.length>0&&<details className="taxora-doc-message"><summary>Underlag under kontroll</summary>
+      {intakeItems.map(item=><div key={item.id} className="taxora-doc-review-row">
+        <small>{item.extension.slice(1).toUpperCase()} · {new Date(item.createdAt).toLocaleString('sv-SE')}</small>
+        <a href={'/api/bank-intake/'+encodeURIComponent(item.id)+'/original'} download>Visa original</a>
+        <button type="button" className="taxora-doc-link taxora-doc-remove" disabled={busy} onClick={()=>void perform(async()=>{
+          await bankIntake.withdraw(item.id,item.revision);
+          setIntakeItems(old=>old.filter(x=>x.id!==item.id));setIntakePending(n=>Math.max(0,n-1));setUploadNotice('Underlaget är borttaget från granskningen.');setIntakeRefresh(n=>n+1);
+        })}>Ta bort</button>
+      </div>)}</details>}
     {documentsLoading&&<p role="status" className="taxora-cost-caption">Hämtar tidigare underlag … Du kan bifoga nya filer under tiden.</p>}
     {documentsFailed&&<div role="alert" className="portal-feedback portal-feedback-error"><p>Listan över tidigare underlag kunde inte hämtas. Du kan fortfarande bifoga nya filer.</p><button type="button" className="portal-minor-action" disabled={busy} onClick={reloadDocuments}>Försök igen</button></div>}
     {pendingBanks.length>0&&<BankUpload key={pendingBanks[0].id} item={pendingBanks[0]} disabled={busy} onCancel={()=>setPendingBanks(old=>old.slice(1))} onComplete={result=>{setPendingBanks(old=>old.slice(1));setBankRevision(n=>n+1);setUploadNotice(result.alreadyImported?"Kontoutdraget finns redan. Ingen dubblett skapades.":`Kontoutdrag sparat · ${result.rowCount} transaktioner.`);}}/>}
