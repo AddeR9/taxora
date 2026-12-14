@@ -33,6 +33,18 @@ internal static class BankTableImportChecks
         var serialized=System.Text.Json.JsonSerializer.Serialize(shapes);
         Check(!serialized.Contains("Synthetic")&&!serialized.Contains("2026/12/05")&&!serialized.Contains("900,00")&&!serialized.Contains("example"),"profile contains no original cell values");
         Check(Read(data.Replace(';','|')).Table is not null,"generic pipe delimiter");
+        var recipeBytes=Encoding.UTF8.GetBytes("sep=^\nKontonummer: 001234567890\nValuta: SEK\nDatum^Rubrik^Belopp\n2026/12/05^Synthetic secret^-100,00\n2026/12/04^Synthetic credit^200,00");
+        var recipe=new BankDocumentReader.CsvRecipe("^",2);
+        var recipeTable=BankDocumentReader.ReadRecipe(recipeBytes,recipe);
+        Check(recipeTable is not null&&recipeTable.Rows.Length==2,"declarative reader with separator directive and metadata");
+        Check(BankDocumentReader.Candidates(recipeBytes,".csv").Single().Signature==recipeTable!.Signature,"recipe replay uses the same structural signature");
+        Check(BankDocumentReader.ReadRecipe(recipeBytes,new("^",3)) is null,"AI cannot skip first transaction");
+        Check(BankDocumentReader.ReadRecipe(recipeBytes,new("^",0)) is null,"AI cannot bypass metadata");
+        Check(BankDocumentReader.ReadRecipe(Encoding.UTF8.GetBytes("Valuta: EUR\nDatum^Rubrik^Belopp\n2026/12/05^Synthetic debit^-100,00"),new("^",1)) is null,"foreign currency metadata rejected");
+        var probes=BankDocumentReader.ProbeCsv(recipeBytes,BankFormatAiProposer.MaskCell);
+        var safeProbe=System.Text.Json.JsonSerializer.Serialize(probes);
+        Check(!safeProbe.Contains("001234567890")&&!safeProbe.Contains("Synthetic secret")&&!safeProbe.Contains("2026/12/05")&&!safeProbe.Contains("100,00"),"raw structural probe excludes customer values");
+        Check(probes.Single().HeaderRecord==2,"raw probe identifies bounded metadata prefix");
         var table=Read(data).Table!;
         var map=BankTableImport.Suggest(table)!;
         var parsed=BankTableImport.Project(table,map,today);
