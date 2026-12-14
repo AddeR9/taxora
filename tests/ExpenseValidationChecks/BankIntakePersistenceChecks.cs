@@ -22,6 +22,11 @@ internal static class BankIntakePersistenceChecks
         var csv=$"Date;Text;Amount\n{firstDate};Synthetic A;-20\n{lastDate};Synthetic B;30";
         var bytes=Encoding.UTF8.GetBytes(csv);
         var table=BankTableImport.Read(bytes,".csv").Table!;
+        var nordea=BankIntakeEndpoints.RegistryTable(table,"Nordea");
+        var seb=BankIntakeEndpoints.RegistryTable(table,"SEB");
+        Check(nordea.Signature!=seb.Signature&&nordea.Signature!=table.Signature,"bank approvals are independently scoped");
+        Check(BankIntakeEndpoints.RegistryTable(table,"Nordea").Signature==nordea.Signature,"bank format key deterministic");
+        Check(BankIntakeEndpoints.RegistryTable(table,null).Signature==table.Signature,"unknown institute retains historical key");
         var mapping=BankTableImport.Suggest(table)!;
         var projection=BankTableImport.Project(table,mapping,today);
         Check(projection.Error is null&&projection.Count==2,"intake fixture validates");
@@ -76,6 +81,40 @@ internal static class BankIntakePersistenceChecks
                 throw new InvalidOperationException("resolved case must be immutable");
             }
             catch(PostgresException e) when(e.SqlState=="23514"){}
+        }
+        // Replay must not infer ownership from an approved format.
+        var replayCsv=$"Date;Text;Amount;Bank;Kontonummer;Valuta\n{today.AddDays(-8):yyyy-MM-dd};Synthetic C;-10;Nordea;001234567890;SEK\n{today.AddDays(-7):yyyy-MM-dd};Synthetic D;20;Nordea;001234567890;SEK";
+        var replayBytes=Encoding.UTF8.GetBytes(replayCsv);
+        var replayTable=BankIntakeEndpoints.RegistryTable(BankTableImport.Read(replayBytes,".csv").Table!,"Nordea");
+        var replayMap=BankTableImport.Suggest(replayTable)!;
+        var replayRow=new BankIntakeEndpoints.CaseRow{Id=Guid.NewGuid(),OrganizationId=org,UploadedBy=owner,FileName="Nordea synthetic.csv",Extension=".csv",Original=replayBytes,Sha256=Convert.ToHexString(SHA256.HashData(replayBytes)),Revision=Guid.NewGuid(),CreatedAt=DateTimeOffset.UtcNow};
+        await using(var db=new TaxoraDb(options))
+        {
+            var json=JsonSerializer.Serialize(replayMap,new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO "BankImportFormatVersions" ("Signature","Version","MappingJson","Enabled","ActorId","CreatedAt","InstituteHint")
+                VALUES ({replayTable.Signature},1,{json},true,{owner},{replayRow.CreatedAt},'Nordea')
+                """);
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO "BankIntakeCases" ("Id","OrganizationId","UploadedBy","FileName","Extension","Sha256","Original","Revision","CreatedAt")
+                VALUES ({replayRow.Id},{org},{owner},{replayRow.FileName},{replayRow.Extension},{replayRow.Sha256},{replayBytes},{replayRow.Revision},{replayRow.CreatedAt})
+                """);
+            await using(var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable))
+            {
+                Check(await BankIntakeEndpoints.TryApprovedImport(db,replayRow,owner,true,CancellationToken.None) is null,"approved format alone cannot replay");
+                await tx.CommitAsync();
+            }
+            var key=BankTableImport.VerifiedIdentityKey(replayTable,replayMap,org)!;
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO "BankIntakeAccountBindings" ("OrganizationId","Signature","Version","IdentityKey","AccountId","ActorId","CreatedAt")
+                VALUES ({org},{replayTable.Signature},1,{key},{account.Id},{owner},{replayRow.CreatedAt})
+                """);
+            await using(var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable))
+            {
+                Check(await BankIntakeEndpoints.TryApprovedImport(db,replayRow,owner,true,CancellationToken.None) is not null,"approved scoped format and binding replay");
+                await tx.CommitAsync();
+            }
+            Check(await db.Database.SqlQuery<int>($"""SELECT count(*)::int AS "Value" FROM "BankIntakeCases" WHERE "Id"={replayRow.Id} AND "ResolvedAt" IS NOT NULL""").SingleAsync()==1,"replay resolves original case");
         }
         Console.WriteLine("Bank intake transaction, immutable history and completion notification checks passed.");
     }
