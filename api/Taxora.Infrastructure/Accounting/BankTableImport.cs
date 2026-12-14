@@ -126,6 +126,8 @@ public static class BankTableImport
     {
         var known=new[]{"Nordea","Swedbank","Skandia","SEB","Handelsbanken","Danske Bank","Länsförsäkringar"};
         var hints=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var clearingBank=SwedishClearingRegistry.FromFileName(fileName);
+        if(clearingBank is not null)hints.Add(clearingBank);
         foreach(var bank in known)
             if(Regex.IsMatch(fileName,@"(?<![\p{L}\p{N}])"+Regex.Escape(bank)+@"(?![\p{L}\p{N}])",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant))
                 hints.Add(bank);
@@ -141,6 +143,15 @@ public static class BankTableImport
                 var bank=known.FirstOrDefault(b=>string.Equals(b,values[0],StringComparison.OrdinalIgnoreCase));
                 if(bank is null)return null;
                 hints.Add(bank);
+            }
+            var clearing=Array.FindIndex(table.Headers,h=>h is "clearingnummer" or "clearing number" or "clearing");
+            if(clearing>=0)
+            {
+                var values=table.Rows.Select(r=>r[clearing].Trim()).Distinct(StringComparer.Ordinal).ToArray();
+                if(values.Length!=1)return null;
+                var institute=SwedishClearingRegistry.Find(values[0]);
+                if(institute is null)return null;
+                hints.Add(institute);
             }
         }
         return hints.Count==1?hints.Single():null;
