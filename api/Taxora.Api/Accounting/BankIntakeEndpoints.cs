@@ -85,6 +85,33 @@ public static class BankIntakeEndpoints
     // additionally scopes approval to the reviewed institute.
     internal static BankTable RegistryTable(BankTable table,string? institute)
         =>institute is null?table:table with {Signature=Hash(Encoding.UTF8.GetBytes("bank-format-v2|"+institute+"|"+table.Signature))};
+    private static async Task<(BankTable Table,FormatRow? Version)> FindFormat(TaxoraDb db,BankTable structural,string? institute,CancellationToken ct)
+    {
+        var table=RegistryTable(structural,institute);
+        var version=await Latest(db,table.Signature,ct);
+        // Keep historic approvals usable only for the same institute.
+        // Never bypass a paused scoped version.
+        if(version is null&&institute is not null)
+        {
+            var legacy=await Latest(db,structural.Signature,ct);
+            if(legacy?.InstituteHint==institute)return (structural,legacy);
+        }
+        return (table,version);
+    }
+    private static async Task<int> SaveFormat(TaxoraDb db,BankTable table,FormatRow? version,BankTableMapping mapping,string? institute,Guid actor,CancellationToken ct)
+    {
+        var json=JsonSerializer.Serialize(mapping,JsonOptions);
+        var next=version?.Version??0;
+        if(version is null||!version.Enabled||version.MappingJson!=json||version.InstituteHint!=institute)
+        {
+            next++;
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO "BankImportFormatVersions" ("Signature","Version","MappingJson","Enabled","ActorId","CreatedAt","InstituteHint")
+                VALUES ({table.Signature},{next},{json},true,{actor},{DateTimeOffset.UtcNow},{institute})
+                """,ct);
+        }
+        return next;
+    }
     private static bool ValidInstitute(string? institute)=>institute is null||SwedishClearingRegistry.IsInstitute(institute);
     private static string Hash(byte[] bytes)=>Convert.ToHexString(SHA256.HashData(bytes));
     private static bool Intact(CaseRow row)=>Hash(row.Original)==row.Sha256;
@@ -157,15 +184,7 @@ public static class BankIntakeEndpoints
         if(candidates.Length!=1)return null;
         var structural=candidates[0];
         var institute=BankTableImport.BankHint(row.FileName,structural);
-        var table=RegistryTable(structural,institute);
-        var version=await Latest(db,table.Signature,ct);
-        // Keep historic approvals usable only for the same reviewed institute.
-        // A paused scoped version must never fall back to a legacy approval.
-        if(version is null&&institute is not null)
-        {
-            var legacy=await Latest(db,structural.Signature,ct);
-            if(legacy?.InstituteHint==institute){table=structural;version=legacy;}
-        }
+        var (table,version)=await FindFormat(db,structural,institute,ct);
         if(version is not {Enabled:true}||version.InstituteHint!=institute||Mapping(version) is not { } mapping)return null;
         var projection=BankTableImport.Project(table,mapping,Today());
         if(projection.Error is not null)return null;
@@ -286,7 +305,7 @@ public static class BankIntakeEndpoints
             var bankHint=BankTableImport.BankHint(row.FileName,table);
             var selectedInstitute=institute is null?bankHint:string.IsNullOrEmpty(institute)?null:institute;
             if(!ValidInstitute(selectedInstitute))return Results.BadRequest();
-            var version=table is null?null:await Latest(db,RegistryTable(table,selectedInstitute).Signature,ct);
+            var version=table is null?null:(await FindFormat(db,table,selectedInstitute,ct)).Version;
             var accounts=await db.BankImportAccounts.AsNoTracking().Where(a=>a.OrganizationId==row.OrganizationId)
                 .OrderBy(a=>a.Label).Select(a=>new{a.Id,a.Label,a.Kind}).Take(100).ToListAsync(ct);
             return Results.Ok(new{row.Id,row.FileName,row.Revision,row.CreatedAt,
@@ -349,20 +368,11 @@ public static class BankIntakeEndpoints
                 if(table is null)return Results.BadRequest();
                 var p=BankTableImport.Project(table,input.Mapping,Today());
                 if(p.Error is not null||input.PreviewHash!=PreviewHash(row,input.Mapping,p))return Results.Conflict();
-                table=RegistryTable(table,input.InstituteHint);
-                var version=await Latest(db,table.Signature,ct);
+                var format=await FindFormat(db,table,input.InstituteHint,ct);
+                table=format.Table;var version=format.Version;
                 if((version?.Version??0)!=input.ExpectedVersion)return Results.Conflict();
                 if(await AdminSession.ActiveRole(http,actor,config)!="superadmin")return Results.Forbid();
-                var json=JsonSerializer.Serialize(input.Mapping,JsonOptions);
-                var next=version?.Version??0;
-                if(version is null||!version.Enabled||version.MappingJson!=json||version.InstituteHint!=input.InstituteHint)
-                {
-                    next++;
-                    await db.Database.ExecuteSqlInterpolatedAsync($"""
-                        INSERT INTO "BankImportFormatVersions" ("Signature","Version","MappingJson","Enabled","ActorId","CreatedAt","InstituteHint")
-                        VALUES ({table.Signature},{next},{json},true,{actor},{DateTimeOffset.UtcNow},{input.InstituteHint})
-                        """,ct);
-                }
+                var next=await SaveFormat(db,table,version,input.Mapping,input.InstituteHint,actor,ct);
                 await tx.CommitAsync(ct);
                 return Results.Ok(new{version=next,message="Importmallen har sparats. Kundens underlag väntar på verifierat konto."});
             }
@@ -389,21 +399,13 @@ public static class BankIntakeEndpoints
                 var start=p.Start!.Value;var end=p.End!.Value;
                 var parsed=BankCsvImport.Parse(p.Csv,start,end,today);
                 if(parsed.Error is not null||parsed.Rows.Count!=p.Count)return Results.BadRequest();
-                table=RegistryTable(table,input.InstituteHint);
-                var version=await Latest(db,table.Signature,ct);
+                var format=await FindFormat(db,table,input.InstituteHint,ct);
+                table=format.Table;var version=format.Version;
                 if((version?.Version??0)!=input.ExpectedVersion)return Results.Conflict(new{message="Importmallen har ändrats. Öppna ärendet igen."});
                 // Recheck the active MFA session after processing the original.
                 if(await AdminSession.ActiveRole(http,actor,config)!="superadmin")return Results.Forbid();
-                var mappingJson=JsonSerializer.Serialize(input.Mapping,JsonOptions);
-                var now=DateTimeOffset.UtcNow;var next=version?.Version??0;
-                if(version is null||!version.Enabled||version.MappingJson!=mappingJson||version.InstituteHint!=input.InstituteHint)
-                {
-                    next++;
-                    await db.Database.ExecuteSqlInterpolatedAsync($"""
-                        INSERT INTO "BankImportFormatVersions" ("Signature","Version","MappingJson","Enabled","ActorId","CreatedAt","InstituteHint")
-                        VALUES ({table.Signature},{next},{mappingJson},true,{actor},{now},{input.InstituteHint})
-                        """,ct);
-                }
+                var next=await SaveFormat(db,table,version,input.Mapping,input.InstituteHint,actor,ct);
+                var now=DateTimeOffset.UtcNow;
                 if(input.BindAccount)
                 {
                     var key=BankTableImport.VerifiedIdentityKey(table,input.Mapping,row.OrganizationId);
