@@ -70,6 +70,8 @@ public static class SwedishClearingRegistry
         (9800,9809,"TF Bank Nordic AB"),
         (9960,9969,"Nordea"),
     };
+    public static string[] Institutes()=>Ranges.Select(r=>r.Bank).Distinct(StringComparer.Ordinal).OrderBy(n=>n,StringComparer.Ordinal).ToArray();
+    public static bool IsInstitute(string? bank)=>bank is not null && Ranges.Any(r=>r.Bank==bank);
     public static string? Find(string? clearing)
     {
         if(clearing is null)return null;
