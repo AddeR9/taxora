@@ -14,6 +14,12 @@ internal static class BankTableImportChecks
         Check(raw is not null&&raw.Lines[0]=="unsupported"&&raw.Lines.Length==4,"inspect unsupported original");
         var longRaw=BankTableImport.InspectRaw(Encoding.UTF8.GetBytes(string.Join("\n",Enumerable.Repeat(new string('x',600),40))),".csv");
         Check(longRaw is {Truncated:true}&&longRaw.Lines.Length==30&&longRaw.Lines[0].Length==501,"bounded raw preview");
+        var candidates=BankTableImport.Candidates(Encoding.UTF8.GetBytes(data),".csv");
+        Check(candidates.Length==1&&BankTableImport.Select(Encoding.UTF8.GetBytes(data),".csv",candidates[0].Signature)?.Signature==candidates[0].Signature,"explicit structural selection");
+        Check(BankTableImport.Select(Encoding.UTF8.GetBytes(data),".csv","invalid") is null,"reject unknown candidate");
+        var alternative=Read("Datum;Rubrik;Belopp\n02-11-2026;Taxi;-20,00").Table!;
+        Check(BankTableImport.Project(alternative,BankTableImport.Suggest(alternative),today).Count==1,"additional date and header aliases");
+        Check(BankTableImport.Candidates(Encoding.UTF8.GetBytes("unknown;metadata\n"+data),".csv").Length==0,"no arbitrary row discard");
         var table=Read(data).Table!;
         var map=BankTableImport.Suggest(table)!;
         var parsed=BankTableImport.Project(table,map,today);
