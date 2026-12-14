@@ -15,10 +15,39 @@ public sealed record BankTable(string Signature,string[] Headers,string[][] Rows
 public sealed record BankTableMapping(int Date,int Description,int Amount,int? Balance,string DateFormat,string DecimalMark,
     int? Source=null,int? Account=null,int? Currency=null);
 public sealed record BankTableRead(BankTable? Table,string? Error);
+public sealed record BankLayoutOption(string Signature,string Layout,string[] Headers,int RowCount);
+public sealed record BankRawInspection(string Encoding,string[] Lines,bool Truncated);
 public sealed record BankTableProjection(string? Csv,DateOnly? Start,DateOnly? End,int Count,string? Error);
 public static class BankTableImport
 {
     private static readonly CultureInfo Invariant=CultureInfo.InvariantCulture;
+    // Admin-only diagnostic. No raw content is sent to AI or shared knowledge.
+    public static BankRawInspection? InspectRaw(byte[] bytes,string extension)
+    {
+        if(extension!=".csv"||bytes.Length is <1 or >1_000_000)return null;
+        string text,encoding;
+        try{(text,encoding)=DecodeCsv(bytes);}catch(DecoderFallbackException){return null;}
+        using var reader=new StringReader(text);
+        var lines=new List<string>();
+        var truncated=false;
+        while(reader.ReadLine() is { } line)
+        {
+            if(lines.Count==30){truncated=true;break;}
+            if(line.Length>500){line=line[..500]+"…";truncated=true;}
+            lines.Add(line);
+        }
+        return new(encoding,lines.ToArray(),truncated);
+    }
+    private static (string Text,string Encoding) DecodeCsv(byte[] bytes)
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        if(bytes.AsSpan().StartsWith(new byte[]{0xff,0xfe}))
+            return (new UnicodeEncoding(false,true,true).GetString(bytes,2,bytes.Length-2),"UTF-16 LE");
+        if(bytes.AsSpan().StartsWith(new byte[]{0xfe,0xff}))
+            return (new UnicodeEncoding(true,true,true).GetString(bytes,2,bytes.Length-2),"UTF-16 BE");
+        try{return (new UTF8Encoding(false,true).GetString(bytes).TrimStart('\uFEFF'),"UTF-8");}
+        catch(DecoderFallbackException){return (Encoding.GetEncoding(1252).GetString(bytes),"Windows-1252");}
+    }
     public static BankTableRead Read(byte[] bytes,string extension)
     {
         if(bytes.Length is <1 or >2_000_000) return new(null,"file_size");
@@ -26,32 +55,8 @@ public static class BankTableImport
         {
             if(extension==".csv")
             {
-                if(bytes.Length>1_000_000)return new(null,"file_size");
-                Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-                string text;
-                try{text=new UTF8Encoding(false,true).GetString(bytes).TrimStart('\uFEFF');}
-                catch(DecoderFallbackException){text=Encoding.GetEncoding(1252).GetString(bytes);}
-                if(text.Contains('\0'))return new(null,"invalid_table");
-                var candidates=new List<BankTable>();
-                foreach(var delimiter in new[]{";",",","\t"})
-                {
-                    try
-                    {
-                        using var reader=new TextFieldParser(new StringReader(text));
-                        reader.SetDelimiters(delimiter);reader.HasFieldsEnclosedInQuotes=true;reader.TrimWhiteSpace=false;
-                        var rows=new List<string[]>();
-                        while(!reader.EndOfData)
-                        {
-                            var row=reader.ReadFields();
-                            if(row is null || rows.Count>=5001 || row.Length>32)throw new FormatException();
-                            rows.Add(row);
-                        }
-                        var result=MakeCsv(rows,"csv:"+delimiter);
-                        if(result is not null)candidates.Add(result);
-                    }
-                    catch(Exception ex) when(ex is FormatException or MalformedLineException or ArgumentException){}
-                }
-                return candidates.Count==1?new(candidates[0],null):new(null,"unsupported_table");
+                var candidates=Candidates(bytes,extension);
+                return candidates.Length==1?new(candidates[0],null):new(null,"unsupported_table");
             }
             if(extension is not (".xls" or ".xlsx"))return new(null,"unsupported_table");
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
@@ -97,6 +102,41 @@ public static class BankTableImport
     }
     // Only explicitly labelled metadata may precede the header. Never search
     // arbitrarily for a header: that could silently discard transaction rows.
+    // Enumerate only lossless interpretations: every nonblank record is
+    // retained, except explicitly recognized metadata. No arbitrary row skipping.
+    public static BankTable[] Candidates(byte[] bytes,string extension)
+    {
+        if(extension!=".csv"){var table=Read(bytes,extension).Table;return table is null?[]:[table];}
+        if(bytes.Length is <1 or >1_000_000)return [];
+        string text;try{(text,_)=DecodeCsv(bytes);}catch(DecoderFallbackException){return [];}
+        if(text.Contains('\0'))return [];
+        var candidates=new List<BankTable>();
+        foreach(var delimiter in new[]{";",",","\t"})
+        {
+            try
+            {
+                using var reader=new TextFieldParser(new StringReader(text));
+                reader.SetDelimiters(delimiter);reader.HasFieldsEnclosedInQuotes=true;reader.TrimWhiteSpace=false;
+                var rows=new List<string[]>();
+                while(!reader.EndOfData)
+                {
+                    var row=reader.ReadFields();
+                    if(row is null||rows.Count>=5001||row.Length>32)throw new FormatException();
+                    rows.Add(row);
+                }
+                var table=MakeCsv(rows,"csv:"+delimiter);
+                if(table is not null)candidates.Add(table);
+            }
+            catch(Exception ex) when(ex is FormatException or MalformedLineException or ArgumentException){}
+        }
+        return candidates.ToArray();
+    }
+    public static BankTable? Select(byte[] bytes,string extension,string? signature)
+        => signature is null?Read(bytes,extension).Table:Candidates(bytes,extension).SingleOrDefault(t=>t.Signature==signature);
+    public static bool IsCsvText(byte[] bytes)
+    {
+        try{return !DecodeCsv(bytes).Text.Contains('\0');}catch(DecoderFallbackException){return false;}
+    }
     private static BankTable? MakeCsv(List<string[]> rows,string layout)
     {
         var index=0;
@@ -175,15 +215,16 @@ public static class BankTableImport
             var matches=table.Headers.Select((h,i)=>(h,i)).Where(x=>labels.Contains(x.h,StringComparer.Ordinal)).ToArray();
             return matches.Length==1?matches[0].i:-1;
         }
-        var date=Find("date","bokföringsdag","bokföringsdatum","booking date");
-        var description=Find("description","text","beskrivning","transaktionstext");
+        var date=Find("date","datum","bokföringsdag","bokföringsdatum","booking date");
+        var description=Find("description","text","beskrivning","transaktionstext","rubrik");
         var amount=Find("amount","belopp");
         var balance=Find("saldo","balance");
         if(date<0||description<0||amount<0)return null;
         var source=Find("bank","banknamn","bank name");
         var account=Find("kontonummer","account number","account");
         var currency=Find("valuta","currency");
-        var m=new BankTableMapping(date,description,amount,balance<0?null:balance,"yyyy-MM-dd",
+        var dateFormat=new[]{"yyyy-MM-dd","yyyyMMdd","dd.MM.yyyy","dd/MM/yyyy","dd-MM-yyyy"}.FirstOrDefault(f=>table.Rows.All(r=>DateOnly.TryParseExact(r[date].Trim(),f,Invariant,DateTimeStyles.None,out _)))??"yyyy-MM-dd";
+        var m=new BankTableMapping(date,description,amount,balance<0?null:balance,dateFormat,
             table.Rows.Any(row=>row[amount].Contains(','))?",":".",source<0?null:source,account<0?null:account,currency<0?null:currency);
         return m;
     }
@@ -206,7 +247,7 @@ public static class BankTableImport
     public static BankTableProjection Project(BankTable table,BankTableMapping? mapping,DateOnly today)
     {
         static BankTableProjection Fail(string code)=>new(null,null,null,0,code);
-        if(mapping is null || mapping.DateFormat is not ("yyyy-MM-dd" or "yyyyMMdd" or "dd.MM.yyyy" or "dd/MM/yyyy") ||
+        if(mapping is null || mapping.DateFormat is not ("yyyy-MM-dd" or "yyyyMMdd" or "dd.MM.yyyy" or "dd/MM/yyyy" or "dd-MM-yyyy") ||
             mapping.DecimalMark is not ("." or ","))return Fail("invalid_mapping");
         var columns=new[]{mapping.Date,mapping.Description,mapping.Amount}.Concat(
             new[]{mapping.Balance,mapping.Source,mapping.Account,mapping.Currency}.Where(x=>x.HasValue).Select(x=>x!.Value)).ToArray();

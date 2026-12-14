@@ -8,6 +8,18 @@ internal static class BankTableImportChecks
         var today=new DateOnly(2026,12,14);
         var data="Bokföringsdag;Text;Belopp;Saldo\n2026-11-02;Glimra;-200,00;800,00\n2026-11-04;Uber;1200,00;2000,00";
         BankTableRead Read(string csv)=>BankTableImport.Read(Encoding.UTF8.GetBytes(csv),".csv");
+        var utf16=Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes(data)).ToArray();
+        Check(BankTableImport.Read(utf16,".csv").Table?.Rows.Length==2,"UTF16 BOM CSV");
+        var raw=BankTableImport.InspectRaw(Encoding.UTF8.GetBytes("unsupported\n"+data),".csv");
+        Check(raw is not null&&raw.Lines[0]=="unsupported"&&raw.Lines.Length==4,"inspect unsupported original");
+        var longRaw=BankTableImport.InspectRaw(Encoding.UTF8.GetBytes(string.Join("\n",Enumerable.Repeat(new string('x',600),40))),".csv");
+        Check(longRaw is {Truncated:true}&&longRaw.Lines.Length==30&&longRaw.Lines[0].Length==501,"bounded raw preview");
+        var candidates=BankTableImport.Candidates(Encoding.UTF8.GetBytes(data),".csv");
+        Check(candidates.Length==1&&BankTableImport.Select(Encoding.UTF8.GetBytes(data),".csv",candidates[0].Signature)?.Signature==candidates[0].Signature,"explicit structural selection");
+        Check(BankTableImport.Select(Encoding.UTF8.GetBytes(data),".csv","invalid") is null,"reject unknown candidate");
+        var alternative=Read("Datum;Rubrik;Belopp\n02-11-2026;Taxi;-20,00").Table!;
+        Check(BankTableImport.Project(alternative,BankTableImport.Suggest(alternative),today).Count==1,"additional date and header aliases");
+        Check(BankTableImport.Candidates(Encoding.UTF8.GetBytes("unknown;metadata\n"+data),".csv").Length==0,"no arbitrary row discard");
         var table=Read(data).Table!;
         var map=BankTableImport.Suggest(table)!;
         var parsed=BankTableImport.Project(table,map,today);
