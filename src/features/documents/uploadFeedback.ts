@@ -1,0 +1,16 @@
+// UI receipt and processing status, never an accounting approval.
+export type UploadProgress={completed:number;total:number};
+type Input={progress:UploadProgress|null;processing:number;pendingBanks:number;receipt:string;hasError:boolean};
+type Feedback={tone:'working'|'received'|'neutral';title:string;detail:string};
+export function getUploadFeedback(input:Input):Feedback|null {
+  const {progress,processing,pendingBanks,receipt,hasError}=input;
+  if(progress) return {tone:'working',title:'Bearbetar dina underlag',
+    detail:progress.completed<progress.total
+      ? 'Fil '+Math.min(progress.completed+1,progress.total)+' av '+progress.total
+      : 'Uppdaterar din översikt.'};
+  if(processing>0) return {tone:'working',title:'Taxora sorterar dina underlag',
+    detail:processing===1?'1 underlag bearbetas. Du kan lämna sidan.':processing+' underlag bearbetas. Du kan lämna sidan.'};
+  if(pendingBanks>0) return {tone:'neutral',title:'Kontoutdrag att komplettera',detail:'Slutför kontokopplingen nedan.'};
+  if(receipt) return {tone:hasError?'neutral':'received',title:hasError?'Mottagna underlag':'Uppladdning klar',detail:receipt};
+  return null;
+}

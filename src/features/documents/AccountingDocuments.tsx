@@ -13,6 +13,8 @@ import { CategoryOverrideEditor } from '@/features/documents/CategoryOverrideEdi
 import { PaymentDetailsPanel } from '@/features/documents/PaymentDetailsPanel';
 import type { LineAllocation, SavedAllocation, FinancingView, LeaseView } from '@/features/documents/accountingDocumentsApi';
 import { ReportActionsMenu } from '@/shared/ui/ReportActionsMenu';
+import { getUploadFeedback } from '@/features/documents/uploadFeedback';
+import type { UploadProgress } from '@/features/documents/uploadFeedback';
 import type { MonthlyCostSummary } from '@/features/documents/costSummary';
 import {currentPortalAssessment,portalAssessmentLabels,supplierCategoryLabel} from '@/features/documents/documentAssessmentView';
 import { isCostDocument, isPrivateDocument, confirmedAllocation, isFinancingDocument, isLeaseDocument, formatDocumentAmount, formatDocumentDate } from '@/features/documents/costSummary';
@@ -27,10 +29,11 @@ export { kindLabels, monthLabel, isIncomeDocument } from '@/features/documents/d
 const supported = /\.(pdf|jpe?g|png|webp|xls|xlsx|csv)$/i;
 const manualReport = (doc: DraftDocument) => doc.analysisState === "manual_akarnet";
 
-export function DocumentUpload({ documents, onAdd, onUpdate, onRemove, onRetry, months, busy, error, uploadNotice, onReload, uploadRequest = 0 }: {
+export function DocumentUpload({ documents, onAdd, onUpdate, onRemove, onRetry, months, busy, error, uploadNotice, uploadProgress, pendingBankCount, onReload, uploadRequest = 0 }: {
   documents: DraftDocument[];
   onAdd: (files: File[]) => void;
   busy: boolean; error: string; uploadNotice: string; onReload: () => void;
+  uploadProgress:UploadProgress|null;pendingBankCount:number;
   onUpdate: (id: string, changes: Partial<Pick<DraftDocument, 'month' | 'kind'>>) => void;
   onRemove: (id: string) => void;
   onRetry: (id: string) => void;
@@ -58,6 +61,8 @@ export function DocumentUpload({ documents, onAdd, onUpdate, onRemove, onRetry, 
   const unassigned = documents.filter(doc => (!doc.month || !months.includes(doc.month)) && !isIncomeDocument(doc) && !manualReport(doc) && !processing.some(p => p.id === doc.id));
   const unassignedIncome = documents.filter(doc => isIncomeDocument(doc) && (!doc.month || !months.includes(doc.month)));
   const unassignedReports = documents.filter(doc => manualReport(doc) && (!doc.month || !months.includes(doc.month)));
+  const feedback=getUploadFeedback({progress:uploadProgress,processing:processing.length,pendingBanks:pendingBankCount,
+    receipt:uploadNotice,hasError:!!error||!!notice});
   const add = (files: FileList | null) => {
     if (busy || !files?.length) return;
     const all = Array.from(files);
@@ -73,16 +78,16 @@ export function DocumentUpload({ documents, onAdd, onUpdate, onRemove, onRetry, 
     <span className="portal-step">STEG 1</span>
     <h2 id="taxora-doc-title">Bifoga underlag</h2>
     <p>Bifoga kvitton, fakturor, kontoutdrag och månadsrapporter.</p>
-    <div className={'taxora-drop-area' + (dragging ? ' is-dragging' : '')}
+    <div className={'taxora-drop-area' + (dragging ? ' is-dragging' : '')} aria-busy={!!uploadProgress}
       onDragOver={event => { event.preventDefault(); setDragging(true); }}
       onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false); }}
       onDrop={drop}>
-      <TaxoraIcon name="upload" size={34}/>
-      <strong>Ladda upp dina underlag</strong>
-      <span>Dra och släpp dina filer. Taxora sorterar dem åt dig.</span>
+      {uploadProgress?<span className="taxora-upload-spinner taxora-upload-spinner-large" aria-hidden="true"/>:<TaxoraIcon name="upload" size={34}/>}
+      <strong>{uploadProgress?'Tar emot dina underlag':'Ladda upp dina underlag'}</strong>
+      <span>{uploadProgress?'Taxora läser och sparar dina filer.':'Dra och släpp dina filer. Taxora sorterar dem åt dig.'}</span>
       <input ref={fileInput} type="file" hidden multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.xls,.xlsx,.csv" onChange={event => { add(event.target.files); event.target.value = ''; }} />
       <input ref={cameraInput} type="file" hidden accept="image/*" capture="environment" onChange={event => { add(event.target.files); event.target.value = ''; }} />
-      <button type="button" className="taxora-doc-primary taxora-doc-confirm taxora-attach-trigger" disabled={busy} aria-haspopup="dialog" onClick={openAttach}><TaxoraIcon name="camera" size={20}/><TaxoraIcon name="document" size={20}/> Bifoga underlag</button>
+      <button type="button" className="taxora-doc-primary taxora-doc-confirm taxora-attach-trigger" disabled={busy} aria-haspopup="dialog" onClick={openAttach}>{uploadProgress?<><span className="taxora-upload-spinner" aria-hidden="true"/> Bearbetar …</>:<><TaxoraIcon name="camera" size={20}/><TaxoraIcon name="document" size={20}/> Bifoga underlag</>}</button>
       <dialog ref={attachDialog} className="taxora-attach-dialog" aria-labelledby="taxora-attach-title" onClick={event => { if (event.target === event.currentTarget) attachDialog.current?.close(); }}>
         <div className="taxora-attach-dialog-head"><h2 id="taxora-attach-title">Bifoga underlag</h2><button type="button" className="taxora-attach-dialog-close" aria-label="Stäng" onClick={() => attachDialog.current?.close()}>×</button></div>
         <button type="button" className="taxora-attach-dialog-choice" disabled={busy} onClick={() => chooseAttachment(cameraInput.current)}><TaxoraIcon name="camera" size={24}/> Fotografera kvitto</button>
@@ -92,13 +97,16 @@ export function DocumentUpload({ documents, onAdd, onUpdate, onRemove, onRetry, 
       <small>PDF, bilder, Excel och CSV · Max 25 MB (kontoutdrag Excel 2 MB)</small>
     </div>
     <p className="taxora-doc-preview-note">Dina underlag sparas. Om du har en ansluten redovisningsbyrå delas de även med byrån.</p>
-    {busy && <p role="status">Bearbetar underlag …</p>}
+    {busy && !uploadProgress && <p role="status">Bearbetar underlag …</p>}
     {error && <div role="alert" className="taxora-doc-message taxora-doc-message-error"><strong>Något behöver åtgärdas</strong><span>{error}</span><button type="button" className="taxora-doc-link" disabled={busy} onClick={onReload}>Uppdatera listan</button></div>}
     {notice && <p role="alert" className="taxora-doc-notice">{notice}</p>}
-    {!busy && uploadNotice && <div role="status" className="taxora-doc-message"><strong>Uppladdning</strong><span>{uploadNotice}</span></div>}
+    {feedback && <div role="status" aria-live="polite" aria-atomic="true" className={'taxora-upload-feedback taxora-upload-feedback-'+feedback.tone}>
+      {feedback.tone==='working'?<span className="taxora-upload-spinner" aria-hidden="true"/>:
+        feedback.tone==='received'?<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>:<TaxoraIcon name="document" size={26}/>}
+      <div><strong>{feedback.title}</strong><span>{feedback.detail}</span></div>
+    </div>}
     {unassignedIncome.length > 0 && <div className="taxora-doc-review"><h3>Intäktsunderlag som behöver åtgärdas</h3>{unassignedIncome.map(doc => <IncomeStatementCard key={doc.id} json={doc.incomeStatementJson} fileName={doc.fileName} originalUrl={'/api/accounting-documents/' + encodeURIComponent(doc.id) + '/original'} busy={busy} onRetry={doc.status === 'needs_review' ? () => onRetry(doc.id) : undefined} onRemove={doc.status === 'needs_review' ? () => onRemove(doc.id) : undefined} unplaced />)}</div>}
     {unassignedReports.length > 0 && <div className="taxora-doc-review"><h3>Uppladdade Åkarnet-rapporter</h3>{unassignedReports.map(doc => <ManualReportRow key={doc.id} doc={doc} busy={busy} onRemove={onRemove}/>)}</div>}
-    {processing.length > 0 && <div className="taxora-doc-feedback" role="status"><strong>{processing.length} underlag sorteras</strong><p>Du kan lämna sidan. Vi placerar underlagen när de är klara.</p></div>}
     {unassigned.length > 0 && <div className="taxora-doc-review">
       <h3>{unassigned.length} underlag behöver din hjälp</h3><p>Komplettera bara de uppgifter som inte kunde identifieras.</p>
       {unassigned.map(doc => <div key={doc.id} className="taxora-doc-review-row">

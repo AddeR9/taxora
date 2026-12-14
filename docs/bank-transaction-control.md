@@ -69,3 +69,21 @@ Explicit single or bulk confirmation records an immutable transaction/document r
 
 ## Accounting Core: invoice due-date proposals
 The same version-checked reconciliation link flow now supports a second date anchor: the current invoice's proposed due date, provided the hint is done, its issue date agrees with stored metadata, and the due date is at most 120 days after issue. The existing +/-3 day tolerance, exact gross SEK amount, merchant identity and mutual uniqueness still apply. The expanded bounded document/payment queries include competing payments across months; overflow disables suggestions. Due-only matches require individual confirmation and are not included in bulk linking. Existing separate document and payment totals are unchanged. This supersedes the earlier issue-date-only limitation for these narrowly scoped cases; very late payments and installments remain out of scope.
+
+## Exception-driven intake and feedback
+The first UI increment uses actual upload and analysis states, distinguishes
+received files from processing and remaining account choice, and never claims
+that a saved file has been definitively booked. No artificial progress timer.
+Target: preserve supported but unrecognized originals in tenant-scoped
+intake storage before creating a durable support case. Customer sees a calm
+received/under review status and no technical parser labels. Exclude unresolved
+items from cost/income projections. Admin verifies source type, format, data,
+scope and account identity; publish only through ordinary validated import.
+An unknown source may be an expense, income, bank statement or private item.
+Global template knowledge contains only validated structural mapping rules and
+synthetic fixtures; customer originals and account binding remain tenant-scoped.
+Version, preview, approval, rollback, access/audit and idempotent retry required.
+Infer observed transaction span, not full statement coverage. Keep account choice
+when no trustworthy account identity exists. Until durable intake and review exist,
+do not hide rejected uploads or imply support received an unsaved file.
+This UI increment does not implement that persistence/admin workflow.

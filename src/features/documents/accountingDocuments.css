@@ -327,3 +327,17 @@
 .taxora-doc-primary.taxora-doc-danger:focus-visible{outline:2px solid #b91c1c;outline-offset:3px}
 .taxora-doc-primary.taxora-doc-danger:disabled{opacity:.55;cursor:not-allowed}
 .taxora-compact-report .taxora-match-remove{width:100%;justify-self:stretch;min-height:44px}
+
+/* Actual upload and analysis state; no artificial timer. */
+.taxora-upload-spinner{display:inline-block;width:20px;height:20px;box-sizing:border-box;flex:0 0 auto;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:taxora-upload-spin .85s linear infinite}
+.taxora-drop-area>.taxora-upload-spinner-large{width:34px;height:34px;border-width:3px;color:#0c2344}
+.taxora-attach-trigger .taxora-upload-spinner{color:inherit}
+@keyframes taxora-upload-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.taxora-upload-spinner{animation:none}}
+.taxora-upload-feedback{margin-top:12px;display:flex;align-items:center;gap:12px;padding:13px 14px;border:1px solid #d7dde6;border-radius:8px;background:#fafbfc;color:#0c2344;line-height:1.45}
+.taxora-upload-feedback>svg{flex:0 0 auto}
+.taxora-upload-feedback>div{min-width:0;display:grid;gap:2px}
+.taxora-upload-feedback strong{font-size:14px}
+.taxora-upload-feedback div>span{font-size:13px;overflow-wrap:anywhere;color:#536477}
+.taxora-upload-feedback-received{background:#f0f8f2;border-color:#c4dfca;color:#166534}
+.taxora-upload-feedback-received div>span{color:#315f3c}

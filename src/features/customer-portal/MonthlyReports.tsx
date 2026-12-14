@@ -15,6 +15,7 @@ import { TaxiIncomeStatus } from './TaxiIncomeStatus';
 import { currentMonthlyCost, formatDocumentAmount } from '@/features/documents/costSummary';
 import type { MonthlyCostSnapshot } from '@/features/documents/costSummary';
 import { DocumentUpload, MonthlyDocuments, isIncomeDocument } from '@/features/documents/AccountingDocuments';
+import type { UploadProgress } from '@/features/documents/uploadFeedback';
 import type { DraftDocument } from '@/features/documents/AccountingDocuments';
 import { listDocuments, listMonthlyCostSummaries, uploadDocument, saveDocument, correctDocumentCategory, repairVehicleTaxNotice, excludeDocument, restoreDocument, retryIncomeDocument, DocumentRequestError, saveInvoiceAllocation, confirmLoan, confirmLease } from '@/features/documents/accountingDocumentsApi';
 import type { LineAllocation } from '@/features/documents/accountingDocumentsApi';
@@ -101,6 +102,7 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
   const [expandedReports, setExpandedReports] = useState<string[]>([]);
   const [documents, setDocuments] = useState<DraftDocument[]>([]);
   const [uploadNotice, setUploadNotice] = useState("");
+  const [uploadProgress,setUploadProgress] = useState<UploadProgress|null>(null);
   const [removedDocument,setRemovedDocument]=useState<{id:string;revision:string;name:string}|null>(null);
   const [documentActionNotice,setDocumentActionNotice]=useState("");
   const documentMonths = availableYears.flatMap(y => Array.from({ length: y === currentYear ? currentMonth : 12 }, (_, i) => `${y}-${String((y === currentYear ? currentMonth : 12) - i).padStart(2, '0')}`));
@@ -208,6 +210,9 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
   const reloadDocuments = () => { if(!locked.current){setError('');setDocumentsLoading(true);setDocumentsFailed(false);setDocumentReadAttempt(n=>n+1);} };
   const addDocuments = (files: File[]) => { void perform(async () => {
     setUploadNotice("");
+    setUploadProgress({completed:0,total:files.length});
+    try {
+    let completed=0;
     const failed: string[] = [];
     let saved = 0;
     let duplicates = 0;
@@ -216,6 +221,7 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
     let importedBanks=0;
     const queueBank=async(file:File)=>{try{const result=await inspectBankUpload(file);if('file' in result)setPendingBanks(old=>[...old,result]);else if(result.alreadyImported)duplicates++;else importedBanks++;}catch(e){failed.push(file.name+': '+(e instanceof Error?e.message:'Kontoutdraget kunde inte läsas.'));}};
     for (const file of files) {
+      try {
       if(/\.csv$/i.test(file.name)){await queueBank(file);continue;}
       try {
         const result = await uploadDocument(file);
@@ -230,6 +236,7 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
         else if (e instanceof DocumentRequestError && e.code === 'duplicate_document') duplicates++;
         else failed.push(file.name + ': ' + (e instanceof Error ? e.message : 'Det gick inte att spara filen.'));
       }
+      } finally { completed++; setUploadProgress({completed,total:files.length}); }
     }
     if(importedBanks||duplicates)setBankRevision(n=>n+1);
     if (saved || duplicates || importedMonths || importedBanks) setUploadNotice([
@@ -252,6 +259,7 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
       catch { failed.push('Listan kunde inte uppdateras. Försök igen.'); }
     }
     if (failed.length) setError(failed.join(' · '));
+    } finally {setUploadProgress(null);}
   }); };
   const updateDocument = (id: string, changes: Partial<Pick<DraftDocument, 'month' | 'kind'>>) => { void perform(async () => {
     const doc = documents.find(d => d.id === id);
@@ -370,7 +378,7 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
       {removedDocument&&<button type="button" className="taxora-bank-secondary" disabled={busy} onClick={undoDocumentRemoval}>Ångra</button>}
       <button type="button" className="taxora-doc-link" aria-label="Stäng meddelande" onClick={()=>{setRemovedDocument(null);setDocumentActionNotice('');}}>Stäng</button>
     </div>}
-    <DocumentUpload documents={documents} onAdd={addDocuments} onUpdate={updateDocument} onRemove={removeDocument} onRetry={retryDocument} months={documentMonths} busy={busy} error={error} uploadNotice={uploadNotice} onReload={reloadDocuments} uploadRequest={uploadRequest}/>
+    <DocumentUpload documents={documents} onAdd={addDocuments} onUpdate={updateDocument} onRemove={removeDocument} onRetry={retryDocument} months={documentMonths} busy={busy} error={error} uploadNotice={uploadNotice} uploadProgress={uploadProgress} pendingBankCount={pendingBanks.length} onReload={reloadDocuments} uploadRequest={uploadRequest}/>
     {documentsLoading&&<p role="status" className="taxora-cost-caption">Hämtar tidigare underlag … Du kan bifoga nya filer under tiden.</p>}
     {documentsFailed&&<div role="alert" className="portal-feedback portal-feedback-error"><p>Listan över tidigare underlag kunde inte hämtas. Du kan fortfarande bifoga nya filer.</p><button type="button" className="portal-minor-action" disabled={busy} onClick={reloadDocuments}>Försök igen</button></div>}
     {pendingBanks.length>0&&<BankUpload key={pendingBanks[0].id} item={pendingBanks[0]} disabled={busy} onCancel={()=>setPendingBanks(old=>old.slice(1))} onComplete={result=>{setPendingBanks(old=>old.slice(1));setBankRevision(n=>n+1);setUploadNotice(result.alreadyImported?"Kontoutdraget finns redan. Ingen dubblett skapades.":`Kontoutdrag sparat · ${result.rowCount} transaktioner.`);}}/>}
