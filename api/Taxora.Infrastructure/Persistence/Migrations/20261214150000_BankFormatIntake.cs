@@ -60,7 +60,7 @@ public sealed class BankFormatIntake : Migration
         CREATE TRIGGER "TR_BankIntakeAccountBindings_Scope" BEFORE INSERT ON "BankIntakeAccountBindings"
           FOR EACH ROW EXECUTE FUNCTION taxora_bank_intake_binding_scope();
         CREATE TABLE "ReviewCompletionPush" (
-          "NoticeId" uuid PRIMARY KEY REFERENCES "ReportNotices"("Id") ON DELETE RESTRICT,
+          "NoticeId" uuid PRIMARY KEY REFERENCES "ReportNotices"("Id") ON DELETE CASCADE,
           "OrganizationId" uuid NOT NULL REFERENCES "Organizations"("Id") ON DELETE RESTRICT,
           "UserId" uuid NOT NULL REFERENCES "Users"("Id") ON DELETE RESTRICT,
           "CreatedAt" timestamptz NOT NULL,

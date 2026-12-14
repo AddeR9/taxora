@@ -244,7 +244,7 @@ public static class BankIntakeEndpoints
             var total=await db.Database.SqlQuery<int>($"""SELECT count(*)::int AS "Value" FROM "BankIntakeCases" WHERE "ResolvedAt" IS NULL""").SingleAsync(ct);
             return Results.Ok(new{items,total});
         });
-        group.MapGet("/bank-intake/{id:guid}",async(Guid id,TaxoraDb db,CancellationToken ct)=>{
+        group.MapGet("/bank-intake/{id:guid}",async(Guid id,TaxoraDb db,IConfiguration config,IHttpClientFactory clients,CancellationToken ct)=>{
             var row=await Case(db,id,ct);
             if(row is null||row.ResolvedAt is not null)return Results.NotFound();
             if(!Intact(row))return Results.Conflict();
@@ -254,7 +254,7 @@ public static class BankIntakeEndpoints
                 .OrderBy(a=>a.Label).Select(a=>new{a.Id,a.Label,a.Kind}).Take(100).ToListAsync(ct);
             return Results.Ok(new{row.Id,row.FileName,row.Revision,row.CreatedAt,
                 headers=table?.Headers,signature=table?.Signature,error=read.Error,version=version?.Version??0,
-                approved=version?.Enabled==true,proposal=table is null?null:Mapping(version)??BankTableImport.Suggest(table),
+                approved=version?.Enabled==true,aiEnabled=new BankFormatAiProposer(config,clients).Enabled,proposal=table is null?null:Mapping(version)??BankTableImport.Suggest(table),
                 accounts});
         });
         group.MapGet("/bank-intake/{id:guid}/original",async(Guid id,HttpContext http,TaxoraDb db,CancellationToken ct)=>{
@@ -264,6 +264,21 @@ public static class BankIntakeEndpoints
             http.Response.Headers["X-Content-Type-Options"]="nosniff";
             return Results.File(row.Original,"application/octet-stream",row.FileName);
         });
+
+        group.MapPost("/bank-intake/{id:guid}/suggest",async(Guid id,PreviewInput input,HttpContext http,IAntiforgery csrf,
+            TaxoraDb db,IConfiguration config,IHttpClientFactory clients,CancellationToken ct)=>{
+            if(!await csrf.IsRequestValidAsync(http))return Results.BadRequest();
+            var row=await Case(db,id,ct);
+            if(row is null||row.ResolvedAt is not null||row.Revision!=input.Revision||!Intact(row))return Results.Conflict();
+            var table=BankTableImport.Read(row.Original,row.Extension).Table;
+            if(table is null)return Results.BadRequest();
+            var ai=new BankFormatAiProposer(config,clients);
+            if(!ai.Enabled)return Results.NotFound();
+            var proposal=await ai.ProposeAsync(table,Today(),ct);
+            if(Actor(http) is not Guid actor||await AdminSession.ActiveRole(http,actor,config)!="superadmin")return Results.Forbid();
+            // The mapping is a proposal only. No registry or import writes.
+            return Results.Ok(new{proposal,source=proposal is null?"none":"ai"});
+        }).RequireRateLimiting("profile-update");
         group.MapPost("/bank-intake/{id:guid}/preview",async(Guid id,PreviewInput input,HttpContext http,IAntiforgery csrf,TaxoraDb db,CancellationToken ct)=>{
             if(!await csrf.IsRequestValidAsync(http))return Results.BadRequest();
             var row=await Case(db,id,ct);
