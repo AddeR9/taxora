@@ -62,7 +62,7 @@ export function DocumentUpload({ documents, onAdd, onUpdate, onRemove, onRetry, 
   const unassignedIncome = documents.filter(doc => isIncomeDocument(doc) && (!doc.month || !months.includes(doc.month)));
   const unassignedReports = documents.filter(doc => manualReport(doc) && (!doc.month || !months.includes(doc.month)));
   const feedback=getUploadFeedback({progress:uploadProgress,processing:processing.length,pendingBanks:pendingBankCount,
-    receipt:uploadNotice,hasError:!!error||!!notice});
+    receipt:uploadNotice,hasError:!!error||!!notice,needsReview:unassigned.length>0||unassignedIncome.length>0||unassignedReports.length>0||documents.some(doc=>doc.analysisState==='failed'||doc.analysisState==='manual_akarnet'||(isIncomeDocument(doc)&&!doc.incomeStatementJson))});
   const add = (files: FileList | null) => {
     if (busy || !files?.length) return;
     const all = Array.from(files);
@@ -87,7 +87,7 @@ export function DocumentUpload({ documents, onAdd, onUpdate, onRemove, onRetry, 
       <span>{uploadProgress?'Taxora läser och sparar dina filer.':'Dra och släpp dina filer. Taxora sorterar dem åt dig.'}</span>
       <input ref={fileInput} type="file" hidden multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.xls,.xlsx,.csv" onChange={event => { add(event.target.files); event.target.value = ''; }} />
       <input ref={cameraInput} type="file" hidden accept="image/*" capture="environment" onChange={event => { add(event.target.files); event.target.value = ''; }} />
-      <button type="button" className="taxora-doc-primary taxora-doc-confirm taxora-attach-trigger" disabled={busy} aria-haspopup="dialog" onClick={openAttach}>{uploadProgress?<><span className="taxora-upload-spinner" aria-hidden="true"/> Bearbetar …</>:<><TaxoraIcon name="camera" size={20}/><TaxoraIcon name="document" size={20}/> Bifoga underlag</>}</button>
+      <button type="button" className="taxora-doc-primary taxora-doc-confirm taxora-attach-trigger" disabled={busy} aria-haspopup="dialog" onClick={openAttach}>{uploadProgress?'Bearbetar …':<><TaxoraIcon name="camera" size={20}/><TaxoraIcon name="document" size={20}/> Bifoga underlag</>}</button>
       <dialog ref={attachDialog} className="taxora-attach-dialog" aria-labelledby="taxora-attach-title" onClick={event => { if (event.target === event.currentTarget) attachDialog.current?.close(); }}>
         <div className="taxora-attach-dialog-head"><h2 id="taxora-attach-title">Bifoga underlag</h2><button type="button" className="taxora-attach-dialog-close" aria-label="Stäng" onClick={() => attachDialog.current?.close()}>×</button></div>
         <button type="button" className="taxora-attach-dialog-choice" disabled={busy} onClick={() => chooseAttachment(cameraInput.current)}><TaxoraIcon name="camera" size={24}/> Fotografera kvitto</button>
@@ -101,7 +101,7 @@ export function DocumentUpload({ documents, onAdd, onUpdate, onRemove, onRetry, 
     {error && <div role="alert" className="taxora-doc-message taxora-doc-message-error"><strong>Något behöver åtgärdas</strong><span>{error}</span><button type="button" className="taxora-doc-link" disabled={busy} onClick={onReload}>Uppdatera listan</button></div>}
     {notice && <p role="alert" className="taxora-doc-notice">{notice}</p>}
     {feedback && <div role="status" aria-live="polite" aria-atomic="true" className={'taxora-upload-feedback taxora-upload-feedback-'+feedback.tone}>
-      {feedback.tone==='working'?<span className="taxora-upload-spinner" aria-hidden="true"/>:
+      {feedback.tone==='working'?(!uploadProgress&&<span className="taxora-upload-spinner" aria-hidden="true"/>):
         feedback.tone==='received'?<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>:<TaxoraIcon name="document" size={26}/>}
       <div><strong>{feedback.title}</strong><span>{feedback.detail}</span></div>
     </div>}
