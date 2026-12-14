@@ -41,6 +41,7 @@ public static class AdminEndpoints
 
         AdminCorrections.Map(group);
         AdminDocumentDiagnostics.Map(group);
+        BankIntakeEndpoints.MapAdmin(group);
 
         group.MapGet("/overview", async (TaxoraDb db, CancellationToken ct) =>
             Results.Ok(await AdminDocumentDiagnostics.Overview(db,ct)));

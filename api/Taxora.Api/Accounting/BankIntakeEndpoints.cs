@@ -1,0 +1,297 @@
+using System.Data;
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+using Taxora.Api.Data;
+using Taxora.Api.Admin;
+
+namespace Taxora.Api.Accounting;
+
+// Original bytes remain tenant-bound. Only a structural digest and column
+// indices/formats enter the globally approved registry. No external AI call.
+public static class BankIntakeEndpoints
+{
+    private static readonly JsonSerializerOptions JsonOptions=new(JsonSerializerDefaults.Web);
+    public sealed class CaseRow
+    {
+        public Guid Id {get;set;}
+        public Guid OrganizationId {get;set;}
+        public Guid UploadedBy {get;set;}
+        public string FileName {get;set;}="";
+        public string Extension {get;set;}="";
+        public string Sha256 {get;set;}="";
+        public byte[] Original {get;set;}=[];
+        public Guid Revision {get;set;}
+        public DateTimeOffset CreatedAt {get;set;}
+        public Guid? BatchId {get;set;}
+        public DateTimeOffset? ResolvedAt {get;set;}
+    }
+    public sealed class CaseSummary
+    {
+        public Guid Id {get;set;}
+        public string FileName {get;set;}="";
+        public DateTimeOffset CreatedAt {get;set;}
+        public DateTimeOffset? ResolvedAt {get;set;}
+    }
+    public sealed class AdminSummary : CaseSummaryBase
+    {
+        public string Organization {get;set;}="";
+    }
+    public class CaseSummaryBase
+    {
+        public Guid Id {get;set;}
+        public string FileName {get;set;}="";
+        public DateTimeOffset CreatedAt {get;set;}
+    }
+    public sealed class FormatRow
+    {
+        public string Signature {get;set;}="";
+        public int Version {get;set;}
+        public string MappingJson {get;set;}="";
+        public bool Enabled {get;set;}
+        public DateTimeOffset CreatedAt {get;set;}
+    }
+    public sealed record PreviewInput(Guid Revision,BankTableMapping? Mapping);
+    public sealed record ResolveInput(Guid Revision,BankTableMapping? Mapping,Guid AccountId,int ExpectedVersion,
+        string? PreviewHash,string? Reason,bool Confirmed);
+    public sealed record FormatInput(int ExpectedVersion,int? RestoreVersion);
+    private static DateOnly Today()=>DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow,"Europe/Stockholm").DateTime);
+    private static Guid? Actor(HttpContext http)=>Guid.TryParse(http.User.FindFirstValue(ClaimTypes.NameIdentifier),out var id)?id:null;
+    private static async Task<Guid?> Organization(TaxoraDb db,Guid user,CancellationToken ct)
+    {
+        var memberships=await db.OrganizationMembers.AsNoTracking().Where(m=>m.UserId==user).Take(2).ToListAsync(ct);
+        return memberships.Count==1 && memberships[0].Role is ("owner" or "admin")?memberships[0].OrganizationId:null;
+    }
+    private static Task<CaseRow?> Case(TaxoraDb db,Guid id,CancellationToken ct)=>db.Database.SqlQuery<CaseRow>($"""
+        SELECT "Id","OrganizationId","UploadedBy","FileName","Extension","Sha256","Original","Revision","CreatedAt","BatchId","ResolvedAt"
+        FROM "BankIntakeCases" WHERE "Id"={id}
+        """).SingleOrDefaultAsync(ct);
+    private static Task<FormatRow?> Latest(TaxoraDb db,string signature,CancellationToken ct)=>db.Database.SqlQuery<FormatRow>($"""
+        SELECT "Signature","Version","MappingJson","Enabled","CreatedAt" FROM "BankImportFormatVersions"
+        WHERE "Signature"={signature} ORDER BY "Version" DESC LIMIT 1
+        """).SingleOrDefaultAsync(ct);
+    private static string Hash(byte[] bytes)=>Convert.ToHexString(SHA256.HashData(bytes));
+    private static bool Intact(CaseRow row)=>Hash(row.Original)==row.Sha256;
+    private static string PreviewHash(CaseRow row,BankTableMapping mapping,BankTableProjection result)=>
+        Hash(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new{row.Id,row.Revision,row.Sha256,mapping,result.Csv},JsonOptions)));
+    private static BankTableMapping? Mapping(FormatRow? version)=>version is {Enabled:true}
+        ?JsonSerializer.Deserialize<BankTableMapping>(version.MappingJson,JsonOptions):null;
+
+    public static void MapBankIntakeEndpoints(this WebApplication app)
+    {
+        var group=app.MapGroup("/api/bank-intake").RequireAuthorization();
+        group.MapGet("",async(HttpContext http,TaxoraDb db,CancellationToken ct)=>{
+            http.Response.Headers.CacheControl="no-store, private";
+            if(Actor(http) is not Guid user || await Organization(db,user,ct) is not Guid org)return Results.Forbid();
+            // Count all pending cases, independent of the recent list limit.
+            var pending=await db.Database.SqlQuery<int>($"""SELECT count(*)::int AS "Value" FROM "BankIntakeCases" WHERE "OrganizationId"={org} AND "ResolvedAt" IS NULL""").SingleAsync(ct);
+            var items=await db.Database.SqlQuery<CaseSummary>($"""
+                SELECT "Id","FileName","CreatedAt","ResolvedAt" FROM "BankIntakeCases"
+                WHERE "OrganizationId"={org} ORDER BY "CreatedAt" DESC,"Id" LIMIT 100
+                """).ToListAsync(ct);
+            // Do not expose filename/account details in the customer's status feed.
+            var resolved=await db.Database.SqlQuery<int>($"""SELECT count(*)::int AS "Value" FROM "BankIntakeCases" WHERE "OrganizationId"={org} AND "ResolvedAt" IS NOT NULL""").SingleAsync(ct);
+            return Results.Ok(new{pending,resolved,items=items.Select(i=>new{i.Id,i.CreatedAt,i.ResolvedAt})});
+        });
+        group.MapPost("",async(HttpContext http,IAntiforgery csrf,TaxoraDb db,CancellationToken ct)=>{
+            http.Response.Headers.CacheControl="no-store, private";
+            if(Actor(http) is not Guid user || await Organization(db,user,ct) is not Guid org)return Results.Forbid();
+            if(!await csrf.IsRequestValidAsync(http)||!http.Request.HasFormContentType)return Results.BadRequest();
+            var form=await http.Request.ReadFormAsync(ct);
+            if(form.Files.Count!=1)return Results.BadRequest();
+            var file=form.Files[0];var name=Path.GetFileName(file.FileName.Replace('\\','/'));
+            var ext=Path.GetExtension(name).ToLowerInvariant();
+            if(ext is not (".csv" or ".xls" or ".xlsx")||name.Length is <1 or >300||name.Any(char.IsControl)||
+                file.Length<1||file.Length>(ext==".csv"?1_000_000:2_000_000))return Results.BadRequest(new{message="Filen är tom, för stor eller har ett format som inte stöds."});
+            using var stream=new MemoryStream();await file.CopyToAsync(stream,ct);var bytes=stream.ToArray();
+            if(bytes.Length!=file.Length)return Results.BadRequest();
+            // Preserve a bounded supported original; never execute or render it inline.
+            if(ext==".xlsx"&&!bytes.AsSpan().StartsWith(new byte[]{0x50,0x4b,0x03,0x04}) ||
+               ext==".xls"&&!bytes.AsSpan().StartsWith(new byte[]{0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1}) ||
+               ext==".csv"&&bytes.Contains((byte)0))return Results.BadRequest(new{message="Filtypen stämmer inte med innehållet."});
+            var sha=Hash(bytes);var id=Guid.NewGuid();var rev=Guid.NewGuid();var now=DateTimeOffset.UtcNow;
+            try
+            {
+                await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
+                if(await Organization(db,user,ct)!=org)return Results.Forbid();
+                var existing=await db.Database.SqlQuery<Guid>($"""SELECT "Id" AS "Value" FROM "BankIntakeCases" WHERE "OrganizationId"={org} AND "Sha256"={sha}""").SingleOrDefaultAsync(ct);
+                if(existing!=Guid.Empty){await tx.CommitAsync(ct);return Results.Ok(new{id=existing,alreadyPresent=true});}
+                var count=await db.Database.SqlQuery<int>($"""SELECT count(*)::int AS "Value" FROM "BankIntakeCases" WHERE "OrganizationId"={org} AND "ResolvedAt" IS NULL""").SingleAsync(ct);
+                if(count>=100)return Results.Conflict(new{message="Du har redan flera underlag under kontroll. Kontakta support."});
+                await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    INSERT INTO "BankIntakeCases" ("Id","OrganizationId","UploadedBy","FileName","Extension","Sha256","Original","Revision","CreatedAt")
+                    VALUES ({id},{org},{user},{name},{ext},{sha},{bytes},{rev},{now})
+                    """,ct);
+                await tx.CommitAsync(ct);
+                return Results.Ok(new{id,alreadyPresent=false});
+            }
+            catch(Exception e) when(e is PostgresException {SqlState:"23505" or "40001" or "40P01"} ||
+                 e is DbUpdateException {InnerException:PostgresException {SqlState:"23505" or "40001" or "40P01"}})
+            {return Results.Conflict(new{message="En samtidig uppladdning ändrade uppgifterna. Försök igen."});}
+        }).RequireRateLimiting("profile-update").WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(3_000_000));
+        group.MapGet("/{id:guid}/original",async(Guid id,HttpContext http,TaxoraDb db,CancellationToken ct)=>{
+            http.Response.Headers.CacheControl="no-store, private";
+            if(Actor(http) is not Guid user||await Organization(db,user,ct) is not Guid org)return Results.Forbid();
+            // Tenant predicate before fetching the original.
+            var row=await db.Database.SqlQuery<CaseRow>($"""
+                SELECT "Id","OrganizationId","UploadedBy","FileName","Extension","Sha256","Original","Revision","CreatedAt","BatchId","ResolvedAt"
+                FROM "BankIntakeCases" WHERE "Id"={id} AND "OrganizationId"={org}
+                """).SingleOrDefaultAsync(ct);
+            if(row is null)return Results.NotFound();
+            if(!Intact(row))return Results.Conflict();
+            http.Response.Headers["X-Content-Type-Options"]="nosniff";
+            return Results.File(row.Original,"application/octet-stream",row.FileName);
+        });
+    }
+
+    // Mounted inside the existing current-MFA superadmin filter.
+    public static void MapAdmin(RouteGroupBuilder group)
+    {
+        group.MapGet("/bank-intake",async(TaxoraDb db,CancellationToken ct)=>{
+            var items=await db.Database.SqlQuery<AdminSummary>($"""
+                SELECT c."Id",c."FileName",c."CreatedAt",o."DisplayName" AS "Organization"
+                FROM "BankIntakeCases" c JOIN "Organizations" o ON o."Id"=c."OrganizationId"
+                WHERE c."ResolvedAt" IS NULL ORDER BY c."CreatedAt",c."Id" LIMIT 100
+                """).ToListAsync(ct);
+            var total=await db.Database.SqlQuery<int>($"""SELECT count(*)::int AS "Value" FROM "BankIntakeCases" WHERE "ResolvedAt" IS NULL""").SingleAsync(ct);
+            return Results.Ok(new{items,total});
+        });
+        group.MapGet("/bank-intake/{id:guid}",async(Guid id,TaxoraDb db,CancellationToken ct)=>{
+            var row=await Case(db,id,ct);
+            if(row is null||row.ResolvedAt is not null)return Results.NotFound();
+            if(!Intact(row))return Results.Conflict();
+            var read=BankTableImport.Read(row.Original,row.Extension);
+            var table=read.Table;var version=table is null?null:await Latest(db,table.Signature,ct);
+            var accounts=await db.BankImportAccounts.AsNoTracking().Where(a=>a.OrganizationId==row.OrganizationId)
+                .OrderBy(a=>a.Label).Select(a=>new{a.Id,a.Label,a.Kind}).Take(100).ToListAsync(ct);
+            return Results.Ok(new{row.Id,row.FileName,row.Revision,row.CreatedAt,
+                headers=table?.Headers,signature=table?.Signature,error=read.Error,version=version?.Version??0,
+                approved=version?.Enabled==true,proposal=table is null?null:Mapping(version)??BankTableImport.Suggest(table),
+                accounts});
+        });
+        group.MapGet("/bank-intake/{id:guid}/original",async(Guid id,HttpContext http,TaxoraDb db,CancellationToken ct)=>{
+            var row=await Case(db,id,ct);
+            if(row is null||row.ResolvedAt is not null)return Results.NotFound();
+            if(!Intact(row))return Results.Conflict();
+            http.Response.Headers["X-Content-Type-Options"]="nosniff";
+            return Results.File(row.Original,"application/octet-stream",row.FileName);
+        });
+        group.MapPost("/bank-intake/{id:guid}/preview",async(Guid id,PreviewInput input,HttpContext http,IAntiforgery csrf,TaxoraDb db,CancellationToken ct)=>{
+            if(!await csrf.IsRequestValidAsync(http))return Results.BadRequest();
+            var row=await Case(db,id,ct);
+            if(row is null||row.ResolvedAt is not null||row.Revision!=input.Revision||!Intact(row))return Results.Conflict();
+            var table=BankTableImport.Read(row.Original,row.Extension).Table;
+            if(table is null||input.Mapping is null)return Results.BadRequest(new{message="Filstrukturen behöver ytterligare stöd."});
+            var p=BankTableImport.Project(table,input.Mapping,Today());
+            if(p.Error is not null)return Results.BadRequest(new{message="Valideringen misslyckades: "+p.Error});
+            var parsed=BankCsvImport.Parse(p.Csv,p.Start!.Value,p.End!.Value,Today());
+            if(parsed.Error is not null)return Results.BadRequest();
+            return Results.Ok(new{p.Start,p.End,p.Count,previewHash=PreviewHash(row,input.Mapping,p),
+                debit=parsed.Rows.Where(x=>x.Amount<0).Sum(x=>x.Amount),credit=parsed.Rows.Where(x=>x.Amount>0).Sum(x=>x.Amount),
+                sample=parsed.Rows.Take(5).Select(x=>new{x.BookingDate,x.Description,x.Amount})});
+        }).RequireRateLimiting("profile-update");
+        group.MapPost("/bank-intake/{id:guid}/resolve",async(Guid id,ResolveInput input,HttpContext http,IAntiforgery csrf,
+            IConfiguration config,TaxoraDb db,CancellationToken ct)=>{
+            if(Actor(http) is not Guid actor||!await csrf.IsRequestValidAsync(http)||!input.Confirmed||
+               input.Mapping is null||input.AccountId==Guid.Empty||input.Reason is not {Length:>0 and <=500}||
+               string.IsNullOrWhiteSpace(input.Reason)||input.Reason.Any(char.IsControl)||input.ExpectedVersion<0)
+                return Results.BadRequest(new{message="Verifiera kontot, SEK, kolumner och beloppstecken mot originalet."});
+            try
+            {
+                await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
+                var row=await Case(db,id,ct);
+                if(row is null||row.Revision!=input.Revision||row.ResolvedAt is not null||!Intact(row))return Results.Conflict();
+                if(await Organization(db,row.UploadedBy,ct)!=row.OrganizationId)return Results.Conflict(new{message="Uppladdarens behörighet har ändrats."});
+                var account=await db.BankImportAccounts.AsNoTracking().SingleOrDefaultAsync(a=>a.Id==input.AccountId&&a.OrganizationId==row.OrganizationId,ct);
+                if(account is null)return Results.Conflict(new{message="Verifierat konto saknas."});
+                var table=BankTableImport.Read(row.Original,row.Extension).Table;
+                if(table is null)return Results.BadRequest();
+                var today=Today();var p=BankTableImport.Project(table,input.Mapping,today);
+                if(p.Error is not null||input.PreviewHash!=PreviewHash(row,input.Mapping,p))return Results.Conflict(new{message="Förhandsgranskningen har ändrats. Validera på nytt."});
+                var start=p.Start!.Value;var end=p.End!.Value;
+                var parsed=BankCsvImport.Parse(p.Csv,start,end,today);
+                if(parsed.Error is not null||parsed.Rows.Count!=p.Count)return Results.BadRequest();
+                var version=await Latest(db,table.Signature,ct);
+                if((version?.Version??0)!=input.ExpectedVersion)return Results.Conflict(new{message="Importmallen har ändrats. Öppna ärendet igen."});
+                // Recheck the active MFA session after processing the original.
+                if(await AdminSession.ActiveRole(http,actor,config)!="superadmin")return Results.Forbid();
+                var mappingJson=JsonSerializer.Serialize(input.Mapping,JsonOptions);
+                var now=DateTimeOffset.UtcNow;var next=version?.Version??0;
+                if(version is null||!version.Enabled||version.MappingJson!=mappingJson)
+                {
+                    next++;
+                    await db.Database.ExecuteSqlInterpolatedAsync($"""
+                        INSERT INTO "BankImportFormatVersions" ("Signature","Version","MappingJson","Enabled","ActorId","CreatedAt")
+                        VALUES ({table.Signature},{next},{mappingJson},true,{actor},{now})
+                        """,ct);
+                }
+                var existing=await db.BankImportBatches.AsNoTracking().SingleOrDefaultAsync(b=>b.AccountId==account.Id&&b.Fingerprint==parsed.Fingerprint,ct);
+                if(await (from b in db.BankImportBatches join a in db.BankImportAccounts on b.AccountId equals a.Id
+                    where a.OrganizationId==row.OrganizationId&&a.Id!=account.Id&&b.Fingerprint==parsed.Fingerprint select b.Id).AnyAsync(ct))
+                    return Results.Conflict(new{message="Samma transaktioner finns på ett annat konto. Utred överlappningen."});
+                Guid batchId;
+                if(existing is not null)batchId=existing.Id;
+                else
+                {
+                    if(await db.BankImportBatches.AnyAsync(b=>b.AccountId==account.Id&&b.PeriodStart<=end&&b.PeriodEnd>=start,ct))
+                        return Results.Conflict(new{message="Överlappande utdrag behöver stämmas av. Ingen transaktion importerades."});
+                    var batch=new BankImportBatch{AccountId=account.Id,PeriodStart=start,PeriodEnd=end,
+                        Fingerprint=parsed.Fingerprint!,OriginalCsv=p.Csv!,WorkbookFormat="mapped-table-v1",
+                        RowCount=parsed.Rows.Count,CreatedByUserId=actor};
+                    db.BankImportBatches.Add(batch);
+                    db.BankImportTransactions.AddRange(parsed.Rows.Select((x,i)=>new BankImportTransaction{BatchId=batch.Id,RowNumber=i+1,
+                        BookingDate=x.BookingDate,Description=x.Description,Amount=x.Amount}));
+                    await db.SaveChangesAsync(ct);
+                    batchId=batch.Id;
+                    await db.Database.ExecuteSqlInterpolatedAsync($"""
+                        INSERT INTO "BankAiJobs" ("BatchId","State","UpdatedAt") VALUES ({batchId},'queued',now())
+                        ON CONFLICT ("BatchId") DO NOTHING
+                        """,ct);
+                }
+                var changed=await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    UPDATE "BankIntakeCases" SET "BatchId"={batchId},"ResolvedAt"={now},"ResolvedBy"={actor},
+                        "FormatSignature"={table.Signature},"FormatVersion"={next},"ResolutionReason"={input.Reason},"Revision"={Guid.NewGuid()}
+                    WHERE "Id"={id} AND "Revision"={row.Revision} AND "ResolvedAt" IS NULL
+                    """,ct);
+                if(changed!=1)return Results.Conflict();
+                db.ReportNotices.Add(new ReportNotice{UserId=row.UploadedBy,Message="Ditt kontoutdrag är kontrollerat och transaktionerna finns nu i Taxora."});
+                await db.SaveChangesAsync(ct);
+                await tx.CommitAsync(ct);
+                return Results.Ok(new{message="Kontoutdraget är granskat och importerat. Företagaren har fått ett meddelande.",batchId,version=next});
+            }
+            catch(Exception e) when(e is PostgresException {SqlState:"23505" or "40001" or "40P01" or "23514"} ||
+                 e is DbUpdateException {InnerException:PostgresException {SqlState:"23505" or "40001" or "40P01" or "23514"}})
+            {return Results.Conflict(new{message="Ärendet ändrades samtidigt. Ingen ny import sparades."});}
+        }).RequireRateLimiting("profile-update");
+        group.MapGet("/bank-formats",async(TaxoraDb db,CancellationToken ct)=>Results.Ok(await db.Database.SqlQuery<FormatRow>($"""
+            SELECT "Signature","Version","MappingJson","Enabled","CreatedAt" FROM "BankImportFormatVersions"
+            ORDER BY "CreatedAt" DESC LIMIT 200
+            """).ToListAsync(ct)));
+        group.MapPost("/bank-formats/{signature}/revision",async(string signature,FormatInput input,HttpContext http,IAntiforgery csrf,TaxoraDb db,CancellationToken ct)=>{
+            if(Actor(http) is not Guid actor||!await csrf.IsRequestValidAsync(http)||signature.Length!=64||!signature.All(Uri.IsHexDigit))return Results.BadRequest();
+            try
+            {
+                await using var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable,ct);
+                var latest=await Latest(db,signature,ct);
+                if(latest is null||latest.Version!=input.ExpectedVersion)return Results.Conflict();
+                var restore=input.RestoreVersion is int v?await db.Database.SqlQuery<FormatRow>($"""
+                    SELECT "Signature","Version","MappingJson","Enabled","CreatedAt" FROM "BankImportFormatVersions"
+                    WHERE "Signature"={signature} AND "Version"={v}
+                    """).SingleOrDefaultAsync(ct):null;
+                if(input.RestoreVersion is not null&&restore is not {Enabled:true})return Results.BadRequest();
+                var json=restore?.MappingJson??latest.MappingJson;var enabled=restore is not null;
+                await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    INSERT INTO "BankImportFormatVersions" ("Signature","Version","MappingJson","Enabled","ActorId","CreatedAt")
+                    VALUES ({signature},{latest.Version+1},{json},{enabled},{actor},{DateTimeOffset.UtcNow})
+                    """,ct);
+                await tx.CommitAsync(ct);
+                return Results.Ok(new{version=latest.Version+1});
+            }
+            catch(PostgresException e) when(e.SqlState is "23505" or "40001" or "40P01"){return Results.Conflict();}
+        }).RequireRateLimiting("profile-update");
+    }
+}

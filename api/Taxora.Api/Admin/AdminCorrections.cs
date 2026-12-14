@@ -143,6 +143,12 @@ public static class AdminCorrections
                 INSERT INTO "AdminDocumentCorrections" ("Id","DocumentId","ActorId","CreatedAt","PreviousRevision","NextRevision","BeforeJson","AfterJson","Reason")
                 VALUES ({Guid.NewGuid()},{id},{actor},{now},{input.Revision},{next},{before},{after},{note})
                 """, ct);
+            if(!test && input.Kind is ("receipt" or "invoice") && category!="unknown" &&
+                await db.OrganizationMembers.AnyAsync(m=>m.OrganizationId==doc.OrganizationId&&m.UserId==doc.UploadedByUserId,ct))
+            {
+                db.ReportNotices.Add(new ReportNotice{UserId=doc.UploadedByUserId,Message="Ditt underlag har kontrollerats och finns nu uppdaterat i Taxora."});
+                await db.SaveChangesAsync(ct);
+            }
             await tx.CommitAsync(ct);
             loggerFactory.CreateLogger("Taxora.Admin.Corrections").LogInformation("Admin corrected document: actor={ActorId}, document={DocumentId}", actor, id);
             return Results.Ok(new { message = "Underlaget är korrigerat. Ordinarie granskning och kontering återstår." });
