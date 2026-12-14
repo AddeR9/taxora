@@ -15,6 +15,7 @@ export const workbookFile=(file:File)=>/\.(xls|xlsx)$/i.test(file.name);
 export const workbookBase64=(file:File)=>new Promise<string>((resolve,reject)=>{if(file.size>2000000){reject(new Error('Excel-filen överstiger 2 MB.'));return;}const r=new FileReader();r.onerror=()=>reject(new Error('Filen kunde inte läsas.'));r.onload=()=>resolve(String(r.result).split(',')[1]||'');r.readAsDataURL(file);});
 const base='/api/bank-import';
 const messages:Record<string,string>={invoice_match_individual_review:'Kontrollera och koppla fakturaförslag med osäkert betalningsdatum en i taget.',link_changed:'Underlaget eller betalningen har ändrats eller är redan kopplat. Ladda om sidan och kontrollera igen.',bank_month_limit:'Månaden innehåller fler än 5 000 betalningar. Kontakta support; inga kostnader har bekräftats.',bank_account_mismatch:'Kontoutdraget hör till ett annat konto. Inget importerades.',bank_account_required:'Bekräfta vilket konto utdraget gäller.',bank_existing_account:'Samma utdrag finns på ett tidigare konto. Välj det kontot för att undvika dubbletter.',unsupported_bank_format:'Bankformatet är ännu inte godkänt. Ingen transaktion importerades. Kontakta support för formatgranskning.',bank_balance_mismatch:'Saldot stämmer inte mellan transaktionerna. Ingen rad importerades.',invalid_bank_period:'Perioden i kontoutdraget kunde inte verifieras.',invalid_bank_row:'En transaktionsrad kunde inte verifieras. Ingen rad importerades.',invalid_bank_order:'Transaktionernas ordning stämmer inte med bankformatet.',invalid_workbook:'Excel-filen kunde inte läsas säkert.',bank_file_size:'Excel-filen är tom, för stor eller för komplex. Max 2 MB.',overlapping_period_review:'Perioden överlappar ett annat kontoutdrag. Välj en period som inte redan importerats.',unsupported_header:'Filens rubriker stöds inte. Använd date;description;amount.',account_label_exists:'Kontot finns redan. Välj det i listan.',review_changed:'Transaktionen har ändrats. Ladda om listan innan du försöker igen.',invalid_review:'Kontrollera kategori och företagsbelopp.',draft_changed:'Utkastet har redan sparats eller ändrats. Ladda om listan.'};
+export class BankRequestError extends Error{constructor(message:string,readonly code:string){super(message);}}
 async function request<T>(path:string,method='GET',body?:unknown):Promise<T>{
   const headers:Record<string,string>={};
   if(method!=='GET'){
@@ -24,7 +25,7 @@ async function request<T>(path:string,method='GET',body?:unknown):Promise<T>{
     headers['Content-Type']='application/json';
   }
   const response=await fetch(base+path,{method,headers,credentials:'include',cache:'no-store',body:body===undefined?undefined:JSON.stringify(body)});
-  if(!response.ok){let code='';try{code=(await response.json()).code||'';}catch{/* non-JSON */}throw new Error(messages[code]||'Kunde inte spara eller hämta uppgifterna. Kontrollera dina val och försök igen.');}
+  if(!response.ok){let code='';try{code=(await response.json()).code||'';}catch{/* non-JSON */}throw new BankRequestError(messages[code]||'Kunde inte spara eller hämta uppgifterna. Kontrollera dina val och försök igen.',code);}
   return response.json() as Promise<T>;
 }
 export const bankApi={

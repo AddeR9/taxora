@@ -50,6 +50,7 @@ test('upload feedback follows real processing rather than a timer',async()=>{
   assert.equal(getUploadFeedback({...idle,pendingBanks:1,receipt:'1 underlag sparat.'}).tone,'neutral');
   assert.equal(getUploadFeedback({...idle,receipt:'1 underlag sparat.',hasError:true}).tone,'neutral');
   assert.equal(getUploadFeedback({...idle,receipt:'1 underlag sparat.',needsReview:true}).tone,'neutral');
+  assert.equal(getUploadFeedback({...idle,intakePending:1}).title,'Underlag mottagna');
   assert.equal(getUploadFeedback({...idle,receipt:'1 underlag sparat.'}).tone,'received');
   assert.equal(getUploadFeedback({...idle,hasError:true}),null);
 });

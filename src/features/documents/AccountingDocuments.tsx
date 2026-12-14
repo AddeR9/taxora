@@ -61,7 +61,7 @@ export function DocumentUpload({ documents, onAdd, onUpdate, onRemove, onRetry, 
   const unassigned = documents.filter(doc => (!doc.month || !months.includes(doc.month)) && !isIncomeDocument(doc) && !manualReport(doc) && !processing.some(p => p.id === doc.id));
   const unassignedIncome = documents.filter(doc => isIncomeDocument(doc) && (!doc.month || !months.includes(doc.month)));
   const unassignedReports = documents.filter(doc => manualReport(doc) && (!doc.month || !months.includes(doc.month)));
-  const feedback=getUploadFeedback({progress:uploadProgress,processing:processing.length,pendingBanks:pendingBankCount,
+  const feedback=getUploadFeedback({progress:uploadProgress,processing:processing.length,pendingBanks:pendingBankCount,intakePending,
     receipt:uploadNotice,hasError:!!error||!!notice,needsReview:unassigned.length>0||unassignedIncome.length>0||unassignedReports.length>0||documents.some(doc=>doc.analysisState==='failed'||doc.analysisState==='manual_akarnet'||(isIncomeDocument(doc)&&!doc.incomeStatementJson))});
   const add = (files: FileList | null) => {
     if (busy || !files?.length) return;

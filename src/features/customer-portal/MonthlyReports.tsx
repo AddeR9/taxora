@@ -16,6 +16,8 @@ import { currentMonthlyCost, formatDocumentAmount } from '@/features/documents/c
 import type { MonthlyCostSnapshot } from '@/features/documents/costSummary';
 import { DocumentUpload, MonthlyDocuments, isIncomeDocument } from '@/features/documents/AccountingDocuments';
 import type { UploadProgress } from '@/features/documents/uploadFeedback';
+import { bankIntake } from '@/features/bank/bankIntakeApi';
+import { BankRequestError } from '@/features/bank/bankApi';
 import type { DraftDocument } from '@/features/documents/AccountingDocuments';
 import { listDocuments, listMonthlyCostSummaries, uploadDocument, saveDocument, correctDocumentCategory, repairVehicleTaxNotice, excludeDocument, restoreDocument, retryIncomeDocument, DocumentRequestError, saveInvoiceAllocation, confirmLoan, confirmLease } from '@/features/documents/accountingDocumentsApi';
 import type { LineAllocation } from '@/features/documents/accountingDocumentsApi';
@@ -127,6 +129,9 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
   },[year,documents,busy,documentsReady]);
   const [pendingBanks,setPendingBanks]=useState<PendingBankUpload[]>([]);
   const [bankRevision,setBankRevision]=useState(0);
+  const [intakePending,setIntakePending]=useState(0);
+  const intakeResolved=useRef<number|null>(null);
+  const [intakeRefresh,setIntakeRefresh]=useState(0);
   const [paymentRefresh,setPaymentRefresh]=useState(0);
   const paymentChanged=()=>{setPaymentRefresh(n=>n+1);setBankRevision(n=>n+1);};
   const [bankMonths,setBankMonths]=useState<BankCostMonth[]>([]);
@@ -138,6 +143,24 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
   },[bankRevision,documents]);
   const locked = useRef(false);
   const revision = useRef(0);
+  useEffect(()=>{
+    let active=true;let running=false;
+    const refresh=async()=>{
+      if(running||locked.current||document.visibilityState==='hidden')return;
+      running=true;const generation=revision.current;
+      try{
+        const status=await bankIntake.status();
+        if(!active||locked.current||generation!==revision.current)return;
+        setIntakePending(status.pending);
+        if(intakeResolved.current!==null&&status.resolved!==intakeResolved.current)setBankRevision(n=>n+1);
+        intakeResolved.current=status.resolved;
+      }catch{/* an unavailable read never asserts receipt */}
+      finally{running=false;}
+    };
+    void refresh();const timer=window.setInterval(refresh,15000);
+    window.addEventListener('focus',refresh);
+    return()=>{active=false;window.clearInterval(timer);window.removeEventListener('focus',refresh);};
+  },[intakeRefresh,busy]);
   // Loading existing documents is a read, not an upload lock. A stale response
   // must never replace a newly uploaded document.
   useEffect(() => {
@@ -219,10 +242,22 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
     const reportMonthKeys = new Set<string>();
     let importedMonths = 0;
     let importedBanks=0;
-    const queueBank=async(file:File)=>{try{const result=await inspectBankUpload(file);if('file' in result)setPendingBanks(old=>[...old,result]);else if(result.alreadyImported)duplicates++;else importedBanks++;}catch(e){failed.push(file.name+': '+(e instanceof Error?e.message:'Kontoutdraget kunde inte läsas.'));}};
+    let intakeReceived=0;
+    const receiveForReview=async(file:File)=>{
+      try{const result=await bankIntake.receive(file);if(result.alreadyPresent)duplicates++;else {intakeReceived++;setIntakePending(n=>n+1);}}
+      catch(e){failed.push(file.name+': '+(e instanceof Error?e.message:'Underlaget kunde inte sparas.'));}
+    };
+    const queueBank=async(file:File)=>{
+      try{const result=await inspectBankUpload(file);if('file' in result)setPendingBanks(old=>[...old,result]);else if(result.alreadyImported)duplicates++;else importedBanks++;}
+      catch(e){
+        if(e instanceof BankRequestError&&['unsupported_bank_format','invalid_workbook','invalid_bank_row','invalid_bank_order','bank_balance_mismatch','invalid_bank_period','invalid_date','overlapping_period_review','bank_account_mismatch'].includes(e.code))
+          await receiveForReview(file);
+        else failed.push(file.name+': '+(e instanceof Error?e.message:'Kontoutdraget kunde inte läsas.'));
+      }
+    };
     for (const file of files) {
       try {
-      if(/\.csv$/i.test(file.name)){await queueBank(file);continue;}
+      if(/\.csv$/i.test(file.name)){await receiveForReview(file);continue;}
       try {
         const result = await uploadDocument(file);
         if (result.reportImported) {
@@ -233,13 +268,15 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
       }
       catch (e) {
         if (e instanceof DocumentRequestError && e.code === 'bank_statement') await queueBank(file);
+        else if(e instanceof DocumentRequestError && e.code==='unsupported_report_format') await receiveForReview(file);
         else if (e instanceof DocumentRequestError && e.code === 'duplicate_document') duplicates++;
         else failed.push(file.name + ': ' + (e instanceof Error ? e.message : 'Det gick inte att spara filen.'));
       }
       } finally { completed++; setUploadProgress({completed,total:files.length}); }
     }
     if(importedBanks||duplicates)setBankRevision(n=>n+1);
-    if (saved || duplicates || importedMonths || importedBanks) setUploadNotice([
+    if (saved || duplicates || importedMonths || importedBanks || intakeReceived) setUploadNotice([
+      intakeReceived ? `${intakeReceived} underlag mottagna för kontroll.` : '',
       importedBanks ? `${importedBanks} kontoutdrag importerade.` : '',
       importedMonths ? (importedMonths === 1 ? 'Åkarnet: 1 månad importerad.' : `Åkarnet: ${importedMonths} månader importerade.`) : '',
       saved ? (saved === 1 ? '1 underlag sparat.' : saved + ' underlag sparade.') : '',
@@ -259,7 +296,7 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
       catch { failed.push('Listan kunde inte uppdateras. Försök igen.'); }
     }
     if (failed.length) setError(failed.join(' · '));
-    } finally {setUploadProgress(null);}
+    } finally {setUploadProgress(null);setIntakeRefresh(n=>n+1);}
   }); };
   const updateDocument = (id: string, changes: Partial<Pick<DraftDocument, 'month' | 'kind'>>) => { void perform(async () => {
     const doc = documents.find(d => d.id === id);
@@ -378,7 +415,7 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
       {removedDocument&&<button type="button" className="taxora-bank-secondary" disabled={busy} onClick={undoDocumentRemoval}>Ångra</button>}
       <button type="button" className="taxora-doc-link" aria-label="Stäng meddelande" onClick={()=>{setRemovedDocument(null);setDocumentActionNotice('');}}>Stäng</button>
     </div>}
-    <DocumentUpload documents={documents} onAdd={addDocuments} onUpdate={updateDocument} onRemove={removeDocument} onRetry={retryDocument} months={documentMonths} busy={busy} error={error} uploadNotice={uploadNotice} uploadProgress={uploadProgress} pendingBankCount={pendingBanks.length} onReload={reloadDocuments} uploadRequest={uploadRequest}/>
+    <DocumentUpload documents={documents} onAdd={addDocuments} onUpdate={updateDocument} onRemove={removeDocument} onRetry={retryDocument} months={documentMonths} busy={busy} error={error} uploadNotice={uploadNotice} uploadProgress={uploadProgress} pendingBankCount={pendingBanks.length} intakePending={intakePending} onReload={reloadDocuments} uploadRequest={uploadRequest}/>
     {documentsLoading&&<p role="status" className="taxora-cost-caption">Hämtar tidigare underlag … Du kan bifoga nya filer under tiden.</p>}
     {documentsFailed&&<div role="alert" className="portal-feedback portal-feedback-error"><p>Listan över tidigare underlag kunde inte hämtas. Du kan fortfarande bifoga nya filer.</p><button type="button" className="portal-minor-action" disabled={busy} onClick={reloadDocuments}>Försök igen</button></div>}
     {pendingBanks.length>0&&<BankUpload key={pendingBanks[0].id} item={pendingBanks[0]} disabled={busy} onCancel={()=>setPendingBanks(old=>old.slice(1))} onComplete={result=>{setPendingBanks(old=>old.slice(1));setBankRevision(n=>n+1);setUploadNotice(result.alreadyImported?"Kontoutdraget finns redan. Ingen dubblett skapades.":`Kontoutdrag sparat · ${result.rowCount} transaktioner.`);}}/>}
