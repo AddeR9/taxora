@@ -39,8 +39,8 @@ export function BankIntakeWorkbench(){
     }
     return row;
   };
-  const propose=async(row:Detail)=>{
-    const result=await intakeRequest<{proposal:Mapping|null;signature:string|null}>(base+'/'+row.id+'/suggest','POST',{revision:row.revision,mapping:null,signature:row.signature});
+  const propose=async(row:Detail,selectedOnly=false)=>{
+    const result=await intakeRequest<{proposal:Mapping|null;signature:string|null}>(base+'/'+row.id+'/suggest','POST',{revision:row.revision,mapping:null,signature:selectedOnly?row.signature:null});
     if(result.proposal&&result.signature){
       if(result.signature!==row.signature)await loadDetail(row.id,result.signature,row.selectedInstitute??undefined);
       setMap(result.proposal);setPreview(null);setConfirmed(false);setFormatConfirmed(false);setBindAccount(false);
@@ -52,7 +52,7 @@ export function BankIntakeWorkbench(){
     if(!signature&&!row.approved&&row.aiEnabled)await propose(row);
   });
   const edit=(change:Partial<Mapping>)=>{setMap(old=>({...old,...change}));setFormatConfirmed(false);setPreview(null);setConfirmed(false);setBindAccount(false);};
-  const suggest=()=>void action(async()=>{if(detail)await propose(detail);});
+  const suggest=()=>void action(async()=>{if(detail)await propose(detail,Boolean(detail.signature));});
   const validate=()=>void action(async()=>{if(!detail)return;setPreview(null);setConfirmed(false);setFormatConfirmed(false);setPreview(await intakeRequest<Preview>(base+'/'+detail.id+'/preview','POST',{revision:detail.revision,mapping:map,signature:detail.signature}));});
   const replayPending=async()=>{
     const result=await intakeRequest<{imported:number;conflicts:number;checkedCount:number}>(base+'/replay','POST',{});
