@@ -123,8 +123,10 @@ public static class AdminEndpoints
     }
     internal static IQueryable<AccountingDocument> Exceptions(TaxoraDb db) =>
         db.AccountingDocuments.AsNoTracking().Where(d => d.ExcludedAt == null &&
-            d.Status == "needs_review" && d.PostingJson == null && d.AnalysisState != "manual_akarnet" &&
+            d.Status == "needs_review" && d.PostingJson == null && d.IncomeStatementJson == null &&
+            d.AnalysisState != "manual_akarnet" && d.AnalysisState != "income_review" &&
             d.AnalysisState != "queued" && d.AnalysisState != "processing" &&
             d.PostingHintState != "queued" && d.PostingHintState != "processing" &&
-            (d.AnalysisState == "failed" || d.PostingHintState == "failed"));
+            (d.AnalysisState == "failed" || d.PostingHintState == "failed" ||
+             (d.Kind=="other" && d.AnalysisState=="sorted" && d.Period==null && (d.Supplier==null||d.GrossAmount==null))));
 }

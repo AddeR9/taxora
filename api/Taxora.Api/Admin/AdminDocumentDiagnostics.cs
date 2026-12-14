@@ -23,19 +23,34 @@ public static class AdminDocumentDiagnostics
         (d.PostingHintsJson == null || h != null) &&
         d.ContentType is ("application/pdf" or "image/jpeg" or "image/png" or "image/webp");
     private static string Route(AccountingDocument d, PostingHint? h, string[] issues) =>
-        AdminWorkRouting.Classify(d.Status,d.PostingJson != null,d.AnalysisState,d.PostingHintState,
+        CanCorrect(d,h)?"admin_action":AdminWorkRouting.Classify(d.Status,d.PostingJson != null,d.AnalysisState,d.PostingHintState,
             d.Kind is ("invoice" or "receipt") && d.IncomeStatementJson == null && d.AnalysisState is not ("manual_akarnet" or "income_review"),
             h?.IsTestDocument == true,issues);
 
     private sealed record ProblemGroup(string Key,string Supplier,string Kind,string Issue,int Count);
     private static string GroupKey(WorkItem item) => AdminWorkRouting.ProblemKey(item.Supplier,item.Kind,item.PrimaryIssue);
-    private static bool CanCorrect(AccountingDocument d, PostingHint? h) =>
-        d.Status == "needs_review" && d.PostingJson == null && d.IncomeStatementJson == null &&
-        d.AnalysisState is not ("manual_akarnet" or "queued" or "processing") &&
+    internal static bool CanCorrect(AccountingDocument d, PostingHint? h) =>
+        d.ExcludedAt==null && d.Status == "needs_review" && d.PostingJson == null && d.IncomeStatementJson == null &&
+        d.AnalysisState is not ("manual_akarnet" or "income_review" or "queued" or "processing") &&
         d.PostingHintState is not ("queued" or "processing") &&
-        (d.AnalysisState == "failed" || d.PostingHintState == "failed") &&
-        h?.Allocation is null && h?.LoanConfirmation is null && h?.LeaseConfirmation is null && (d.PostingHintsJson == null || h != null) &&
+        (d.AnalysisState == "failed" || d.PostingHintState == "failed" ||
+         (d.Kind=="other" && d.AnalysisState=="sorted" && d.Period==null && (d.Supplier==null||d.GrossAmount==null))) &&
+        h?.Allocation is null && h?.LoanConfirmation is null && h?.LeaseConfirmation is null && h?.IsTestDocument!=true &&
+        (d.PostingHintsJson == null || h != null) && !ProtectedHint(d.PostingHintsJson) &&
         d.ContentType is ("application/pdf" or "image/jpeg" or "image/png" or "image/webp");
+
+    private static bool ProtectedHint(string? json)
+    {
+        if(json is null)return false;
+        try
+        {
+            using var parsed=JsonDocument.Parse(json);
+            return parsed.RootElement.ValueKind!=JsonValueKind.Object ||
+                new[]{"ownerCategoryCorrection","allocation","loanConfirmation","leaseConfirmation"}.Any(k=>
+                    parsed.RootElement.TryGetProperty(k,out var value)&&value.ValueKind!=JsonValueKind.Null);
+        }
+        catch(JsonException){return true;}
+    }
 
     private sealed record WorkItem(Guid Id,string Organization,string FileName,string? Supplier,
         string Kind,string Status,DateOnly? Period,DateTimeOffset CreatedAt,string AnalysisState,

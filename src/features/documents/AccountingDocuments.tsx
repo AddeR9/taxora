@@ -58,10 +58,11 @@ export function DocumentUpload({ documents, onAdd, onUpdate, onRemove, onRetry, 
   const [dragging, setDragging] = useState(false);
   const [notice, setNotice] = useState('');
   const processing = documents.filter(doc => doc.analysisState === 'queued' || doc.analysisState === 'processing');
-  const unassigned = documents.filter(doc => (!doc.month || !months.includes(doc.month)) && !isIncomeDocument(doc) && !manualReport(doc) && !processing.some(p => p.id === doc.id));
+  const adminReview=documents.filter(doc=>doc.adminReviewPending&&!isCostDocument(doc)&&!isPrivateDocument(doc));
+  const unassigned = documents.filter(doc => (!doc.month || !months.includes(doc.month)) && !adminReview.some(p=>p.id===doc.id) && !isIncomeDocument(doc) && !manualReport(doc) && !processing.some(p => p.id === doc.id));
   const unassignedIncome = documents.filter(doc => isIncomeDocument(doc) && (!doc.month || !months.includes(doc.month)));
   const unassignedReports = documents.filter(doc => manualReport(doc) && (!doc.month || !months.includes(doc.month)));
-  const feedback=getUploadFeedback({progress:uploadProgress,processing:processing.length,pendingBanks:pendingBankCount,intakePending,
+  const feedback=getUploadFeedback({progress:uploadProgress,processing:processing.length,pendingBanks:pendingBankCount,intakePending:intakePending+adminReview.length,
     receipt:uploadNotice,hasError:!!error||!!notice,needsReview:unassigned.length>0||unassignedIncome.length>0||unassignedReports.length>0||documents.some(doc=>doc.analysisState==='failed'||doc.analysisState==='manual_akarnet'||(isIncomeDocument(doc)&&!doc.incomeStatementJson))});
   const add = (files: FileList | null) => {
     if (busy || !files?.length) return;
@@ -105,6 +106,7 @@ export function DocumentUpload({ documents, onAdd, onUpdate, onRemove, onRetry, 
         feedback.tone==='received'?<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>:<TaxoraIcon name="document" size={26}/>}
       <div><strong>{feedback.title}</strong><span>{feedback.detail}</span></div>
     </div>}
+    {adminReview.length>0&&<details className="taxora-doc-message"><summary>Dokument under kontroll</summary>{adminReview.map(doc=><div key={doc.id} className="taxora-doc-review-row"><strong className="taxora-doc-filename">{doc.fileName}</strong><DocumentFileLink id={doc.id}/><button type="button" className="taxora-doc-link taxora-doc-remove" disabled={busy} onClick={()=>onRemove(doc.id)}>Ta bort</button></div>)}</details>}
     {unassignedIncome.length > 0 && <div className="taxora-doc-review"><h3>Intäktsunderlag som behöver åtgärdas</h3>{unassignedIncome.map(doc => <IncomeStatementCard key={doc.id} json={doc.incomeStatementJson} fileName={doc.fileName} originalUrl={'/api/accounting-documents/' + encodeURIComponent(doc.id) + '/original'} busy={busy} onRetry={doc.status === 'needs_review' ? () => onRetry(doc.id) : undefined} onRemove={doc.status === 'needs_review' ? () => onRemove(doc.id) : undefined} unplaced />)}</div>}
     {unassignedReports.length > 0 && <div className="taxora-doc-review"><h3>Uppladdade Åkarnet-rapporter</h3>{unassignedReports.map(doc => <ManualReportRow key={doc.id} doc={doc} busy={busy} onRemove={onRemove}/>)}</div>}
     {unassigned.length > 0 && <div className="taxora-doc-review">
@@ -163,7 +165,7 @@ export function MonthlyDocuments({ documents, summary, months, onUpdate, onRemov
   const [editing, setEditing] = useState<string | null>(null);
   const [paymentDetails,setPaymentDetails] = useState<string|null>(null);
   const uploadedReports = documents.filter(manualReport);
-  const ordinary = documents.filter(doc => !isIncomeDocument(doc) && !manualReport(doc));
+  const ordinary = documents.filter(doc => !isIncomeDocument(doc) && !manualReport(doc) && !(doc.adminReviewPending&&!isCostDocument(doc)&&!isPrivateDocument(doc)));
   const financing = ordinary.filter(isFinancingDocument);
   const leases=ordinary.filter(isLeaseDocument);
   const costs = ordinary.filter(doc=>isCostDocument(doc)&&!isFinancingDocument(doc)&&!isLeaseDocument(doc));

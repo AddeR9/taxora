@@ -189,7 +189,7 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
       if(documentsLoading||!documentsReady)setDocumentReadAttempt(n=>n+1);
     }
   };
-  const pendingAnalysis = documents.some(d => d.analysisState === 'queued' || d.analysisState === 'processing');
+  const pendingAnalysis = documents.some(d => d.analysisState === 'queued' || d.analysisState === 'processing' || d.adminReviewPending);
   useEffect(() => {
     if (!pendingAnalysis || !documentsReady || documentsLoading) return;
     let active = true; let running = false;
@@ -466,9 +466,10 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
         const incomeCount = incomeDocuments.length + (row.report ? 1 : 0);
         const bankMonth=bankMonths.find(m=>m.month===row.key);
         const hasDocuments = incomeCount + otherDocuments.length > 0 || !!bankMonth;
-        const needsAction = monthDocuments.some(doc => doc.analysisState === 'failed' || doc.analysisState === 'manual_akarnet' || (isIncomeDocument(doc) && !readIncome(doc.incomeStatementJson))) || (!!row.report && (row.status.tone === 'error' || detail?.status === 'pending_review'));
+        const needsAction = monthDocuments.some(doc => (doc.analysisState === 'failed' && !doc.adminReviewPending) || doc.analysisState === 'manual_akarnet' || (isIncomeDocument(doc) && !readIncome(doc.incomeStatementJson))) || (!!row.report && (row.status.tone === 'error' || detail?.status === 'pending_review'));
         const processing = monthDocuments.some(doc => doc.analysisState === 'queued' || doc.analysisState === 'processing') || (!!row.report && !row.status.completed && (!detail || ['fetching','validating','downloaded','processing'].includes(detail.status)));
-        const monthStatus: Status = { label: needsAction ? 'Behöver åtgärdas' : processing ? 'Bearbetas' : hasDocuments ? 'Underlag finns' : 'Inga underlag', tone: needsAction ? 'warning' : processing ? 'info' : hasDocuments ? 'success' : 'neutral', completed: false, empty: !hasDocuments };
+        const adminReview=monthDocuments.some(doc=>doc.adminReviewPending);
+        const monthStatus: Status = { label: needsAction ? 'Behöver åtgärdas' : processing ? 'Bearbetas' : adminReview ? 'Kontrolleras' : hasDocuments ? 'Underlag finns' : 'Inga underlag', tone: needsAction ? 'warning' : processing||adminReview ? 'info' : hasDocuments ? 'success' : 'neutral', completed: false, empty: !hasDocuments };
         const reportOpen = expandedReports.includes(row.key);
         const singleStatement = incomeDocuments.length === 1 ? readIncome(incomeDocuments[0].incomeStatementJson) : null;
         const singleIncome = incomeCount === 1 ? (row.report ? summary?.paidGross ?? (row.status.empty ? 0 : null) : singleStatement?.currency === 'SEK' ? singleStatement.grossFare : null) : null;
