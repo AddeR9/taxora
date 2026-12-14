@@ -55,13 +55,14 @@ public static class BankIntakeEndpoints
         public string Signature {get;set;}="";
         public int Version {get;set;}
         public string MappingJson {get;set;}="";
+        public string? InstituteHint {get;set;}
         public bool Enabled {get;set;}
         public DateTimeOffset CreatedAt {get;set;}
     }
     public sealed record PreviewInput(Guid Revision,BankTableMapping? Mapping);
     public sealed record WithdrawInput(Guid Revision);
     public sealed record ResolveInput(Guid Revision,BankTableMapping? Mapping,Guid AccountId,int ExpectedVersion,
-        string? PreviewHash,string? Reason,bool Confirmed,bool BindAccount=false);
+        string? PreviewHash,string? Reason,bool Confirmed,bool BindAccount=false,string? InstituteHint=null);
     public sealed record FormatInput(int ExpectedVersion,int? RestoreVersion);
     internal static bool Enabled(HttpContext http)=>http.RequestServices.GetRequiredService<IConfiguration>().GetValue<bool>("BankIntake:Enabled")&&
         AdminSession.Enabled(http.RequestServices.GetRequiredService<IConfiguration>(),http.RequestServices.GetRequiredService<IWebHostEnvironment>());
@@ -77,7 +78,7 @@ public static class BankIntakeEndpoints
         FROM "BankIntakeCases" WHERE "Id"={id} AND "WithdrawnAt" IS NULL
         """).SingleOrDefaultAsync(ct);
     private static Task<FormatRow?> Latest(TaxoraDb db,string signature,CancellationToken ct)=>db.Database.SqlQuery<FormatRow>($"""
-        SELECT "Signature","Version","MappingJson","Enabled","CreatedAt" FROM "BankImportFormatVersions"
+        SELECT "Signature","Version","MappingJson","Enabled","CreatedAt","InstituteHint" FROM "BankImportFormatVersions"
         WHERE "Signature"={signature} ORDER BY "Version" DESC LIMIT 1
         """).SingleOrDefaultAsync(ct);
     private static string Hash(byte[] bytes)=>Convert.ToHexString(SHA256.HashData(bytes));
@@ -269,7 +270,7 @@ public static class BankIntakeEndpoints
             var accounts=await db.BankImportAccounts.AsNoTracking().Where(a=>a.OrganizationId==row.OrganizationId)
                 .OrderBy(a=>a.Label).Select(a=>new{a.Id,a.Label,a.Kind}).Take(100).ToListAsync(ct);
             return Results.Ok(new{row.Id,row.FileName,row.Revision,row.CreatedAt,
-                headers=table?.Headers,signature=table?.Signature,error=read.Error,bankHint=BankTableImport.BankHint(row.FileName,table),version=version?.Version??0,
+                headers=table?.Headers,signature=table?.Signature,error=read.Error,bankHint=BankTableImport.BankHint(row.FileName,table),learnedInstitute=version is {Enabled:true}?version.InstituteHint:null,institutes=SwedishClearingRegistry.Institutes(),version=version?.Version??0,
                 approved=version?.Enabled==true,aiEnabled=new BankFormatAiProposer(config,clients).Enabled,proposal=table is null?null:Mapping(version)??BankTableImport.Suggest(table),
                 accounts});
         });
@@ -314,7 +315,7 @@ public static class BankIntakeEndpoints
             IConfiguration config,TaxoraDb db,CancellationToken ct)=>{
             if(Actor(http) is not Guid actor||!await csrf.IsRequestValidAsync(http)||!input.Confirmed||
                input.Mapping is null||input.AccountId==Guid.Empty||input.Reason is not {Length:>0 and <=500}||
-               string.IsNullOrWhiteSpace(input.Reason)||input.Reason.Any(char.IsControl)||input.ExpectedVersion<0)
+               string.IsNullOrWhiteSpace(input.Reason)||input.Reason.Any(char.IsControl)||input.ExpectedVersion<0|| (input.InstituteHint is not null&&!SwedishClearingRegistry.IsInstitute(input.InstituteHint)))
                 return Results.BadRequest(new{message="Verifiera kontot, SEK, kolumner och beloppstecken mot originalet."});
             try
             {
@@ -337,12 +338,12 @@ public static class BankIntakeEndpoints
                 if(await AdminSession.ActiveRole(http,actor,config)!="superadmin")return Results.Forbid();
                 var mappingJson=JsonSerializer.Serialize(input.Mapping,JsonOptions);
                 var now=DateTimeOffset.UtcNow;var next=version?.Version??0;
-                if(version is null||!version.Enabled||version.MappingJson!=mappingJson)
+                if(version is null||!version.Enabled||version.MappingJson!=mappingJson||version.InstituteHint!=input.InstituteHint)
                 {
                     next++;
                     await db.Database.ExecuteSqlInterpolatedAsync($"""
-                        INSERT INTO "BankImportFormatVersions" ("Signature","Version","MappingJson","Enabled","ActorId","CreatedAt")
-                        VALUES ({table.Signature},{next},{mappingJson},true,{actor},{now})
+                        INSERT INTO "BankImportFormatVersions" ("Signature","Version","MappingJson","Enabled","ActorId","CreatedAt","InstituteHint")
+                        VALUES ({table.Signature},{next},{mappingJson},true,{actor},{now},{input.InstituteHint})
                         """,ct);
                 }
                 if(input.BindAccount)
@@ -366,7 +367,7 @@ public static class BankIntakeEndpoints
             {return Results.Conflict(new{message="Ärendet ändrades samtidigt. Ingen ny import sparades."});}
         }).RequireRateLimiting("profile-update");
         group.MapGet("/bank-formats",async(TaxoraDb db,CancellationToken ct)=>Results.Ok(await db.Database.SqlQuery<FormatRow>($"""
-            SELECT "Signature","Version","MappingJson","Enabled","CreatedAt" FROM "BankImportFormatVersions"
+            SELECT "Signature","Version","MappingJson","Enabled","CreatedAt","InstituteHint" FROM "BankImportFormatVersions"
             ORDER BY "CreatedAt" DESC LIMIT 200
             """).ToListAsync(ct)));
         group.MapPost("/bank-formats/{signature}/revision",async(string signature,FormatInput input,HttpContext http,IAntiforgery csrf,TaxoraDb db,CancellationToken ct)=>{
@@ -377,14 +378,14 @@ public static class BankIntakeEndpoints
                 var latest=await Latest(db,signature,ct);
                 if(latest is null||latest.Version!=input.ExpectedVersion)return Results.Conflict();
                 var restore=input.RestoreVersion is int v?await db.Database.SqlQuery<FormatRow>($"""
-                    SELECT "Signature","Version","MappingJson","Enabled","CreatedAt" FROM "BankImportFormatVersions"
+                    SELECT "Signature","Version","MappingJson","Enabled","CreatedAt","InstituteHint" FROM "BankImportFormatVersions"
                     WHERE "Signature"={signature} AND "Version"={v}
                     """).SingleOrDefaultAsync(ct):null;
                 if(input.RestoreVersion is not null&&restore is not {Enabled:true})return Results.BadRequest();
                 var json=restore?.MappingJson??latest.MappingJson;var enabled=restore is not null;
                 await db.Database.ExecuteSqlInterpolatedAsync($"""
-                    INSERT INTO "BankImportFormatVersions" ("Signature","Version","MappingJson","Enabled","ActorId","CreatedAt")
-                    VALUES ({signature},{latest.Version+1},{json},{enabled},{actor},{DateTimeOffset.UtcNow})
+                    INSERT INTO "BankImportFormatVersions" ("Signature","Version","MappingJson","Enabled","ActorId","CreatedAt","InstituteHint")
+                    VALUES ({signature},{latest.Version+1},{json},{enabled},{actor},{DateTimeOffset.UtcNow},{(restore is null?latest.InstituteHint:restore.InstituteHint)})
                     """,ct);
                 await tx.CommitAsync(ct);
                 return Results.Ok(new{version=latest.Version+1});
