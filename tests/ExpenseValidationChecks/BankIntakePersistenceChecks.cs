@@ -32,8 +32,8 @@ internal static class BankIntakePersistenceChecks
             await db.SaveChangesAsync();
             var json=JsonSerializer.Serialize(mapping,new JsonSerializerOptions(JsonSerializerDefaults.Web));
             await db.Database.ExecuteSqlInterpolatedAsync($"""
-                INSERT INTO "BankImportFormatVersions" ("Signature","Version","MappingJson","Enabled","ActorId","CreatedAt")
-                VALUES ({table.Signature},1,{json},true,{owner},{row.CreatedAt})
+                INSERT INTO "BankImportFormatVersions" ("Signature","Version","MappingJson","Enabled","ActorId","CreatedAt","InstituteHint")
+                VALUES ({table.Signature},1,{json},true,{owner},{row.CreatedAt},'Nordea')
                 """);
             await db.Database.ExecuteSqlInterpolatedAsync($"""
                 INSERT INTO "BankIntakeCases" ("Id","OrganizationId","UploadedBy","FileName","Extension","Sha256","Original","Revision","CreatedAt")
@@ -58,6 +58,13 @@ internal static class BankIntakePersistenceChecks
         await Publish(true);
         await using(var db=new TaxoraDb(options))
         {
+            Check(await db.Database.SqlQuery<string>($"""SELECT "InstituteHint" AS "Value" FROM "BankImportFormatVersions" WHERE "Signature"={table.Signature} AND "Version"=1""").SingleAsync()=="Nordea","reviewed institute persists with format version");
+            try
+            {
+                await db.Database.ExecuteSqlInterpolatedAsync($"""UPDATE "BankImportFormatVersions" SET "InstituteHint"='SEB' WHERE "Signature"={table.Signature} AND "Version"=1""");
+                throw new InvalidOperationException("reviewed institute history must be immutable");
+            }
+            catch(PostgresException e) when(e.SqlState=="23514"){}
             var batch=await db.BankImportBatches.SingleAsync(b=>b.AccountId==account.Id);
             Check(await db.BankImportTransactions.CountAsync(t=>t.BatchId==batch.Id)==2,"all validated rows persisted");
             Check(await db.Database.SqlQuery<int>($"""SELECT count(*)::int AS "Value" FROM "BankIntakeCases" WHERE "Id"={row.Id} AND "BatchId"={batch.Id} AND "ResolvedAt" IS NOT NULL""").SingleAsync()==1,"case resolved against persisted batch");
