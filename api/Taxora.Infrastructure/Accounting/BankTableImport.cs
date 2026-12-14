@@ -15,10 +15,38 @@ public sealed record BankTable(string Signature,string[] Headers,string[][] Rows
 public sealed record BankTableMapping(int Date,int Description,int Amount,int? Balance,string DateFormat,string DecimalMark,
     int? Source=null,int? Account=null,int? Currency=null);
 public sealed record BankTableRead(BankTable? Table,string? Error);
+public sealed record BankRawInspection(string Encoding,string[] Lines,bool Truncated);
 public sealed record BankTableProjection(string? Csv,DateOnly? Start,DateOnly? End,int Count,string? Error);
 public static class BankTableImport
 {
     private static readonly CultureInfo Invariant=CultureInfo.InvariantCulture;
+    // Admin-only diagnostic. No raw content is sent to AI or shared knowledge.
+    public static BankRawInspection? InspectRaw(byte[] bytes,string extension)
+    {
+        if(extension!=".csv"||bytes.Length is <1 or >1_000_000)return null;
+        string text,encoding;
+        try{(text,encoding)=DecodeCsv(bytes);}catch(DecoderFallbackException){return null;}
+        using var reader=new StringReader(text);
+        var lines=new List<string>();
+        var truncated=false;
+        while(reader.ReadLine() is { } line)
+        {
+            if(lines.Count==30){truncated=true;break;}
+            if(line.Length>500){line=line[..500]+"…";truncated=true;}
+            lines.Add(line);
+        }
+        return new(encoding,lines.ToArray(),truncated);
+    }
+    private static (string Text,string Encoding) DecodeCsv(byte[] bytes)
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        if(bytes.AsSpan().StartsWith(new byte[]{0xff,0xfe}))
+            return (new UnicodeEncoding(false,true,true).GetString(bytes,2,bytes.Length-2),"UTF-16 LE");
+        if(bytes.AsSpan().StartsWith(new byte[]{0xfe,0xff}))
+            return (new UnicodeEncoding(true,true,true).GetString(bytes,2,bytes.Length-2),"UTF-16 BE");
+        try{return (new UTF8Encoding(false,true).GetString(bytes).TrimStart('\uFEFF'),"UTF-8");}
+        catch(DecoderFallbackException){return (Encoding.GetEncoding(1252).GetString(bytes),"Windows-1252");}
+    }
     public static BankTableRead Read(byte[] bytes,string extension)
     {
         if(bytes.Length is <1 or >2_000_000) return new(null,"file_size");
@@ -27,10 +55,7 @@ public static class BankTableImport
             if(extension==".csv")
             {
                 if(bytes.Length>1_000_000)return new(null,"file_size");
-                Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-                string text;
-                try{text=new UTF8Encoding(false,true).GetString(bytes).TrimStart('\uFEFF');}
-                catch(DecoderFallbackException){text=Encoding.GetEncoding(1252).GetString(bytes);}
+                var (text,_)=DecodeCsv(bytes);
                 if(text.Contains('\0'))return new(null,"invalid_table");
                 var candidates=new List<BankTable>();
                 foreach(var delimiter in new[]{";",",","\t"})
