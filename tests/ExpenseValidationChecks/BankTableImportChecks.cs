@@ -23,6 +23,7 @@ internal static class BankTableImportChecks
         var metadata=Read("Personkonto;001234567890\nValuta;SEK\n"+data).Table;
         Check(metadata is not null&&metadata.Rows.Length==2,"labelled metadata before header");
         Check(metadata is not null&&BankTableImport.Project(metadata,map,today).Error is null,"metadata table projects");
+        Check(Read("Valuta;EUR\n"+data).Table is null,"non-SEK metadata rejected");
         Check(Read("unrecognized;metadata\n"+data).Table is null,"unknown preamble not discarded");
         Check(BankTableImport.BankHint("PERSONKONTO example.csv",table)=="Nordea","filename hint only");
         Check(BankTableImport.BankHint("PERSONKONTO Swedbank.csv",table) is null,"conflicting hints remain unknown");
