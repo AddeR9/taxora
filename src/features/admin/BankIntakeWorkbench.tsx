@@ -4,7 +4,7 @@ import { bankFromInstitute } from '@/shared/ui/bankIdentity';
 import { intakeRequest } from '@/features/bank/bankIntakeApi';
 type Mapping={date:number;description:number;amount:number;balance:number|null;dateFormat:string;decimalMark:string;source:number|null;account:number|null;currency:number|null};
 type Entry={id:string;fileName:string;organization:string;createdAt:string};
-type Detail={dateFormats:string[];layouts?:{signature:string;layout:string;headers:string[];rowCount:number}[];raw?:{encoding:string;lines:string[];truncated:boolean}|null;id:string;fileName:string;revision:string;headers:string[]|null;signature:string|null;error:string|null;bankHint?:string|null;learnedInstitute?:string|null;institutes:string[];version:number;approved:boolean;aiEnabled:boolean;proposal:Mapping|null;accounts:{id:string;label:string;kind:string}[]};
+type Detail={selectedInstitute?:string|null;dateFormats:string[];layouts?:{signature:string;layout:string;headers:string[];rowCount:number}[];raw?:{encoding:string;lines:string[];truncated:boolean}|null;id:string;fileName:string;revision:string;headers:string[]|null;signature:string|null;error:string|null;bankHint?:string|null;learnedInstitute?:string|null;institutes:string[];version:number;approved:boolean;aiEnabled:boolean;proposal:Mapping|null;accounts:{id:string;label:string;kind:string}[]};
 type Preview={start:string;end:string;count:number;debit:number;credit:number;previewHash:string;canBind:boolean;sample:{bookingDate:string;description:string;amount:number}[]};
 type Format={instituteHint?:string|null;signature:string;version:number;enabled:boolean;createdAt:string};
 const base='/api/admin/bank-intake';
@@ -28,16 +28,17 @@ export function BankIntakeWorkbench(){
   };
   useEffect(()=>{void reload().catch(e=>setError(e.message));},[]);
   const action=async(fn:()=>Promise<void>)=>{if(busy)return;setBusy(true);setError('');setMessage('');try{await fn();}catch(e){setError(e instanceof Error?e.message:'Åtgärden misslyckades.');}finally{setBusy(false);}};
-  const loadDetail=async(id:string,signature?:string)=>{
-    const row=await intakeRequest<Detail>(base+'/'+id+(signature?'?signature='+encodeURIComponent(signature):''));
-    setDetail(row);setMap(row.proposal??empty);setInstitute(row.learnedInstitute??row.bankHint??'');
+  const loadDetail=async(id:string,signature?:string,selectedInstitute?:string)=>{
+    const params=new URLSearchParams();if(signature)params.set('signature',signature);if(selectedInstitute!==undefined)params.set('institute',selectedInstitute);
+    const row=await intakeRequest<Detail>(base+'/'+id+(params.size?'?'+params.toString():''));
+    setDetail(row);setMap(row.proposal??empty);setInstitute(row.selectedInstitute??'');
     setPreview(null);setConfirmed(false);setFormatConfirmed(false);setBindAccount(false);setReason('');setAccount('');
     return row;
   };
   const propose=async(row:Detail)=>{
     const result=await intakeRequest<{proposal:Mapping|null;signature:string|null}>(base+'/'+row.id+'/suggest','POST',{revision:row.revision,mapping:null,signature:row.signature});
     if(result.proposal&&result.signature){
-      if(result.signature!==row.signature)await loadDetail(row.id,result.signature);
+      if(result.signature!==row.signature)await loadDetail(row.id,result.signature,row.selectedInstitute??undefined);
       setMap(result.proposal);setPreview(null);setConfirmed(false);setFormatConfirmed(false);setBindAccount(false);
       setMessage('AI har tolkat filstrukturen. Kontrollera förslaget mot originalet.');
     }else setMessage('AI hittade ingen validerad tolkning. Originalet ligger kvar för kontroll.');
@@ -49,14 +50,21 @@ export function BankIntakeWorkbench(){
   const edit=(change:Partial<Mapping>)=>{setMap(old=>({...old,...change}));setFormatConfirmed(false);setPreview(null);setConfirmed(false);setBindAccount(false);};
   const suggest=()=>void action(async()=>{if(detail)await propose(detail);});
   const validate=()=>void action(async()=>{if(!detail)return;setPreview(null);setConfirmed(false);setFormatConfirmed(false);setPreview(await intakeRequest<Preview>(base+'/'+detail.id+'/preview','POST',{revision:detail.revision,mapping:map,signature:detail.signature}));});
+  const replayPending=async()=>{
+    const result=await intakeRequest<{imported:number;conflicts:number;checkedCount:number}>(base+'/replay','POST',{});
+    await reload();return result;
+  };
+  const replay=()=>void action(async()=>{const r=await replayPending();setMessage(`${r.checkedCount} underlag kontrollerade, ${r.imported} importerade automatiskt, ${r.conflicts} samtidiga konflikter.`);});
   const learn=()=>void action(async()=>{if(!detail||!preview||!formatConfirmed)return;
     const result=await intakeRequest<{version:number;message:string}>(base+'/'+detail.id+'/learn','POST',{revision:detail.revision,mapping:map,accountId:'00000000-0000-0000-0000-000000000000',expectedVersion:detail.version,previewHash:preview.previewHash,confirmed:true,instituteHint:institute||null,signature:detail.signature});
     setDetail({...detail,version:result.version,approved:true,learnedInstitute:institute||null});setMessage(result.message);setFormatConfirmed(false);await reload();
+    try{const r=await replayPending();if(r.imported){setDetail(null);setPreview(null);setMessage(result.message+' '+r.imported+' väntande underlag importerades automatiskt.');}}catch{setMessage(result.message+' Återbearbetningen kunde inte slutföras. Använd Kontrollera väntande underlag igen.');}
   });
   const resolve=()=>void action(async()=>{if(!detail||!preview||!confirmed||!account||!reason.trim())return;
     const result=await intakeRequest<{message:string}>(base+'/'+detail.id+'/resolve','POST',{revision:detail.revision,mapping:map,accountId:account,
       expectedVersion:detail.version,previewHash:preview.previewHash,reason:reason.trim(),confirmed,bindAccount,instituteHint:institute||null,signature:detail.signature});
     setDetail(null);setPreview(null);setMessage(result.message);await reload();
+    try{const r=await replayPending();if(r.imported)setMessage(result.message+' '+r.imported+' ytterligare underlag importerades automatiskt.');}catch{setMessage(result.message+' Återbearbetningen kunde inte slutföras.');}
   });
   const revise=(f:Format,restoreVersion:number|null)=>void action(async()=>{
     const current=formats.filter(x=>x.signature===f.signature).reduce((max,x)=>Math.max(max,x.version),0);
@@ -87,7 +95,7 @@ export function BankIntakeWorkbench(){
       {Boolean(detail.layouts?.length)&&<label>Filstruktur<select disabled={busy} value={detail.signature||''} onChange={e=>open(detail.id,e.target.value)}><option value="" disabled>Välj tolkning</option>{detail.layouts!.map(l=><option key={l.signature} value={l.signature}>{l.layout.replace('\t','tabb')} · {l.headers.length} kolumner · {l.rowCount} rader</option>)}</select></label>}
       {detail.aiEnabled&&!detail.approved&&<button type="button" disabled={busy} onClick={suggest}>Tolka med AI</button>}
       {!detail.headers?<p role="status">Filstrukturen kunde inte läsas säkert ({detail.error||'okänt format'}). Originalet ligger kvar i kön. Inspektera raderna ovan för att identifiera formatet; ingen import eller mall har godkänts.</p>:<>
-        <label>Bank / institut (valfritt, verifiera mot originalet)<select disabled={busy} value={institute} onChange={e=>{setInstitute(e.target.value);setConfirmed(false);setFormatConfirmed(false);}}><option value="">Ingen gemensam bankledtråd</option>{detail.institutes.map(n=><option key={n} value={n}>{n}</option>)}</select></label>
+        <label>Bank / institut (valfritt, verifiera mot originalet)<select disabled={busy} value={institute} onChange={e=>{const selected=e.target.value;void action(async()=>{await loadDetail(detail.id,detail.signature??undefined,selected);});}}><option value="">Ingen gemensam bankledtråd</option>{detail.institutes.map(n=><option key={n} value={n}>{n}</option>)}</select></label>
         <p>{detail.approved?'Tidigare godkänd importmall':'Föreslagen kolumnmappning'} · Kontrollera mot originalet.</p>
         <div className="support-fields">{([['date','Bokföringsdatum'],['description','Beskrivning'],['amount','Signerat belopp'],['balance','Saldo (valfritt)'],['source','Bank (uttryckligt fält)'],['account','Fullständigt konto (uttryckligt fält)'],['currency','Valuta (uttryckligt fält)']] as const).map(([field,label])=><label key={field}>{label}<select disabled={busy} value={map[field]??-1} onChange={e=>edit({[field]:['balance','source','account','currency'].includes(field)&&Number(e.target.value)<0?null:Number(e.target.value)})}><option value={-1}>{['balance','source','account','currency'].includes(field)?'Saknas':'Välj kolumn'}</option>{detail.headers!.map((h,i)=><option value={i} key={i}>{h}</option>)}</select></label>)}
           <label>Datumformat<select disabled={busy} value={map.dateFormat} onChange={e=>edit({dateFormat:e.target.value})}>{(detail.dateFormats??[map.dateFormat]).map(s=><option key={s}>{s}</option>)}</select></label>
@@ -108,6 +116,7 @@ export function BankIntakeWorkbench(){
         </section>}
       </>}
     </div>:<div className="taxora-admin-document-list">
+      {queueLoaded&&items.length>0&&<button type="button" disabled={busy} onClick={replay}>Kontrollera väntande underlag igen</button>}
       {queueLoaded&&!items.length&&<p>Inga underlag väntar på kontroll.</p>}
       {items.map(item=><button type="button" className="taxora-admin-document-row" disabled={busy} key={item.id} onClick={()=>open(item.id)}><span className="taxora-admin-document-icon" aria-hidden="true">▤</span><span className="taxora-admin-document-identity"><strong>{item.fileName}</strong><small>{item.organization}</small></span><span>Granska ›</span></button>)}
       {total>items.length&&<p>Visar de {items.length} äldsta ärendena.</p>}
