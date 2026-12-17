@@ -3,7 +3,7 @@ import './bank-intake-workbench.css';
 import { BankSourceIcon } from '@/shared/ui/BankSourceIcon';
 import { bankFromInstitute } from '@/shared/ui/bankIdentity';
 import { intakeRequest } from '@/features/bank/bankIntakeApi';
-type Mapping={date:number;description:number;amount:number;balance:number|null;dateFormat:string;decimalMark:string;source:number|null;account:number|null;currency:number|null};
+type Mapping={date:number;description:number;amount:number;balance:number|null;dateFormat:string;decimalMark:string;source:number|null;account:number|null;currency:number|null;debit?:number|null;credit?:number|null;debitNegative?:boolean;invertAmount?:boolean};
 type Entry={id:string;fileName:string;organization:string;createdAt:string};
 type Detail={selectedInstitute?:string|null;dateFormats:string[];layouts?:{signature:string;layout:string;headers:string[];rowCount:number}[];raw?:{encoding:string;lines:string[];truncated:boolean}|null;id:string;fileName:string;revision:string;headers:string[]|null;signature:string|null;error:string|null;bankHint?:string|null;learnedInstitute?:string|null;institutes:string[];version:number;approved:boolean;aiEnabled:boolean;proposal:Mapping|null;accounts:{id:string;label:string;kind:string}[]};
 type Preview={start:string;end:string;count:number;debit:number;credit:number;previewHash:string;canBind:boolean;sample:{bookingDate:string;description:string;amount:number}[]};
@@ -11,6 +11,7 @@ type AgentResult={proposal:Mapping|null;signature:string|null;answer:string;stat
 type AgentTurn={question:string;result:AgentResult};
 type Format={instituteHint?:string|null;signature:string;version:number;enabled:boolean;createdAt:string};
 const base='/api/admin/bank-intake';
+const canValidate=(mapping:Mapping)=>mapping.date>=0&&mapping.description>=0&&(mapping.amount>=0||(mapping.debit!=null&&mapping.credit!=null));
 const empty:Mapping={date:-1,description:-1,amount:-1,balance:null,dateFormat:'yyyy-MM-dd',decimalMark:',',source:null,account:null,currency:null};
 export function BankIntakeWorkbench(){
   const [items,setItems]=useState<Entry[]>([]);const [total,setTotal]=useState(0);
@@ -47,7 +48,7 @@ export function BankIntakeWorkbench(){
   };
   const previewMapping=async(row:Detail,mapping:Mapping)=>{
     setPreview(null);setConfirmed(false);setFormatConfirmed(false);setBindAccount(false);
-    if(!row.signature||[mapping.date,mapping.description,mapping.amount].some(i=>i<0))return;
+    if(!row.signature||!canValidate(mapping))return;
     setPreview(await intakeRequest<Preview>(base+'/'+row.id+'/preview','POST',{revision:row.revision,mapping,signature:row.signature}));
   };
   const propose=async(row:Detail,instruction:string,current:Mapping|null=null)=>{
@@ -152,14 +153,16 @@ export function BankIntakeWorkbench(){
       <div className="bi-fields">
         <label>Bank / institut<select disabled={busy} value={institute} onChange={e=>{const selected=e.target.value;void action(async()=>{const row=await loadDetail(detail.id,detail.signature??undefined,selected);if(!row.approved&&row.proposal)await previewMapping(row,row.proposal);});}}><option value="">Okänd bank</option>{detail.institutes.map(n=><option key={n} value={n}>{n}</option>)}</select></label>
         {Boolean(detail.layouts?.length)&&<label>Filstruktur<select disabled={busy} value={detail.signature||''} onChange={e=>open(detail.id,e.target.value)}><option value="" disabled>Välj tolkning</option>{detail.layouts!.map(l=><option key={l.signature} value={l.signature}>{l.layout.replace('\t','tabb')} · {l.headers.length} kolumner</option>)}</select></label>}
-        {detail.headers&&<>{([['date','Bokföringsdatum'],['description','Beskrivning'],['amount','Signerat belopp'],['balance','Saldo (valfritt)'],['source','Bank (uttryckligt fält)'],['account','Fullständigt konto'],['currency','Valuta']] as const).map(([field,label])=><label key={field}>{label}<select disabled={busy} value={map[field]??-1} onChange={e=>edit({[field]:['balance','source','account','currency'].includes(field)&&Number(e.target.value)<0?null:Number(e.target.value)})}><option value={-1}>{['balance','source','account','currency'].includes(field)?'Saknas':'Välj kolumn'}</option>{detail.headers!.map((h,i)=><option value={i} key={i}>{h}</option>)}</select></label>)}
+        {detail.headers&&<>{([['date','Bokföringsdatum'],['description','Beskrivning'],['amount','Signerat belopp'],['balance','Saldo (valfritt)'],['source','Bank (uttryckligt fält)'],['account','Fullständigt konto'],['currency','Valuta'],['debit','Utbetalningskolumn'],['credit','Inbetalningskolumn']] as const).map(([field,label])=><label key={field}>{label}<select disabled={busy} value={map[field]??-1} onChange={e=>edit({[field]:['balance','source','account','currency','debit','credit'].includes(field)&&Number(e.target.value)<0?null:Number(e.target.value)})}><option value={-1}>{['balance','source','account','currency','debit','credit','amount'].includes(field)?'Saknas':'Välj kolumn'}</option>{detail.headers!.map((h,i)=><option value={i} key={i}>{h}</option>)}</select></label>)}
+          <label className="bi-check"><input type="checkbox" checked={map.debitNegative??false} disabled={busy} onChange={e=>edit({debitNegative:e.target.checked})}/> Utbetalningskolumnen innehåller negativa belopp</label>
+          <label className="bi-check"><input type="checkbox" checked={map.invertAmount??false} disabled={busy} onChange={e=>edit({invertAmount:e.target.checked})}/> Omvända beloppstecken (signerad kolumn)</label>
           <label>Datumformat<select disabled={busy} value={map.dateFormat} onChange={e=>edit({dateFormat:e.target.value})}>{(detail.dateFormats??[map.dateFormat]).map(s=><option key={s}>{s}</option>)}</select></label>
           <label>Decimaltecken<select disabled={busy} value={map.decimalMark} onChange={e=>edit({decimalMark:e.target.value})}><option value=",">Komma</option><option value=".">Punkt</option></select></label></>}
       </div>
       {detail.raw&&<details className="bi-original"><summary>Originalets rader · {detail.raw.encoding}</summary><div className="taxora-admin-scroll"><table><thead><tr><th>Rad</th><th>Originalinnehåll</th></tr></thead><tbody>{detail.raw.lines.map((line,i)=><tr key={i}><td>{i+1}</td><td>{line}</td></tr>)}</tbody></table></div>{detail.raw.truncated&&<small>Begränsad förhandsvisning.</small>}</details>}
       </details>
       {detail.headers&&<>
-        {!preview&&<div className="bi-actions"><button className="bi-primary" type="button" disabled={busy||[map.date,map.description,map.amount].some(i=>i<0)} onClick={validate}>Validera hela filen</button></div>}
+        {!preview&&<div className="bi-actions"><button className="bi-primary" type="button" disabled={busy||!canValidate(map)} onClick={validate}>Validera hela filen</button></div>}
         {preview&&<section className="bi-preview"><h3>Förhandsgranskning</h3><p>{preview.start} – {preview.end}</p><div className="bi-metrics"><div><small>Utbetalningar</small><strong>{money(preview.debit)}</strong></div><div><small>Inbetalningar</small><strong>{money(preview.credit)}</strong></div></div>
           <div className="taxora-admin-scroll"><table><thead><tr><th>Datum</th><th>Text</th><th>Belopp</th></tr></thead><tbody>{preview.sample.map((row,i)=><tr key={i}><td>{row.bookingDate}</td><td>{row.description}</td><td>{money(row.amount)}</td></tr>)}</tbody></table></div>
           {!unchangedApproved&&<div className="bi-decision"><h3>Gemensam bankkunskap</h3><label className="bi-check"><input type="checkbox" checked={formatConfirmed} disabled={busy} onChange={e=>setFormatConfirmed(e.target.checked)}/> Jag har kontrollerat SEK, samtliga rader, datum och beloppstecken mot originalet. Formatet kan återanvändas globalt.</label>
