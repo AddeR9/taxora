@@ -53,7 +53,7 @@ export function BankIntakeWorkbench(){
   };
   const propose=async(row:Detail,instruction:string,current:Mapping|null=null)=>{
     let selected=row;let mapping=current??row.proposal;
-    const result=await intakeRequest<AgentResult>(base+'/'+row.id+'/analyze','POST',{revision:row.revision,question:instruction,signature:row.signature,mapping:current??row.proposal});
+    const result=await intakeRequest<AgentResult>(base+'/'+row.id+'/analyze','POST',{revision:row.revision,question:instruction,signature:row.signature,mapping:current??row.proposal,history:current?turns.slice(-3).map(t=>({question:t.question,answer:t.result.answer})):[]});
     setTurns(old=>[...old,{question:instruction,result}].slice(-8));
     if(result.proposal&&result.signature){
       if(result.signature!==row.signature)selected=await loadDetail(row.id,result.signature,row.selectedInstitute??undefined);
