@@ -103,7 +103,7 @@ public static class BankIntakeEndpoints
     {
         var json=JsonSerializer.Serialize(mapping,JsonOptions);
         var next=version?.Version??0;
-        if(version is null||!version.Enabled||version.MappingJson!=json||version.InstituteHint!=institute)
+        if(version is null||!version.Enabled||Mapping(version)!=mapping||version.InstituteHint!=institute)
         {
             next++;
             await db.Database.ExecuteSqlInterpolatedAsync($"""
@@ -359,7 +359,7 @@ public static class BankIntakeEndpoints
             var table=BankDocumentReader.Select(row.Original,row.Extension,input.Signature);
             if(table is null||input.Mapping is null)return Results.BadRequest(new{message="Filstrukturen behöver ytterligare stöd."});
             var p=BankTableImport.Project(table,input.Mapping,Today());
-            if(p.Error is not null)return Results.BadRequest(new{message="Valideringen misslyckades: "+p.Error});
+            if(p.Error is not null)return Results.BadRequest(new{message="Valideringen misslyckades: "+p.Error+(p.FailedRow is int n?$" (transaktionsrad {n}, {p.FailedField})":"")});
             var parsed=BankCsvImport.Parse(p.Csv,p.Start!.Value,p.End!.Value,Today());
             if(parsed.Error is not null)return Results.BadRequest();
             return Results.Ok(new{p.Start,p.End,p.Count,canBind=BankTableImport.VerifiedIdentityKey(table,input.Mapping,row.OrganizationId) is not null,
