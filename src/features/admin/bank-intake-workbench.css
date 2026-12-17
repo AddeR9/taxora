@@ -25,3 +25,12 @@
 .taxora-admin .bi-primary{background:#167044;color:#fff;border-color:#167044;font-weight:600}
 .taxora-admin .bi-primary:disabled{opacity:.5;cursor:not-allowed}
 @media(max-width:600px){.bi-review{gap:12px}.bi-analysis,.bi-preview,.bi-advanced,.bi-decision{padding:12px}.bi-metrics{grid-template-columns:1fr}.bi-bank h2{font-size:19px}}
+
+.bi-agent{display:grid;gap:12px;border:1px solid #d7dde6;border-radius:9px;padding:16px;min-width:0}
+.bi-agent h3{margin:0;font-size:17px}.bi-agent p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5;color:#39516b}
+.bi-agent-thread,.bi-agent-turn,.bi-agent-answer,.bi-agent form{display:grid;gap:10px;min-width:0}
+.bi-agent-thread{max-height:420px;overflow:auto}
+.bi-agent-question{background:#edf1f6;border-radius:10px;padding:12px;justify-self:end;max-width:90%;overflow-wrap:anywhere}
+.bi-agent-answer{border-left:3px solid #7790aa;padding:8px 12px}.bi-agent-answer ul{margin:8px 0;padding-left:20px}
+.bi-agent textarea{font:inherit;min-height:70px;resize:vertical;border:1px solid #b8c5d3;border-radius:6px;padding:10px;box-sizing:border-box;width:100%}
+.bi-agent small{color:#52677b}.bi-agent button{justify-self:end}
