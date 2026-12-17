@@ -7,6 +7,8 @@ type Mapping={date:number;description:number;amount:number;balance:number|null;d
 type Entry={id:string;fileName:string;organization:string;createdAt:string};
 type Detail={selectedInstitute?:string|null;dateFormats:string[];layouts?:{signature:string;layout:string;headers:string[];rowCount:number}[];raw?:{encoding:string;lines:string[];truncated:boolean}|null;id:string;fileName:string;revision:string;headers:string[]|null;signature:string|null;error:string|null;bankHint?:string|null;learnedInstitute?:string|null;institutes:string[];version:number;approved:boolean;aiEnabled:boolean;proposal:Mapping|null;accounts:{id:string;label:string;kind:string}[]};
 type Preview={start:string;end:string;count:number;debit:number;credit:number;previewHash:string;canBind:boolean;sample:{bookingDate:string;description:string;amount:number}[]};
+type AgentResult={proposal:Mapping|null;signature:string|null;answer:string;status:string;attempts:{tool:string;result:string}[];calls:number};
+type AgentTurn={question:string;result:AgentResult};
 type Format={instituteHint?:string|null;signature:string;version:number;enabled:boolean;createdAt:string};
 const base='/api/admin/bank-intake';
 const empty:Mapping={date:-1,description:-1,amount:-1,balance:null,dateFormat:'yyyy-MM-dd',decimalMark:',',source:null,account:null,currency:null};
@@ -19,6 +21,7 @@ export function BankIntakeWorkbench(){
   const [account,setAccount]=useState('');const [reason,setReason]=useState('');const [confirmed,setConfirmed]=useState(false);
   const [formatConfirmed,setFormatConfirmed]=useState(false);
   const [preview,setPreview]=useState<Preview|null>(null);const [bindAccount,setBindAccount]=useState(false);
+  const [turns,setTurns]=useState<AgentTurn[]>([]);const [question,setQuestion]=useState('');
   const [analysis,setAnalysis]=useState<'idle'|'ai'|'fallback'|'approved'|'manual'|'unreadable'>('idle');
   const [busy,setBusy]=useState(false);const [error,setError]=useState('');const [message,setMessage]=useState('');
   const [view,setView]=useState<'queue'|'formats'>('queue');
@@ -47,9 +50,10 @@ export function BankIntakeWorkbench(){
     if(!row.signature||[mapping.date,mapping.description,mapping.amount].some(i=>i<0))return;
     setPreview(await intakeRequest<Preview>(base+'/'+row.id+'/preview','POST',{revision:row.revision,mapping,signature:row.signature}));
   };
-  const propose=async(row:Detail,selectedOnly=false)=>{
-    let selected=row;let mapping=row.proposal;
-    const result=await intakeRequest<{proposal:Mapping|null;signature:string|null}>(base+'/'+row.id+'/suggest','POST',{revision:row.revision,mapping:null,signature:selectedOnly?row.signature:null});
+  const propose=async(row:Detail,instruction:string,current:Mapping|null=null)=>{
+    let selected=row;let mapping=current??row.proposal;
+    const result=await intakeRequest<AgentResult>(base+'/'+row.id+'/analyze','POST',{revision:row.revision,question:instruction,signature:row.signature,mapping:current??row.proposal});
+    setTurns(old=>[...old,{question:instruction,result}].slice(-8));
     if(result.proposal&&result.signature){
       if(result.signature!==row.signature)selected=await loadDetail(row.id,result.signature,row.selectedInstitute??undefined);
       mapping=result.proposal;setMap(mapping);setAnalysis('ai');
@@ -60,12 +64,17 @@ export function BankIntakeWorkbench(){
     if(mapping)await previewMapping(selected,mapping);
   };
   const open=(id:string,signature?:string)=>void action(async()=>{
+    setTurns([]);setQuestion('');
     const row=await loadDetail(id,signature);
-    if(!signature&&!row.approved&&row.aiEnabled)await propose(row);
+    if(!signature&&!row.approved&&row.aiEnabled)await propose(row,'Undersök underlaget, sök tidigare kunskap och testa en säker tolkning.');
     else if(!row.approved&&row.proposal)await previewMapping(row,row.proposal);
   });
   const edit=(change:Partial<Mapping>)=>{setMap(old=>({...old,...change}));setAnalysis('manual');setFormatConfirmed(false);setPreview(null);setConfirmed(false);setBindAccount(false);};
-  const suggest=()=>void action(async()=>{if(detail)await propose(detail,Boolean(detail.signature));});
+    const sendInstruction=()=>void action(async()=>{
+    if(!detail||!question.trim())return;
+    const instruction=question.trim();setQuestion('');
+    await propose(detail,instruction,map);
+  });
   const validate=()=>void action(async()=>{if(detail)await previewMapping(detail,map);});
   const replayPending=async()=>{
     const result=await intakeRequest<{imported:number;conflicts:number;checkedCount:number}>(base+'/replay','POST',{});
@@ -117,7 +126,28 @@ export function BankIntakeWorkbench(){
       </div>
       <div className="bi-analysis" role="status"><strong>{busy?'Bearbetar underlaget':analysis==='ai'?'AI-tolkning':analysis==='approved'?'Godkänd bankmall':analysis==='fallback'?'Automatiskt formatförslag':analysis==='manual'?'Manuell tolkning':'Formatet behöver granskas'}</strong>
       <p>{busy?'Taxora analyserar och kontrollerar filen.':analysis==='fallback'?'AI gav inget validerat förslag. Taxora använder den identifierade kolumnstrukturen.':analysis==='ai'?'AI har föreslagit en mappning.':analysis==='approved'?'Tidigare godkänd kunskap återanvänds.':analysis==='unreadable'?'Ingen säker filstruktur hittades. Originalet ligger kvar.':'Kontrollera tolkningen innan import.'}{!busy&&preview?' Samtliga transaktioner har validerats.':''}</p>
-      {!busy&&detail.aiEnabled&&!detail.approved&&<button type="button" onClick={suggest}>Tolka med AI igen</button>}</div>
+      </div>
+      {detail.aiEnabled&&<section className="bi-agent">
+        <h3>Taxora AI · Analysassistent</h3>
+        <p>Be AI undersöka filen, testa en annan tolkning eller förklara ett valideringsfel. Inga ändringar sparas utan ditt godkännande.</p>
+        <div className="bi-agent-thread" aria-live="polite">
+          {turns.map((turn,i)=><div className="bi-agent-turn" key={i}>
+            <div className="bi-agent-question">{turn.question}</div>
+            <div className="bi-agent-answer">
+              <strong>Taxora AI</strong>
+              {turn.result.attempts.length>0&&<details><summary>Utförda verktyg ({turn.result.attempts.length})</summary><ul>{turn.result.attempts.map((a,j)=><li key={j}>{a.tool}: {a.result}</li>)}</ul></details>}
+              <p>{turn.result.answer||'Ingen färdig förklaring från modellen.'}</p>
+              <small>{turn.result.proposal?'AI har testat en giltig mappning.':'Ingen validerad AI-mappning i detta försök.'} {turn.result.status!=='completed'?'Analysstatus: '+turn.result.status:''}</small>
+            </div>
+          </div>)}
+        </div>
+        <form onSubmit={e=>{e.preventDefault();sendInstruction();}}>
+          <label htmlFor="bi-agent-question">Instruktion till AI</label>
+          <textarea id="bi-agent-question" disabled={busy} maxLength={1000} value={question} onChange={e=>setQuestion(e.target.value)} placeholder="Kontrollera exempelvis datum, belopp och saldo igen…"/>
+          <small>Instruktionen skickas till AI-leverantören. Skriv inte kunduppgifter, kontonummer eller andra privata uppgifter.</small>
+          <button type="submit" className="bi-primary" disabled={busy||!question.trim()}>Analysera</button>
+        </form>
+      </section>}
       <details className="bi-advanced" open={!detail.headers||undefined}><summary>Avancerat · justera tolkning</summary>
       <div className="bi-fields">
         <label>Bank / institut<select disabled={busy} value={institute} onChange={e=>{const selected=e.target.value;void action(async()=>{const row=await loadDetail(detail.id,detail.signature??undefined,selected);if(!row.approved&&row.proposal)await previewMapping(row,row.proposal);});}}><option value="">Okänd bank</option>{detail.institutes.map(n=><option key={n} value={n}>{n}</option>)}</select></label>
