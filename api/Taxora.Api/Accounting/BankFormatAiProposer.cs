@@ -47,15 +47,16 @@ public sealed class BankFormatAiProposer(IConfiguration config,IHttpClientFactor
         only when justified; never remove a known balance or currency field merely
         to make validation pass. Explain unsupported structures honestly. Only a
         human can approve a format or import transactions. Answer in Swedish.
+        For separate debit and credit columns set amount=-1, debit and credit to their indices; credit must be nonnegative and debitNegative indicates negative debit values. For signed amounts set debit and credit null and debitNegative false; invertAmount reverses signs only when justified by evidence. Do not mix the two modes.
         """;
     private static readonly JsonElement Empty=JsonSerializer.SerializeToElement(new{type="object",properties=new{},required=Array.Empty<string>(),additionalProperties=false});
     private static readonly JsonElement MappingSchema=JsonSerializer.SerializeToElement(new{
-        type="object",additionalProperties=false,required=new[]{"candidate","date","description","amount","balance","dateFormat","decimalMark","source","account","currency"},
+        type="object",additionalProperties=false,required=new[]{"candidate","date","description","amount","balance","dateFormat","decimalMark","source","account","currency","debit","credit","debitNegative","invertAmount"},
         properties=new{
             candidate=new{type="integer"},date=new{type="integer"},description=new{type="integer"},amount=new{type="integer"},
             balance=new{type=new[]{"integer","null"}},dateFormat=new{type="string",@enum=BankInterpretationProfile.DateFormats},
             decimalMark=new{type="string",@enum=new[]{".",","}},source=new{type=new[]{"integer","null"}},
-            account=new{type=new[]{"integer","null"}},currency=new{type=new[]{"integer","null"}}
+            account=new{type=new[]{"integer","null"}},currency=new{type=new[]{"integer","null"}},debit=new{type=new[]{"integer","null"}},credit=new{type=new[]{"integer","null"}},debitNegative=new{type="boolean"},invertAmount=new{type="boolean"}
         }});
     private static readonly JsonElement RecipeSchema=JsonSerializer.SerializeToElement(new{
         type="object",additionalProperties=false,required=new[]{"delimiter","headerRecord"},properties=new{
@@ -83,7 +84,7 @@ public sealed class BankFormatAiProposer(IConfiguration config,IHttpClientFactor
             {trace.Add(new("test_interpretation","required_evidence"));return new{error="required_evidence",balance,currency};}
             var projection=BankTableImport.Project(table,mapping,today);
             trace.Add(new("test_interpretation",projection.Error??"validated"));
-            if(projection.Error is not null)return new{error=projection.Error};
+            if(projection.Error is not null)return new{error=projection.Error,projection.FailedRow,projection.FailedField};
             // A proposed recipe must also be reproducible by the standard reader.
             if(!candidates.Any(t=>t.Signature==table.Signature))
             {trace.Add(new("test_interpretation","recipe_not_replayable"));return new{error="recipe_not_replayable"};}
@@ -96,7 +97,7 @@ public sealed class BankFormatAiProposer(IConfiguration config,IHttpClientFactor
                 trace.Add(new("inspect_document","inspected"));
                 return new{bankHint=SwedishClearingRegistry.IsInstitute(bankHint)?bankHint:null,candidates=Describe(),
                     rawStructure=originalCsv is null?null:BankDocumentReader.ProbeCsv(originalCsv,MaskCell),
-                    current=current,currentCandidate=tables.FindIndex(t=>t.Signature==currentSignature)};
+                    current=current is not null&&BankInterpretationProfile.DateFormats.Contains(current.DateFormat)&&current.DecimalMark is "." or ","?current:null,currentCandidate=tables.FindIndex(t=>t.Signature==currentSignature)};
             }),
             new("search_knowledge","Retrieve previously approved mappings that match the current file structure and bank.",Empty,_=>{
                 trace.Add(new("search_knowledge","matches:"+approved.Count));
