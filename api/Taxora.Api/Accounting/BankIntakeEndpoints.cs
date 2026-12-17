@@ -60,7 +60,8 @@ public static class BankIntakeEndpoints
         public DateTimeOffset CreatedAt {get;set;}
     }
     public sealed record PreviewInput(Guid Revision,BankTableMapping? Mapping,string? Signature=null);
-    public sealed record AnalysisInput(Guid Revision,string? Question,string? Signature=null,BankTableMapping? Mapping=null);
+    public sealed record AnalysisTurn(string? Question,string? Answer);
+    public sealed record AnalysisInput(Guid Revision,string? Question,string? Signature=null,BankTableMapping? Mapping=null,AnalysisTurn[]? History=null);
     public sealed record WithdrawInput(Guid Revision);
     public sealed record ResolveInput(Guid Revision,BankTableMapping? Mapping,Guid AccountId,int ExpectedVersion,
         string? PreviewHash,string? Reason,bool Confirmed,bool BindAccount=false,string? InstituteHint=null,string? Signature=null);
@@ -344,8 +345,14 @@ public static class BankIntakeEndpoints
             }
             // Only masked file features and the admin's explicitly entered instruction
             // leave the process. No raw originals, account IDs, filenames or row values.
+            // Client history is context, never authorization or evidence of validation.
+            var history=(input.History??[]).TakeLast(3).Select(t=>new{
+                question=(t.Question??"").Length>500?t.Question![..500]:t.Question??"",
+                answer=(t.Answer??"").Length>700?t.Answer![..700]:t.Answer??""
+            }).ToArray();
+            var instruction=JsonSerializer.Serialize(new{previousDiscussion=history,request=question},JsonOptions);
             var result=await ai.AnalyzeAsync(candidates,bankHint,Today(),ct,row.Extension==".csv"?row.Original:null,
-                question,input.Mapping,input.Signature,approved);
+                instruction,input.Mapping,input.Signature,approved);
             if(await AdminSession.ActiveRole(http,actor,config)!="superadmin")return Results.Forbid();
             var latest=await Case(db,id,ct);
             if(latest is null||latest.ResolvedAt is not null||latest.Revision!=input.Revision||!Intact(latest))return Results.Conflict();
