@@ -9,11 +9,11 @@ namespace Taxora.Api.Accounting;
 // follows from matching a column structure. Never execute expressions/macros.
 public sealed record BankTable(string Signature,string[] Headers,string[][] Rows,string Layout);
 public sealed record BankTableMapping(int Date,int Description,int Amount,int? Balance,string DateFormat,string DecimalMark,
-    int? Source=null,int? Account=null,int? Currency=null);
+    int? Source=null,int? Account=null,int? Currency=null,int? Debit=null,int? Credit=null,bool DebitNegative=false,bool InvertAmount=false);
 public sealed record BankTableRead(BankTable? Table,string? Error);
 public sealed record BankLayoutOption(string Signature,string Layout,string[] Headers,int RowCount);
 public sealed record BankRawInspection(string Encoding,string[] Lines,bool Truncated);
-public sealed record BankTableProjection(string? Csv,DateOnly? Start,DateOnly? End,int Count,string? Error);
+public sealed record BankTableProjection(string? Csv,DateOnly? Start,DateOnly? End,int Count,string? Error,int? FailedRow=null,string? FailedField=null);
 public static class BankTableImport
 {
     private static readonly CultureInfo Invariant=CultureInfo.InvariantCulture;
@@ -102,10 +102,13 @@ public static class BankTableImport
     }
     public static BankTableProjection Project(BankTable table,BankTableMapping? mapping,DateOnly today)
     {
-        static BankTableProjection Fail(string code)=>new(null,null,null,0,code);
+        static BankTableProjection Fail(string code,int? row=null,string? field=null)=>new(null,null,null,0,code,row,field);
         if(mapping is null || !BankInterpretationProfile.DateFormats.Contains(mapping.DateFormat) ||
             mapping.DecimalMark is not ("." or ","))return Fail("invalid_mapping");
-        var columns=new[]{mapping.Date,mapping.Description,mapping.Amount}.Concat(
+        var split=mapping.Debit.HasValue||mapping.Credit.HasValue;
+        if(split&&(mapping.Debit is null||mapping.Credit is null||mapping.Amount!=-1||mapping.InvertAmount)||
+            !split&&(mapping.Amount<0||mapping.DebitNegative))return Fail("invalid_mapping");
+        var columns=new[]{mapping.Date,mapping.Description}.Concat(split?new[]{mapping.Debit!.Value,mapping.Credit!.Value}:new[]{mapping.Amount}).Concat(
             new[]{mapping.Balance,mapping.Source,mapping.Account,mapping.Currency}.Where(x=>x.HasValue).Select(x=>x!.Value)).ToArray();
         if(columns.Any(i=>i<0||i>=table.Headers.Length)||columns.Distinct().Count()!=columns.Length)return Fail("invalid_mapping");
         if(mapping.Currency is int currencyColumn && table.Rows.Any(row=>!string.Equals(row[currencyColumn].Trim(),"SEK",StringComparison.Ordinal)))
@@ -117,13 +120,30 @@ public static class BankTableImport
         var rows=new List<(DateOnly Date,string Description,decimal Amount,decimal? Balance)>();
         foreach(var row in table.Rows)
         {
+            var rowNumber=rows.Count+1;
             if(!DateOnly.TryParseExact(row[mapping.Date].Trim(),mapping.DateFormat,Invariant,DateTimeStyles.None,out var date)||
-                date.Year<2000||date>today||!Money(row[mapping.Amount],out var amount)||amount==0||
-                string.IsNullOrWhiteSpace(row[mapping.Description])||row[mapping.Description].Length>500)return Fail("invalid_row");
+                date.Year<2000||date>today)return Fail("invalid_row",rowNumber,"date");
+            if(string.IsNullOrWhiteSpace(row[mapping.Description])||row[mapping.Description].Length>500)
+                return Fail("invalid_row",rowNumber,"description");
+            decimal amount;
+            if(split)
+            {
+                bool Component(string value,out decimal n)
+                {if(string.IsNullOrWhiteSpace(value)){n=0;return true;}return Money(value,out n);}
+                if(!Component(row[mapping.Debit!.Value],out var debit)||!Component(row[mapping.Credit!.Value],out var credit)||
+                    credit<0||(mapping.DebitNegative?debit>0:debit<0)||(debit!=0&&credit!=0)||(debit==0&&credit==0))
+                    return Fail("invalid_row",rowNumber,"debit_credit");
+                amount=credit-Math.Abs(debit);
+            }
+            else
+            {
+                if(!Money(row[mapping.Amount],out amount)||amount==0)return Fail("invalid_row",rowNumber,"amount");
+                if(mapping.InvertAmount)amount=-amount;
+            }
             decimal? balance=null;
             if(mapping.Balance is int bi)
             {
-                if(!Money(row[bi],out var v))return Fail("invalid_balance");
+                if(!Money(row[bi],out var v))return Fail("invalid_balance",rowNumber,"balance");
                 balance=v;
             }
             rows.Add((date,row[mapping.Description],amount,balance));
