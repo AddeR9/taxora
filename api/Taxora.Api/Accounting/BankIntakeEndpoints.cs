@@ -60,6 +60,7 @@ public static class BankIntakeEndpoints
         public DateTimeOffset CreatedAt {get;set;}
     }
     public sealed record PreviewInput(Guid Revision,BankTableMapping? Mapping,string? Signature=null);
+    public sealed record AnalysisInput(Guid Revision,string? Question,string? Signature=null,BankTableMapping? Mapping=null);
     public sealed record WithdrawInput(Guid Revision);
     public sealed record ResolveInput(Guid Revision,BankTableMapping? Mapping,Guid AccountId,int ExpectedVersion,
         string? PreviewHash,string? Reason,bool Confirmed,bool BindAccount=false,string? InstituteHint=null,string? Signature=null);
@@ -321,21 +322,35 @@ public static class BankIntakeEndpoints
             return Results.File(row.Original,"application/octet-stream",row.FileName);
         });
 
-        group.MapPost("/bank-intake/{id:guid}/suggest",async(Guid id,PreviewInput input,HttpContext http,IAntiforgery csrf,
+        group.MapPost("/bank-intake/{id:guid}/analyze",async(Guid id,AnalysisInput input,HttpContext http,IAntiforgery csrf,
             TaxoraDb db,IConfiguration config,IHttpClientFactory clients,CancellationToken ct)=>{
-            if(!await csrf.IsRequestValidAsync(http))return Results.BadRequest();
+            if(Actor(http) is not Guid actor||!await csrf.IsRequestValidAsync(http))return Results.BadRequest();
+            var question=input.Question?.Trim();
+            if(string.IsNullOrEmpty(question)||question.Length>1000)return Results.BadRequest(new{message="Ange en instruktion på högst 1000 tecken."});
+            if(await AdminSession.ActiveRole(http,actor,config)!="superadmin")return Results.Forbid();
+            http.Response.Headers.CacheControl="no-store, private";
             var row=await Case(db,id,ct);
             if(row is null||row.ResolvedAt is not null||row.Revision!=input.Revision||!Intact(row))return Results.Conflict();
-            var candidates=BankDocumentReader.Candidates(row.Original,row.Extension);
-            if(input.Signature is not null)candidates=candidates.Where(t=>t.Signature==input.Signature).ToArray();
             var ai=new BankFormatAiProposer(config,clients);
             if(!ai.Enabled)return Results.NotFound();
+            var candidates=BankDocumentReader.Candidates(row.Original,row.Extension);
             var bankHint=BankTableImport.BankHint(row.FileName,candidates.Length==1?candidates[0]:null);
-            var proposal=await ai.ProposeCandidatesAsync(candidates,bankHint,Today(),ct,
-                input.Signature is null&&row.Extension==".csv"?row.Original:null);
-            if(Actor(http) is not Guid actor||await AdminSession.ActiveRole(http,actor,config)!="superadmin")return Results.Forbid();
-            // The mapping is a proposal only. No registry or import writes.
-            return Results.Ok(new{proposal=proposal?.Mapping,signature=proposal?.Signature,source=proposal is null?"none":"ai"});
+            var approved=new List<BankFormatAiProposer.Proposal>();
+            foreach(var table in candidates)
+            {
+                var format=await FindFormat(db,table,bankHint,ct);
+                if(format.Version?.InstituteHint==bankHint&&Mapping(format.Version) is { } mapping)
+                    approved.Add(new(table.Signature,mapping));
+            }
+            // Only masked file features and the admin's explicitly entered instruction
+            // leave the process. No raw originals, account IDs, filenames or row values.
+            var result=await ai.AnalyzeAsync(candidates,bankHint,Today(),ct,row.Extension==".csv"?row.Original:null,
+                question,input.Mapping,input.Signature,approved);
+            if(await AdminSession.ActiveRole(http,actor,config)!="superadmin")return Results.Forbid();
+            var latest=await Case(db,id,ct);
+            if(latest is null||latest.ResolvedAt is not null||latest.Revision!=input.Revision||!Intact(latest))return Results.Conflict();
+            return Results.Ok(new{proposal=result.Proposal?.Mapping,signature=result.Proposal?.Signature,
+                result.Answer,result.Status,result.Attempts,result.Calls});
         }).RequireRateLimiting("profile-update");
         group.MapPost("/bank-intake/{id:guid}/preview",async(Guid id,PreviewInput input,HttpContext http,IAntiforgery csrf,TaxoraDb db,CancellationToken ct)=>{
             if(!await csrf.IsRequestValidAsync(http))return Results.BadRequest();
