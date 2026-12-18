@@ -245,8 +245,17 @@ public sealed class BankFormatAiProposer(IConfiguration config,IHttpClientFactor
                 return window;
             }));
         }
-        var result=await new AdminAiToolLoop(config,clients).RunAsync(
-            zeroShot?Instructions+"\n"+ZeroShotInstructions+"\n"+DocumentUnderstanding.Instructions:Instructions+"\nSearch approved knowledge for matching mappings.",question,tools,ct,attachment);
+        var agent=new AdminAiToolLoop(config,clients);
+        var options=zeroShot&&DocumentAssistant.Enabled(config)?DocumentAssistant.ModelOptions(config):null;
+        var instructions=zeroShot?Instructions+"\n"+ZeroShotInstructions+"\n"+DocumentUnderstanding.Instructions:Instructions+"\nSearch approved knowledge for matching mappings.";
+        var result=await agent.RunAsync(instructions,question,tools,ct,attachment,options);
+        if(attachment is not null&&options is not null&&sourceDocument is {Sources.Length:>0}&&AdminAiToolLoop.MayRetryDecodedSource(result))
+        {
+            attachment=null;
+            trace.Add(new("provider_transport","direct_attachment_rejected_using_decoded_original"));
+            var retry=await agent.RunAsync(instructions+"\nThe provider rejected the direct attachment. The original decoded sources are still available via inspect_document and read_rows; use those tools, there is no separate attachment in this retry.",question,tools,ct,null,options);
+            result=retry with {Metrics=AdminAiToolLoop.CombineDiagnostics(result.Metrics,retry.Metrics)};
+        }
         if(zeroShot&&(result.Status!="completed"||documentReport is not {DocumentType:"bank_statement",Ambiguous:false}))
         {
             // A structural test alone cannot turn an unknown/non-bank document into

@@ -63,6 +63,8 @@ internal static class ServiceRegistration
         builder.Services.AddDataProtection();
         builder.Services.AddSingleton<IAccountingObjectStore, S3AccountingObjectStore>();
         builder.Services.AddHttpClient("accounting-ai", client => client.Timeout = TimeSpan.FromSeconds(90));
+        builder.Services.AddHttpClient("document-ai", client => client.Timeout = TimeSpan.FromSeconds(125));
+        builder.Services.AddHostedService<DocumentAssistantCanary>();
         builder.Services.AddSingleton<IAccountingAnalyzer, AccountingAnalyzer>();
         builder.Services.AddSingleton<IBankTransactionAnalyzer, BankTransactionAnalyzer>();
         builder.Services.AddHostedService<AccountingAnalysisWorker>();
@@ -113,3 +115,4 @@ internal static class ServiceRegistration
 }
 
 internal sealed record RuntimeSettings(string FrontendBase, bool GoogleEnabled, int EmailHourlyLimit, bool RailwayProxy);
+

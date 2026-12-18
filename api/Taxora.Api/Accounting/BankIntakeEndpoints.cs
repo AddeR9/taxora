@@ -301,7 +301,7 @@ public static class BankIntakeEndpoints
                 WHERE c."ResolvedAt" IS NULL AND c."WithdrawnAt" IS NULL ORDER BY c."CreatedAt",c."Id" LIMIT 100
                 """).ToListAsync(ct);
             var total=await db.Database.SqlQuery<int>($"""SELECT count(*)::int AS "Value" FROM "BankIntakeCases" WHERE "ResolvedAt" IS NULL AND "WithdrawnAt" IS NULL""").SingleAsync(ct);
-            return Results.Ok(new{items,total,blindTestEnabled=BlindTest(config),aiFirstEnabled=AiFirst(config)});
+            return Results.Ok(new{items,total,blindTestEnabled=BlindTest(config),aiFirstEnabled=AiFirst(config),assistantEnabled=DocumentAssistant.Enabled(config)});
         });
         // Standalone analysis of an unseen original: no case, tenant data lookup,
         // registry query, journal write or persistent report.
@@ -311,7 +311,7 @@ public static class BankIntakeEndpoints
             if(await AdminSession.ActiveRole(http,actor,config)!="superadmin")return Results.Forbid();
             if(!BlindTest(config))return Results.NotFound();
             var analyzer=new DocumentIntelligenceAnalyzer(config,clients);
-            if(!analyzer.Enabled)return Results.Conflict(new{message="Dokumentintelligens är inte aktiverad."});
+            if(!analyzer.Enabled&&!DocumentAssistant.Enabled(config))return Results.Conflict(new{message="Dokumentintelligens är inte aktiverad."});
             http.Response.Headers.CacheControl="no-store, private";
             var form=await http.Request.ReadFormAsync(ct);
             if(form.Files.Count!=1)return Results.BadRequest(new{message="Välj ett dokument."});
@@ -324,6 +324,15 @@ public static class BankIntakeEndpoints
             var original=stream.ToArray();
             if(original.Length!=file.Length||!DocumentBlindTestInput.Matches(original,ext))
                 return Results.BadRequest(new{message="Filtypen stämmer inte med innehållet eller dokumentets expansionsgräns överskrids."});
+            if(DocumentAssistant.Enabled(config))
+            {
+                var question=form["question"].ToString().Trim();
+                if(question.Length>1000)return Results.BadRequest(new{message="Ange en fråga på högst 1000 tecken."});
+                var understood=await new DocumentAssistant(config,clients).AnalyzeAsync(original,ext,
+                    string.IsNullOrEmpty(question)?"Undersök originalet och berätta vad det är, vem som utfärdat det och vilka uppgifter du hittar.":question,ct);
+                if(await AdminSession.ActiveRole(http,actor,config)!="superadmin")return Results.Forbid();
+                return Results.Ok(understood);
+            }
             var result=await analyzer.AnalyzeAsync(original,ext,ct);
             if(await AdminSession.ActiveRole(http,actor,config)!="superadmin")return Results.Forbid();
             return Results.Ok(result);
@@ -347,7 +356,7 @@ public static class BankIntakeEndpoints
                 .OrderBy(a=>a.Label).Select(a=>new{a.Id,a.Label,a.Kind}).Take(100).ToListAsync(ct);
             return Results.Ok(new{row.Id,row.FileName,row.Revision,row.CreatedAt,
                 headers=table?.Headers,signature=table?.Signature,error=!aiFirst&&table is null?"unsupported_table":null,layouts=candidates.Select(t=>new BankLayoutOption(t.Signature,t.Layout,t.Headers,t.Rows.Length)),raw=aiFirst?null:BankDocumentReader.InspectRaw(row.Original,row.Extension),bankHint,selectedInstitute,learnedInstitute=version is {Enabled:true}?version.InstituteHint:null,institutes=SwedishClearingRegistry.Institutes(),version=version?.Version??0,
-                approved=version?.Enabled==true,blindTestEnabled=blind,aiEnabled=new BankFormatAiProposer(config,clients).Enabled,
+                approved=version?.Enabled==true,blindTestEnabled=blind,assistantEnabled=DocumentAssistant.Enabled(config),aiEnabled=new BankFormatAiProposer(config,clients).Enabled,
                 zeroShotEnabled=config.GetValue<bool>("AccountingAI:DocumentIntelligenceEnabled")&&new BankFormatAiProposer(config,clients).Enabled,proposal=aiFirst||blind||table is null?null:Mapping(version)??BankTableImport.Suggest(table),
                 dateFormats=BankInterpretationProfile.DateFormats,accounts});
         });
@@ -358,6 +367,30 @@ public static class BankIntakeEndpoints
             http.Response.Headers["X-Content-Type-Options"]="nosniff";
             return Results.File(row.Original,"application/octet-stream",row.FileName);
         });
+
+        // V3 understanding is a separate read-only request. The client can show
+        // the answer immediately and prepare a bank projection only afterwards.
+        group.MapPost("/bank-intake/{id:guid}/understand",async(Guid id,AnalysisInput input,HttpContext http,IAntiforgery csrf,
+            TaxoraDb db,IConfiguration config,IHttpClientFactory clients,IDataProtectionProvider protection,CancellationToken ct)=>{
+            if(Actor(http) is not Guid actor||!await csrf.IsRequestValidAsync(http))return Results.BadRequest();
+            if(await AdminSession.ActiveRole(http,actor,config)!="superadmin")return Results.Forbid();
+            if(!DocumentAssistant.Enabled(config))return Results.NotFound();
+            var question=input.Question?.Trim();
+            if(string.IsNullOrEmpty(question)||question.Length>1000)return Results.BadRequest(new{message="Ange en fråga på högst 1000 tecken."});
+            http.Response.Headers.CacheControl="no-store, private";
+            var row=await Case(db,id,ct);
+            if(row is null||row.ResolvedAt is not null||row.Revision!=input.Revision||!Intact(row))return Results.Conflict();
+            var conversations=new BankAnalysisContinuation(protection);
+            if(!conversations.TryRead(input.Continuation,id,row.Revision,actor,DateTimeOffset.UtcNow,out var previous))
+                return Results.Conflict(new{message="Analyskontexten har löpt ut. Starta en ny analys."});
+            var instruction=JsonSerializer.Serialize(new{previousDiscussion=previous,request=question},JsonOptions);
+            var result=await new DocumentAssistant(config,clients).AnalyzeAsync(row.Original,row.Extension,instruction,ct);
+            if(await AdminSession.ActiveRole(http,actor,config)!="superadmin")return Results.Forbid();
+            var latest=await Case(db,id,ct);
+            if(latest is null||latest.ResolvedAt is not null||latest.Revision!=input.Revision||!Intact(latest))return Results.Conflict();
+            var continuation=conversations.IssueUnderstanding(id,row.Revision,actor,DateTimeOffset.UtcNow,previous,question,result);
+            return Results.Ok(new{result.Identity,result.Document,result.Answer,result.Status,result.Attempts,result.Diagnostics,continuation});
+        }).RequireRateLimiting("profile-update");
 
         group.MapPost("/bank-intake/{id:guid}/analyze",async(Guid id,AnalysisInput input,HttpContext http,IAntiforgery csrf,
             TaxoraDb db,IConfiguration config,IHttpClientFactory clients,IDataProtectionProvider protection,CancellationToken ct)=>{

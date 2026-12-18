@@ -97,3 +97,49 @@ review rather than combining them automatically. PDF/image/other document
 analysis remains available in standalone admin testing, not as a bank import
 route. The existing legacy reader remains for the old, explicitly selected
 non-document-intelligence path.
+
+## V3 — general document assistant and independent import validation
+
+`AccountingAI__DocumentAssistantEnabled=true` enables a separate, read-only
+understanding request, not another bank parser. The assistant receives the original
+document, independent model and reasoning configuration (`AccountingAI__DocumentModel`,
+default `gpt-6.2-sol`, and `AccountingAI__DocumentReasoningEffort`, default medium).
+The bank preparation phase uses that model in V3; background expense classification
+continues using the existing AccountingAI model.
+
+The assistant can read and search original decoded cells over all available sheets,
+consult the general Swedish clearing registry and report a preliminary issuer from
+direct or indirect evidence. A reported institute does not authenticate an account.
+No file-format mapping or import tool is exposed in the understanding request.
+A failed later tool call or incomplete answer preserves the last accepted identity.
+The UI shows the inference separately and suggests a canonical institute only when
+it matches the registry. A human's correction takes precedence. After understanding,
+bank import preparation remains a separate request with original-bound validation.
+
+The same assistant powers the disposable document test, including an optional
+question, for existing supported formats. Protected bank-case discussion retains
+eight exchanges for V3; no cross-tenant memory or shared templates. Both steps have
+bounded time/token/tool budgets; diagnostics show requested/returned model, token use,
+latency and status without logging original data. The old strict financial validation,
+account approval and blind-test write lock are unchanged.
+
+Staging-only `AccountingAI__DocumentAssistantCanaryEnabled=true` runs three
+synthetic fixtures through the real configured API on startup and logs outcomes
+without customer data. It is not a test of every bank or file type, and should be
+turned off after verification. Scripted CI tests separately cover orchestration,
+invalid facts, incomplete responses, independent identity and non-bank documents.
+
+Optional `AccountingAI__DocumentSandboxEnabled=true` enables OpenAI Hosted Shell
+with a fresh ephemeral container for supported input_file originals, no network
+allowlist, no application credentials, and best-effort explicit deletion plus
+provider expiration. It is intentionally off pending provider retention and
+permission review. `AccountingAI__DocumentSandboxCanaryEnabled=true` exercises
+this isolated code tool solely using a synthetic fixture in the staging canary;
+model-call telemetry includes hosted shell calls. No arbitrary commands run on
+Taxora's own application host.
+
+
+A first-request attachment-specific HTTP 400 can retry with the same original's
+locally decoded cells if available. Safety, model and unrelated provider failures
+do not trigger a retry. Safe provider error codes/parameters and cumulative request
+metrics are retained; only synthetic canaries can capture a bounded error message.
