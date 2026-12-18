@@ -7,9 +7,15 @@ namespace Taxora.Api.Accounting;
 
 // Deliberately narrow configurable table format. No source or account identity
 // follows from matching a column structure. Never execute expressions/macros.
-public sealed record BankTable(string Signature,string[] Headers,string[][] Rows,string Layout);
+public sealed record BankTable(string Signature,string[] Headers,string[][] Rows,string Layout)
+{
+    public int[][]? SourceRanges {get;init;}
+    public string[][] ExcludedRows {get;init;}=[];
+    public int[] RequiredBalanceColumns {get;init;}=[];
+    public int[] RequiredCurrencyColumns {get;init;}=[];
+}
 public sealed record BankTableMapping(int Date,int Description,int Amount,int? Balance,string DateFormat,string DecimalMark,
-    int? Source=null,int? Account=null,int? Currency=null,int? Debit=null,int? Credit=null,bool DebitNegative=false,bool InvertAmount=false);
+    int? Source=null,int? Account=null,int? Currency=null,int? Debit=null,int? Credit=null,bool DebitNegative=false,bool InvertAmount=false,int[][]? SourceRanges=null);
 public sealed record BankTableRead(BankTable? Table,string? Error);
 public sealed record BankLayoutOption(string Signature,string Layout,string[] Headers,int RowCount);
 public sealed record BankRawInspection(string Encoding,string[] Lines,bool Truncated);
@@ -89,7 +95,7 @@ public static class BankTableImport
     // provider. Excel numeric cells may lose account leading zeroes, so not used.
     public static string? VerifiedIdentityKey(BankTable table,BankTableMapping mapping,Guid org)
     {
-        if(org==Guid.Empty||!table.Layout.StartsWith("csv:",StringComparison.Ordinal)||
+        if(org==Guid.Empty||mapping.SourceRanges is not null||!table.Layout.StartsWith("csv:",StringComparison.Ordinal)||
            mapping.Source is not int source||mapping.Account is not int account||mapping.Currency is not int currency||
            new[]{source,account,currency}.Distinct().Count()!=3||
            new[]{source,account,currency}.Any(i=>i<0||i>=table.Headers.Length)||table.Rows.Length==0)return null;
@@ -111,12 +117,26 @@ public static class BankTableImport
         var columns=new[]{mapping.Date,mapping.Description}.Concat(split?new[]{mapping.Debit!.Value,mapping.Credit!.Value}:new[]{mapping.Amount}).Concat(
             new[]{mapping.Balance,mapping.Source,mapping.Account,mapping.Currency}.Where(x=>x.HasValue).Select(x=>x!.Value)).ToArray();
         if(columns.Any(i=>i<0||i>=table.Headers.Length)||columns.Distinct().Count()!=columns.Length)return Fail("invalid_mapping");
+        if(table.SourceRanges is not null)
+        {
+            // Header evidence cannot be removed to get around financial checks.
+            if(table.RequiredBalanceColumns.Any(i=>mapping.Balance!=i)||table.RequiredCurrencyColumns.Any(i=>mapping.Currency!=i))
+                return Fail("required_evidence");
+        }
         if(mapping.Currency is int currencyColumn && table.Rows.Any(row=>!string.Equals(row[currencyColumn].Trim(),"SEK",StringComparison.Ordinal)))
             return Fail("currency_mismatch");
         var culture=(CultureInfo)Invariant.Clone();
         culture.NumberFormat.NumberDecimalSeparator=mapping.DecimalMark;
         bool Money(string s,out decimal value)=>decimal.TryParse(s.Trim(),NumberStyles.AllowLeadingSign|NumberStyles.AllowDecimalPoint,culture,out value)
             && value>=-9999999999.99m && value<=9999999999.99m && decimal.Round(value,2)==value;
+        // A row that already has the mapped shape of a transaction cannot be
+        // silently classified as metadata. Ask the analyst to correct the plan.
+        if(table.SourceRanges is not null&&table.ExcludedRows.Any(row=>
+            DateOnly.TryParseExact(row[mapping.Date].Trim(),mapping.DateFormat,Invariant,DateTimeStyles.None,out _)&&
+            !string.IsNullOrWhiteSpace(row[mapping.Description])&&
+            (split?(Money(row[mapping.Debit!.Value],out var deb)&&deb!=0||Money(row[mapping.Credit!.Value],out var cre)&&cre!=0):
+              Money(row[mapping.Amount],out var amt)&&amt!=0)))
+            return Fail("excluded_transaction_like_row");
         var rows=new List<(DateOnly Date,string Description,decimal Amount,decimal? Balance)>();
         foreach(var row in table.Rows)
         {

@@ -61,7 +61,7 @@ public static class BankIntakeEndpoints
         public bool Enabled {get;set;}
         public DateTimeOffset CreatedAt {get;set;}
     }
-    public sealed record PreviewInput(Guid Revision,BankTableMapping? Mapping,string? Signature=null);
+    public sealed record PreviewInput(Guid Revision,BankTableMapping? Mapping,string? Signature=null,string? InstituteHint=null);
     public sealed record AnalysisTurn(string? Question,string? Answer);
     public sealed record AnalysisInput(Guid Revision,string? Question,string? Signature=null,BankTableMapping? Mapping=null,AnalysisTurn[]? History=null,string? Continuation=null);
     public sealed record WithdrawInput(Guid Revision);
@@ -71,6 +71,7 @@ public static class BankIntakeEndpoints
     internal static bool Enabled(HttpContext http)=>http.RequestServices.GetRequiredService<IConfiguration>().GetValue<bool>("BankIntake:Enabled")&&
         AdminSession.Enabled(http.RequestServices.GetRequiredService<IConfiguration>(),http.RequestServices.GetRequiredService<IWebHostEnvironment>());
     internal static bool BlindTest(IConfiguration config)=>config.GetValue<bool>("AccountingAI:DocumentIntelligenceBlindTestEnabled");
+    internal static bool AiFirst(IConfiguration config)=>config.GetValue<bool>("AccountingAI:DocumentIntelligenceEnabled");
     private static IResult BlindWriteBlocked()=>Results.Conflict(new{message="Blindtest pågår. Import och gemensam bankkunskap är pausade."});
     private static DateOnly Today()=>DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow,"Europe/Stockholm").DateTime);
     private static Guid? Actor(HttpContext http)=>Guid.TryParse(http.User.FindFirstValue(ClaimTypes.NameIdentifier),out var id)?id:null;
@@ -108,7 +109,7 @@ public static class BankIntakeEndpoints
     {
         var json=JsonSerializer.Serialize(mapping,JsonOptions);
         var next=version?.Version??0;
-        if(version is null||!version.Enabled||Mapping(version)!=mapping||version.InstituteHint!=institute)
+        if(version is null||!version.Enabled||JsonSerializer.Serialize(Mapping(version),JsonOptions)!=json||version.InstituteHint!=institute)
         {
             next++;
             await db.Database.ExecuteSqlInterpolatedAsync($"""
@@ -251,7 +252,7 @@ public static class BankIntakeEndpoints
                     """,ct);
 
                 var imported=await TryApprovedImport(db,new CaseRow{Id=id,OrganizationId=org,UploadedBy=user,
-                    Revision=rev,Original=bytes,Extension=ext,FileName=name,Sha256=sha},user,false,ct,BlindTest(config));
+                    Revision=rev,Original=bytes,Extension=ext,FileName=name,Sha256=sha},user,false,ct,BlindTest(config)||AiFirst(config));
                 await tx.CommitAsync(ct);
                 return Results.Ok(new{id,alreadyPresent=false,imported=imported is not null,duplicate=imported?.Duplicate??false});
             }
@@ -300,7 +301,7 @@ public static class BankIntakeEndpoints
                 WHERE c."ResolvedAt" IS NULL AND c."WithdrawnAt" IS NULL ORDER BY c."CreatedAt",c."Id" LIMIT 100
                 """).ToListAsync(ct);
             var total=await db.Database.SqlQuery<int>($"""SELECT count(*)::int AS "Value" FROM "BankIntakeCases" WHERE "ResolvedAt" IS NULL AND "WithdrawnAt" IS NULL""").SingleAsync(ct);
-            return Results.Ok(new{items,total,blindTestEnabled=BlindTest(config)});
+            return Results.Ok(new{items,total,blindTestEnabled=BlindTest(config),aiFirstEnabled=AiFirst(config)});
         });
         // Standalone analysis of an unseen original: no case, tenant data lookup,
         // registry query, journal write or persistent report.
@@ -332,9 +333,12 @@ public static class BankIntakeEndpoints
             if(row is null||row.ResolvedAt is not null)return Results.NotFound();
             if(!Intact(row))return Results.Conflict();
             http.Response.Headers.CacheControl="no-store, private";
-            var candidates=BankDocumentReader.Candidates(row.Original,row.Extension);
+            var aiFirst=AiFirst(config);
+            // Do not classify or reject an original on the detail/read path.
+            // Legacy candidates are used only outside AI-first analysis.
+            var candidates=aiFirst?Array.Empty<BankTable>():BankDocumentReader.Candidates(row.Original,row.Extension);
             var table=signature is null?(candidates.Length==1?candidates[0]:null):candidates.SingleOrDefault(t=>t.Signature==signature);
-            var bankHint=BankTableImport.BankHint(row.FileName,table);
+            var bankHint=aiFirst?null:BankTableImport.BankHint(row.FileName,table);
             var selectedInstitute=institute is null?bankHint:string.IsNullOrEmpty(institute)?null:institute;
             if(!ValidInstitute(selectedInstitute))return Results.BadRequest();
             var blind=BlindTest(config);
@@ -342,9 +346,9 @@ public static class BankIntakeEndpoints
             var accounts=await db.BankImportAccounts.AsNoTracking().Where(a=>a.OrganizationId==row.OrganizationId)
                 .OrderBy(a=>a.Label).Select(a=>new{a.Id,a.Label,a.Kind}).Take(100).ToListAsync(ct);
             return Results.Ok(new{row.Id,row.FileName,row.Revision,row.CreatedAt,
-                headers=table?.Headers,signature=table?.Signature,error=table is null?"unsupported_table":null,layouts=candidates.Select(t=>new BankLayoutOption(t.Signature,t.Layout,t.Headers,t.Rows.Length)),raw=BankDocumentReader.InspectRaw(row.Original,row.Extension),bankHint,selectedInstitute,learnedInstitute=version is {Enabled:true}?version.InstituteHint:null,institutes=SwedishClearingRegistry.Institutes(),version=version?.Version??0,
+                headers=table?.Headers,signature=table?.Signature,error=!aiFirst&&table is null?"unsupported_table":null,layouts=candidates.Select(t=>new BankLayoutOption(t.Signature,t.Layout,t.Headers,t.Rows.Length)),raw=aiFirst?null:BankDocumentReader.InspectRaw(row.Original,row.Extension),bankHint,selectedInstitute,learnedInstitute=version is {Enabled:true}?version.InstituteHint:null,institutes=SwedishClearingRegistry.Institutes(),version=version?.Version??0,
                 approved=version?.Enabled==true,blindTestEnabled=blind,aiEnabled=new BankFormatAiProposer(config,clients).Enabled,
-                zeroShotEnabled=config.GetValue<bool>("AccountingAI:DocumentIntelligenceEnabled")&&new BankFormatAiProposer(config,clients).Enabled,proposal=blind||table is null?null:Mapping(version)??BankTableImport.Suggest(table),
+                zeroShotEnabled=config.GetValue<bool>("AccountingAI:DocumentIntelligenceEnabled")&&new BankFormatAiProposer(config,clients).Enabled,proposal=aiFirst||blind||table is null?null:Mapping(version)??BankTableImport.Suggest(table),
                 dateFormats=BankInterpretationProfile.DateFormats,accounts});
         });
         group.MapGet("/bank-intake/{id:guid}/original",async(Guid id,HttpContext http,TaxoraDb db,CancellationToken ct)=>{
@@ -366,9 +370,9 @@ public static class BankIntakeEndpoints
             if(row is null||row.ResolvedAt is not null||row.Revision!=input.Revision||!Intact(row))return Results.Conflict();
             var ai=new BankFormatAiProposer(config,clients);
             if(!ai.Enabled)return Results.NotFound();
-            var candidates=BankDocumentReader.Candidates(row.Original,row.Extension);
-            var bankHint=BankTableImport.BankHint(row.FileName,candidates.Length==1?candidates[0]:null);
-            var zeroShot=config.GetValue<bool>("AccountingAI:DocumentIntelligenceEnabled");
+            var zeroShot=AiFirst(config);
+            var candidates=zeroShot?Array.Empty<BankTable>():BankDocumentReader.Candidates(row.Original,row.Extension);
+            var bankHint=zeroShot?null:BankTableImport.BankHint(row.FileName,candidates.Length==1?candidates[0]:null);
             if(BlindTest(config)&&!zeroShot)return Results.Conflict(new{message="Blindtest kräver att dokumentintelligens är aktiverad."});
             var conversations=new BankAnalysisContinuation(protection);
             BankAnalysisContinuation.Turn[] previous=[];
@@ -396,19 +400,25 @@ public static class BankIntakeEndpoints
             if(latest is null||latest.ResolvedAt is not null||latest.Revision!=input.Revision||!Intact(latest))return Results.Conflict();
             var continuation=zeroShot?conversations.Issue(id,row.Revision,actor,DateTimeOffset.UtcNow,previous,question,result):null;
             return Results.Ok(new{proposal=result.Proposal?.Mapping,signature=result.Proposal?.Signature,
-                result.Answer,result.Status,result.Attempts,result.Calls,result.Document,result.Transactions,continuation});
+                headers=result.Proposal?.Headers,result.Answer,result.Status,result.Attempts,result.Calls,result.Document,result.Transactions,continuation});
         }).RequireRateLimiting("profile-update");
         group.MapPost("/bank-intake/{id:guid}/preview",async(Guid id,PreviewInput input,HttpContext http,IAntiforgery csrf,TaxoraDb db,CancellationToken ct)=>{
             if(!await csrf.IsRequestValidAsync(http))return Results.BadRequest();
             var row=await Case(db,id,ct);
             if(row is null||row.ResolvedAt is not null||row.Revision!=input.Revision||!Intact(row))return Results.Conflict();
-            var table=BankDocumentReader.Select(row.Original,row.Extension,input.Signature);
-            if(table is null||input.Mapping is null)return Results.BadRequest(new{message="Filstrukturen behöver ytterligare stöd."});
+            if(input.Mapping is null||!ValidInstitute(input.InstituteHint))return Results.BadRequest();
+            var replay=BankSourcePlan.Select(row.Original,row.Extension,input.Signature,input.Mapping);
+            var table=replay.Table;
+            if(table is null)return Results.BadRequest(new{message="Tolkningen kan inte verifieras mot originalet: "+replay.Error});
+            if(JsonSerializer.Serialize(input.Mapping,JsonOptions).Length>1000)
+                return Results.BadRequest(new{message="Tolkningen ryms inte i importens revisionshistorik. Ingen import har gjorts."});
             var p=BankTableImport.Project(table,input.Mapping,Today());
             if(p.Error is not null)return Results.BadRequest(new{message="Valideringen misslyckades: "+p.Error+(p.FailedRow is int n?$" (transaktionsrad {n}, {p.FailedField})":"")});
             var parsed=BankCsvImport.Parse(p.Csv,p.Start!.Value,p.End!.Value,Today());
             if(parsed.Error is not null)return Results.BadRequest();
+            var version=table.SourceRanges is null?null:(await FindFormat(db,table,input.InstituteHint,ct)).Version;
             return Results.Ok(new{p.Start,p.End,p.Count,canBind=BankTableImport.VerifiedIdentityKey(table,input.Mapping,row.OrganizationId) is not null,
+                caseSpecific=table.SourceRanges is not null,version=version?.Version,excludedRows=table.ExcludedRows.Length,
                 previewHash=PreviewHash(row,input.Mapping,p),
                 debit=parsed.Rows.Where(x=>x.Amount<0).Sum(x=>x.Amount),credit=parsed.Rows.Where(x=>x.Amount>0).Sum(x=>x.Amount),
                 sample=parsed.Rows.Take(5).Select(x=>new{x.BookingDate,x.Description,x.Amount})});
@@ -417,6 +427,8 @@ public static class BankIntakeEndpoints
         group.MapPost("/bank-intake/{id:guid}/learn",async(Guid id,ResolveInput input,HttpContext http,IAntiforgery csrf,
             IConfiguration config,TaxoraDb db,CancellationToken ct)=>{
             if(BlindTest(config))return BlindWriteBlocked();
+            if(input.Mapping?.SourceRanges is not null)
+                return Results.BadRequest(new{message="Denna tolkning gäller originalet och kan granskas och importeras, men är inte en generell bankmall."});
             if(Actor(http) is not Guid actor||!await csrf.IsRequestValidAsync(http)||!input.Confirmed||
                input.Mapping is null||input.ExpectedVersion<0||
                (input.InstituteHint is not null&&!SwedishClearingRegistry.IsInstitute(input.InstituteHint)))
@@ -455,8 +467,10 @@ public static class BankIntakeEndpoints
                 if(await Organization(db,row.UploadedBy,ct)!=row.OrganizationId)return Results.Conflict(new{message="Uppladdarens behörighet har ändrats."});
                 var account=await db.BankImportAccounts.AsNoTracking().SingleOrDefaultAsync(a=>a.Id==input.AccountId&&a.OrganizationId==row.OrganizationId,ct);
                 if(account is null)return Results.Conflict(new{message="Verifierat konto saknas."});
-                var table=BankDocumentReader.Select(row.Original,row.Extension,input.Signature);
-                if(table is null)return Results.BadRequest();
+                var replay=BankSourcePlan.Select(row.Original,row.Extension,input.Signature,input.Mapping);
+                var table=replay.Table;
+                if(table is null)return Results.BadRequest(new{message="Tolkningen kan inte verifieras mot originalet: "+replay.Error});
+                if(JsonSerializer.Serialize(input.Mapping,JsonOptions).Length>1000)return Results.BadRequest();
                 var today=Today();var p=BankTableImport.Project(table,input.Mapping,today);
                 if(p.Error is not null||input.PreviewHash!=PreviewHash(row,input.Mapping,p))return Results.Conflict(new{message="Förhandsgranskningen har ändrats. Validera på nytt."});
                 var start=p.Start!.Value;var end=p.End!.Value;
@@ -493,6 +507,7 @@ public static class BankIntakeEndpoints
         // conflict never rolls back an unrelated customer's successful import.
         group.MapPost("/bank-intake/replay",async(HttpContext http,IAntiforgery csrf,IConfiguration config,TaxoraDb db,CancellationToken ct)=>{
             if(BlindTest(config))return BlindWriteBlocked();
+            if(AiFirst(config))return Results.Conflict(new{message="AI-första flödet kräver granskning av varje original före import."});
             if(Actor(http) is not Guid actor||!await csrf.IsRequestValidAsync(http))return Results.BadRequest();
             var ids=await db.Database.SqlQuery<Guid>($"""
                 SELECT "Id" AS "Value" FROM "BankIntakeCases"

@@ -67,3 +67,33 @@ import or accounting decision. File type and document type are separate.
 4. Blinded document tests and controlled reintroduction of learned knowledge; compare against zero-shot baselines before enabling and keep deterministic integrity checks.
 
 This is a transport, tabular and structured-analysis slice, not comprehensive support for all file types or a replacement for the existing accounting engine.
+
+## Phase 5 — original-first AI intake, independent of legacy table layouts
+
+When document intelligence is enabled, opening or analyzing a bank intake case
+does not run the old strict table candidate reader, and no new original is
+automatically imported or replayed from the template registry. The original is
+attached and the AI can create a source-coordinate plan. Such a plan can classify
+arbitrary preambles, headers, metadata and summaries and can declare transaction
+ranges across multiple populated worksheets, with one common mapping. The generic
+decoder supplies raw cells; no fixed header, rectangular rows, or single-sheet
+requirement precedes analysis.
+
+The plan covers every populated row in the chosen delimiter view or across all
+populated workbook sheets; overlapping or unclassified ranges and excluded
+transaction-shaped rows are rejected by deterministic validation. The AI reads
+the original even if the decoder or financial projection cannot validate it.
+The admin sees the preliminary classification separately from the bank import
+proposal, and reviews the proposed row ranges against the original. Preview and
+resolution rebuild the exact plan from original bytes and validate amounts,
+dates, evidence, account, duplicate/overlap and case revision. No AI result
+writes transactions.
+
+Plans are single-original audit records, not automatically reusable global
+format templates. The existing immutable audit registry stores the non-content
+mapping on reviewed resolution; existing database size limits still apply.
+Multiple accounts or differing column mappings across worksheets require further
+review rather than combining them automatically. PDF/image/other document
+analysis remains available in standalone admin testing, not as a bank import
+route. The existing legacy reader remains for the old, explicitly selected
+non-document-intelligence path.

@@ -81,6 +81,37 @@ internal static class BankAgentChecks
         var missing=await new BankFormatAiProposer(config,new Factory(third)).AnalyzeAsync([],null,today,CancellationToken.None,null,"Undersök",null,null,[]);
         Check(missing.Status=="original_unavailable","zero-shot never silently falls back to empty context");
 
+        // Original-first regression: neither an unfamiliar preamble nor multiple
+        // populated sheets is a reason to block document understanding or review.
+        string[][] firstSheet=[["Unfamiliar introduction"],["Date label","Description label","Amount label"],["2026-01-01","Synthetic A","-20"]];
+        string[][] secondSheet=[["Another introduction"],["Other date","Other text","Other amount"],["2026-01-02","Synthetic B","50"]];
+        var irregular=TabularDocumentChecks.Workbook(firstSheet,secondSheet);
+        Check(BankDocumentReader.Candidates(irregular,".xlsx").Length==0,"legacy candidate intentionally unavailable");
+        int[][] plan=[[0,0,0,2],[0,1,1,1],[0,2,2,0],[1,0,0,2],[1,1,1,1],[1,2,2,0]];
+        object PlanArgs(int[][] ranges)=>new{ranges=ranges.Select(r=>new{source=r[0],firstRow=r[1],lastRow=r[2],
+            kind=new[]{"transaction","header","metadata","summary"}[r[3]]}).ToArray()};
+        var sourceMap=new BankTableMapping(0,1,2,null,"yyyy-MM-dd",".");
+        var flexible=new ScriptedHandler(Call("inspect_document","flex0",new{}),
+            Call("create_source_plan","flex1",PlanArgs(plan[..3])),
+            Call("create_source_plan","flex2",PlanArgs(plan)),
+            Call("test_interpretation","flex3",Args(sourceMap)),
+            Call("report_document","flex4",new{documentType="bank_statement",ambiguous=false,classificationLocation=(object?)null,facts=Array.Empty<object>()}),
+            Answer("Originalets båda blad är tolkade för granskning."));
+        using var flexibleClient=new HttpClient(flexible);
+        var interpreted=await new BankFormatAiProposer(config,new Factory(flexibleClient)).AnalyzeAsync([],null,today,CancellationToken.None,null,"Analysera originalet",null,null,[],irregular,".xlsx");
+        Check(interpreted.Proposal is {Mapping.SourceRanges:not null,Headers:not null}&&interpreted.Transactions?.Count==2,"AI can create a locally validated import proposal without a legacy candidate");
+        Check(interpreted.Attempts.Any(a=>a.Result=="unclassified_source_rows"),"unclassified second sheet rejected before successful proposal");
+        Check(interpreted.Proposal!.Mapping.SourceRanges!.Length==plan.Length,"the reviewed source plan travels with the proposed mapping");
+        var replayed=BankSourcePlan.Select(irregular,".xlsx",interpreted.Proposal.Signature,interpreted.Proposal.Mapping);
+        Check(replayed.Table is not null&&BankTableImport.Project(replayed.Table,interpreted.Proposal.Mapping,today) is {Error:null,Count:2},"preview and import can replay exact original");
+        Check(BankSourcePlan.Select(irregular,".xlsx","different",interpreted.Proposal.Mapping).Table is null,"signature binds source plan to original");
+        var excludedPlan=plan.Select(r=>r.ToArray()).ToArray();excludedPlan[^1][3]=3;
+        var excludedTable=BankSourcePlan.Build(irregular,".xlsx",excludedPlan).Table!;
+        Check(BankTableImport.Project(excludedTable,sourceMap with {SourceRanges=excludedPlan},today).Error=="excluded_transaction_like_row","cannot discard a transaction-shaped populated row as a summary");
+        Check(BankSourcePlan.Build(irregular,".xlsx",[..plan,plan[0]]).Error=="overlapping_source_ranges","cannot classify a source row twice");
+        Check(BankTableImport.VerifiedIdentityKey(replayed.Table!,interpreted.Proposal.Mapping,Guid.NewGuid()) is null,"original-bound plans do not establish automatic binding");
+        Check(!flexible.Requests[0].Contains("test_reader")&&flexible.Requests[0].Contains("create_source_plan"),"zero-shot analysis does not use the legacy table reader tool");
+
         var structuredWorkbook=TabularDocumentChecks.Workbook(TabularDocumentChecks.SyntheticRows);
         var structuredCandidates=BankDocumentReader.Candidates(structuredWorkbook,".xlsx");
         var workbookMap=new BankTableMapping(0,1,2,3,"yyyy-MM-dd",".");

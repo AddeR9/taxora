@@ -254,6 +254,8 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
       catch(e){failed.push(file.name+': '+(e instanceof Error?e.message:'Underlaget kunde inte sparas.'));}
     };
     const queueBank=async(file:File)=>{
+      // A bank original enters the review queue before any legacy workbook inspection or import.
+      if(intakeEnabled.current===true){await receiveForReview(file);return;}
       try{const result=await inspectBankUpload(file);if('file' in result)setPendingBanks(old=>[...old,result]);else if(result.alreadyImported)duplicates++;else importedBanks++;}
       catch(e){
         if(e instanceof BankRequestError&&['unsupported_bank_format','invalid_workbook','invalid_bank_row','invalid_bank_order','bank_balance_mismatch','invalid_bank_period','invalid_date','overlapping_period_review','bank_account_mismatch'].includes(e.code))
