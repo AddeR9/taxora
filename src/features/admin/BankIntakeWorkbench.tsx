@@ -5,9 +5,16 @@ import { bankFromInstitute } from '@/shared/ui/bankIdentity';
 import { intakeRequest } from '@/features/bank/bankIntakeApi';
 type Mapping={date:number;description:number;amount:number;balance:number|null;dateFormat:string;decimalMark:string;source:number|null;account:number|null;currency:number|null;debit?:number|null;credit?:number|null;debitNegative?:boolean;invertAmount?:boolean};
 type Entry={id:string;fileName:string;organization:string;createdAt:string};
-type Detail={selectedInstitute?:string|null;dateFormats:string[];layouts?:{signature:string;layout:string;headers:string[];rowCount:number}[];raw?:{encoding:string;lines:string[];truncated:boolean}|null;id:string;fileName:string;revision:string;headers:string[]|null;signature:string|null;error:string|null;bankHint?:string|null;learnedInstitute?:string|null;institutes:string[];version:number;approved:boolean;aiEnabled:boolean;proposal:Mapping|null;accounts:{id:string;label:string;kind:string}[]};
+type Detail={selectedInstitute?:string|null;dateFormats:string[];layouts?:{signature:string;layout:string;headers:string[];rowCount:number}[];raw?:{encoding:string;lines:string[];truncated:boolean}|null;id:string;fileName:string;revision:string;headers:string[]|null;signature:string|null;error:string|null;bankHint?:string|null;learnedInstitute?:string|null;institutes:string[];version:number;approved:boolean;aiEnabled:boolean;zeroShotEnabled?:boolean;proposal:Mapping|null;accounts:{id:string;label:string;kind:string}[]};
 type Preview={start:string;end:string;count:number;debit:number;credit:number;previewHash:string;canBind:boolean;sample:{bookingDate:string;description:string;amount:number}[]};
-type AgentResult={proposal:Mapping|null;signature:string|null;answer:string;status:string;attempts:{tool:string;result:string}[];calls:number};
+type DocumentLocation={source:number|null;row:number|null;column:number|null;page:number|null};
+type DocumentReport={documentType:string;ambiguous:boolean;classificationLocation:DocumentLocation|null;facts:{field:string;value:string;location:DocumentLocation|null;evidenceStatus:string}[]};
+type AgentResult={proposal:Mapping|null;signature:string|null;answer:string;status:string;attempts:{tool:string;result:string}[];calls:number;document?:DocumentReport|null;transactions?:{count:number;start:string|null;end:string|null;balanceChecked:boolean;currencyChecked:boolean}|null};
+const documentKinds:Record<string,string>={bank_statement:'Kontoutdrag',invoice:'Faktura',receipt:'Kvitto',credit_note:'Kreditnota',income_report:'Intäktsrapport',payment_notice:'Betalningsunderlag',loan_statement:'Lånebesked',other:'Övrigt underlag',unknown:'Oklart dokument'};
+const documentFields:Record<string,string>={issuer:'Avsändare',document_date:'Dokumentdatum',due_date:'Förfallodatum',period_start:'Period från',period_end:'Period till',currency:'Valuta',total_amount:'Totalbelopp',vat_amount:'Moms',opening_balance:'Ingående saldo',closing_balance:'Utgående saldo'};
+const locationLabel=(l:DocumentLocation|null)=>l?.source!=null&&l.row!=null&&l.column!=null?
+  'Källa '+(l.source+1)+' · rad '+(l.row+1)+' · kolumn '+(l.column+1):
+  l?.page!=null?'Sida '+l.page:'';
 type AgentTurn={question:string;result:AgentResult};
 type Format={instituteHint?:string|null;signature:string;version:number;enabled:boolean;createdAt:string};
 const base='/api/admin/bank-intake';
@@ -37,10 +44,10 @@ export function BankIntakeWorkbench(){
   const loadDetail=async(id:string,signature?:string,selectedInstitute?:string)=>{
     const params=new URLSearchParams();if(signature)params.set('signature',signature);if(selectedInstitute!==undefined)params.set('institute',selectedInstitute);
     const row=await intakeRequest<Detail>(base+'/'+id+(params.size?'?'+params.toString():''));
-    setAnalysis(row.approved?'approved':row.proposal?'fallback':row.headers?'manual':'unreadable');
-    setDetail(row);setMap(row.proposal??empty);setInstitute(row.selectedInstitute??'');
+    setAnalysis(row.zeroShotEnabled&&!signature?(row.headers?'manual':'unreadable'):row.approved?'approved':row.proposal?'fallback':row.headers?'manual':'unreadable');
+    setDetail(row);setMap(row.zeroShotEnabled&&!signature?empty:row.proposal??empty);setInstitute(row.selectedInstitute??'');
     setPreview(null);setConfirmed(false);setFormatConfirmed(false);setBindAccount(false);setReason('');setAccount('');
-    if(row.approved&&row.proposal&&row.signature){
+    if(row.approved&&row.proposal&&row.signature&&!row.zeroShotEnabled){
       try{setPreview(await intakeRequest<Preview>(base+'/'+row.id+'/preview','POST',{revision:row.revision,mapping:row.proposal,signature:row.signature}));}
       catch{setMessage('Den godkända mallen kunde inte validera detta underlag. Kontrollera avvikelsen.');}
     }
@@ -52,7 +59,7 @@ export function BankIntakeWorkbench(){
     setPreview(await intakeRequest<Preview>(base+'/'+row.id+'/preview','POST',{revision:row.revision,mapping,signature:row.signature}));
   };
   const propose=async(row:Detail,instruction:string,current:Mapping|null=null)=>{
-    let selected=row;let mapping=current??row.proposal;
+    let selected=row;let mapping=row.zeroShotEnabled?null:current??row.proposal;
     const result=await intakeRequest<AgentResult>(base+'/'+row.id+'/analyze','POST',{revision:row.revision,question:instruction,signature:row.signature,mapping:current??row.proposal,history:current?turns.slice(-3).map(t=>({question:t.question,answer:t.result.answer})):[]});
     setTurns(old=>[...old,{question:instruction,result}].slice(-8));
     if(result.proposal&&result.signature){
@@ -61,14 +68,17 @@ export function BankIntakeWorkbench(){
     }else{
       setAnalysis(mapping?'fallback':row.headers?'manual':'unreadable');
       setMap(mapping??empty);
+      if(row.zeroShotEnabled){setPreview(null);setConfirmed(false);setFormatConfirmed(false);setBindAccount(false);}
     }
     if(mapping)await previewMapping(selected,mapping);
   };
   const open=(id:string,signature?:string)=>void action(async()=>{
     setTurns([]);setQuestion('');
     const row=await loadDetail(id,signature);
-    if(!signature&&!row.approved&&row.aiEnabled)await propose(row,'Undersök underlaget, sök tidigare kunskap och testa en säker tolkning.');
-    else if(!row.approved&&row.proposal)await previewMapping(row,row.proposal);
+    if(!signature&&row.aiEnabled&&(row.zeroShotEnabled||!row.approved))await propose(row,row.zeroShotEnabled?
+      'Undersök originalet, identifiera dokumenttyp, extrahera synliga uppgifter och testa en säker tolkning.':
+      'Undersök underlaget, sök tidigare kunskap och testa en säker tolkning.');
+    else if(!row.zeroShotEnabled&&!row.approved&&row.proposal)await previewMapping(row,row.proposal);
   });
   const edit=(change:Partial<Mapping>)=>{setMap(old=>({...old,...change}));setAnalysis('manual');setFormatConfirmed(false);setPreview(null);setConfirmed(false);setBindAccount(false);};
     const sendInstruction=()=>void action(async()=>{
@@ -137,6 +147,12 @@ export function BankIntakeWorkbench(){
             <div className="bi-agent-answer">
               <strong>Taxora AI</strong>
               {turn.result.attempts.length>0&&<details><summary>Utförda verktyg ({turn.result.attempts.length})</summary><ul>{turn.result.attempts.map((a,j)=><li key={j}>{a.tool}: {a.result}</li>)}</ul></details>}
+              {turn.result.document&&<details className="bi-document-report" open>
+                <summary>Dokumenttolkning · {documentKinds[turn.result.document.documentType]??'Oklart dokument'}{turn.result.document.ambiguous?' · behöver granskas':''}</summary>
+                <small>Preliminära uppgifter. En källträff är inte en bokföringskontroll.</small>
+                {turn.result.document.facts.length>0&&<dl>{turn.result.document.facts.map(f=><div key={f.field}><dt>{documentFields[f.field]??f.field}</dt><dd>{f.value} <small>{f.evidenceStatus==='source_matched'?'Källträff':'AI-avläst'}{locationLabel(f.location)?' · '+locationLabel(f.location):''}</small></dd></div>)}</dl>}
+                {turn.result.transactions&&<p>{turn.result.transactions.count} transaktioner validerade mot originalets rader.</p>}
+              </details>}
               <p>{turn.result.answer||'Ingen färdig förklaring från modellen.'}</p>
               <small>{turn.result.proposal?'AI har testat en giltig mappning.':'Ingen validerad AI-mappning i detta försök.'} {turn.result.status!=='completed'?'Analysstatus: '+turn.result.status:''}</small>
             </div>

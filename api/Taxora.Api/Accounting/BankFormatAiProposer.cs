@@ -36,7 +36,9 @@ public sealed class BankFormatAiProposer(IConfiguration config,IHttpClientFactor
 
     public sealed record Proposal(string Signature,BankTableMapping Mapping);
     public sealed record Attempt(string Tool,string Result);
-    public sealed record Analysis(Proposal? Proposal,string Answer,string Status,IReadOnlyList<Attempt> Attempts,int Calls);
+    public sealed record ValidatedTransactions(int Count,DateOnly? Start,DateOnly? End,bool BalanceChecked,bool CurrencyChecked);
+    public sealed record Analysis(Proposal? Proposal,string Answer,string Status,IReadOnlyList<Attempt> Attempts,int Calls,
+        DocumentUnderstanding.Report? Document=null,ValidatedTransactions? Transactions=null);
     private const string Instructions="""
         You are Taxora's Swedish-speaking bank-document analyst. Use tools to inspect
         and test interpretations before answering. The user
@@ -67,8 +69,13 @@ public sealed class BankFormatAiProposer(IConfiguration config,IHttpClientFactor
         imply the whole workbook has been imported from only one sheet.
         If candidates are empty, explain the visible structure and the remaining
         reader or validation limitation; do not ask for the file again.
-        A candidate mapping is only valid if
-        test_interpretation succeeds against the original rows. Never confuse
+        Submit the structured report using report_document, before ending the
+        conversation. Use the actual document kind even in a bank intake queue.
+        Use read_rows to locate supporting cells; report_document verifies value
+        matches when coordinates are supplied. A source match is not validation of
+        semantic meaning. A bank mapping is only eligible if the report identifies
+        an unambiguous bank statement and test_interpretation succeeds against
+        every original candidate row. Never confuse
         understanding the original with a validated import. For a spreadsheet,
         the provider's document view may be partial; do not assert row completeness
         from the attachment alone. Do not repeat private identifiers or individual
@@ -116,6 +123,8 @@ public sealed class BankFormatAiProposer(IConfiguration config,IHttpClientFactor
         // Never expose source windows in the legacy masked-analysis mode.
         var sourceDocument=zeroShot?TabularDocumentReader.Read(originalDocument!,originalExtension!):null;
         var tables=candidates.ToList();var trace=new List<Attempt>();Proposal? selected=null;
+        DocumentUnderstanding.Report? documentReport=null;
+        ValidatedTransactions? validatedTransactions=null;
         string Label(string h)=>zeroShot||Vocabulary.Contains(h)?h:"[other]";
         object Describe()=>tables.Select((table,index)=>new{candidate=index,table.Layout,count=table.Rows.Length,
             columns=BankInterpretationProfile.Describe(table,Label)}).ToArray();
@@ -126,6 +135,7 @@ public sealed class BankFormatAiProposer(IConfiguration config,IHttpClientFactor
         object Test(JsonElement args)
         {
             selected=null;
+            validatedTransactions=null;
             var index=args.GetProperty("candidate").GetInt32();
             var mapping=args.Deserialize<BankTableMapping>(AdminAiToolLoop.JsonOptions);
             if(index<0||index>=tables.Count||mapping is null){trace.Add(new("test_interpretation","invalid_mapping"));return new{error="invalid_mapping"};}
@@ -142,6 +152,7 @@ public sealed class BankFormatAiProposer(IConfiguration config,IHttpClientFactor
             if(!candidates.Any(t=>t.Signature==table.Signature))
             {trace.Add(new("test_interpretation","recipe_not_replayable"));return new{error="recipe_not_replayable"};}
             selected=new(table.Signature,mapping);
+            validatedTransactions=new(projection.Count,projection.Start,projection.End,mapping.Balance is not null,mapping.Currency is not null);
             return new{validated=true,transactionCount=projection.Count,balanceChecked=mapping.Balance is not null,
                 currencyChecked=mapping.Currency is not null};
         }
@@ -174,6 +185,15 @@ public sealed class BankFormatAiProposer(IConfiguration config,IHttpClientFactor
         if(zeroShot)
         {
             tools.RemoveAll(t=>t.Name=="search_knowledge");
+            tools.Add(new("report_document","Submit structured preliminary document classification and visible facts. Source coordinates are zero-based, page numbers one-based. A source match does not establish semantic or accounting validity.",DocumentUnderstanding.Schema,args=>{
+                documentReport=null;
+                var assessment=DocumentUnderstanding.Validate(args,sourceDocument);
+                trace.Add(new("report_document",assessment.Error??"reported"));
+                if(assessment.Report is null)return new{error=assessment.Error,field=assessment.Field};
+                documentReport=assessment.Report;
+                return new{reported=true,documentType=documentReport.DocumentType,ambiguous=documentReport.Ambiguous,
+                    factCount=documentReport.Facts.Count,sourceMatched=documentReport.Facts.Count(f=>f.EvidenceStatus=="source_matched")};
+            }));
             tools.Add(new("read_rows","Read a window of original decoded cells from the current document. Zero-based source, row and column; request 1-12 rows and 1-12 columns. Long cell previews are explicitly marked truncated. No other document access.",WindowSchema,args=>{
                 var window=TabularDocumentReader.ReadWindow(sourceDocument!,args.GetProperty("source").GetInt32(),
                     args.GetProperty("startRow").GetInt32(),args.GetProperty("rowCount").GetInt32(),
@@ -184,7 +204,20 @@ public sealed class BankFormatAiProposer(IConfiguration config,IHttpClientFactor
             }));
         }
         var result=await new AdminAiToolLoop(config,clients).RunAsync(
-            zeroShot?Instructions+"\n"+ZeroShotInstructions:Instructions+"\nSearch approved knowledge for matching mappings.",question,tools,ct,attachment);
-        return new(selected,result.Text,result.Status,trace,result.Calls);
+            zeroShot?Instructions+"\n"+ZeroShotInstructions+"\n"+DocumentUnderstanding.Instructions:Instructions+"\nSearch approved knowledge for matching mappings.",question,tools,ct,attachment);
+        if(zeroShot&&(result.Status!="completed"||documentReport is not {DocumentType:"bank_statement",Ambiguous:false}))
+        {
+            // A structural test alone cannot turn an unknown/non-bank document into
+            // an eligible bank import proposal. Do not retain earlier test results.
+            selected=null;
+            validatedTransactions=null;
+        }
+        if(result.Status!="completed")documentReport=null;
+        var status=zeroShot&&result.Status=="completed"&&documentReport is null?"report_missing":result.Status;
+        var answer=result.Text;
+        if(status=="report_missing")answer+="\nIngen giltig strukturerad dokumenttolkning returnerades.";
+        else if(zeroShot&&(documentReport is {DocumentType:not "bank_statement"}||documentReport is {Ambiguous:true}))
+            answer+="\nIngen AI-mappning för bankimport lämnas utan en entydig kontoutdragstolkning.";
+        return new(selected,answer.Trim(),status,trace,result.Calls,documentReport,validatedTransactions);
     }
 }

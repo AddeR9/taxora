@@ -64,6 +64,7 @@ internal static class BankAgentChecks
         var workbook=TabularDocumentChecks.Workbook(TabularDocumentChecks.SyntheticRows,[["Another populated sheet"]]);
         var direct=new ScriptedHandler(Call("inspect_document","zero1",new{}),
             Call("read_rows","zero2",new{source=0,startRow=2,rowCount=2,startColumn=0,columnCount=4}),
+            Call("report_document","zero3",new{documentType="bank_statement",ambiguous=false,classificationLocation=(object?)null,facts=Array.Empty<object>()}),
             Answer("Originalet är bifogat, men flera fyllda kalkylblad kräver vidare hantering."));
         using var third=new HttpClient(direct);
         var directResult=await new BankFormatAiProposer(config,new Factory(third)).AnalyzeAsync([],null,today,CancellationToken.None,null,"Undersök originalet",map,"unused",[new("unused",map)],workbook,".xlsx");
@@ -78,6 +79,54 @@ internal static class BankAgentChecks
         Check(handler.Requests.All(x=>!x.Contains("read_rows")),"legacy masked analysis cannot read raw cell windows");
         var missing=await new BankFormatAiProposer(config,new Factory(third)).AnalyzeAsync([],null,today,CancellationToken.None,null,"Undersök",null,null,[]);
         Check(missing.Status=="original_unavailable","zero-shot never silently falls back to empty context");
-        Console.WriteLine("Bank agent tool loop, split mapping, masked data and zero-shot original input checks passed.");
+
+        var structuredWorkbook=TabularDocumentChecks.Workbook(TabularDocumentChecks.SyntheticRows);
+        var structuredCandidates=BankDocumentReader.Candidates(structuredWorkbook,".xlsx");
+        var workbookMap=new BankTableMapping(0,1,2,3,"yyyy-MM-dd",".");
+        object Location(int row,int column)=>new{source=0,row,column,page=(int?)null};
+        object Fact(string field,string value,object? location)=>new{field,value,location};
+        object Report(string kind,string balance="900")=>new{documentType=kind,ambiguous=false,
+            classificationLocation=Location(2,0),facts=new[]{
+                Fact("issuer","Synthetic bank",Location(0,1)),
+                Fact("currency","SEK",Location(1,1)),
+                Fact("closing_balance",balance,Location(4,3)),
+                Fact("period_end","2026-11-03",Location(4,0))}};
+        var structured=new ScriptedHandler(Call("report_document","report1",Report("bank_statement","999")),
+            Call("report_document","report2",Report("bank_statement")),
+            Call("test_interpretation","map1",Args(workbookMap)),Answer("Förslaget är granskningsbart."));
+        using var fourth=new HttpClient(structured);
+        var extracted=await new BankFormatAiProposer(config,new Factory(fourth)).AnalyzeAsync(structuredCandidates,null,today,CancellationToken.None,null,"Analysera",null,null,[],structuredWorkbook,".xlsx");
+        Check(extracted.Document is {DocumentType:"bank_statement",Ambiguous:false}&&extracted.Document.Facts.Count==4&&
+            extracted.Document.Facts.All(f=>f.EvidenceStatus=="source_matched"),"structured extraction returns matching source facts");
+        Check(extracted.Proposal?.Mapping==workbookMap&&extracted.Transactions is {Count:2,BalanceChecked:true},"transaction count and verification from local projection");
+        Check(extracted.Attempts.Any(a=>a.Result=="evidence_mismatch")&&structured.Requests.Last().Contains("evidence_mismatch"),"wrong cell value is rejected before accepted report");
+        var notBank=new ScriptedHandler(Call("report_document","report3",Report("invoice")),
+            Call("test_interpretation","map2",Args(workbookMap)),Answer("Faktura."));
+        using var fifth=new HttpClient(notBank);
+        var nonBank=await new BankFormatAiProposer(config,new Factory(fifth)).AnalyzeAsync(structuredCandidates,null,today,CancellationToken.None,null,"Analysera",null,null,[],structuredWorkbook,".xlsx");
+        Check(nonBank.Document?.DocumentType=="invoice"&&nonBank.Proposal is null&&nonBank.Transactions is null,"non-bank classification blocks AI bank proposal even if shape projects");
+        var noReport=new ScriptedHandler(Call("test_interpretation","map3",Args(workbookMap)),Answer("Mappning."));
+        using var sixth=new HttpClient(noReport);
+        var absentReport=await new BankFormatAiProposer(config,new Factory(sixth)).AnalyzeAsync(structuredCandidates,null,today,CancellationToken.None,null,"Analysera",null,null,[],structuredWorkbook,".xlsx");
+        Check(absentReport.Proposal is null&&absentReport.Document is null&&absentReport.Status=="report_missing","zero-shot must classify before returning proposal");
+
+        var pdfReport=new{documentType="invoice",ambiguous=false,classificationLocation=new{source=(int?)null,row=(int?)null,column=(int?)null,page=1},
+            facts=new[]{Fact("issuer","Synthetic supplier",new{source=(int?)null,row=(int?)null,column=(int?)null,page=1}),Fact("total_amount","1250.00",null)}};
+        var genericHandler=new ScriptedHandler(Answer(JsonSerializer.Serialize(pdfReport)));
+        using var seventh=new HttpClient(genericHandler);
+        var general=await new DocumentIntelligenceAnalyzer(config,new Factory(seventh)).AnalyzeAsync(Encoding.UTF8.GetBytes("%PDF-synthetic"),".pdf",CancellationToken.None);
+        Check(general.Status=="completed"&&general.Document is {DocumentType:"invoice"}&&general.Document.Facts.All(f=>f.EvidenceStatus=="model_reported"),"generic direct extraction remains preliminary without local cell corroboration");
+        Check(genericHandler.Requests.Single().Contains("json_schema")&&genericHandler.Requests.Single().Contains("document_understanding"),"generic response uses the shared strict schema");
+
+        var invalidDate=JsonSerializer.SerializeToElement(new{documentType="receipt",ambiguous=false,classificationLocation=(object?)null,
+            facts=new[]{Fact("document_date","2026-02-31",null)}});
+        Check(DocumentUnderstanding.Validate(invalidDate).Error=="invalid_value","invalid normalized date rejected");
+        var duplicate=JsonSerializer.SerializeToElement(new{documentType="receipt",ambiguous=false,classificationLocation=(object?)null,
+            facts=new[]{Fact("total_amount","10",null),Fact("total_amount","20",null)}});
+        Check(DocumentUnderstanding.Validate(duplicate).Error=="duplicate_field","duplicate contradictory totals rejected");
+        var outside=JsonSerializer.SerializeToElement(new{documentType="bank_statement",ambiguous=false,classificationLocation=(object?)null,
+            facts=new[]{Fact("currency","SEK",Location(999,1))}});
+        Check(DocumentUnderstanding.Validate(outside,TabularDocumentReader.Read(structuredWorkbook,".xlsx")).Error=="invalid_location","nonexistent source reference rejected");
+        Console.WriteLine("Bank agent, zero-shot and structured document extraction checks passed.");
     }
 }

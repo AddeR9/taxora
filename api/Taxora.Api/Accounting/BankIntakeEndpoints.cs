@@ -312,7 +312,8 @@ public static class BankIntakeEndpoints
                 .OrderBy(a=>a.Label).Select(a=>new{a.Id,a.Label,a.Kind}).Take(100).ToListAsync(ct);
             return Results.Ok(new{row.Id,row.FileName,row.Revision,row.CreatedAt,
                 headers=table?.Headers,signature=table?.Signature,error=table is null?"unsupported_table":null,layouts=candidates.Select(t=>new BankLayoutOption(t.Signature,t.Layout,t.Headers,t.Rows.Length)),raw=BankDocumentReader.InspectRaw(row.Original,row.Extension),bankHint,selectedInstitute,learnedInstitute=version is {Enabled:true}?version.InstituteHint:null,institutes=SwedishClearingRegistry.Institutes(),version=version?.Version??0,
-                approved=version?.Enabled==true,aiEnabled=new BankFormatAiProposer(config,clients).Enabled,proposal=table is null?null:Mapping(version)??BankTableImport.Suggest(table),
+                approved=version?.Enabled==true,aiEnabled=new BankFormatAiProposer(config,clients).Enabled,
+                zeroShotEnabled=config.GetValue<bool>("AccountingAI:DocumentIntelligenceEnabled")&&new BankFormatAiProposer(config,clients).Enabled,proposal=table is null?null:Mapping(version)??BankTableImport.Suggest(table),
                 dateFormats=BankInterpretationProfile.DateFormats,accounts});
         });
         group.MapGet("/bank-intake/{id:guid}/original",async(Guid id,HttpContext http,TaxoraDb db,CancellationToken ct)=>{
@@ -358,7 +359,7 @@ public static class BankIntakeEndpoints
             var latest=await Case(db,id,ct);
             if(latest is null||latest.ResolvedAt is not null||latest.Revision!=input.Revision||!Intact(latest))return Results.Conflict();
             return Results.Ok(new{proposal=result.Proposal?.Mapping,signature=result.Proposal?.Signature,
-                result.Answer,result.Status,result.Attempts,result.Calls});
+                result.Answer,result.Status,result.Attempts,result.Calls,result.Document,result.Transactions});
         }).RequireRateLimiting("profile-update");
         group.MapPost("/bank-intake/{id:guid}/preview",async(Guid id,PreviewInput input,HttpContext http,IAntiforgery csrf,TaxoraDb db,CancellationToken ct)=>{
             if(!await csrf.IsRequestValidAsync(http))return Results.BadRequest();

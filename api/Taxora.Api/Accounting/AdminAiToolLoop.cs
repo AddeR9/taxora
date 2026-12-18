@@ -20,9 +20,11 @@ internal sealed class AdminAiToolLoop(IConfiguration config,IHttpClientFactory c
         using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(TimeSpan.FromSeconds(75));
         var calls=0;
+        var roundLimit=document is null?6:10;
+        var callLimit=document is null?8:12;
         try
         {
-            for(var round=0;round<6;round++)
+            for(var round=0;round<roundLimit;round++)
             {
                 using var request=new HttpRequestMessage(HttpMethod.Post,"https://api.openai.com/v1/responses");
                 request.Headers.Authorization=new AuthenticationHeaderValue("Bearer",config["AccountingAI:ApiKey"]);
@@ -46,7 +48,7 @@ internal sealed class AdminAiToolLoop(IConfiguration config,IHttpClientFactory c
                 input.AddRange(output.Cast<object>());
                 foreach(var call in functionCalls)
                 {
-                    if(++calls>8)return new("","tool_limit",calls-1);
+                    if(++calls>callLimit)return new("","tool_limit",calls-1);
                     var name=call.GetProperty("name").GetString();
                     var tool=tools.SingleOrDefault(t=>t.Name==name);
                     object result;
@@ -55,7 +57,7 @@ internal sealed class AdminAiToolLoop(IConfiguration config,IHttpClientFactory c
                         using var args=JsonDocument.Parse(call.GetProperty("arguments").GetString()??"{}");
                         result=tool is null?new{error="unsupported_tool"}:tool.Execute(args.RootElement);
                     }
-                    catch(Exception ex) when(ex is JsonException or InvalidOperationException or ArgumentException or KeyNotFoundException)
+                    catch(Exception ex) when(ex is JsonException or InvalidOperationException or ArgumentException or KeyNotFoundException or FormatException)
                     {result=new{error="invalid_tool_arguments"};}
                     input.Add(new{type="function_call_output",call_id=call.GetProperty("call_id").GetString(),output=JsonSerializer.Serialize(result,JsonOptions)});
                 }
