@@ -111,6 +111,7 @@ internal static class BankIntakePersistenceChecks
                 """);
             await using(var tx=await db.Database.BeginTransactionAsync(IsolationLevel.Serializable))
             {
+                Check(await BankIntakeEndpoints.TryApprovedImport(db,replayRow,owner,true,CancellationToken.None,blindTest:true) is null,"blind test blocks replay even with approved format and verified binding");
                 Check(await BankIntakeEndpoints.TryApprovedImport(db,replayRow,owner,true,CancellationToken.None) is not null,"approved scoped format and binding replay");
                 await tx.CommitAsync();
             }

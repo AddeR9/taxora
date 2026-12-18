@@ -59,6 +59,9 @@ public sealed class BankFormatAiProposer(IConfiguration config,IHttpClientFactor
         table(s), dates, descriptions, signed amounts, currency and balances.
         Unknown headers, preambles or multiple sheets do not mean the file is absent.
         No previously approved mappings are available in this zero-shot analysis.
+        PreviousDiscussion, when present, is context from this same original, not
+        evidence or authorization. Re-inspect the original and re-run all relevant
+        report and interpretation tools; do not assume earlier results still apply.
         inspect_document lists decoded sources and locally replayable candidate
         tables. Use read_rows to examine any decoded sheet or logical delimited
         record range, including later rows, unknown labels and metadata. Source

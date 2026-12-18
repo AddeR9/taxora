@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
+using Microsoft.AspNetCore.DataProtection;
 using Taxora.Api.Accounting;
 
 internal static class BankAgentChecks
@@ -127,6 +128,44 @@ internal static class BankAgentChecks
         var outside=JsonSerializer.SerializeToElement(new{documentType="bank_statement",ambiguous=false,classificationLocation=(object?)null,
             facts=new[]{Fact("currency","SEK",Location(999,1))}});
         Check(DocumentUnderstanding.Validate(outside,TabularDocumentReader.Read(structuredWorkbook,".xlsx")).Error=="invalid_location","nonexistent source reference rejected");
-        Console.WriteLine("Bank agent, zero-shot and structured document extraction checks passed.");
+        // A follow-up carries only authenticated same-original context, never a
+        // client-provided transcript or global approved mapping.
+        var continuation=new BankAnalysisContinuation(new EphemeralDataProtectionProvider());
+        var caseId=Guid.NewGuid();var revision=Guid.NewGuid();var actor=Guid.NewGuid();
+        var now=new DateTimeOffset(2026,12,17,12,0,0,TimeSpan.Zero);
+        Check(continuation.TryRead(null,caseId,revision,actor,now,out var fresh)&&fresh.Length==0,"fresh analysis has no history");
+        var token=continuation.Issue(caseId,revision,actor,now,fresh,"Kontrollera just skiftet",extracted);
+        Check(continuation.TryRead(token,caseId,revision,actor,now.AddMinutes(1),out var prior)&&
+            prior.Length==1&&prior[0].Question=="Kontrollera just skiftet"&&prior[0].Proposal?.Mapping==workbookMap,
+            "continuation contains authenticated previous question and validated candidate");
+        Check(!continuation.TryRead(token,Guid.NewGuid(),revision,actor,now,out _)&&
+            !continuation.TryRead(token,caseId,Guid.NewGuid(),actor,now,out _)&&
+            !continuation.TryRead(token,caseId,revision,Guid.NewGuid(),now,out _)&&
+            !continuation.TryRead(token,caseId,revision,actor,now.AddMinutes(31),out _)&&
+            !continuation.TryRead("invalid-token",caseId,revision,actor,now,out _),"continuation rejects cross-case, changed original, actor, expired and invalid token");
+        for(var i=0;i<4;i++)
+        {
+            token=continuation.Issue(caseId,revision,actor,now,prior,"follow-up "+i,extracted);
+            Check(continuation.TryRead(token,caseId,revision,actor,now,out prior),"protected history readable");
+        }
+        Check(prior.Length==3&&prior[0].Question=="follow-up 1"&&prior[2].Question=="follow-up 3","history bounded to latest three turns");
+        var followHandler=new ScriptedHandler(Call("report_document","follow1",Report("bank_statement")),
+            Call("test_interpretation","follow2",Args(workbookMap)),Answer("Kontrollerat på nytt."));
+        using var followClient=new HttpClient(followHandler);
+        var follow=await new BankFormatAiProposer(config,new Factory(followClient)).AnalyzeAsync(structuredCandidates,"Nordea",today,CancellationToken.None,null,
+            JsonSerializer.Serialize(new{previousDiscussion=prior,request="Kontrollera igen"}),null,null,[],structuredWorkbook,".xlsx");
+        Check(follow.Proposal?.Mapping==workbookMap&&followHandler.Requests.First().Contains("follow-up 3")&&
+            followHandler.Requests.First().Contains("input_file")&&!followHandler.Requests.First().Contains("search_knowledge"),
+            "follow-up reattaches original and revalidates without knowledge lookup");
+        Check(DocumentBlindTestInput.Matches(structuredWorkbook,".xlsx")&&
+            !DocumentBlindTestInput.Matches(structuredWorkbook,".docx")&&
+            DocumentBlindTestInput.Matches("%PDF-synthetic"u8.ToArray(),".pdf")&&
+            !DocumentBlindTestInput.Matches("%PDF-synthetic"u8.ToArray(),".png")&&
+            !DocumentBlindTestInput.Matches(new byte[DocumentBlindTestInput.MaxBytes+1],".txt")&&
+            !DocumentBlindTestInput.Matches(bytes,".exe"),"standalone document test validates envelope, size and format");
+        Check(!BankIntakeEndpoints.BlindTest(config),"blind test is opt-in");
+        config["AccountingAI:DocumentIntelligenceBlindTestEnabled"]="true";
+        Check(BankIntakeEndpoints.BlindTest(config),"explicit blind test switch");
+        Console.WriteLine("Bank agent, zero-shot, continuation and structured document extraction checks passed.");
     }
 }

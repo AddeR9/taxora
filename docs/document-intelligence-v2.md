@@ -36,10 +36,34 @@ import or accounting decision. File type and document type are separate.
 - Generic standalone `DocumentIntelligenceAnalyzer` uses the common direct input factory and strict Responses schema. Its PDF/image/page facts remain model-reported; it is available for future intake adapters, not yet routed to the customer upload flow. Existing detailed receipt/invoice extraction and posting policies are unchanged.
 - AI output never imports by itself; approval and local projection safeguards remain. No customer data used in tests.
 
+## Phase 4 — admin blind-testing and correction
+- A protected continuation contains at most the last three exchanges and prior
+  validated candidate. It is authenticated, encrypted, bound to the admin,
+  case and revision, and expires after 30 minutes. The browser only retains
+  it in memory. Restarting a case or choosing a new blind analysis clears it.
+  The original is reattached and every financial validation is repeated.
+- `AccountingAI__DocumentIntelligenceBlindTestEnabled=true` (default false)
+  pauses automatic approved-template imports, replay, format revisions,
+  learning and resolution in the bank intake flow. This is a deliberate
+  analysis-only staging mode; enable both document intelligence switches,
+  alongside existing bank intake and AI settings. It does not erase any
+  historical templates, imported transactions or knowledge. Leave the blind
+  switch off for normal intake. Use new, not previously resolved originals.
+- A disposable admin-only document test accepts the direct input formats (PDF,
+  JPG/JPEG, PNG, WebP, XLS/XLSX, CSV/TSV, TXT, DOCX) up to 5 MiB, checks file
+  envelopes, and returns a preliminary structured report. No original, result,
+  template, or accounting entry is saved by Taxora; provider data handling
+  remains a separate consideration. It is not a bank or expense import route.
+- The admin UI shows preliminary extraction, local validation and an explicit
+  fresh analysis action; it does not claim that a conversation is proof.
+- Synthetic tests verify continuation scope, expiry, bounded history and
+  repeated local validation with scripted model responses. The real unknown
+  document quality benchmark must use independent unseen examples on staging.
+
 ## Next phases
 1. Coverage-aware replayable recipes for more complex multi-table and multi-sheet documents; explicit metadata/transaction classification and account separation.
 2. General intake routes and document adapters for additional formats; integrate the standalone report service with expense and income intake without redundant provider calls.
-3. Persistent admin conversations, controlled corrections and privacy-safe quality-reviewed feedback.
+3. Durable conversations if needed and privacy-safe quality-reviewed feedback.
 4. Blinded document tests and controlled reintroduction of learned knowledge; compare against zero-shot baselines before enabling and keep deterministic integrity checks.
 
 This is a transport, tabular and structured-analysis slice, not comprehensive support for all file types or a replacement for the existing accounting engine.
