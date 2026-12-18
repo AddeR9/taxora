@@ -336,23 +336,24 @@ public static class BankIntakeEndpoints
             if(!ai.Enabled)return Results.NotFound();
             var candidates=BankDocumentReader.Candidates(row.Original,row.Extension);
             var bankHint=BankTableImport.BankHint(row.FileName,candidates.Length==1?candidates[0]:null);
+            var zeroShot=config.GetValue<bool>("AccountingAI:DocumentIntelligenceEnabled");
             var approved=new List<BankFormatAiProposer.Proposal>();
-            foreach(var table in candidates)
+            foreach(var table in zeroShot?Array.Empty<BankTable>():candidates)
             {
                 var format=await FindFormat(db,table,bankHint,ct);
                 if(format.Version?.InstituteHint==bankHint&&Mapping(format.Version) is { } mapping)
                     approved.Add(new(table.Signature,mapping));
             }
-            // Only masked file features and the admin's explicitly entered instruction
-            // leave the process. No raw originals, account IDs, filenames or row values.
-            // Client history is context, never authorization or evidence of validation.
-            var history=(input.History??[]).TakeLast(3).Select(t=>new{
+            // Original input is sent only in explicitly enabled zero-shot mode.
+            // Never send previous template knowledge to that mode. Client history
+            // remains context, never authorization or evidence of validation.
+            var history=(zeroShot?Array.Empty<AnalysisTurn>():input.History??[]).TakeLast(3).Select(t=>new{
                 question=(t.Question??"").Length>500?t.Question![..500]:t.Question??"",
                 answer=(t.Answer??"").Length>700?t.Answer![..700]:t.Answer??""
             }).ToArray();
             var instruction=JsonSerializer.Serialize(new{previousDiscussion=history,request=question},JsonOptions);
             var result=await ai.AnalyzeAsync(candidates,bankHint,Today(),ct,row.Extension==".csv"?row.Original:null,
-                instruction,input.Mapping,input.Signature,approved);
+                instruction,input.Mapping,input.Signature,approved,row.Original,row.Extension);
             if(await AdminSession.ActiveRole(http,actor,config)!="superadmin")return Results.Forbid();
             var latest=await Case(db,id,ct);
             if(latest is null||latest.ResolvedAt is not null||latest.Revision!=input.Revision||!Intact(latest))return Results.Conflict();

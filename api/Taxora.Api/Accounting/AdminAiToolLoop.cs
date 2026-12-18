@@ -11,9 +11,11 @@ internal sealed class AdminAiToolLoop(IConfiguration config,IHttpClientFactory c
     internal static readonly JsonSerializerOptions JsonOptions=new(JsonSerializerDefaults.Web);
     internal sealed record Tool(string Name,string Description,JsonElement Parameters,Func<JsonElement,object> Execute);
     internal sealed record Result(string Text,string Status,int Calls);
-    internal async Task<Result> RunAsync(string instructions,string question,IReadOnlyList<Tool> tools,CancellationToken ct)
+    internal async Task<Result> RunAsync(string instructions,string question,IReadOnlyList<Tool> tools,CancellationToken ct,object? document=null)
     {
-        var input=new List<object>{new{role="user",content=question}};
+        var input=new List<object>();
+        if(document is null)input.Add(new{role="user",content=question});
+        else input.Add(new{role="user",content=new object[]{new{type="input_text",text=question},document}});
         var definitions=tools.Select(t=>new{type="function",name=t.Name,description=t.Description,parameters=t.Parameters,strict=true}).ToArray();
         using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(TimeSpan.FromSeconds(75));

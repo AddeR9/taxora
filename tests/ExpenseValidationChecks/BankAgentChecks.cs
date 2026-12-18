@@ -54,6 +54,24 @@ internal static class BankAgentChecks
         using var second=new HttpClient(unsupported);
         var rejected=await new BankFormatAiProposer(config,new Factory(second)).AnalyzeAsync(tables,null,today,CancellationToken.None,bytes,"Test",null,null,[]);
         Check(rejected.Proposal is null&&rejected.Attempts.Any(a=>a.Result=="required_evidence"),"AI cannot omit explicit balance evidence");
-        Console.WriteLine("Bank agent tool loop, split mapping and masked data checks passed.");
+        var fileInput=JsonSerializer.SerializeToElement(DocumentAiInput.ByExtension(bytes,".xlsx"));
+        Check(fileInput.GetProperty("type").GetString()=="input_file"&&fileInput.GetProperty("filename").GetString()=="document.xlsx","generic spreadsheet file input");
+        var imageInput=JsonSerializer.SerializeToElement(DocumentAiInput.ByMediaType([1,2],"image/png"));
+        Check(imageInput.GetProperty("type").GetString()=="input_image","image input shared with accounting analyzer");
+        try{DocumentAiInput.ByExtension(bytes,".exe");throw new Exception("unsupported extension accepted");}
+        catch(NotSupportedException){}
+        config["AccountingAI:DocumentIntelligenceEnabled"]="true";
+        var direct=new ScriptedHandler(Call("inspect_document","zero1",new{}),Answer("Originalet är bifogat, men läsaren saknar en validerbar tabell."));
+        using var third=new HttpClient(direct);
+        var directResult=await new BankFormatAiProposer(config,new Factory(third)).AnalyzeAsync([],null,today,CancellationToken.None,null,"Undersök originalet",map,"unused",[new("unused",map)],bytes,".xlsx");
+        Check(directResult.Status=="completed"&&directResult.Proposal is null,"original analysis is distinct from validated import");
+        using var sent=JsonDocument.Parse(direct.Requests[0]);
+        var content=sent.RootElement.GetProperty("input")[0].GetProperty("content");
+        Check(content[1].GetProperty("filename").GetString()=="document.xlsx"&&content[1].GetProperty("file_data").GetString()!.EndsWith(Convert.ToBase64String(bytes)),"original bytes available even when no candidates");
+        Check(!sent.RootElement.GetProperty("tools").EnumerateArray().Any(t=>t.GetProperty("name").GetString()=="search_knowledge"),"zero-shot excludes learned formats");
+        Check(direct.Requests.Last().Contains("originalAttached")&&!direct.Requests.Last().Contains("unused"),"zero-shot does not expose prior mapping or signature");
+        var missing=await new BankFormatAiProposer(config,new Factory(third)).AnalyzeAsync([],null,today,CancellationToken.None,null,"Undersök",null,null,[]);
+        Check(missing.Status=="original_unavailable","zero-shot never silently falls back to empty context");
+        Console.WriteLine("Bank agent tool loop, split mapping, masked data and zero-shot original input checks passed.");
     }
 }
