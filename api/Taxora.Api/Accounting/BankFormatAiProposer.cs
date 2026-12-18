@@ -57,10 +57,17 @@ public sealed class BankFormatAiProposer(IConfiguration config,IHttpClientFactor
         table(s), dates, descriptions, signed amounts, currency and balances.
         Unknown headers, preambles or multiple sheets do not mean the file is absent.
         No previously approved mappings are available in this zero-shot analysis.
-        inspect_document describes only locally replayable candidate tables, not all
-        content in the original. If candidates are empty, explain what is visible
-        in the attached original and which reader capability is missing; do not
-        ask for the file again. A candidate mapping is only valid if
+        inspect_document lists decoded sources and locally replayable candidate
+        tables. Use read_rows to examine any decoded sheet or logical delimited
+        record range, including later rows, unknown labels and metadata. Source
+        indices/raw column indices and candidate indices/normalized column indices
+        are different; use candidate column indices for test_interpretation.
+        CSV sources are alternative delimiter interpretations of one document,
+        not separate sheets. If multiple workbook sheets are populated, do not
+        imply the whole workbook has been imported from only one sheet.
+        If candidates are empty, explain the visible structure and the remaining
+        reader or validation limitation; do not ask for the file again.
+        A candidate mapping is only valid if
         test_interpretation succeeds against the original rows. Never confuse
         understanding the original with a validated import. For a spreadsheet,
         the provider's document view may be partial; do not assert row completeness
@@ -79,6 +86,11 @@ public sealed class BankFormatAiProposer(IConfiguration config,IHttpClientFactor
     private static readonly JsonElement RecipeSchema=JsonSerializer.SerializeToElement(new{
         type="object",additionalProperties=false,required=new[]{"delimiter","headerRecord"},properties=new{
             delimiter=new{type="string"},headerRecord=new{type="integer"}
+        }});
+    private static readonly JsonElement WindowSchema=JsonSerializer.SerializeToElement(new{
+        type="object",additionalProperties=false,required=new[]{"source","startRow","rowCount","startColumn","columnCount"},properties=new{
+            source=new{type="integer"},startRow=new{type="integer"},rowCount=new{type="integer"},
+            startColumn=new{type="integer"},columnCount=new{type="integer"}
         }});
     public async Task<Analysis> AnalyzeAsync(BankTable[] candidates,string? bankHint,DateOnly today,
         CancellationToken ct,byte[]? originalCsv,string question,BankTableMapping? current,
@@ -100,9 +112,17 @@ public sealed class BankFormatAiProposer(IConfiguration config,IHttpClientFactor
             current=null;
             currentSignature=null;
         }
+        // Decode the original independently of the strict candidate projector.
+        // Never expose source windows in the legacy masked-analysis mode.
+        var sourceDocument=zeroShot?TabularDocumentReader.Read(originalDocument!,originalExtension!):null;
         var tables=candidates.ToList();var trace=new List<Attempt>();Proposal? selected=null;
+        string Label(string h)=>zeroShot||Vocabulary.Contains(h)?h:"[other]";
         object Describe()=>tables.Select((table,index)=>new{candidate=index,table.Layout,count=table.Rows.Length,
-            columns=BankInterpretationProfile.Describe(table,h=>Vocabulary.Contains(h)?h:"[other]")}).ToArray();
+            columns=BankInterpretationProfile.Describe(table,Label)}).ToArray();
+        object? Sources()=>sourceDocument is null?null:sourceDocument.Sources.Select(s=>new{
+            source=s.Index,name=s.Name,delimiter=s.Delimiter,separatorDirective=s.SeparatorDirective,
+            rowCount=s.Rows.Length,columnCount=s.ColumnCount,populatedRows=s.PopulatedRows
+        }).ToArray();
         object Test(JsonElement args)
         {
             selected=null;
@@ -126,10 +146,13 @@ public sealed class BankFormatAiProposer(IConfiguration config,IHttpClientFactor
                 currencyChecked=mapping.Currency is not null};
         }
         var tools=new List<AdminAiToolLoop.Tool>{
-            new("inspect_document","Inspect masked column shapes and raw record structure; indices are zero-based.",Empty,_=>{
+            new("inspect_document",zeroShot?
+                "List decoded workbook sheets or candidate CSV delimiters with row/column counts, and replayable candidate mappings. All indices are zero-based.":
+                "Inspect masked column shapes and raw record structure; indices are zero-based.",Empty,_=>{
                 trace.Add(new("inspect_document","inspected"));
                 return new{originalAttached=attachment is not null,bankHint=!zeroShot&&SwedishClearingRegistry.IsInstitute(bankHint)?bankHint:null,candidates=Describe(),
-                    rawStructure=originalCsv is null?null:BankDocumentReader.ProbeCsv(originalCsv,MaskCell),
+                    sources=Sources(),sourceError=sourceDocument?.Error,
+                    rawStructure=zeroShot||originalCsv is null?null:BankDocumentReader.ProbeCsv(originalCsv,MaskCell),
                     current=current is not null&&BankInterpretationProfile.DateFormats.Contains(current.DateFormat)&&current.DecimalMark is "." or ","?current:null,currentCandidate=tables.FindIndex(t=>t.Signature==currentSignature)};
             }),
             new("search_knowledge","Retrieve previously approved mappings that match the current file structure and bank.",Empty,_=>{
@@ -144,11 +167,22 @@ public sealed class BankFormatAiProposer(IConfiguration config,IHttpClientFactor
                 var index=tables.FindIndex(t=>t.Signature==table.Signature);
                 if(index<0){tables.Add(table);index=tables.Count-1;}
                 trace.Add(new("test_reader","readable"));
-                return new{candidate=index,columns=BankInterpretationProfile.Describe(table,h=>Vocabulary.Contains(h)?h:"[other]"),count=table.Rows.Length};
+                return new{candidate=index,columns=BankInterpretationProfile.Describe(table,Label),count=table.Rows.Length};
             }),
             new("test_interpretation","Test mapping on every original row, including dates, signed amounts, currency and balance when available. Only a successful test creates a proposal.",MappingSchema,Test)
         };
-        if(zeroShot)tools.RemoveAll(t=>t.Name=="search_knowledge");
+        if(zeroShot)
+        {
+            tools.RemoveAll(t=>t.Name=="search_knowledge");
+            tools.Add(new("read_rows","Read a window of original decoded cells from the current document. Zero-based source, row and column; request 1-12 rows and 1-12 columns. Long cell previews are explicitly marked truncated. No other document access.",WindowSchema,args=>{
+                var window=TabularDocumentReader.ReadWindow(sourceDocument!,args.GetProperty("source").GetInt32(),
+                    args.GetProperty("startRow").GetInt32(),args.GetProperty("rowCount").GetInt32(),
+                    args.GetProperty("startColumn").GetInt32(),args.GetProperty("columnCount").GetInt32());
+                trace.Add(new("read_rows",window is null?"invalid_range":"read"));
+                if(window is null)return new{error="invalid_range"};
+                return window;
+            }));
+        }
         var result=await new AdminAiToolLoop(config,clients).RunAsync(
             zeroShot?Instructions+"\n"+ZeroShotInstructions:Instructions+"\nSearch approved knowledge for matching mappings.",question,tools,ct,attachment);
         return new(selected,result.Text,result.Status,trace,result.Calls);

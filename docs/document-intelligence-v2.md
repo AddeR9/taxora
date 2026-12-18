@@ -22,15 +22,18 @@ import or accounting decision. File type and document type are separate.
 - Provider spreadsheet views are bounded; exact row coverage is validated locally,
   never inferred from AI confidence.
  
+## Phase 2 — generic tabular document source
+- One bounded reader for workbook sheets and candidate CSV/TSV delimiters, with indexed rows, columns and accessible raw cells. No bank or template knowledge is needed for inspection.
+- Zero-shot mode exposes source summaries and bounded `read_rows` windows from any decoded source, including rows beyond the provider's preview. Unknown column labels are visible in zero-shot mode; legacy mode stays masked.
+- A single populated workbook sheet can be projected even if other sheets are empty, if its complete transaction table is structurally valid. Only wholly empty edge columns and a recognized metadata prefix may be removed.
+- Workbook-wide limits are explicit. Multiple populated sheets and unknown prefixes are inspectable, but partial import is blocked. No arbitrary row deletion, merging across accounts, or execution of macros/formulas. Cached workbook values are read as provided.
+- CSV replay, currency/balance checks, and existing approval boundaries remain unchanged. The source reader can read TSV, but the bank upload allowlist is still CSV/XLS/XLSX.
+
 ## Next phases
-1. Lossless workbook/CSV inspection and replayable generic reader recipes,
-   including metadata preceding a table, multiple sheets and row range diagnostics.
-2. General intake routes and document classification with structured extraction
-   contracts; support additional formats only with validated decoders.
+1. Coverage-aware replayable recipes for more complex multi-table and multi-sheet documents; explicit metadata/transaction classification and account separation.
+2. General intake routes and document classification with structured extraction contracts; additional formats with validated decoders.
 3. Bank, expense and income adapters; regression and blinded document tests.
 4. Persistent admin conversations and privacy-safe, quality-reviewed feedback.
-5. Controlled reintroduction of learned knowledge; compare against zero-shot
-   baselines before enabling and keep deterministic integrity checks.
- 
-This is a first transport and analysis slice, not comprehensive support for all
-file types or a replacement for the existing accounting engine.
+5. Controlled reintroduction of learned knowledge; compare against zero-shot baselines before enabling and keep deterministic integrity checks.
+
+This is a transport and tabular analysis slice, not comprehensive support for all file types or a replacement for the existing accounting engine.

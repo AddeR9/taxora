@@ -96,6 +96,7 @@ internal static class BankTableImportChecks
         Check(BankTableImport.VerifiedIdentityKey(Read(accountCsv.Replace("SEK","EUR")).Table!,im,org) is null,"foreign currency cannot bind");
         Check(BankTableImport.Project(Read(accountCsv.Replace("SEK","EUR")).Table!,im,today).Error=="currency_mismatch","foreign currency cannot import");
         Check(BankTableImport.VerifiedIdentityKey(table,map,org) is null,"format alone does not establish account");
+        TabularDocumentChecks.Run();
         Console.WriteLine("Bank table mapping, observed period and scoped identity checks passed.");
     }
 }

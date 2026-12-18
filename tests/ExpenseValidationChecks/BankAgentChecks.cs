@@ -61,15 +61,21 @@ internal static class BankAgentChecks
         try{DocumentAiInput.ByExtension(bytes,".exe");throw new Exception("unsupported extension accepted");}
         catch(NotSupportedException){}
         config["AccountingAI:DocumentIntelligenceEnabled"]="true";
-        var direct=new ScriptedHandler(Call("inspect_document","zero1",new{}),Answer("Originalet är bifogat, men läsaren saknar en validerbar tabell."));
+        var workbook=TabularDocumentChecks.Workbook(TabularDocumentChecks.SyntheticRows,[["Another populated sheet"]]);
+        var direct=new ScriptedHandler(Call("inspect_document","zero1",new{}),
+            Call("read_rows","zero2",new{source=0,startRow=2,rowCount=2,startColumn=0,columnCount=4}),
+            Answer("Originalet är bifogat, men flera fyllda kalkylblad kräver vidare hantering."));
         using var third=new HttpClient(direct);
-        var directResult=await new BankFormatAiProposer(config,new Factory(third)).AnalyzeAsync([],null,today,CancellationToken.None,null,"Undersök originalet",map,"unused",[new("unused",map)],bytes,".xlsx");
+        var directResult=await new BankFormatAiProposer(config,new Factory(third)).AnalyzeAsync([],null,today,CancellationToken.None,null,"Undersök originalet",map,"unused",[new("unused",map)],workbook,".xlsx");
         Check(directResult.Status=="completed"&&directResult.Proposal is null,"original analysis is distinct from validated import");
         using var sent=JsonDocument.Parse(direct.Requests[0]);
         var content=sent.RootElement.GetProperty("input")[0].GetProperty("content");
-        Check(content[1].GetProperty("filename").GetString()=="document.xlsx"&&content[1].GetProperty("file_data").GetString()!.EndsWith(Convert.ToBase64String(bytes)),"original bytes available even when no candidates");
+        Check(content[1].GetProperty("filename").GetString()=="document.xlsx"&&content[1].GetProperty("file_data").GetString()!.EndsWith(Convert.ToBase64String(workbook)),"original bytes available even when no candidates");
         Check(!sent.RootElement.GetProperty("tools").EnumerateArray().Any(t=>t.GetProperty("name").GetString()=="search_knowledge"),"zero-shot excludes learned formats");
         Check(direct.Requests.Last().Contains("originalAttached")&&!direct.Requests.Last().Contains("unused"),"zero-shot does not expose prior mapping or signature");
+        Check(directResult.Attempts.Any(a=>a.Tool=="read_rows"&&a.Result=="read")&&
+            direct.Requests.Last().Contains("Fixture A")&&direct.Requests.Last().Contains("Kontost"),"zero-shot gets real cells including unknown header even with zero import candidates");
+        Check(handler.Requests.All(x=>!x.Contains("read_rows")),"legacy masked analysis cannot read raw cell windows");
         var missing=await new BankFormatAiProposer(config,new Factory(third)).AnalyzeAsync([],null,today,CancellationToken.None,null,"Undersök",null,null,[]);
         Check(missing.Status=="original_unavailable","zero-shot never silently falls back to empty context");
         Console.WriteLine("Bank agent tool loop, split mapping, masked data and zero-shot original input checks passed.");
