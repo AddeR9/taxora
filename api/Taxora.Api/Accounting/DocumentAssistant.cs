@@ -66,7 +66,7 @@ internal sealed class DocumentAssistant(IConfiguration config,IHttpClientFactory
     private static bool SafeText(string? value,int max)=>value is not null&&value.Length>0&&value.Length<=max&&
         !value.Any(char.IsControl)&&!Regex.IsMatch(value,@"(?<!\d)(?:\d[ \-]?){7,}",RegexOptions.CultureInvariant);
 
-    internal async Task<Result> AnalyzeAsync(byte[] original,string extension,string question,CancellationToken ct,bool syntheticSandboxTest=false)
+    internal async Task<Result> AnalyzeAsync(byte[] original,string extension,string question,CancellationToken ct,bool syntheticSandboxTest=false,bool syntheticDiagnostic=false)
     {
         if(!Enabled(config))return new(null,null,"Dokumentassistenten är inte aktiverad.","disabled",[],null);
         object attachment;
@@ -165,7 +165,20 @@ internal sealed class DocumentAssistant(IConfiguration config,IHttpClientFactory
         if(useHosted)trace.Add(new("hosted_shell",sandbox is null?"unavailable":"ready"));
         var shellInstructions=sandbox is null?"":"\nDu har en isolerad shell-miljö med originalfilen. Undersök den självständigt med kod när det hjälper, utan nätverk eller åtkomst till andra dokument. ";
         if(syntheticSandboxTest&&sandbox is not null)shellInstructions+=" Använd shell för att kontrollera originalet i detta syntetiska test.";
-        var loop=await new AdminAiToolLoop(config,clients).RunAsync(Instructions+shellInstructions+"\nFöljande regler gäller bara report_document, inte report_identity eller ditt resonemang:\n"+DocumentUnderstanding.Instructions,question,tools,ct,attachment,ModelOptions(config),sandbox?.Definition);
+        var instructions=Instructions+shellInstructions+"\nFöljande regler gäller bara report_document, inte report_identity eller ditt resonemang:\n"+DocumentUnderstanding.Instructions;
+        var options=ModelOptions(config) with {CaptureSyntheticError=syntheticDiagnostic||syntheticSandboxTest};
+        var agent=new AdminAiToolLoop(config,clients);
+        var loop=await agent.RunAsync(instructions,question,tools,ct,attachment,options,sandbox?.Definition);
+        // Provider file parsing can fail independently of comprehension. For a
+        // locally decoded original, expose the source instead of rejecting it.
+        // Never bypass safety/model/tool configuration errors; no external file upload.
+        if(attachment is not null&&identity is null&&decoded is {Sources.Length:>0}&&AdminAiToolLoop.MayRetryDecodedSource(loop))
+        {
+            trace.Add(new("provider_transport","direct_attachment_rejected_using_decoded_original"));
+            var retry=await agent.RunAsync(Instructions+"\nDen direkta filbilagan avvisades tekniskt av leverantören. Du har fortfarande originalets avkodade celler via inspect_sources, read_cells och find_cells. Använd dem för dokumentförståelse; det finns ingen separat bifogad fil i detta försök.\n"+
+                "Följande fakta-regler gäller bara report_document:\n"+DocumentUnderstanding.Instructions,question,tools,ct,null,options);
+            loop=retry with {Metrics=AdminAiToolLoop.CombineDiagnostics(loop.Metrics,retry.Metrics)};
+        }
         // Preserve the last accepted conclusion even if a later call fails. A
         // change in document class cannot inherit an inconsistent fact report.
         if(identity is not null&&report?.DocumentType!=identity.DocumentType)report=null;

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace Taxora.Api.Accounting;
 
@@ -11,9 +12,29 @@ internal sealed class AdminAiToolLoop(IConfiguration config,IHttpClientFactory c
 {
     internal static readonly JsonSerializerOptions JsonOptions=new(JsonSerializerDefaults.Web);
     internal sealed record Tool(string Name,string Description,JsonElement Parameters,Func<JsonElement,object> Execute);
-    internal sealed record Options(string Model,string ReasoningEffort,int MaxOutputTokens=25000,int MaxRounds=10,int MaxCalls=12,int Seconds=120,int TotalOutputTokens=60000);
-    internal sealed record Diagnostics(string Model,string? ReturnedModel,int Requests,int InputTokens,int OutputTokens,int ReasoningTokens,long ElapsedMs,string? IncompleteReason,int HostedToolCalls=0);
+    internal sealed record Options(string Model,string ReasoningEffort,int MaxOutputTokens=25000,int MaxRounds=10,int MaxCalls=12,int Seconds=120,int TotalOutputTokens=60000,bool CaptureSyntheticError=false);
+    internal sealed record Diagnostics(string Model,string? ReturnedModel,int Requests,int InputTokens,int OutputTokens,int ReasoningTokens,long ElapsedMs,string? IncompleteReason,int HostedToolCalls=0,string? ProviderErrorCode=null,string? ProviderErrorParam=null,string? SyntheticErrorMessage=null);
     internal sealed record Result(string Text,string Status,int Calls,Diagnostics? Metrics=null);
+    internal static bool MayRetryDecodedSource(Result result)
+    {
+        if(result.Status!="provider_400"||result.Metrics is not {Requests:1} metrics||result.Calls!=0)return false;
+        // Never retry a policy rejection or an invalid model/tool configuration.
+        var code=metrics.ProviderErrorCode??"";
+        var param=metrics.ProviderErrorParam??"";
+        if(code.Contains("policy",StringComparison.OrdinalIgnoreCase)||code.Contains("safety",StringComparison.OrdinalIgnoreCase)||
+            code.Contains("moderation",StringComparison.OrdinalIgnoreCase)||code.Contains("content_filter",StringComparison.OrdinalIgnoreCase)||
+            code.Contains("model",StringComparison.OrdinalIgnoreCase))return false;
+        // Only a positively identified attachment transport/parsing problem warrants
+        // switching to the same original's decoded representation.
+        return code is "invalid_file" or "unsupported_file" or "file_parse_error" or "invalid_file_data" or "file_processing_error"
+            ||(param.StartsWith("input",StringComparison.OrdinalIgnoreCase)&&
+                (param.Contains("file",StringComparison.OrdinalIgnoreCase)||param.Contains("content",StringComparison.OrdinalIgnoreCase)));
+    }
+    internal static Diagnostics? CombineDiagnostics(Diagnostics? first,Diagnostics? second)=>first is null?second:second is null?first:
+        second with {Requests=first.Requests+second.Requests,InputTokens=first.InputTokens+second.InputTokens,OutputTokens=first.OutputTokens+second.OutputTokens,
+            ReasoningTokens=first.ReasoningTokens+second.ReasoningTokens,ElapsedMs=first.ElapsedMs+second.ElapsedMs,HostedToolCalls=first.HostedToolCalls+second.HostedToolCalls,
+            ProviderErrorCode=first.ProviderErrorCode??second.ProviderErrorCode,ProviderErrorParam=first.ProviderErrorParam??second.ProviderErrorParam,
+            SyntheticErrorMessage=first.SyntheticErrorMessage??second.SyntheticErrorMessage};
     internal async Task<Result> RunAsync(string instructions,string question,IReadOnlyList<Tool> tools,CancellationToken ct,object? document=null,Options? options=null,object? hostedTool=null)
     {
         var input=new List<object>();
@@ -25,10 +46,10 @@ internal sealed class AdminAiToolLoop(IConfiguration config,IHttpClientFactory c
         budget.CancelAfter(TimeSpan.FromSeconds(options?.Seconds??75));
         var timer=Stopwatch.StartNew();
         var requests=0;var hostedCalls=0;var inputTokens=0;var outputTokens=0;var reasoningTokens=0;
-        string? returnedModel=null;string? incompleteReason=null;
+        string? returnedModel=null;string? incompleteReason=null;string? errorCode=null;string? errorParam=null;string? syntheticErrorMessage=null;
         var model=options?.Model??config["AccountingAI:Model"]??"";
         Result Finish(string text,string status,int toolCalls)=>new(text,status,toolCalls,
-            options is null?null:new(model,returnedModel,requests,inputTokens,outputTokens,reasoningTokens,timer.ElapsedMilliseconds,incompleteReason,hostedCalls));
+            options is null?null:new(model,returnedModel,requests,inputTokens,outputTokens,reasoningTokens,timer.ElapsedMilliseconds,incompleteReason,hostedCalls,errorCode,errorParam,syntheticErrorMessage));
         static int Tokens(JsonElement item,string key)=>item.ValueKind==JsonValueKind.Object&&item.TryGetProperty(key,out var value)&&value.TryGetInt32(out var count)?count:0;
         var calls=0;
         var roundLimit=options?.MaxRounds??(document is null?6:10);
@@ -51,7 +72,35 @@ internal sealed class AdminAiToolLoop(IConfiguration config,IHttpClientFactory c
                 request.Content=JsonContent.Create(payload);
                 requests++;
                 using var response=await clients.CreateClient(options is null?"accounting-ai":"document-ai").SendAsync(request,budget.Token);
-                if(!response.IsSuccessStatusCode)return Finish("","provider_"+(int)response.StatusCode,calls);
+                if(!response.IsSuccessStatusCode)
+                {
+                    if(options is not null)
+                    {
+                        try
+                        {
+                            using var error=JsonDocument.Parse(await response.Content.ReadAsStringAsync(budget.Token));
+                            if(error.RootElement.TryGetProperty("error",out var detail)&&detail.ValueKind==JsonValueKind.Object)
+                            {
+                                string? SafeCode(string field)=>detail.TryGetProperty(field,out var v)&&v.ValueKind==JsonValueKind.String&&
+                                    v.GetString() is {Length:>0 and <=100} value&&Regex.IsMatch(value,@"^[a-zA-Z0-9_.\[\]-]+$")?value:null;
+                                errorCode=SafeCode("code")??SafeCode("type");errorParam=SafeCode("param");
+                                if(detail.TryGetProperty("message",out var message)&&message.ValueKind==JsonValueKind.String)
+                                {
+                                    var providerMessage=message.GetString()??"";
+                                    if(new[]{"content policy","content_policy","safety","policy violation","content filter","moderation"}.Any(
+                                        term=>providerMessage.Contains(term,StringComparison.OrdinalIgnoreCase)))errorCode="content_policy_violation";
+                                    if(options.CaptureSyntheticError)
+                                    {
+                                        var safe=Regex.Replace(providerMessage,@"sk-[A-Za-z0-9_-]+","[redacted]").Replace('\n',' ').Replace('\r',' ');
+                                        syntheticErrorMessage=safe.Length>300?safe[..300]:safe;
+                                    }
+                                }
+                            }
+                        }
+                        catch(JsonException){}
+                    }
+                    return Finish("","provider_"+(int)response.StatusCode,calls);
+                }
                 using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync(budget.Token));
                 if(json.RootElement.TryGetProperty("model",out var reportedModel)&&reportedModel.ValueKind==JsonValueKind.String)returnedModel=reportedModel.GetString();
                 if(json.RootElement.TryGetProperty("usage",out var usage))

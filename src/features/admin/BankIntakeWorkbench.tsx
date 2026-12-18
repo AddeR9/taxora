@@ -10,7 +10,7 @@ type Preview={start:string;end:string;count:number;debit:number;credit:number;pr
 type DocumentLocation={source:number|null;row:number|null;column:number|null;page:number|null};
 type DocumentReport={documentType:string;ambiguous:boolean;classificationLocation:DocumentLocation|null;facts:{field:string;value:string;location:DocumentLocation|null;evidenceStatus:string}[]};
 type DocumentIdentity={documentType:string;name:string|null;certainty:'observed'|'inferred'|'unknown';evidence:string;suggestedInstitute:string|null;registryMatch:boolean};
-type Diagnostics={model:string;returnedModel?:string|null;requests:number;inputTokens:number;outputTokens:number;reasoningTokens:number;hostedToolCalls?:number;elapsedMs:number;incompleteReason?:string|null};
+type Diagnostics={model:string;returnedModel?:string|null;requests:number;inputTokens:number;outputTokens:number;reasoningTokens:number;hostedToolCalls?:number;elapsedMs:number;incompleteReason?:string|null;providerErrorCode?:string|null;providerErrorParam?:string|null};
 type UnderstandingResult={identity:DocumentIdentity|null;document:DocumentReport|null;answer:string;status:string;attempts:{tool:string;result:string}[];diagnostics?:Diagnostics|null;continuation?:string|null};
 type AgentResult={proposal:Mapping|null;signature:string|null;headers?:string[]|null;answer:string;status:string;attempts:{tool:string;result:string}[];calls:number;continuation?:string|null;document?:DocumentReport|null;transactions?:{count:number;start:string|null;end:string|null;balanceChecked:boolean;currencyChecked:boolean}|null};
 const documentKinds:Record<string,string>={bank_statement:'Kontoutdrag',invoice:'Faktura',receipt:'Kvitto',credit_note:'Kreditnota',income_report:'Intäktsrapport',payment_notice:'Betalningsunderlag',loan_statement:'Lånebesked',other:'Övrigt underlag',unknown:'Oklart dokument'};
@@ -25,7 +25,7 @@ function IdentityFacts({identity}:{identity:DocumentIdentity}){
 }
 function ModelInfo({diagnostics}:{diagnostics:Diagnostics}){
   return <details><summary>Analysinformation · {diagnostics.returnedModel||diagnostics.model}</summary>
-    <small>{diagnostics.requests} API-anrop{diagnostics.hostedToolCalls?' · '+diagnostics.hostedToolCalls+' kodkörningar':''} · {diagnostics.inputTokens} input / {diagnostics.outputTokens} output-tokens · {diagnostics.reasoningTokens} resonemangstokens · {(diagnostics.elapsedMs/1000).toFixed(1)} s {diagnostics.incompleteReason?' · '+diagnostics.incompleteReason:''}</small></details>;
+    <small>{diagnostics.requests} API-anrop{diagnostics.hostedToolCalls?' · '+diagnostics.hostedToolCalls+' kodkörningar':''} · {diagnostics.inputTokens} input / {diagnostics.outputTokens} output-tokens · {diagnostics.reasoningTokens} resonemangstokens · {(diagnostics.elapsedMs/1000).toFixed(1)} s {diagnostics.incompleteReason?' · '+diagnostics.incompleteReason:''}{diagnostics.providerErrorCode?' · Leverantör: '+diagnostics.providerErrorCode:''}{diagnostics.providerErrorParam?' ('+diagnostics.providerErrorParam+')':''}</small></details>;
 }
 function DocumentFacts({report}:{report:DocumentReport}){
   return <><small>Preliminära uppgifter. En källträff är inte en bokföringskontroll.</small>{report.facts.length>0&&<dl>{report.facts.map(f=><div key={f.field}><dt>{documentFields[f.field]??f.field}</dt><dd>{f.value} <small>{f.evidenceStatus==='source_matched'?'Källträff':'AI-avläst'}{locationLabel(f.location)?' · '+locationLabel(f.location):''}</small></dd></div>)}</dl>}</>;

@@ -23,12 +23,12 @@ internal sealed class DocumentAssistantCanary(IConfiguration config,IHttpClientF
             foreach(var sample in samples)
             {
                 var result=await new DocumentAssistant(config,clients).AnalyzeAsync(Encoding.UTF8.GetBytes(sample.Text),".csv",
-                    "Undersök originalet. Vad är det för dokument och vem har utfärdat det? Motivera slutsatsen.",stoppingToken);
+                    "Undersök originalet. Vad är det för dokument och vem har utfärdat det? Motivera slutsatsen.",stoppingToken,syntheticDiagnostic:true);
                 var pass=result.Status=="completed"&&result.Identity?.DocumentType==sample.Kind&&
                     (sample.Institute is null?result.Identity?.SuggestedInstitute is null:result.Identity?.SuggestedInstitute==sample.Institute);
-                logger.LogInformation("DOCUMENT_ASSISTANT_CANARY case={Case} pass={Pass} status={Status} requestedModel={RequestedModel} returnedModel={ReturnedModel} requests={Requests} inputTokens={Input} outputTokens={Output} reasoningTokens={Reasoning} elapsedMs={Elapsed}",
+                logger.LogInformation("DOCUMENT_ASSISTANT_CANARY case={Case} pass={Pass} status={Status} requestedModel={RequestedModel} returnedModel={ReturnedModel} requests={Requests} inputTokens={Input} outputTokens={Output} reasoningTokens={Reasoning} elapsedMs={Elapsed} errorCode={ErrorCode} errorParam={ErrorParam} syntheticError={SyntheticError}",
                     sample.Name,pass,result.Status,result.Diagnostics?.Model,result.Diagnostics?.ReturnedModel,result.Diagnostics?.Requests,
-                    result.Diagnostics?.InputTokens,result.Diagnostics?.OutputTokens,result.Diagnostics?.ReasoningTokens,result.Diagnostics?.ElapsedMs);
+                    result.Diagnostics?.InputTokens,result.Diagnostics?.OutputTokens,result.Diagnostics?.ReasoningTokens,result.Diagnostics?.ElapsedMs,result.Diagnostics?.ProviderErrorCode,result.Diagnostics?.ProviderErrorParam,result.Diagnostics?.SyntheticErrorMessage);
             }
             if(config.GetValue<bool>("AccountingAI:DocumentSandboxCanaryEnabled"))
             {
@@ -36,7 +36,7 @@ internal sealed class DocumentAssistantCanary(IConfiguration config,IHttpClientF
                 var result=await new DocumentAssistant(config,clients).AnalyzeAsync(Encoding.UTF8.GetBytes(sample.Text),".csv",
                     "Använd shell för att läsa den bifogade originalfilen och identifiera dokument och bank.",stoppingToken,syntheticSandboxTest:true);
                 var pass=result.Status=="completed"&&result.Identity?.SuggestedInstitute==sample.Institute&&result.Diagnostics?.HostedToolCalls>0;
-                logger.LogInformation("DOCUMENT_ASSISTANT_CANARY case=hosted_shell pass={Pass} status={Status} returnedModel={Model} hostedCalls={Calls}",pass,result.Status,result.Diagnostics?.ReturnedModel,result.Diagnostics?.HostedToolCalls);
+                logger.LogInformation("DOCUMENT_ASSISTANT_CANARY case=hosted_shell pass={Pass} status={Status} returnedModel={Model} hostedCalls={Calls} errorCode={ErrorCode} errorParam={ErrorParam} syntheticError={SyntheticError}",pass,result.Status,result.Diagnostics?.ReturnedModel,result.Diagnostics?.HostedToolCalls,result.Diagnostics?.ProviderErrorCode,result.Diagnostics?.ProviderErrorParam,result.Diagnostics?.SyntheticErrorMessage);
             }
             logger.LogInformation("DOCUMENT_ASSISTANT_CANARY_FINISHED");
         }

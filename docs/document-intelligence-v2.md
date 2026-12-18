@@ -137,3 +137,9 @@ permission review. `AccountingAI__DocumentSandboxCanaryEnabled=true` exercises
 this isolated code tool solely using a synthetic fixture in the staging canary;
 model-call telemetry includes hosted shell calls. No arbitrary commands run on
 Taxora's own application host.
+
+
+A first-request attachment-specific HTTP 400 can retry with the same original's
+locally decoded cells if available. Safety, model and unrelated provider failures
+do not trigger a retry. Safe provider error codes/parameters and cumulative request
+metrics are retained; only synthetic canaries can capture a bounded error message.

@@ -17,7 +17,10 @@ internal static class BankAgentChecks
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct)
         {
             Requests.Add(await request.Content!.ReadAsStringAsync(ct));
-            return new(HttpStatusCode.OK){Content=new StringContent(responses.Dequeue(),Encoding.UTF8,"application/json")};
+            var next=responses.Dequeue();
+            return next.StartsWith("HTTP400:",StringComparison.Ordinal)
+                ?new(HttpStatusCode.BadRequest){Content=new StringContent(next[8..],Encoding.UTF8,"application/json")}
+                :new(HttpStatusCode.OK){Content=new StringContent(next,Encoding.UTF8,"application/json")};
         }
     }
     private sealed class Factory(HttpClient client):IHttpClientFactory
@@ -220,6 +223,22 @@ internal static class BankAgentChecks
         using var genericV3Client=new HttpClient(genericV3Handler);
         var genericV3=await new DocumentAssistant(config,new Factory(genericV3Client)).AnalyzeAsync("%PDF-synthetic"u8.ToArray(),".pdf","Vad är detta?",CancellationToken.None);
         Check(genericV3.Status=="completed"&&genericV3.Identity?.DocumentType=="invoice"&&genericV3.Identity.SuggestedInstitute is null,"general V3 assistant is not limited to banks");
+        var transportError="HTTP400:"+JsonSerializer.Serialize(new{error=new{code="invalid_file",param="input[0].content[1].file_data",message="File parse failed"}});
+        var fallbackHandler=new ScriptedHandler(transportError,
+            Call("lookup_clearing","retrylookup",new{clearing="6150"}),
+            Call("report_identity","retryidentity",new{documentType="bank_statement",name="Handelsbanken",certainty="inferred",evidence="Clearingnummer för kontot."}),
+            Answer("Kontohistorik, sannolikt Handelsbanken."));
+        using var fallbackClient=new HttpClient(fallbackHandler);
+        var fallback=await new DocumentAssistant(config,new Factory(fallbackClient)).AnalyzeAsync(assistantFixture,".csv","Vilken bank?",CancellationToken.None);
+        Check(fallback.Status=="completed"&&fallback.Identity?.SuggestedInstitute=="Handelsbanken"&&
+            fallback.Diagnostics is {Requests:4,ProviderErrorCode:"invalid_file",SyntheticErrorMessage:null}&&
+            fallbackHandler.Requests.First().Contains("\"file_data\"")&&!fallbackHandler.Requests[1].Contains("\"file_data\""),
+            "technical file rejection retries against decoded original and preserves safe metrics");
+        var safetyHandler=new ScriptedHandler("HTTP400:"+JsonSerializer.Serialize(new{error=new{code="invalid_file",param="input[0].content[1].file_data",message="Content policy violation"}}));
+        using var safetyClient=new HttpClient(safetyHandler);
+        var safety=await new DocumentAssistant(config,new Factory(safetyClient)).AnalyzeAsync(assistantFixture,".csv","Vilken bank?",CancellationToken.None);
+        Check(safety.Status=="provider_400"&&safety.Diagnostics is {Requests:1,ProviderErrorCode:"content_policy_violation"}&&safetyHandler.Requests.Count==1,
+            "policy rejection never triggers alternate transport");
         var v3token=continuation.IssueUnderstanding(caseId,revision,actor,now,[], "Vilken bank?",understood);
         Check(continuation.TryRead(v3token,caseId,revision,actor,now,out var v3prior)&&v3prior[0].Identity?.SuggestedInstitute=="Handelsbanken",
             "identity context is protected and case bound");
