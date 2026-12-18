@@ -34,7 +34,7 @@ public sealed class BankFormatAiProposer(IConfiguration config,IHttpClientFactor
         return "[text]";
     }
 
-    public sealed record Proposal(string Signature,BankTableMapping Mapping);
+    public sealed record Proposal(string Signature,BankTableMapping Mapping,string[]? Headers=null);
     public sealed record Attempt(string Tool,string Result);
     public sealed record ValidatedTransactions(int Count,DateOnly? Start,DateOnly? End,bool BalanceChecked,bool CurrencyChecked);
     public sealed record Analysis(Proposal? Proposal,string Answer,string Status,IReadOnlyList<Attempt> Attempts,int Calls,
@@ -66,19 +66,30 @@ public sealed class BankFormatAiProposer(IConfiguration config,IHttpClientFactor
         tables. Use read_rows to examine any decoded sheet or logical delimited
         record range, including later rows, unknown labels and metadata. Source
         indices/raw column indices and candidate indices/normalized column indices
-        are different; use candidate column indices for test_interpretation.
+        are different. After examining the original, use create_source_plan to
+        classify populated rows into transaction, header, metadata or summary
+        ranges. This works even when no classic table candidate exists. Every
+        populated row must be covered, including each populated workbook sheet.
+        Use one delimiter view for a CSV. Never combine transactions from different
+        accounts into one proposal; identify ambiguity and leave it for review.
+        Use test_interpretation with the returned candidate and original column
+        indices. Range classifications are preliminary and require admin review.
+        No fixed header, uniform row length or single Excel sheet is required.
         CSV sources are alternative delimiter interpretations of one document,
         not separate sheets. If multiple workbook sheets are populated, do not
         imply the whole workbook has been imported from only one sheet.
-        If candidates are empty, explain the visible structure and the remaining
-        reader or validation limitation; do not ask for the file again.
+        If candidates are empty, create a source plan from actual document evidence.
+        If local source decoding fails, still explain the visible original and
+        provide the structured document report; distinguish an ingestion limitation
+        from being unable to understand the document. Do not ask for the file again.
         Submit the structured report using report_document, before ending the
         conversation. Use the actual document kind even in a bank intake queue.
         Use read_rows to locate supporting cells; report_document verifies value
         matches when coordinates are supplied. A source match is not validation of
         semantic meaning. A bank mapping is only eligible if the report identifies
-        an unambiguous bank statement and test_interpretation succeeds against
-        every original candidate row. Never confuse
+        an unambiguous bank statement and test_interpretation validates every
+        transaction row in a complete source plan (or a legacy replayable table).
+        Explain any excluded row ranges and why they are not transactions. Never confuse
         understanding the original with a validated import. For a spreadsheet,
         the provider's document view may be partial; do not assert row completeness
         from the attachment alone. Do not repeat private identifiers or individual
@@ -96,6 +107,13 @@ public sealed class BankFormatAiProposer(IConfiguration config,IHttpClientFactor
     private static readonly JsonElement RecipeSchema=JsonSerializer.SerializeToElement(new{
         type="object",additionalProperties=false,required=new[]{"delimiter","headerRecord"},properties=new{
             delimiter=new{type="string"},headerRecord=new{type="integer"}
+        }});
+    private static readonly JsonElement SourcePlanSchema=JsonSerializer.SerializeToElement(new{
+        type="object",additionalProperties=false,required=new[]{"ranges"},properties=new{
+            ranges=new{type="array",items=new{type="object",additionalProperties=false,
+                required=new[]{"source","firstRow","lastRow","kind"},properties=new{
+                    source=new{type="integer"},firstRow=new{type="integer"},lastRow=new{type="integer"},
+                    kind=new{type="string",@enum=new[]{"transaction","header","metadata","summary"}}}}}
         }});
     private static readonly JsonElement WindowSchema=JsonSerializer.SerializeToElement(new{
         type="object",additionalProperties=false,required=new[]{"source","startRow","rowCount","startColumn","columnCount"},properties=new{
@@ -143,6 +161,12 @@ public sealed class BankFormatAiProposer(IConfiguration config,IHttpClientFactor
             var mapping=args.Deserialize<BankTableMapping>(AdminAiToolLoop.JsonOptions);
             if(index<0||index>=tables.Count||mapping is null){trace.Add(new("test_interpretation","invalid_mapping"));return new{error="invalid_mapping"};}
             var table=tables[index];
+            if(table.SourceRanges is not null)
+            {
+                mapping=mapping with {SourceRanges=table.SourceRanges};
+                if(JsonSerializer.Serialize(mapping,AdminAiToolLoop.JsonOptions).Length>1000)
+                {trace.Add(new("test_interpretation","plan_audit_limit"));return new{error="plan_audit_limit"};}
+            }
             // Explicit standard balance/currency labels may not be omitted to bypass validation.
             var balance=Array.FindIndex(table.Headers,h=>h is "saldo" or "balance");
             var currency=Array.FindIndex(table.Headers,h=>h is "valuta" or "currency");
@@ -152,9 +176,9 @@ public sealed class BankFormatAiProposer(IConfiguration config,IHttpClientFactor
             trace.Add(new("test_interpretation",projection.Error??"validated"));
             if(projection.Error is not null)return new{error=projection.Error,projection.FailedRow,projection.FailedField};
             // A proposed recipe must also be reproducible by the standard reader.
-            if(!candidates.Any(t=>t.Signature==table.Signature))
+            if(table.SourceRanges is null&&!candidates.Any(t=>t.Signature==table.Signature))
             {trace.Add(new("test_interpretation","recipe_not_replayable"));return new{error="recipe_not_replayable"};}
-            selected=new(table.Signature,mapping);
+            selected=new(table.Signature,mapping,table.SourceRanges is not null?table.Headers:null);
             validatedTransactions=new(projection.Count,projection.Start,projection.End,mapping.Balance is not null,mapping.Currency is not null);
             return new{validated=true,transactionCount=projection.Count,balanceChecked=mapping.Balance is not null,
                 currencyChecked=mapping.Currency is not null};
@@ -187,7 +211,22 @@ public sealed class BankFormatAiProposer(IConfiguration config,IHttpClientFactor
         };
         if(zeroShot)
         {
-            tools.RemoveAll(t=>t.Name=="search_knowledge");
+            tools.RemoveAll(t=>t.Name is "search_knowledge" or "test_reader");
+            tools.Add(new("create_source_plan","Create an original-bound row classification for review. Each populated row in the chosen CSV delimiter view or every populated workbook sheet must belong to exactly one inclusive zero-based range. Kinds: transaction, header, metadata, summary. No hardcoded header or bank schema. The result is a candidate for test_interpretation, not an import.",SourcePlanSchema,args=>{
+                selected=null;validatedTransactions=null;
+                var list=args.GetProperty("ranges");
+                if(list.GetArrayLength()>BankSourcePlan.MaxRanges)
+                {trace.Add(new("create_source_plan","source_plan_range_limit"));return new{error="source_plan_range_limit"};}
+                var ranges=list.EnumerateArray().Select(r=>new[]{r.GetProperty("source").GetInt32(),r.GetProperty("firstRow").GetInt32(),r.GetProperty("lastRow").GetInt32(),
+                    r.GetProperty("kind").GetString() switch {"transaction"=>0,"header"=>1,"metadata"=>2,"summary"=>3,_=>-1}}).ToArray();
+                var built=BankSourcePlan.Build(sourceDocument!,originalDocument!,ranges);
+                if(built.Table is null){trace.Add(new("create_source_plan",built.Error??"source_plan_error"));return new{error=built.Error};}
+                var table=built.Table;
+                var index=tables.FindIndex(t=>t.Signature==table.Signature);
+                if(index<0){tables.Add(table);index=tables.Count-1;}
+                trace.Add(new("create_source_plan","classified"));
+                return new{candidate=index,columns=BankInterpretationProfile.Describe(table,Label),count=table.Rows.Length,excludedRows=table.ExcludedRows.Length};
+            }));
             tools.Add(new("report_document","Submit structured preliminary document classification and visible facts. Source coordinates are zero-based, page numbers one-based. A source match does not establish semantic or accounting validity.",DocumentUnderstanding.Schema,args=>{
                 documentReport=null;
                 var assessment=DocumentUnderstanding.Validate(args,sourceDocument);
@@ -221,6 +260,8 @@ public sealed class BankFormatAiProposer(IConfiguration config,IHttpClientFactor
         if(status=="report_missing")answer+="\nIngen giltig strukturerad dokumenttolkning returnerades.";
         else if(zeroShot&&(documentReport is {DocumentType:not "bank_statement"}||documentReport is {Ambiguous:true}))
             answer+="\nIngen AI-mappning för bankimport lämnas utan en entydig kontoutdragstolkning.";
+        else if(zeroShot&&documentReport is {DocumentType:"bank_statement",Ambiguous:false}&&selected is null)
+            answer+="\nDokumentet har identifierats som kontoutdrag. Ingen verifierad transaktionstolkning är klar ännu; originalet finns kvar för vidare analys.";
         return new(selected,answer.Trim(),status,trace,result.Calls,documentReport,validatedTransactions);
     }
 }
