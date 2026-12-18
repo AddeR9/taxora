@@ -194,6 +194,36 @@ internal static class BankAgentChecks
             !DocumentBlindTestInput.Matches("%PDF-synthetic"u8.ToArray(),".png")&&
             !DocumentBlindTestInput.Matches(new byte[DocumentBlindTestInput.MaxBytes+1],".txt")&&
             !DocumentBlindTestInput.Matches(bytes,".exe"),"standalone document test validates envelope, size and format");
+        // V3: genuine provider access is exercised separately by the staging canary.
+        // This regression verifies orchestration and preservation, not AI quality.
+        config["AccountingAI:DocumentAssistantEnabled"]="true";
+        config["AccountingAI:DocumentModel"]="synthetic-v3-model";
+        var assistantFixture=Encoding.UTF8.GetBytes("Kontohistorik;\nClearingnummer;6150\nBokdag;Belopp\n2026-01-01;20\n");
+        var assistantHandler=new ScriptedHandler(
+            Call("find_cells","v3find",new{query="Clearing",source=(int?)null}),
+            Call("lookup_clearing","v3lookup",new{clearing="6150"}),
+            Call("report_identity","v3identity",new{documentType="bank_statement",name="Handelsbanken",certainty="inferred",evidence="Clearingregistret identifierar institutet för kontot."}),
+            Call("report_document","v3wrong",new{documentType="bank_statement",ambiguous=false,classificationLocation=(object?)null,facts=new[]{Fact("document_date","not-a-date",null)}}),
+            JsonSerializer.Serialize(new{status="incomplete",model="synthetic-v3-model",usage=new{input_tokens=100,output_tokens=200,output_tokens_details=new{reasoning_tokens=180}},incomplete_details=new{reason="max_output_tokens"},output=Array.Empty<object>()}));
+        using var v3client=new HttpClient(assistantHandler);
+        var understood=await new DocumentAssistant(config,new Factory(v3client)).AnalyzeAsync(assistantFixture,".csv","Vilken bank?",CancellationToken.None);
+        Check(understood.Identity is {Name:"Handelsbanken",Certainty:"inferred",SuggestedInstitute:"Handelsbanken",RegistryMatch:true}&&
+              understood.Status=="incomplete"&&understood.Document is null&&understood.Diagnostics?.ReasoningTokens==180,
+              "preliminary identity survives failed report and incomplete later response");
+        Check(assistantHandler.Requests.First().Contains("synthetic-v3-model")&&assistantHandler.Requests.First().Contains("25000")&&
+            assistantHandler.Requests.First().Contains("medium")&&!assistantHandler.Requests.First().Contains("test_interpretation")&&
+            !assistantHandler.Requests.First().Contains("create_source_plan"),"V3 has separate model and no import tools");
+        Check(assistantHandler.Requests.Last().Contains("Handelsbanken")&&assistantHandler.Requests.Last().Contains("invalid_value"),"AI receives reference lookup and fact diagnostics");
+        var genericV3Handler=new ScriptedHandler(
+            Call("report_identity","v3generic",new{documentType="invoice",name="Synthetic supplier",certainty="observed",evidence="The supplier is stated in the heading."}),
+            Answer("Faktura från Synthetic supplier."));
+        using var genericV3Client=new HttpClient(genericV3Handler);
+        var genericV3=await new DocumentAssistant(config,new Factory(genericV3Client)).AnalyzeAsync("%PDF-synthetic"u8.ToArray(),".pdf","Vad är detta?",CancellationToken.None);
+        Check(genericV3.Status=="completed"&&genericV3.Identity?.DocumentType=="invoice"&&genericV3.Identity.SuggestedInstitute is null,"general V3 assistant is not limited to banks");
+        var v3token=continuation.IssueUnderstanding(caseId,revision,actor,now,[], "Vilken bank?",understood);
+        Check(continuation.TryRead(v3token,caseId,revision,actor,now,out var v3prior)&&v3prior[0].Identity?.SuggestedInstitute=="Handelsbanken",
+            "identity context is protected and case bound");
+        Check(!continuation.TryRead(v3token,Guid.NewGuid(),revision,actor,now,out _),"no cross-case V3 conversation");
         Check(!BankIntakeEndpoints.BlindTest(config),"blind test is opt-in");
         config["AccountingAI:DocumentIntelligenceBlindTestEnabled"]="true";
         Check(BankIntakeEndpoints.BlindTest(config),"explicit blind test switch");

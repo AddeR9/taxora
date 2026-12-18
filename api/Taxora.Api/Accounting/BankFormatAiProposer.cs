@@ -246,7 +246,7 @@ public sealed class BankFormatAiProposer(IConfiguration config,IHttpClientFactor
             }));
         }
         var result=await new AdminAiToolLoop(config,clients).RunAsync(
-            zeroShot?Instructions+"\n"+ZeroShotInstructions+"\n"+DocumentUnderstanding.Instructions:Instructions+"\nSearch approved knowledge for matching mappings.",question,tools,ct,attachment);
+            zeroShot?Instructions+"\n"+ZeroShotInstructions+"\n"+DocumentUnderstanding.Instructions:Instructions+"\nSearch approved knowledge for matching mappings.",question,tools,ct,attachment,zeroShot&&DocumentAssistant.Enabled(config)?DocumentAssistant.ModelOptions(config):null);
         if(zeroShot&&(result.Status!="completed"||documentReport is not {DocumentType:"bank_statement",Ambiguous:false}))
         {
             // A structural test alone cannot turn an unknown/non-bank document into
