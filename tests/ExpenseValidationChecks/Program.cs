@@ -1,6 +1,7 @@
 using Taxora.Api.Accounting;
 
 ExpenseDiscoveryChecks.Run();
+ExpenseObservationChecks.Run().GetAwaiter().GetResult();
 ExpenseMemoryDatabaseChecks.Run().GetAwaiter().GetResult();
 var today = new DateOnly(2026, 11, 28);
 ExpenseValidationResult Validate(string? kind = "receipt", decimal? gross = 1250m,

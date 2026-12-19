@@ -3,19 +3,14 @@ namespace Taxora.Api.Accounting;
 // A category override changes a proposal, never a payment, VAT entitlement or ledger entry.
 public static class OwnerCategoryPolicy
 {
-    private static readonly IReadOnlyList<string> Supported = Array.AsReadOnly(new[]
-    {
-        "fuel", "vehicle_insurance", "vehicle_repair", "vehicle_tax_or_fee", "congestion_tax", "mobile_phone", "accounting_service"
-    });
-
-    public static IReadOnlyList<string> Categories => Supported;
-    public static bool IsSupported(string? category) => category is not null && Supported.Contains(category);
+    public static IReadOnlyList<string> Categories => ExpenseCategoryPolicy.OwnerIds;
+    public static bool IsSupported(string? category) => category is not null && Categories.Contains(category);
 
     public static bool CanChange(string? currentCategory, string? account, InvoiceLineAssessment? lines,
         bool hasSpecialConfirmation, bool isTest)
     {
         if (isTest || hasSpecialConfirmation ||
-            !(IsSupported(currentCategory) || currentCategory is "vehicle_wash" or "unknown") ||
+            !(IsSupported(currentCategory) || ExpenseCategoryPolicy.IsDisplayOnly(currentCategory) || currentCategory == "unknown") ||
             (account is not null && account != ExpenseCategoryPolicy.SuggestedAccount(currentCategory)))
             return false;
         // Never collapse mixed subscriptions, loans, assets or uncertain line evidence

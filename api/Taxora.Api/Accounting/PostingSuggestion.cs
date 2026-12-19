@@ -25,7 +25,7 @@ public static class PostingSuggestion
             reading.Currency, reading.Date, reading.Gross, reading.PaymentEvidence, reading.CompletedPaymentDate,
             reading.CompletedPaymentAmount, reading.CompletedPaymentBasis);
         var displayCategory = account != null || category is "complex" or "vehicle_lease" ||
-            (category == "vehicle_wash" && !reading.Ambiguous && evidence != null && reading.Kind is ("receipt" or "invoice"))
+            (ExpenseCategoryPolicy.IsDisplayOnly(category) && !reading.Ambiguous && evidence != null && reading.Kind is ("receipt" or "invoice"))
             ? category : "unknown";
         return JsonSerializer.Serialize(new PostingHint(displayCategory,
             account, evidence, payment, "bas-example-v2", reading.Kind is "receipt" or "invoice" ? reading.Kind : null, reading.IsTestDocument, lines, LoanIdentity:identity, InvoiceDates:dates, PaymentProposal:paymentProposal), new JsonSerializerOptions(JsonSerializerDefaults.Web));

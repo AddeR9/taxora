@@ -311,7 +311,7 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
     await saveDocument(next); setDocuments(old => old.map(d => d.id === id ? next : d));
     setDocuments(await portalRequest(listDocuments));
   }); };
-  const correctCategory=async(id:string,documentRevision:string,category:string)=>{
+  const correctCategory=async(id:string,documentRevision:string,category:string|{localName:string|null})=>{
     if(locked.current)throw new Error('En annan ändring pågår.');
     locked.current=true;revision.current++;setBusy(true);setError('');
     try{

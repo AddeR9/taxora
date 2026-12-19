@@ -102,7 +102,11 @@ public static class AdminEndpoints
                 select new { d.Id, organization = o.DisplayName, d.FileName, d.ContentType, d.Kind,
                     d.Period, d.Status, d.DocumentDate, d.Supplier, d.Currency, d.GrossAmount, d.VatAmount,
                     d.AnalysisState, d.PostingHintState, d.PostingHintsJson, d.Revision }).SingleOrDefaultAsync(ct);
-            return detail is null ? Results.NotFound() : Results.Ok(detail);
+            return detail is null ? Results.NotFound() : Results.Ok(new {
+                detail.Id,detail.organization,detail.FileName,detail.ContentType,detail.Kind,detail.Period,detail.Status,
+                detail.DocumentDate,detail.Supplier,detail.Currency,detail.GrossAmount,detail.VatAmount,detail.AnalysisState,
+                detail.PostingHintState,detail.PostingHintsJson,detail.Revision,categoryLabels=ExpenseCategoryPolicy.ManualLabels
+            });
         });
         group.MapGet("/exceptions/{id:guid}/original", async (Guid id, HttpContext http, TaxoraDb db,
             IAccountingObjectStore store, CancellationToken ct) =>

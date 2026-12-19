@@ -1,18 +1,31 @@
 namespace Taxora.Api.Accounting;
 
-// Shared document taxonomy. This maps preliminary account hints only, never
-// permission to post, tax treatment or a confirmed business expense.
+// Built-in accounting capabilities only. Local expense types never grant these capabilities.
 public static class ExpenseCategoryPolicy
 {
-    public static string? SuggestedAccount(string? category) => category switch
-    {
-        "fuel" => "5611", "vehicle_insurance" => "5612", "vehicle_repair" => "5613",
-        "vehicle_tax_or_fee" => "5612", "vehicle_lease" => "5615", "congestion_tax" => "5616", "mobile_phone" => "6212",
-        "accounting_service" => "6530", _ => null
-    };
+    private sealed record Entry(string Id,string Label,string? Account,bool OwnerOverride=false);
+    private static readonly Entry[] BuiltIns =
+    [
+        new("fuel","Drivmedel","5611",true),
+        new("vehicle_insurance","Bilförsäkring","5612",true),
+        new("vehicle_repair","Bilservice och reparation","5613",true),
+        new("vehicle_tax_or_fee","Fordonsskatt och avgift","5612",true),
+        new("congestion_tax","Trängselskatt","5616",true),
+        new("mobile_phone","Mobiltelefon","6212",true),
+        new("accounting_service","Redovisningstjänster","6530",true),
+        new("vehicle_lease","Leasing","5615"),
+        new("vehicle_wash","Biltvätt",null)
+    ];
 
-    // Preserve the existing manual correction contract; complex documents
-    // require their own review workflow, and vehicle wash has no account hint yet.
-    public static bool IsManualCorrectionCategory(string? category) =>
-        SuggestedAccount(category) is not null || category is "vehicle_wash" or "unknown";
+    public static IReadOnlyDictionary<string,string> ManualLabels {get;} =
+        BuiltIns.Append(new Entry("unknown","Övrigt / manuell kontering",null))
+            .ToDictionary(x=>x.Id,x=>x.Label,StringComparer.Ordinal).AsReadOnly();
+    public static IReadOnlyList<string> AnalysisIds {get;} =
+        Array.AsReadOnly(ManualLabels.Keys.Append("complex").ToArray());
+    internal static IReadOnlyList<string> OwnerIds {get;} =
+        Array.AsReadOnly(BuiltIns.Where(x=>x.OwnerOverride).Select(x=>x.Id).ToArray());
+
+    public static string? SuggestedAccount(string? category) => BuiltIns.FirstOrDefault(x=>x.Id==category)?.Account;
+    public static bool IsManualCorrectionCategory(string? category) => category != null && ManualLabels.ContainsKey(category);
+    public static bool IsDisplayOnly(string? category) => BuiltIns.Any(x=>x.Id==category && x.Account==null);
 }
