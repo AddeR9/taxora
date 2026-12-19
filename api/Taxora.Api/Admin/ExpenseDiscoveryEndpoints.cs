@@ -47,7 +47,7 @@ internal static class ExpenseDiscoveryEndpoints
         {
             if (!Guid.TryParse(http.User.FindFirstValue(ClaimTypes.NameIdentifier),out var actor) ||
                 !await csrf.IsRequestValidAsync(http) || (!input.Dismiss && input.Name == null)) return Results.BadRequest();
-            var doc=await ExpenseMemory.Save(ExpenseMemory.Editable(db).Where(d => d.Id==id && d.Revision==input.Revision),
+            var doc=await ExpenseMemory.Save(db,ExpenseMemory.Editable(db).Where(d => d.Id==id && d.Revision==input.Revision),
                 actor,"admin",input.Dismiss ? null : input.Name,ct);
             return doc == null ? Results.Conflict() : Results.NoContent();
         }).RequireRateLimiting("profile-update");

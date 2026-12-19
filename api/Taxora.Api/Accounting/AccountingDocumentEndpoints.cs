@@ -441,7 +441,7 @@ public static class AccountingDocumentEndpoints
                 (!input.LocalOnly && !OwnerCategoryPolicy.IsSupported(input.Category))) return Results.BadRequest();
             if (input.LocalOnly)
             {
-                var local = await ExpenseMemory.Save(ExpenseMemory.Editable(db).Where(d => d.Id == id &&
+                var local = await ExpenseMemory.Save(db,ExpenseMemory.Editable(db).Where(d => d.Id == id &&
                     d.OrganizationId == owner.Value.Organization && d.Revision == input.Revision),
                     owner.Value.User,"owner",input.LocalName,ct);
                 http.Response.Headers.CacheControl = "no-store";
