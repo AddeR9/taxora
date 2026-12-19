@@ -8,7 +8,7 @@ public sealed record ExpenseObservation(string? Description, string? Parent, str
 public sealed record LocalExpenseType(Guid Id, string Name, string? Parent, string Definition, int Version = 1);
 public sealed record ExpenseExample(Guid Organization, Guid Source, LocalExpenseType Type, string Description,
     string? Space, float[]? Vector);
-public sealed record TypeHit(Guid Source, LocalExpenseType Type, double Score);
+public sealed record TypeHit(Guid Source, LocalExpenseType Type, double Score, string Scope = "local");
 public sealed record TypeDecision(string State, TypeHit[] Candidates);
 public sealed record ExpenseFeedback(Guid Actor, string Role, DateTimeOffset At, LocalExpenseType? Type);
 public sealed record ExpenseDiscovery(ExpenseObservation Observation, string Model, string? Space, float[]? Vector,

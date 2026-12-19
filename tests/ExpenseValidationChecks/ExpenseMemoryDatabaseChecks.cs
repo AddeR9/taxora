@@ -85,6 +85,28 @@ internal static class ExpenseMemoryDatabaseChecks
         if (ExpenseMemory.Read((await Upload(other,"Instrumentbesiktning")).PostingHintsJson)?.Decision.Candidates.Length!=0)
             throw new Exception("vector tenant isolation");
         if (await Save(learned.Revision,null)==null) throw new Exception("vector withdrawal");
+        config["AccountingAI:ExpenseEmbeddings"]="false";
+        original=await Upload(org);
+        if(await Save(original.Revision,"Instrumentkontroll")==null) throw new Exception("nomination");
+        Task<bool> Publish() => SharedExpensePatterns.Publish(db,user,"instrumentkontroll",
+            "Kontroll","Inspektion av utrustning",default);
+        if(await Publish()) throw new Exception("single organization must not publish");
+        var second=await Upload(other);
+        var secondActor=Guid.NewGuid();
+        if(await ExpenseMemory.Save(db,ExpenseMemory.Editable(db).Where(d=>d.Id==second.Id && d.Revision==second.Revision),
+            secondActor,"owner","Instrumentkontroll",default)==null) throw new Exception("second nomination");
+        var third=Guid.NewGuid();
+        db.Organizations.Add(new Organization {Id=third,DisplayName="C"});
+        await db.SaveChangesAsync();
+        config["AccountingAI:SharedExpensePatterns"]="true";
+        if(ExpenseMemory.Read((await Upload(third)).PostingHintsJson)?.Decision.State!="new_category")
+            throw new Exception("unpublished nomination leaked");
+        if(!await Publish() || await Publish()) throw new Exception("publish once");
+        var shared=ExpenseMemory.Read((await Upload(third)).PostingHintsJson)!.Decision.Candidates.Single();
+        if(shared.Scope!="shared" || shared.Type.Name!="Kontroll" || shared.Source==second.Id ||
+            !await SharedExpensePatterns.Revoke(db,user,shared.Source,default)) throw new Exception("shared boundary");
+        if(ExpenseMemory.Read((await Upload(third)).PostingHintsJson)?.Decision.State!="new_category")
+            throw new Exception("revoked pattern");
         Console.WriteLine("Expense discovery PostgreSQL integration passed.");
     }
 }

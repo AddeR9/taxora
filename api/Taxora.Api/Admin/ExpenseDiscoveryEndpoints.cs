@@ -12,7 +12,7 @@ internal static class ExpenseDiscoveryEndpoints
     internal sealed record Review(Guid Revision,string? Name,bool Dismiss);
     internal static void Map(RouteGroupBuilder group)
     {
-        group.MapGet("/expense-discovery",async (TaxoraDb db,int? page,CancellationToken ct) =>
+        group.MapGet("/expense-discovery",async (TaxoraDb db,IConfiguration config,int? page,CancellationToken ct) =>
         {
             var index = Math.Clamp(page ?? 1,1,10000);
             var results = await (from d in ExpenseMemory.Editable(db).AsNoTracking()
@@ -36,10 +36,10 @@ internal static class ExpenseDiscoveryEndpoints
                     seed.organization, count=cluster.Count,
                     items=cluster.Select(x => new { x.doc.Id,x.doc.Revision,x.doc.FileName,
                         proposal=ExpenseMemory.View(x.doc), x.data!.Model,x.data.Version,
-                        candidates=x.data.Decision.Candidates.Select(h=>new {h.Type.Name,h.Score,h.Source}) })
+                        candidates=x.data.Decision.Candidates.Select(h=>new {h.Type.Name,h.Score,h.Source,h.Scope}) })
                 });
             }
-            return Results.Ok(new { groups,
+            return Results.Ok(new { groups, sharing=config.GetValue<bool>("AccountingAI:SharedExpensePatterns"),
                 compared=comparisons.Length,
                 retained=comparisons.Count(x=>x.Current != null && x.Current.Id==x.Decision.Candidates.FirstOrDefault()?.Type.Id),
                 hasNext=results.Count>100, total=rows.Count,

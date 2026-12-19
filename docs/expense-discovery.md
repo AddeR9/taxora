@@ -16,10 +16,16 @@ ExpenseCategoryPolicy beskriver de inbyggda bokföringsfunktionerna. AI-schemat 
 
 ## Drift och test
 
-Använd ordinarie EF-migrering för ExpenseTypeRevisions. Ingen vektordatabas krävs. Utan tilläggsinställning matchas exakt normaliserad beskrivning. AccountingAI__ExpenseEmbeddings=true aktiverar ett separat anrop för okända typer med textunderlag. Det skickar den normaliserade köpbeskrivningen till OpenAI. Bedöm behandling, kostnad och lagring innan aktivering. Modellens utelämnande av identifierare är ingen garanti för anonymitet. Vektorer och rättelser behandlas som kunddata. Vektorer sparas i analys och revisionshistorik. Ingen retroaktiv indexering. Ingen delning eller modellträning.
+Använd ordinarie EF-migrering för ExpenseTypeRevisions. Ingen vektordatabas krävs. Utan tilläggsinställning matchas exakt normaliserad beskrivning. AccountingAI__ExpenseEmbeddings=true aktiverar ett separat anrop för okända typer med textunderlag. Det skickar den normaliserade köpbeskrivningen till OpenAI. Bedöm behandling, kostnad och lagring innan aktivering. Modellens utelämnande av identifierare är ingen garanti för anonymitet. Vektorer och rättelser behandlas som kunddata. Vektorer sparas i analys och revisionshistorik. Ingen retroaktiv indexering. Ingen automatisk delning eller modellträning.
 
 Upp till 500 exempel jämförs per analys med exakt beskrivning prioriterad. Högst fem skilda typer visas. 0,78 för förslag, 0,06 i marginal och 0,86 för gruppering är preliminära värden. Likhet är inte en sannolikhet. Olika vektormodeller jämförs inte. Vid nätverksfel används exakt matchning.
 
 Kör dotnet run --project tests/ExpenseValidationChecks för tester med simulerade modellsvar. CI kör även PostgreSQL-testet mot en isolerad tjänst. Det visar att ett sparat namn återfinns, att ett annat företag inte får träff och att återkallelse fungerar. Ett separat fall provar semantisk hämtning och en orelaterad kostnad med simulerade vektorer i PostgreSQL.
 
 Före bred aktivering behövs upprepade blindtester med helt utelämnade kategorier och utfärdare. Jämför samma analys med och utan ett enda tidigare granskat exempel. Rapportera sökträff bland fem, rätt toppval, falska träffar på okända och orelaterade köp, andel avstådda beslut och kostnad. Frys minnet för varje test. Uteslut testkällor och nära dubbletter. Ingen förbättring på riktiga underlag är visad av syntetiska tester.
+
+## Separat beslut om delning
+
+AccountingAI__SharedExpensePatterns är avstängd som standard. Vid aktivering kan en superadmin se kandidater med samma namn från minst två olika företag och två olika användare. Adminrättelser räknas inte som oberoende stöd. En kandidat ger aldrig i sig en träff i ett annat företag.
+
+En superadmin formulerar två nya allmänna texter och intygar att de är anonymiserade. Granskningen är manuell. Bara den publicerade frasen och benämningen används för exakt matchning vid utebliven lokal träff. Källreferensen är mönstrets ID. Lokala exempel, dokument-ID:n och vektorer ingår inte. Publicering och återkallelse är separata beslut som loggas. Återkalla ett mönster för att stoppa nya förslag. En lokal rättelse ändrar inte i sig redan publicerade mönster.

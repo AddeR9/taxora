@@ -107,6 +107,8 @@ internal static class ExpenseMemory
                     examples.Add(new(source.OrganizationId,source.DocumentId,type,source.Description,source.Space,source.Vector));
         }
         var decision = ExpenseDiscovery.Decide(doc.OrganizationId,doc.Id,observation,space,vector,examples);
+        if (decision.State=="new_category" && services.GetRequiredService<IConfiguration>().GetValue<bool>("AccountingAI:SharedExpensePatterns"))
+            decision = await SharedExpensePatterns.Fallback(db,decision,observation.Description!,ct);
         return Write(hint,new(observation,model,space,vector,decision,[]));
     }
 
