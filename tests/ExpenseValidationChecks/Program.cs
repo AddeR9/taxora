@@ -1,5 +1,6 @@
 using Taxora.Api.Accounting;
 
+ExpenseDiscoveryChecks.Run();
 var today = new DateOnly(2026, 11, 28);
 ExpenseValidationResult Validate(string? kind = "receipt", decimal? gross = 1250m,
     decimal? vat = 250m, string? currency = "SEK", bool ambiguous = false,

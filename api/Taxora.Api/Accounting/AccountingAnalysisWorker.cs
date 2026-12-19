@@ -45,7 +45,10 @@ public sealed class AccountingAnalysisWorker(IServiceScopeFactory scopes, IAccou
             var bytes = await store.ReadAsync(doc.ObjectKey, timeout.Token);
             if (bytes.LongLength != doc.ByteLength || Convert.ToHexString(SHA256.HashData(bytes)) != doc.Sha256)
                 throw new InvalidDataException("Original integrity");
-            var result = await analyzer.ReadAsync(bytes, doc.ContentType, timeout.Token);
+            var observed = analyzer is AccountingAnalyzer production
+                ? await production.ObserveAsync(bytes,doc.ContentType,timeout.Token)
+                : (Result: await analyzer.ReadAsync(bytes,doc.ContentType,timeout.Token), Observation: (ExpenseObservation?)null);
+            var result = observed.Result;
             var reading = result.Reading;
             var hints = PostingSuggestion.Build(reading);
             var swedishNow = TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow, "Europe/Stockholm");
@@ -59,6 +62,18 @@ public sealed class AccountingAnalysisWorker(IServiceScopeFactory scopes, IAccou
             var gross = Valid(reading.Gross);
             var vat = Valid(reading.Vat);
             if (gross is {} g && vat is {} v && (Math.Abs(v) > Math.Abs(g) || (v != 0 && Math.Sign(v) != Math.Sign(g)))) vat = null;
+            if (observed.Observation is {} observation && !reading.IsTestDocument && period.HasValue &&
+                kind is ("receipt" or "invoice") && reading.ExpenseCategory == "unknown" && hints != null)
+            {
+                try
+                {
+                    hints = await ExpenseMemory.Observe(db,doc,hints,observation,analyzer.Model,scope.ServiceProvider,timeout.Token);
+                }
+                catch (Exception ex) when (!timeout.IsCancellationRequested)
+                {
+                    logger.LogWarning("Optional expense discovery unavailable: {Failure}",ex.GetType().Name);
+                }
+            }
             var state = period.HasValue ? "sorted" : "review";
             await target.ExecuteUpdateAsync(s => s.SetProperty(d => d.AnalysisState, state)
                 .SetProperty(d => d.Kind, kind).SetProperty(d => d.Period, period).SetProperty(d => d.DocumentDate, date)
