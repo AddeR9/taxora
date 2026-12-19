@@ -1,3 +1,4 @@
+import {LocalExpenseType} from './LocalExpenseType';
 import { useEffect, useRef, useState } from 'react';
 import { bankApi } from '@/features/bank/bankApi';
 import type {BankRow} from '@/features/bank/bankApi';
@@ -197,6 +198,9 @@ export function MonthlyDocuments({ documents, summary, months, onUpdate, onRemov
           onRemove={doc.status === 'needs_review' ? () => onRemove(doc.id) : undefined}
           removalNote={doc.status === 'reviewed' ? 'Granskat underlag – kontakta byrån vid ändring.' : undefined}/>
       </div>
+      {canEdit&&doc.expenseDiscovery&&doc.revision&&!doc.hasPosting&&!doc.financing&&!doc.lease&&!doc.invoiceAllocation&&!isPrivateDocument(doc)&&
+        <LocalExpenseType key={doc.id+doc.revision} value={doc.expenseDiscovery} busy={busy}
+          save={name=>onCorrectCategory(doc.id,doc.revision!,'local:'+(name??''))}/>}
       {bankMonth&&!isPrivateDocument(doc)&&doc.revision&&<DocumentBankEvidence doc={doc} evidence={currentEvidence} category={portal?.assessment.costCategory??portal?.assessment.supplierCategorySuggestion} displayAmount={displayAmount} busy={busy} onChanged={onBankChanged}/>}
       {(portal||doc.invoiceAllocation||doc.financing||doc.lease||doc.expenseValidation)&&<details className="taxora-document-assessment taxora-underlag-details"><summary>Visa underlagsdetaljer</summary>
       {labels&&portal&&<small>{labels.category} · {labels.review} · {labels.classification}{portal.dates.dueDate?' · Förfallodatum '+portal.dates.dueDate:''}</small>}

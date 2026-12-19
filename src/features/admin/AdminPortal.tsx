@@ -1,3 +1,4 @@
+import {ExpenseDiscoveryQueue} from './ExpenseDiscoveryQueue';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { logout } from '@/features/auth/authApi';
@@ -6,7 +7,7 @@ import { BankIntakeWorkbench } from '@/features/admin/BankIntakeWorkbench';
 import { AdminDocumentDetail, diagnosticLabel } from '@/features/admin/AdminDocumentDetail';
 import { AdminExceptionDetail, CorrectionHistory, type CorrectionRow } from '@/features/admin/AdminExceptionDetail';
 
-type Section = 'overview' | 'organizations' | 'agencies' | 'exceptions' | 'corrections' | 'documents' | 'bank-intake';
+type Section = 'overview' | 'organizations' | 'agencies' | 'exceptions' | 'corrections' | 'documents' | 'bank-intake' | 'expense-discovery';
 type Overview = { organizations: number; agencies: number; documents: number; failedDocuments: number; interpreted:number; analysisFailed:number; interpretationRate:number|null; adminAction:number; ownerAction:number; specialReview:number; processing:number; attention:Entry[] };
 type Entry = { id: string; name?: string; status?: string; createdAt: string; members?: number; documents?: number; clients?: number; organization?: string; organizationId?: string; kind?: string; fileName?: string; period?: string | null; analysisState?: string; postingHintState?: string | null; supplier?: string | null; issues?: string[]; work?: string; primaryIssue?: string };
 type ProblemGroup = {key:string;supplier:string;kind:string;issue:string;count:number};
@@ -14,7 +15,7 @@ type Page = { items: Entry[]; total: number; page: number; groups?:ProblemGroup[
 type HistoryPage = { items: CorrectionRow[]; total: number; page: number };
 const sections: { key: Section; label: string }[] = [
   { key: 'overview', label: 'Översikt' }, { key: 'organizations', label: 'Företagare' },
-  { key: 'agencies', label: 'Redovisningsbyråer' }, { key: 'exceptions', label: 'Avvikelsehantering' }, { key: 'documents', label: 'Avvikelsehantering' }, {key:'corrections',label:'Åtgärdshistorik'}, {key:'bank-intake',label:'Importformat'},
+  { key: 'agencies', label: 'Redovisningsbyråer' }, { key: 'exceptions', label: 'Avvikelsehantering' }, { key: 'documents', label: 'Avvikelsehantering' }, {key:'corrections',label:'Åtgärdshistorik'}, {key:'expense-discovery',label:'Nya kostnadstyper'}, {key:'bank-intake',label:'Importformat'},
 ];
 const statuses: Record<string, string> = { active: 'Aktiv', pending_review: 'Väntar på granskning', needs_details: 'Uppgifter saknas', complete: 'Komplett', approved: 'Godkänd', failed: 'Misslyckad' };
 const workLabels:Record<string,string>={admin_action:'Adminåtgärd',owner_action:'Inväntar företagare',special_review:'Särskild bedömning',processing:'Bearbetas',none:'Ingen identifierad åtgärd'};
@@ -49,7 +50,7 @@ export function AdminPortal({ brand, onLogout, role }: { brand: ReactNode; onLog
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true); setError(''); setData(null); setHistory(null);
-    if(section==='bank-intake'){setLoading(false);return ()=>controller.abort();}
+    if(section==='bank-intake'||section==='expense-discovery'){setLoading(false);return ()=>controller.abort();}
     const params = new URLSearchParams({ q: query, page: String(page), failure: failure === 'all' ? '' : failure, state: failure, problem: section==='documents'?problem:'' });
     fetch('/api/admin/' + section + '?' + params, { credentials: 'include', cache: 'no-store', signal: controller.signal })
       .then(async response => {
@@ -85,6 +86,7 @@ export function AdminPortal({ brand, onLogout, role }: { brand: ReactNode; onLog
         {feedback && <p className="support-feedback" role="status">{feedback}</p>}
         {error && <p role="alert" className="taxora-admin-error">{error}</p>}
         {loading && <p role="status">Hämtar uppgifter…</p>}
+        {!denied&&section==='expense-discovery'&&role==='superadmin'&&<ExpenseDiscoveryQueue key={refresh}/>}
         {!denied&&section==='bank-intake'&&role==='superadmin'&&<BankIntakeWorkbench key={refresh}/>}
         {!denied && !loading && !error && section === 'overview' && overview && <div className="taxora-admin-dashboard">
           <p className="taxora-admin-muted">Aktiva underlag · alla perioder</p>
@@ -107,7 +109,7 @@ export function AdminPortal({ brand, onLogout, role }: { brand: ReactNode; onLog
           <div className="taxora-admin-work-filters" aria-label="Arbetslistor">{workViews.map(v=><button type="button" key={v.key} aria-pressed={failure===v.key} onClick={()=>{setFailure(v.key);setProblem('');setPage(1);}}>{v.label}</button>)}</div>
           <p className="taxora-admin-muted">{workViews.find(v=>v.key===failure)?.description}</p>
         </section>}
-        {!denied && section !== 'overview' && section !== 'corrections' && section!=='bank-intake' && !selectedException && <form className="taxora-admin-search" onSubmit={event => { event.preventDefault(); setPage(1);setProblem(''); setQuery(search.trim()); }}><label>{section==='documents'?'Sök företag, leverantör eller fil':'Sök på namn'}<input value={search} maxLength={100} onChange={event => setSearch(event.target.value)} /></label>{section === 'exceptions' && <label>Feltyp<select value={failure} onChange={e=>{setPage(1);setFailure(e.target.value);}}><option value="all">Alla fel</option><option value="analysis">Dokumenttolkning</option><option value="posting">Konteringsförslag</option></select></label>}<button type="submit">Sök</button></form>}
+        {!denied && section !== 'overview' && section !== 'corrections' && section!=='bank-intake'&&section!=='expense-discovery' && !selectedException && <form className="taxora-admin-search" onSubmit={event => { event.preventDefault(); setPage(1);setProblem(''); setQuery(search.trim()); }}><label>{section==='documents'?'Sök företag, leverantör eller fil':'Sök på namn'}<input value={search} maxLength={100} onChange={event => setSearch(event.target.value)} /></label>{section === 'exceptions' && <label>Feltyp<select value={failure} onChange={e=>{setPage(1);setFailure(e.target.value);}}><option value="all">Alla fel</option><option value="analysis">Dokumenttolkning</option><option value="posting">Konteringsförslag</option></select></label>}<button type="submit">Sök</button></form>}
         {!denied && !loading && !error && section==='documents' && selectedException && (legacyDetail
           ? <AdminExceptionDetail key={selectedException} id={selectedException} canCorrect={role==='superadmin'} onBack={()=>setLegacyDetail(false)} onCorrected={message=>{setFeedback(message);setSelectedException(null);setLegacyDetail(false);setPage(1);setRefresh(x=>x+1);}}/>
           : <AdminDocumentDetail key={selectedException} id={selectedException} onBack={()=>{setSelectedException(null);setRefresh(x=>x+1);}} onCorrect={()=>setLegacyDetail(true)}/>)}

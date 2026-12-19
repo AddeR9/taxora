@@ -95,7 +95,8 @@ export async function uploadDocument(file: File): Promise<UploadResult> {
 export async function correctDocumentCategory(id:string,revision:string,category:string):Promise<DraftDocument> {
   const response=await checked(await fetch(base+'/'+encodeURIComponent(id)+'/category',{
     method:'PUT',credentials:'include',headers:{'X-Taxora-CSRF':await csrf(),'Content-Type':'application/json'},
-    body:JSON.stringify({revision,category})
+    body:JSON.stringify(category.startsWith('local:')
+      ? {revision,localOnly:true,localName:category.slice(6)||null} : {revision,category})
   }));
   return convert(await response.json() as StoredDocument);
 }
