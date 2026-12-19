@@ -42,6 +42,15 @@ internal static class ExpenseMemory
         };
     }
 
+    internal static bool IsEligible(string? json)
+    {
+        if (json == null) return false;
+        using var root = JsonDocument.Parse(json);
+        var hint=root.RootElement;
+        return hint.TryGetProperty("category",out var category) && category.GetString()=="unknown" &&
+            (!hint.TryGetProperty("loanIdentity",out var loan) || loan.ValueKind==JsonValueKind.Null);
+    }
+
     internal static async Task<string> Observe(TaxoraDb db, AccountingDocument doc, string hint,
         ExpenseObservation observation, string model, IServiceProvider services, CancellationToken ct)
     {
@@ -127,7 +136,7 @@ internal static class ExpenseMemory
         var doc = await target.AsNoTracking().SingleOrDefaultAsync(ct);
         if (doc == null || Read(doc.PostingHintsJson) is not {} data ||
             DocumentAssessment.ReadHint(doc) is not { Category:"unknown",IsTestDocument:false,Allocation:null,
-                LeaseConfirmation:null,LoanConfirmation:null,OwnerCategoryCorrection:null }) return null;
+                LeaseConfirmation:null,LoanConfirmation:null,LoanIdentity:null,OwnerCategoryCorrection:null }) return null;
         if (role == "admin" && data.History.Length != 0) return null;
         var next = data.Correct(doc.OrganizationId,actor,role,label,DateTimeOffset.UtcNow);
         if (next == null) return null;

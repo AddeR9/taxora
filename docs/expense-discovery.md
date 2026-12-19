@@ -20,6 +20,6 @@ Använd ordinarie EF-migrering för ExpenseTypeRevisions. Ingen vektordatabas kr
 
 Upp till 500 exempel jämförs per analys med exakt beskrivning prioriterad. Högst fem skilda typer visas. 0,78 för förslag, 0,06 i marginal och 0,86 för gruppering är preliminära värden. Likhet är inte en sannolikhet. Olika vektormodeller jämförs inte. Vid nätverksfel används exakt matchning.
 
-Kör dotnet run --project tests/ExpenseValidationChecks för tester med simulerade modellsvar. CI kör även PostgreSQL-testet mot en isolerad tjänst. Det visar att ett sparat namn återfinns, att ett annat företag inte får träff och att återkallelse fungerar.
+Kör dotnet run --project tests/ExpenseValidationChecks för tester med simulerade modellsvar. CI kör även PostgreSQL-testet mot en isolerad tjänst. Det visar att ett sparat namn återfinns, att ett annat företag inte får träff och att återkallelse fungerar. Ett separat fall provar semantisk hämtning och en orelaterad kostnad med simulerade vektorer i PostgreSQL.
 
 Före bred aktivering behövs upprepade blindtester med helt utelämnade kategorier och utfärdare. Jämför samma analys med och utan ett enda tidigare granskat exempel. Rapportera sökträff bland fem, rätt toppval, falska träffar på okända och orelaterade köp, andel avstådda beslut och kostnad. Frys minnet för varje test. Uteslut testkällor och nära dubbletter. Ingen förbättring på riktiga underlag är visad av syntetiska tester.

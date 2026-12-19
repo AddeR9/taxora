@@ -3,7 +3,7 @@ import {LocalExpenseType,type Discovery} from '@/features/documents/LocalExpense
 
 type Item={id:string;revision:string;fileName:string;proposal:Discovery;model:string;version:string;
   candidates:{source:string;name:string;score:number}[]};
-type Page={groups:{organization:string;count:number;items:Item[]}[];matched:number;reviewed:number;total:number;hasNext:boolean};
+type Page={compared:number;retained:number;groups:{organization:string;count:number;items:Item[]}[];matched:number;reviewed:number;total:number;hasNext:boolean};
 export function ExpenseDiscoveryQueue(){
   const [page,setPage]=useState(1);
   const [version,refresh]=useState(0);
@@ -32,6 +32,7 @@ export function ExpenseDiscoveryQueue(){
   if(!data)return <p role="status">Hämtar kostnadstyper…</p>;
   return <section>
     <p>På sidan · {data.total} underlag · {data.matched} matchningsförslag · {data.reviewed} hanterade</p>
+    {data.compared>0&&<p>Av {data.compared} granskade matchningar behölls {data.retained} föreslagna namn.</p>}
     {!data.groups.length&&<p>Inga öppna förslag på den här sidan.</p>}
     {[...data.groups].sort((a,b)=>b.count-a.count).map(g=><article className="support-card" key={g.items[0]!.id}>
       <h3>{g.organization} · {g.count} underlag</h3>

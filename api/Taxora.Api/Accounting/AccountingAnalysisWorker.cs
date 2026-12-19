@@ -63,7 +63,7 @@ public sealed class AccountingAnalysisWorker(IServiceScopeFactory scopes, IAccou
             var vat = Valid(reading.Vat);
             if (gross is {} g && vat is {} v && (Math.Abs(v) > Math.Abs(g) || (v != 0 && Math.Sign(v) != Math.Sign(g)))) vat = null;
             if (observed.Observation is {} observation && !reading.IsTestDocument && period.HasValue &&
-                kind is ("receipt" or "invoice") && reading.ExpenseCategory == "unknown" && hints != null)
+                kind is ("receipt" or "invoice") && reading.ExpenseCategory == "unknown" && hints != null && ExpenseMemory.IsEligible(hints))
             {
                 try
                 {

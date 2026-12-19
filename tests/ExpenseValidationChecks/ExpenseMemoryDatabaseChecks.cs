@@ -6,6 +6,24 @@ using Taxora.Api.Data;
 
 internal static class ExpenseMemoryDatabaseChecks
 {
+    // Stub only the external embedding service. Exercise the HTTP contract, EF, real[] and cosine path.
+    private sealed class Embeddings : HttpMessageHandler, IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(this,disposeHandler:false);
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct)
+        {
+            using var body=System.Text.Json.JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+            var text=body.RootElement.GetProperty("input").GetString();
+            if (request.RequestUri?.AbsolutePath!="/v1/embeddings" ||
+                body.RootElement.EnumerateObject().Count()!=3) throw new Exception("unexpected embedding payload");
+            var vector=new float[256];
+            vector[text=="Däckbyte" ? 1 : 0]=1;
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK) {
+                Content=System.Net.Http.Json.JsonContent.Create(new { data=new[]{new {embedding=vector}} })
+            };
+        }
+    }
+
     internal static async Task Run()
     {
         if (Environment.GetEnvironmentVariable("TAXORA_DISCOVERY_CI") != "1") return;
@@ -21,12 +39,14 @@ internal static class ExpenseMemoryDatabaseChecks
         db.Users.Add(new TaxoraUser { Id=user, Email=email, NormalizedEmail=email.ToUpperInvariant() });
         db.Organizations.AddRange(new Organization { Id=org, DisplayName="A" },new Organization { Id=other, DisplayName="B" });
         await db.SaveChangesAsync();
+        var config=new ConfigurationBuilder().AddInMemoryCollection().Build();
         using var services = new ServiceCollection()
-            .AddSingleton<IConfiguration>(new ConfigurationBuilder().Build()).BuildServiceProvider();
+            .AddLogging().AddSingleton<IHttpClientFactory,Embeddings>()
+            .AddSingleton<IConfiguration>(config).BuildServiceProvider();
         var evidence = new ExpenseObservation("Inspektion av utrustning","Kontroll","Equipment inspection","new_category");
         var hint = System.Text.Json.JsonSerializer.Serialize(new PostingHint("unknown",null,evidence.Evidence,
             "unknown","bas-example-v2","receipt",false),new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
-        async Task<AccountingDocument> Upload(Guid tenant)
+        async Task<AccountingDocument> Upload(Guid tenant, string? description=null)
         {
             var id=Guid.NewGuid();
             var doc=new AccountingDocument {
@@ -35,7 +55,8 @@ internal static class ExpenseMemoryDatabaseChecks
                 Sha256=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(id.ToByteArray())),
                 AnalysisState="sorted",PostingHintState="done",Status="needs_review"
             };
-            doc.PostingHintsJson=await ExpenseMemory.Observe(db,doc,hint,evidence,"fixture",services,default);
+            doc.PostingHintsJson=await ExpenseMemory.Observe(db,doc,hint,
+                evidence with {Description=description??evidence.Description},"fixture",services,default);
             db.AccountingDocuments.Add(doc);
             await db.SaveChangesAsync();
             return doc;
@@ -53,6 +74,17 @@ internal static class ExpenseMemoryDatabaseChecks
         if (await Save(saved.Revision,null)==null) throw new Exception("withdrawal failed");
         if (ExpenseMemory.Read((await Upload(org)).PostingHintsJson)?.Decision.State!="new_category")
             throw new Exception("stale memory or self-training");
+        config["AccountingAI:ExpenseEmbeddings"]="true";
+        config["AccountingAI:ApiKey"]="fixture";
+        original=await Upload(org,"Inspektion av instrument");
+        var learned=await Save(original.Revision,"Teknisk kontroll") ?? throw new Exception("no vector save");
+        var similar=await Upload(org,"Instrumentbesiktning");
+        if (ExpenseMemory.Read(similar.PostingHintsJson)?.Decision.State!="matched") throw new Exception("vector retrieval failed");
+        if (ExpenseMemory.Read((await Upload(org,"Däckbyte")).PostingHintsJson)?.Decision.State!="new_category")
+            throw new Exception("negative transfer");
+        if (ExpenseMemory.Read((await Upload(other,"Instrumentbesiktning")).PostingHintsJson)?.Decision.Candidates.Length!=0)
+            throw new Exception("vector tenant isolation");
+        if (await Save(learned.Revision,null)==null) throw new Exception("vector withdrawal");
         Console.WriteLine("Expense discovery PostgreSQL integration passed.");
     }
 }

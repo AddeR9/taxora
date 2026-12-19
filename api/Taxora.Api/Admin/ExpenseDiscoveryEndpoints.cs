@@ -21,6 +21,8 @@ internal static class ExpenseDiscoveryEndpoints
                 select new {doc=d,organization=o.DisplayName}).Skip((index-1)*100).Take(101).ToListAsync(ct);
             var rows = results.Take(100).Select(x => new { x.doc,x.organization,data=ExpenseMemory.Read(x.doc.PostingHintsJson) })
                 .Where(x => x.data != null).ToList();
+            var comparisons = rows.Where(x => x.data!.Decision.State == "matched" && x.data.History.Length > 0)
+                .Select(x => x.data!).ToArray();
             var pending = rows.Where(x => x.data!.History.Length == 0).ToList();
             var groups = new List<object>();
             while (pending.Count > 0)
@@ -37,7 +39,10 @@ internal static class ExpenseDiscoveryEndpoints
                         candidates=x.data.Decision.Candidates.Select(h=>new {h.Type.Name,h.Score,h.Source}) })
                 });
             }
-            return Results.Ok(new { groups, hasNext=results.Count>100, total=rows.Count,
+            return Results.Ok(new { groups,
+                compared=comparisons.Length,
+                retained=comparisons.Count(x=>x.Current != null && x.Current.Id==x.Decision.Candidates.FirstOrDefault()?.Type.Id),
+                hasNext=results.Count>100, total=rows.Count,
                 reviewed=rows.Count(x=>x.data!.History.Length>0),
                 matched=rows.Count(x=>x.data!.Decision.State=="matched") });
         });
