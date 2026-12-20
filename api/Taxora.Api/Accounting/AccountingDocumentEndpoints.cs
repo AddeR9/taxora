@@ -18,7 +18,7 @@ namespace Taxora.Api.Accounting;
 public sealed record AccountingDocumentUpdate(string? Month, string? Kind);
 public sealed record RestoreDocumentInput(Guid Revision);
 public sealed record VehicleTaxRepairInput(Guid Revision);
-public sealed record OwnerCategoryInput(Guid Revision, string? Category);
+public sealed record OwnerCategoryInput(Guid Revision, string? Category, string? LocalName = null, bool LocalOnly = false);
 public sealed record DocumentPaymentInput(Guid Revision, DateOnly PaymentDate, decimal Amount,
     Guid? ReplaceAllocationId, bool Confirmed, Guid? ExpectedBankLinkId = null, Guid[]? ExpectedActiveAllocationIds = null, Guid? ExpectedEventId = null, Guid? ExpectedProposalId = null);
 public sealed record WithdrawLockedCorrectionInput(Guid Revision,Guid EventId,Guid RequestId,bool Confirmed);
@@ -134,6 +134,7 @@ public static class AccountingDocumentEndpoints
             invoiceAllocation = allocation, financing, lease,
             costAssessment = portalAssessment.CostAssessment,
             assessment, dates = portalAssessment.Dates, supplierIdentity = portalAssessment.SupplierIdentity, portalAssessment,
+            expenseDiscovery = ExpenseMemory.View(d),
             categoryCorrection = OwnerCategoryOverride.Describe(d)
         };
     }
@@ -437,7 +438,18 @@ public static class AccountingDocumentEndpoints
             var owner = await Owner(http, db, ct);
             if (owner is null) return Results.Forbid();
             if (!await antiforgery.IsRequestValidAsync(http) || input.Revision == Guid.Empty ||
-                !OwnerCategoryPolicy.IsSupported(input.Category)) return Results.BadRequest();
+                (!input.LocalOnly && !OwnerCategoryPolicy.IsSupported(input.Category))) return Results.BadRequest();
+            if (input.LocalOnly)
+            {
+                if (!http.RequestServices.GetRequiredService<IConfiguration>().GetValue<bool>("AccountingAI:ExpenseDiscovery"))
+                    return Results.NotFound();
+                var local = await ExpenseMemory.Save(db,ExpenseMemory.Editable(db).Where(d => d.Id == id &&
+                    d.OrganizationId == owner.Value.Organization && d.Revision == input.Revision),
+                    owner.Value.User,"owner",input.LocalName,ct);
+                http.Response.Headers.CacheControl = "no-store";
+                return local == null ? Results.Conflict(new { message = "Kontrollera namnet eller uppdatera underlaget." })
+                    : Results.Ok(Dto(local));
+            }
 
             var target = db.AccountingDocuments.Where(d => d.Id == id && d.OrganizationId == owner.Value.Organization &&
                 d.Revision == input.Revision && d.ExcludedAt == null && d.Status == "needs_review" &&

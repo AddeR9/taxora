@@ -3,9 +3,9 @@ import { AgencyOriginalPreview } from '@/features/agency-portal/AgencyOriginalPr
 import '@/features/agency-portal/agency-portal.css';
 import '@/features/admin/support-workbench.css';
 
-type Detail = {id:string;organization:string;fileName:string;contentType:string;kind:string;period:string|null;documentDate:string|null;supplier:string|null;currency:string|null;grossAmount:number|null;vatAmount:number|null;analysisState:string;postingHintState:string|null;postingHintsJson:string|null;revision:string};
+type Detail = {categoryLabels:Record<string,string>;id:string;organization:string;fileName:string;contentType:string;kind:string;period:string|null;documentDate:string|null;supplier:string|null;currency:string|null;grossAmount:number|null;vatAmount:number|null;analysisState:string;postingHintState:string|null;postingHintsJson:string|null;revision:string};
 type Fields={kind:string;supplier:string;date:string;month:string;currency:string;gross:string;vat:string;category:string;test:boolean;reason:string};
-const categories:Record<string,string>={fuel:'Drivmedel',vehicle_wash:'Biltvätt',vehicle_repair:'Bilservice och reparation',vehicle_insurance:'Bilförsäkring',vehicle_lease:'Leasing',congestion_tax:'Trängselskatt',mobile_phone:'Mobiltelefon',accounting_service:'Redovisningstjänster',unknown:'Övrigt / manuell kontering'};
+const legacyLabels:Record<string,string>={fuel:'Drivmedel',vehicle_wash:'Biltvätt',vehicle_repair:'Bilservice och reparation',vehicle_insurance:'Bilförsäkring',vehicle_lease:'Leasing',congestion_tax:'Trängselskatt',mobile_phone:'Mobiltelefon',accounting_service:'Redovisningstjänster',unknown:'Övrigt / manuell kontering'};
 const kinds:Record<string,string>={receipt:'Kvitto',invoice:'Faktura',other:'Övrigt'};
 const hint=(json:string|null)=>{try{return JSON.parse(json??'null')??{};}catch{return {};}};
 const amount=(n:number|null)=>n===null?'':String(n);
@@ -16,7 +16,7 @@ export function CorrectionHistory({items}:{items:CorrectionRow[]}){
   return <section className="support-card"><h2>Åtgärdshistorik</h2>{items.length===0?<p>Inga korrigeringar ännu.</p>:items.map(row=>{
     const before=hint(row.beforeJson),after=hint(row.afterJson);
     const fields=[['supplier','Leverantör'],['documentDate','Datum'],['period','Period'],['kind','Dokumenttyp'],['currency','Valuta'],['grossAmount','Belopp'],['vatAmount','Moms'],['analysisState','Tolkning']];
-    return <article key={row.id}><strong>{row.fileName} · {row.organization}</strong><p>{new Date(row.createdAt).toLocaleString('sv-SE')} · {row.reason}</p><small>Handläggare: {row.actorId}</small><details><summary>Visa ändrade uppgifter</summary><dl>{fields.filter(([k])=>before[k]!==after[k]).map(([k,label])=><div key={k}><dt>{label}</dt><dd>{String(before[k]??'Saknas')} → {String(after[k]??'Saknas')}</dd></div>)}<dt>Kostnadstyp</dt><dd>{categories[hint(before.postingHintsJson).category]??'Saknas'} → {categories[hint(after.postingHintsJson).category]??'Saknas'}</dd></dl></details></article>;
+    return <article key={row.id}><strong>{row.fileName} · {row.organization}</strong><p>{new Date(row.createdAt).toLocaleString('sv-SE')} · {row.reason}</p><small>Handläggare: {row.actorId}</small><details><summary>Visa ändrade uppgifter</summary><dl>{fields.filter(([k])=>before[k]!==after[k]).map(([k,label])=><div key={k}><dt>{label}</dt><dd>{String(before[k]??'Saknas')} → {String(after[k]??'Saknas')}</dd></div>)}<dt>Kostnadstyp</dt><dd>{legacyLabels[hint(before.postingHintsJson).category]??'Saknas'} → {legacyLabels[hint(after.postingHintsJson).category]??'Saknas'}</dd></dl></details></article>;
   })}</section>;
 }
 export function AdminExceptionDetail({id,canCorrect,onBack,onPrevious,onNext,onCorrected}:{id:string;canCorrect:boolean;onBack:()=>void;onPrevious?:()=>void;onNext?:()=>void;onCorrected:(message:string)=>void}) {
@@ -32,13 +32,13 @@ export function AdminExceptionDetail({id,canCorrect,onBack,onPrevious,onNext,onC
     fetch('/api/admin/exceptions/'+id,{credentials:'include',cache:'no-store',signal:controller.signal})
       .then(async r=>{if(!r.ok)throw Error(message(r.status));const d:Detail=await r.json();if(!controller.signal.aborted){
         setDetail(d);const h=hint(d.postingHintsJson);
-        setFields({kind:d.kind,supplier:d.supplier??'',date:d.documentDate??'',month:d.period?.slice(0,7)??d.documentDate?.slice(0,7)??'',currency:d.currency??'',gross:amount(d.grossAmount),vat:amount(d.vatAmount),category:Object.hasOwn(categories,h.category)?h.category:'',test:h.isTestDocument===true,reason:''});}})
+        setFields({kind:d.kind,supplier:d.supplier??'',date:d.documentDate??'',month:d.period?.slice(0,7)??d.documentDate?.slice(0,7)??'',currency:d.currency??'',gross:amount(d.grossAmount),vat:amount(d.vatAmount),category:Object.hasOwn(d.categoryLabels,h.category)?h.category:'',test:h.isTestDocument===true,reason:''});}})
       .catch(e=>{if(!controller.signal.aborted)setError(e.message);});
     return ()=>controller.abort();
   },[id]);
   const edit=<K extends keyof Fields>(key:K,value:Fields[K])=>{setFields(f=>f?{...f,[key]:value}:f);setConfirmed(false);};
   const gross=decimal(fields?.gross??''),vat=decimal(fields?.vat??'');
-  const valid=!!fields&&!!fields.supplier.trim()&&!!fields.date&&!!fields.month&&/^[A-Z]{3}$/.test(fields.currency)&&gross!==null&&vat!==null&&Math.abs(vat)<=Math.abs(gross)&&(vat===0||Math.sign(vat)===Math.sign(gross))&&Object.hasOwn(categories,fields.category);
+  const valid=!!fields&&!!fields.supplier.trim()&&!!fields.date&&!!fields.month&&/^[A-Z]{3}$/.test(fields.currency)&&gross!==null&&vat!==null&&Math.abs(vat)<=Math.abs(gross)&&(vat===0||Math.sign(vat)===Math.sign(gross))&&!!detail&&Object.hasOwn(detail.categoryLabels,fields.category);
   const save=async()=>{
     if(!detail||!fields||!valid||!confirmed||!ready||busy||!canCorrect)return;
     setBusy(true);setError('');
@@ -70,7 +70,7 @@ export function AdminExceptionDetail({id,canCorrect,onBack,onPrevious,onNext,onC
           <label>Valuta<input value={fields.currency} maxLength={3} required placeholder="SEK" onChange={e=>edit('currency',e.target.value.toUpperCase())}/></label>
           <label>Belopp<input inputMode="decimal" value={fields.gross} required onChange={e=>edit('gross',e.target.value)}/></label>
           <label>Moms enligt originalet<input inputMode="decimal" value={fields.vat} required onChange={e=>edit('vat',e.target.value)}/></label>
-          <label>Kostnadstyp<select value={fields.category} required onChange={e=>edit('category',e.target.value)}><option value="">Välj kostnadstyp</option>{Object.entries(categories).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>
+          <label>Kostnadstyp<select value={fields.category} required onChange={e=>edit('category',e.target.value)}><option value="">Välj kostnadstyp</option>{Object.entries(detail.categoryLabels).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>
           <label className="support-check"><input type="checkbox" checked={fields.test} disabled={hint(detail.postingHintsJson).isTestDocument===true} onChange={e=>edit('test',e.target.checked)}/> Fiktivt testunderlag</label>
           <label>Anteckning (valfri)<textarea maxLength={500} value={fields.reason} onChange={e=>edit('reason',e.target.value)}/></label>
           <label className="support-check"><input type="checkbox" checked={confirmed} disabled={!ready||!valid} onChange={e=>setConfirmed(e.target.checked)}/> Uppgifterna stämmer mot originalet</label>

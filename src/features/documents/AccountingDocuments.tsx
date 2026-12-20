@@ -1,3 +1,4 @@
+import {LocalExpenseType} from './LocalExpenseType';
 import { useEffect, useRef, useState } from 'react';
 import { bankApi } from '@/features/bank/bankApi';
 import type {BankRow} from '@/features/bank/bankApi';
@@ -147,7 +148,7 @@ export function MonthlyDocuments({ documents, summary, months, onUpdate, onRemov
   onRemove: (id: string) => void;
   onAllocate: (id: string, revision: string, choices: LineAllocation[]) => Promise<{revision: string; allocation: SavedAllocation}>;
   onConfirmLease:(id:string,revision:string)=>Promise<{revision:string;lease:LeaseView}>;
-  onCorrectCategory:(id:string,revision:string,category:string)=>Promise<void>;
+  onCorrectCategory:(id:string,revision:string,category:string|{localName:string|null})=>Promise<void>;
   bankMonth?:string; bankRefresh?:number; onBankChanged?:()=>void;
   onConfirmLoan: (id:string, revision:string,registerLoan?:boolean,registerVehicle?:boolean,existingLoanId?:string,existingLoanRevision?:string)=>Promise<{revision:string;financing:FinancingView}>;
 }) {
@@ -197,6 +198,9 @@ export function MonthlyDocuments({ documents, summary, months, onUpdate, onRemov
           onRemove={doc.status === 'needs_review' ? () => onRemove(doc.id) : undefined}
           removalNote={doc.status === 'reviewed' ? 'Granskat underlag – kontakta byrån vid ändring.' : undefined}/>
       </div>
+      {canEdit&&doc.expenseDiscovery&&doc.revision&&!doc.hasPosting&&!doc.financing&&!doc.lease&&!doc.invoiceAllocation&&!isPrivateDocument(doc)&&
+        <LocalExpenseType key={doc.id+doc.revision} value={doc.expenseDiscovery} busy={busy}
+          save={name=>onCorrectCategory(doc.id,doc.revision!,{localName:name})}/>}
       {bankMonth&&!isPrivateDocument(doc)&&doc.revision&&<DocumentBankEvidence doc={doc} evidence={currentEvidence} category={portal?.assessment.costCategory??portal?.assessment.supplierCategorySuggestion} displayAmount={displayAmount} busy={busy} onChanged={onBankChanged}/>}
       {(portal||doc.invoiceAllocation||doc.financing||doc.lease||doc.expenseValidation)&&<details className="taxora-document-assessment taxora-underlag-details"><summary>Visa underlagsdetaljer</summary>
       {labels&&portal&&<small>{labels.category} · {labels.review} · {labels.classification}{portal.dates.dueDate?' · Förfallodatum '+portal.dates.dueDate:''}</small>}

@@ -17,6 +17,7 @@ public static class AdminDocumentDiagnostics
         db.AccountingDocuments.AsNoTracking().Where(d => d.ExcludedAt == null);
     private static PostingHint? Hint(AccountingDocument d) => DocumentAssessment.ReadHint(d);
     private static bool CanRetry(AccountingDocument d, PostingHint? h) =>
+        ExpenseMemory.Read(d.PostingHintsJson)?.History.Length is not > 0 &&
         d.Status == "needs_review" && d.PostingJson == null && d.IncomeStatementJson == null &&
         d.AnalysisState == "sorted" && d.PostingHintState is not ("processing" or "queued") &&
         h?.Allocation is null && h?.LoanConfirmation is null && h?.LeaseConfirmation is null && h?.IsTestDocument != true &&

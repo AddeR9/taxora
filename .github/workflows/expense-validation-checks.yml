@@ -18,6 +18,19 @@ permissions:
 jobs:
   expense-validation:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: discovery_ci
+          POSTGRES_PASSWORD: ci_only
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d discovery_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TAXORA_DISCOVERY_CI: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
