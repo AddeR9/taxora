@@ -7,7 +7,7 @@ public sealed record AutoPostingShadowDecision(string Version, bool WouldPost, s
 
 public static class AutoPostingShadowPolicy
 {
-    public const string Version = "shadow-v1";
+    public const string Version = "shadow-v2";
 
     private static bool PaymentEstablished(string? evidence) => evidence is "card" or "cash" or "bank_transfer";
 
