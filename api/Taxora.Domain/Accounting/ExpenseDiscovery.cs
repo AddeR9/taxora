@@ -22,12 +22,21 @@ public sealed record ExpenseDiscovery(ExpenseObservation Observation, string Mod
         return string.Join(" ", value.Split(' ', StringSplitOptions.RemoveEmptyEntries)).Normalize();
     }
 
-    // Conservative text boundary for discovery. Do not copy numbers, addresses or URLs into vectors.
-    // This cannot identify every personal name. Embeddings require an explicit deployment opt-in.
-    public static string? SafeText(string? value, int limit = 90) =>
-        Clean(value,limit) is { } s && s.Any(char.IsLetter) &&
-        s.All(c => char.IsLetter(c) || " -/&()".Contains(c)) &&
-        !s.Contains("//",StringComparison.Ordinal) ? s : null;
+    // Description only: reduce digit/identifier leakage in exact matching and embeddings.
+    // This is not anonymization and does not identify personal names. Evidence uses Clean instead.
+    public static string? SafeText(string? value, int limit = 90)
+    {
+        if (Clean(value,limit) is not { } s) return null;
+        var filtered = string.Join(" ", s.Split(' ',StringSplitOptions.RemoveEmptyEntries)
+            .Where(word => !word.Any(char.IsDigit) && !word.Contains('@') &&
+                !word.Contains("://",StringComparison.Ordinal) &&
+                !word.Contains("www.",StringComparison.OrdinalIgnoreCase))
+            .Select(word => word.TrimEnd('.',',',';',':'))
+            .Where(word => word.Length > 0));
+        return filtered.Count(char.IsLetter) >= 3 &&
+            filtered.All(c => char.IsLetter(c) || " -/&()".Contains(c)) &&
+            !filtered.Contains("//",StringComparison.Ordinal) ? filtered : null;
+    }
 
     public static string? Label(string? value) =>
         Clean(value, 64) is { Length: >= 3 } s && s.Any(char.IsLetter) &&

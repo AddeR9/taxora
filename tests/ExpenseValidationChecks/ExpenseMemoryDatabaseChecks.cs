@@ -11,14 +11,17 @@ internal static class ExpenseMemoryDatabaseChecks
     {
         public int Requests;
         public string? Model;
+        public string? Input;
         public HttpClient CreateClient(string name) => new(this,disposeHandler:false);
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct)
         {
             using var body=System.Text.Json.JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
             Requests++;
             Model=body.RootElement.GetProperty("model").GetString();
-            var text=body.RootElement.GetProperty("input").GetString();
+            var text=Input=body.RootElement.GetProperty("input").GetString();
             if (request.RequestUri?.AbsolutePath!="/v1/embeddings" ||
+                Model is not ("text-embedding-3-small" or "text-embedding-3-large") ||
+                body.RootElement.GetProperty("dimensions").GetInt32()!=256 ||
                 body.RootElement.EnumerateObject().Count()!=3) throw new Exception("unexpected embedding payload");
             var vector=new float[256];
             vector[text=="Däckbyte" ? 1 : 0]=1;
@@ -50,7 +53,7 @@ internal static class ExpenseMemoryDatabaseChecks
         var evidence = new ExpenseObservation("Inspektion av utrustning","Kontroll","Equipment inspection","new_category");
         var hint = System.Text.Json.JsonSerializer.Serialize(new PostingHint("unknown",null,evidence.Evidence,
             "unknown","bas-example-v2","receipt",false),new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
-        async Task<AccountingDocument> Upload(Guid tenant, string? description=null)
+        async Task<AccountingDocument> Upload(Guid tenant, string? description=null, string? quote=null)
         {
             var id=Guid.NewGuid();
             var doc=new AccountingDocument {
@@ -60,7 +63,7 @@ internal static class ExpenseMemoryDatabaseChecks
                 AnalysisState="sorted",PostingHintState="done",Status="needs_review"
             };
             doc.PostingHintsJson=await ExpenseMemory.Observe(db,doc,hint,
-                evidence with {Description=description??evidence.Description},"fixture",services,default);
+                evidence with {Description=description??evidence.Description,Evidence=quote??evidence.Evidence},"fixture",services,default);
             db.AccountingDocuments.Add(doc);
             await db.SaveChangesAsync();
             return doc;
@@ -111,13 +114,28 @@ internal static class ExpenseMemoryDatabaseChecks
             throw new Exception("known category obscured learned subtype");
         var handler=(Embeddings)services.GetRequiredService<IHttpClientFactory>();
         var requests=handler.Requests;
-        var sensitive=await Upload(org,"Kontroll 850101-1234");
-        if(handler.Requests!=requests || ExpenseMemory.Read(sensitive.PostingHintsJson)?.Observation.Description!=null)
-            throw new Exception("identifier sent to embedding service");
-        config["AccountingAI:ExpenseEmbeddingModel"]="alternate-fixture";
+        var sensitive=await Upload(org,"Kontroll 850101-1234","Kontroll, Däck 205/55");
+        var observed=ExpenseMemory.Read(sensitive.PostingHintsJson)?.Observation;
+        if(handler.Requests!=requests+1 || handler.Input!="Kontroll" || handler.Input.Any(char.IsDigit) ||
+            observed?.Description!="Kontroll" || observed.Evidence!="Kontroll, Däck 205/55")
+            throw new Exception("description not filtered or evidence leaked/lost");
+        requests=handler.Requests;
+        if(ExpenseMemory.Read((await Upload(org,"850101-1234")).PostingHintsJson)?.Decision.State!="insufficient_evidence" ||
+            handler.Requests!=requests) throw new Exception("numeric-only description sent");
+        config["AccountingAI:ExpenseEmbeddingModel"]="text-embedding-3-large";
         var isolated=await Upload(org,"Instrumentbesiktning");
-        if(handler.Model!="alternate-fixture" || ExpenseMemory.Read(isolated.PostingHintsJson)?.Decision.State!="new_category")
-            throw new Exception("model configuration or space isolation");
+        if(handler.Model!="text-embedding-3-large" || ExpenseMemory.Read(isolated.PostingHintsJson)?.Decision.State!="new_category" ||
+            ExpenseMemory.CurrentSpace(config)!="text-embedding-3-large/256" ||
+            !(await ExpenseMemory.ActiveSpaceCounts(db,default)).Any(s=>s.Space=="text-embedding-3-small/256" && s.Count==1))
+            throw new Exception("model configuration, space isolation or active space counts");
+        config["AccountingAI:ExpenseEmbeddingModel"]="unsupported-fixture";
+        requests=handler.Requests;
+        var unavailable=await Upload(org,"Instrumentbesiktning");
+        var exact=await Upload(org,"Inspektion av instrument");
+        if(handler.Requests!=requests || ExpenseMemory.CurrentSpace(config)!=null ||
+            ExpenseMemory.Read(unavailable.PostingHintsJson) is not { Space:null,Vector:null,Decision.State:"new_category" } ||
+            ExpenseMemory.Read(exact.PostingHintsJson)?.Decision.State!="matched")
+            throw new Exception("unsupported model must use exact matching without a request");
         config["AccountingAI:ExpenseEmbeddingModel"]=null;
         if (ExpenseMemory.Read((await Upload(org,"Däckbyte")).PostingHintsJson)?.Decision.State!="new_category")
             throw new Exception("negative transfer");

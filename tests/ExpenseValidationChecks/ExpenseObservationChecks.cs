@@ -21,8 +21,8 @@ internal static class ExpenseObservationChecks
             var ids=properties.GetProperty("expense_category").GetProperty("enum").Deserialize<string[]>()!;
             if (!ids.SequenceEqual(ExpenseCategoryPolicy.AnalysisIds) || !ids.Contains("vehicle_wash") ||
                 !properties.TryGetProperty("purchase_description",out _)) throw new Exception("schema drift");
-            var text=JsonSerializer.Serialize(new {kind="receipt",expense_category="unknown",expense_evidence="Instrument check",
-                purchase_description="Instrumentkontroll",purchase_parent="Underhåll",discovery_state="new_category",
+            var text=JsonSerializer.Serialize(new {kind="receipt",expense_category="unknown",expense_evidence="Instrumentkontroll, 205/55",
+                purchase_description="Instrumentkontroll 205/55",purchase_parent="Underhåll",discovery_state="new_category",
                 ambiguous=false,is_test_document=false,payment_evidence="unknown"});
             return new HttpResponseMessage(HttpStatusCode.OK) {
                 Content=JsonContent.Create(new {status="completed",output=new[]{new {content=new[]{new {type="output_text",text}}}}})
@@ -38,7 +38,7 @@ internal static class ExpenseObservationChecks
         }).Build();
         var analyzer=new AccountingAnalyzer(config,new Fixture(client));
         var result=await analyzer.ObserveAsync([1],"image/png",default);
-        if(result.Observation is not {Description:"Instrumentkontroll",Evidence:"Instrument check",State:"new_category"} ||
+        if(result.Observation is not {Description:"Instrumentkontroll",Evidence:"Instrumentkontroll, 205/55",State:"new_category"} ||
             result.Result.Reading.ExpenseCategory!="unknown") throw new Exception("missing open observation");
     }
 }

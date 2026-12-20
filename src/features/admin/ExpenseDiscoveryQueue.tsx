@@ -5,7 +5,7 @@ import {LocalExpenseType,type Discovery} from '@/features/documents/LocalExpense
 
 type Item={id:string;revision:string;fileName:string;proposal:Discovery;model:string;version:string;
   candidates:{source:string;scope:string;name:string;score:number}[]};
-type Page={organizations:{id:string;name:string}[];sharing:boolean;compared:number;retained:number;groups:{organization:string;count:number;items:Item[]}[];matched:number;reviewed:number;total:number;hasNext:boolean};
+type Page={currentSpace:string|null;spaces:{space:string|null;count:number}[];organizations:{id:string;name:string}[];sharing:boolean;compared:number;retained:number;groups:{organization:string;count:number;items:Item[]}[];matched:number;reviewed:number;total:number;hasNext:boolean};
 export function ExpenseDiscoveryQueue(){
   const [page,setPage]=useState(1);
   const [version,refresh]=useState(0);
@@ -34,7 +34,11 @@ export function ExpenseDiscoveryQueue(){
   if(disabled)return <p>Upptäckt av nya kostnadstyper är avstängd.</p>;
   if(failed)return <p role="alert">Kunde inte hämta kostnadstyper.</p>;
   if(!data)return <p role="status">Hämtar kostnadstyper…</p>;
+  const otherSpaces=data.spaces.filter(s=>s.space!==null&&s.space!==data.currentSpace);
+  const inactiveCount=otherSpaces.reduce((sum,s)=>sum+s.count,0);
   return <section>
+    {inactiveCount>0&&<p role="status">Varning: {inactiveCount} aktiva exempel finns i en annan vektorrymd
+      ({otherSpaces.map(s=>s.space).join(', ')}). {data.currentSpace? 'Aktuell: '+data.currentSpace+'.':'Ingen aktiv vektorrymd.'} De kan bara matchas exakt.</p>}
     {data.sharing&&<SharedExpensePatterns/>}
     <ExpenseAliases organizations={data.organizations}/>
     <p>På sidan · {data.total} underlag · {data.matched} matchningsförslag · {data.reviewed} hanterade</p>
