@@ -83,6 +83,15 @@ public sealed class AccountingAnalysisWorker(IServiceScopeFactory scopes, IAccou
                 .SetProperty(d => d.PostingHintsJson, hints).SetProperty(d => d.PostingHintState, "done")
                 .SetProperty(d => d.AIInputTokens, result.InputTokens).SetProperty(d => d.AIOutputTokens, result.OutputTokens)
                 .SetProperty(d => d.AnalysisModel, analyzer.Model).SetProperty(d => d.Revision, Guid.NewGuid()), ct);
+            // Measurement only. A failure here must never change the analysis result.
+            if (scope.ServiceProvider.GetRequiredService<IConfiguration>().GetValue<bool>(AutoPostingShadow.Flag))
+            {
+                try { await AutoPostingShadow.Record(db, doc.Id, analyzer.Model, ct); }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.LogWarning("Auto-posting shadow unavailable: {ErrorType}", ex.GetType().Name);
+                }
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex)
