@@ -9,23 +9,41 @@ internal static class AutoPostingShadow
 {
     internal const string Flag = "AccountingAI:AutoPostingShadow";
 
-    internal static async Task Record(TaxoraDb db, Guid documentId, string? model, CancellationToken ct)
+    internal static async Task Record(TaxoraDb db, Guid documentId, string? model, CancellationToken ct, bool rulesEnabled = false)
     {
         var doc = await db.AccountingDocuments.AsNoTracking().SingleOrDefaultAsync(d => d.Id == documentId, ct);
         if (doc == null || doc.ExcludedAt != null) return;
         var hint = DocumentAssessment.ReadHint(doc);
         // Only the first analysis, before any human correction, describes what the system knew.
-        var discovery = ExpenseMemory.Read(doc.PostingHintsJson) is { History.Length: 0 } data ? data.Decision.State : null;
-        var decision = AutoPostingShadowPolicy.Evaluate(DocumentAssessment.Evaluate(doc), doc.Kind, doc.Currency,
+        var memory = ExpenseMemory.Read(doc.PostingHintsJson);
+        var discovery = memory is { History.Length: 0 } data ? data.Decision.State : null;
+        var assessment = DocumentAssessment.Evaluate(doc);
+        AccountResolution? resolution = null;
+        if (rulesEnabled && assessment.AccountHint == null && !assessment.HasPosting &&
+            doc.DocumentDate is DateOnly date && hint is { IsTestDocument:false } &&
+            hint.DocumentKind == doc.Kind && assessment.ClassificationState is "identified" or "unknown")
+        {
+            var key = discovery == "matched" && memory!.Decision.Candidates.FirstOrDefault() is { Scope:"local" } hit
+                ? "local:" + hit.Type.Id
+                : memory == null && assessment.CostCategory != null ? "builtin:" + assessment.CostCategory : null;
+            if (key != null)
+                resolution = await AccountRuleStore.Resolve(db,doc.OrganizationId,key,date,ct);
+            if (resolution?.Rule is {} rule)
+                assessment = assessment with { AccountHint = rule.Account };
+        }
+        var account = resolution?.Rule?.Account ?? hint?.ExpenseAccount;
+        string? source = resolution?.Rule != null ? "rule" : account != null ? "hint" : null;
+        var decision = AutoPostingShadowPolicy.Evaluate(assessment, doc.Kind, doc.Currency,
             doc.GrossAmount, hint?.PaymentEvidence, discovery);
         var reasons = decision.Reasons.ToArray();
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO "AutoPostingShadow"
                 ("DocumentId","OrganizationId","DocumentRevision","PolicyVersion","WouldPost","RiskClass","Reasons",
-                 "Kind","Currency","GrossAmount","VatAmount","Period","ExpenseAccount","ModelName")
+                 "Kind","Currency","GrossAmount","VatAmount","Period","ExpenseAccount","ModelName",
+                 "AccountSource","AccountRuleRevisionId","AccountConsentId")
             VALUES ({doc.Id},{doc.OrganizationId},{doc.Revision},{decision.Version},{decision.WouldPost},
                 {decision.RiskClass},CAST({reasons} AS text[]),{doc.Kind},{doc.Currency},{doc.GrossAmount},
-                {doc.VatAmount},{doc.Period},{hint?.ExpenseAccount},{model})
+                {doc.VatAmount},{doc.Period},{account},{model},{source},{resolution?.Rule?.Id},{resolution?.ConsentId})
             ON CONFLICT ("DocumentId") DO NOTHING
             """, ct);
     }

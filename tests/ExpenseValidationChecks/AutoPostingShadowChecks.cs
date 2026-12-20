@@ -20,6 +20,16 @@ internal static class AutoPostingShadowChecks
         AutoPostingShadowDecision Decide(DocumentAssessmentInput i, string? payment = "card", string? discovery = null) =>
             AutoPostingShadowPolicy.Evaluate(DocumentAssessmentPolicy.Evaluate(i, today), i.Kind, i.Currency, i.Gross, payment, discovery);
 
+        var tenant = Guid.NewGuid();
+        var consent = Guid.NewGuid();
+        var rule = new AccountingRule(Guid.NewGuid(),tenant,"builtin:vehicle_wash","5619",date,today,"Test","https://example.org");
+        var shared = rule with { Org=null, Id=Guid.NewGuid() };
+        AccountResolution Resolve(Guid? optIn, params AccountingRule[] rules) =>
+            AccountRuleResolver.Resolve(tenant,rule.TypeKey,date,optIn,rules);
+        Check(Resolve(null,shared).Rule == null && Resolve(consent,shared).ConsentId == consent,"explicit adoption");
+        Check(Resolve(null,rule with { Org=Guid.NewGuid() }).Rule == null,"company boundary");
+        Check(Resolve(consent,rule,shared).Reason=="rule_conflict","don't guess between rules");
+        Check(Resolve(null,rule).Rule==rule && Resolve(null,rule with { End=date }).Rule==null,"exclusive end");
         var clean = Decide(input);
         Check(clean.WouldPost && clean.Reasons.Count == 0 && clean.RiskClass == "receipt/fuel/card", "clean ordinary receipt");
         Check(clean.Version == AutoPostingShadowPolicy.Version, "version recorded");
@@ -119,5 +129,33 @@ internal static class AutoPostingShadowChecks
         Check((await Report()).GetProperty("classes").ToString() == after.GetProperty("classes").ToString(), "snapshot is stable");
         Check(await db.AccountingDocuments.AsNoTracking().CountAsync(d => d.Id == unknown.Id && d.Status == "needs_review" &&
             d.PostingJson == null) == 1, "measurement changes no document");
+
+        for (var i=0;i<3;i++)
+        {
+            var sample=await Upload(20m,"vehicle_wash",null);
+            var hints=System.Text.Json.JsonSerializer.Serialize(new PostingHint("vehicle_wash",null,
+                "Biltvätt","card","fixture","receipt",false,lines,
+                OwnerCategoryCorrection:new OwnerCategoryCorrection("unknown",null,user,DateTimeOffset.UtcNow)),json);
+            var posting=System.Text.Json.JsonSerializer.Serialize(new {expenseAccount="5619",approvedBy=user,approvedAt=DateTimeOffset.UtcNow},json);
+            await db.AccountingDocuments.Where(d=>d.Id==sample.Id).ExecuteUpdateAsync(s=>s
+                .SetProperty(d=>d.Status,"reviewed").SetProperty(d=>d.ReviewedAt,(DateTimeOffset?)DateTimeOffset.UtcNow)
+                .SetProperty(d=>d.PostingHintsJson,hints).SetProperty(d=>d.PostingJson,posting));
+        }
+        var refresh = new AccountRuleStore.ActionInput(Guid.Empty,"refresh","",null,null,null);
+        for (var i=0;i<2;i++) Check(await AccountRuleStore.Change(db,user,refresh,default),"generate drafts");
+        var draft=(await AccountRuleStore.Rows(db,default)).Single(x=>x.Org==org && x.TypeKey=="builtin:vehicle_wash");
+        var day=new DateOnly(2026,12,1);
+        Check((await AccountRuleStore.Resolve(db,org,draft.TypeKey,day,default)).Rule==null,"draft is inert");
+        var approval=new AccountRuleStore.ActionInput(draft.Id,"approve","Fixture","https://example.org",day,day.AddDays(1));
+        Check(await AccountRuleStore.Change(db,user,approval,default),"approve revision");
+        var probe=await Upload(null,"vehicle_wash",null);
+        await AutoPostingShadow.Record(db,probe.Id,"fixture",default,true);
+        Check(await db.Database.SqlQuery<Guid>($"""
+            SELECT "AccountRuleRevisionId" AS "Value" FROM "AutoPostingShadow"
+            WHERE "DocumentId"={probe.Id} AND "ExpenseAccount"='5619' AND "AccountSource"='rule'
+            AND NOT "WouldPost" AND 'vat_missing'=ANY("Reasons") AND NOT ('no_account_rule'=ANY("Reasons"))
+            """).SingleAsync()==draft.Id,"exact revision and independent VAT check");
+        Check(await AccountRuleStore.Change(db,user,approval with {Action="revoke"},default),"revoke");
+        Check((await AccountRuleStore.Resolve(db,org,draft.TypeKey,day,default)).Rule==null,"revoked is inert");
     }
 }

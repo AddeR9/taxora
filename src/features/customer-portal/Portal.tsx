@@ -1,3 +1,4 @@
+import {AccountRuleConsent} from './AccountRuleConsent';
 import { VehicleRegister } from '@/features/loans-vehicles/VehicleRegister';
 import { LoanRegister } from '@/features/loans-vehicles/LoanRegister';
 import { PushSettings, usePushSettings } from '@/features/push/PushSettings';
@@ -192,6 +193,7 @@ export function Portal({ brand, user, onLogout, initialProfile }: { brand: React
           </nav>
           <div className="taxora-menu-footer"><InstallAppButton/><button type="button" className="taxora-menu-logout" disabled={pending || push.busy} onClick={() => void signOut()}><MenuIcon name="logout"/>{pending ? (sv ? 'Loggar ut …' : 'Signing out …') : (sv ? 'Logga ut' : 'Sign out')}</button>{error && <p role="alert">{error}</p>}</div>
         </>}
+        {panel === 'account' && <AccountRuleConsent/>}
         {panel === 'account' && <ProfileForm profile={profile} portal="taxi" language={language} onSaved={setProfile}/>}
         {panel === 'vehicles' && <VehicleRegister/>}
         {panel === 'loans' && <LoanRegister/>}

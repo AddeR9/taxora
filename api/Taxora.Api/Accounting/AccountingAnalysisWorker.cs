@@ -86,7 +86,8 @@ public sealed class AccountingAnalysisWorker(IServiceScopeFactory scopes, IAccou
             // Measurement only. A failure here must never change the analysis result.
             if (scope.ServiceProvider.GetRequiredService<IConfiguration>().GetValue<bool>(AutoPostingShadow.Flag))
             {
-                try { await AutoPostingShadow.Record(db, doc.Id, analyzer.Model, ct); }
+                try { await AutoPostingShadow.Record(db, doc.Id, analyzer.Model, ct,
+                    scope.ServiceProvider.GetRequiredService<IConfiguration>().GetValue<bool>(AccountRuleStore.Flag)); }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     logger.LogWarning("Auto-posting shadow unavailable: {ErrorType}", ex.GetType().Name);

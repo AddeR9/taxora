@@ -42,6 +42,7 @@ public static class AdminEndpoints
         AdminCorrections.Map(group);
         ExpenseDiscoveryEndpoints.Map(group);
         AutoPostingShadowEndpoints.Map(group);
+        AccountRuleEndpoints.Map(group,app);
         SharedExpenseEndpoints.Map(group);
         AdminDocumentDiagnostics.Map(group);
         BankIntakeEndpoints.MapAdmin(group);
