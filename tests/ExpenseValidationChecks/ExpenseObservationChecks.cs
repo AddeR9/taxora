@@ -21,7 +21,7 @@ internal static class ExpenseObservationChecks
             var ids=properties.GetProperty("expense_category").GetProperty("enum").Deserialize<string[]>()!;
             if (!ids.SequenceEqual(ExpenseCategoryPolicy.AnalysisIds) || !ids.Contains("vehicle_wash") ||
                 !properties.TryGetProperty("purchase_description",out _)) throw new Exception("schema drift");
-            var text=JsonSerializer.Serialize(new {kind="receipt",expense_category="unknown",expense_evidence="Instrumentkontroll, 205/55",
+            var text=JsonSerializer.Serialize(new {kind="receipt",expense_category="unknown",expense_evidence="Instrumentkontroll,\r\n205/55",
                 purchase_description="Instrumentkontroll 205/55",purchase_parent="Underhåll",discovery_state="new_category",
                 ambiguous=false,is_test_document=false,payment_evidence="unknown"});
             return new HttpResponseMessage(HttpStatusCode.OK) {

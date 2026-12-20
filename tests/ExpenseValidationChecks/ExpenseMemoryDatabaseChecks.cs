@@ -114,7 +114,7 @@ internal static class ExpenseMemoryDatabaseChecks
             throw new Exception("known category obscured learned subtype");
         var handler=(Embeddings)services.GetRequiredService<IHttpClientFactory>();
         var requests=handler.Requests;
-        var sensitive=await Upload(org,"Kontroll 850101-1234","Kontroll, Däck 205/55");
+        var sensitive=await Upload(org,"Kontroll 850101-1234","Kontroll,\nDäck 205/55");
         var observed=ExpenseMemory.Read(sensitive.PostingHintsJson)?.Observation;
         if(handler.Requests!=requests+1 || handler.Input!="Kontroll" || handler.Input.Any(char.IsDigit) ||
             observed?.Description!="Kontroll" || observed.Evidence!="Kontroll, Däck 205/55")
