@@ -1,5 +1,7 @@
 using Taxora.Api.Accounting;
 
+if(args is ["--expense-benchmark",var snapshotPath]){ ExpenseBenchmark.FileRun(snapshotPath); return; }
+ExpenseBenchmark.Check();
 ExpenseDiscoveryChecks.Run();
 ExpenseObservationChecks.Run().GetAwaiter().GetResult();
 ExpenseMemoryDatabaseChecks.Run().GetAwaiter().GetResult();
