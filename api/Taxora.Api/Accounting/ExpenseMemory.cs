@@ -52,6 +52,31 @@ internal static class ExpenseMemory
             (!hint.TryGetProperty("loanIdentity",out var loan) || loan.ValueKind==JsonValueKind.Null);
     }
 
+    private static string EmbeddingModel(IConfiguration config) =>
+        config["AccountingAI:ExpenseEmbeddingModel"]?.Trim() is { Length: >0 } selected
+            ? selected : "text-embedding-3-small";
+
+    private static bool SupportsDimensions(string model) =>
+        model is "text-embedding-3-small" or "text-embedding-3-large";
+
+    internal static string? CurrentSpace(IConfiguration config) =>
+        config.GetValue<bool>("AccountingAI:ExpenseEmbeddings") && SupportsDimensions(EmbeddingModel(config))
+            ? EmbeddingModel(config) + "/256" : null;
+
+    internal sealed class SpaceCount
+    {
+        public string? Space { get; set; }
+        public long Count { get; set; }
+    }
+
+    internal static Task<List<SpaceCount>> ActiveSpaceCounts(TaxoraDb db,CancellationToken ct) =>
+        db.Database.SqlQuery<SpaceCount>($"""
+            SELECT "Space",count(*) AS "Count"
+            FROM "CurrentExpenseExamples"
+            GROUP BY "Space"
+            ORDER BY "Space"
+            """).ToListAsync(ct);
+
     internal static async Task<string> Observe(TaxoraDb db, AccountingDocument doc, string hint,
         ExpenseObservation observation, string model, IServiceProvider services, CancellationToken ct)
     {
@@ -60,7 +85,7 @@ internal static class ExpenseMemory
         var examples = new List<ExpenseExample>();
         observation = observation with {
             Description=ExpenseDiscovery.SafeText(observation.Description),
-            Evidence=ExpenseDiscovery.SafeText(observation.Evidence,180)
+            Evidence=ExpenseDiscovery.Clean(observation.Evidence,180)
         };
         var precise=observation.State=="matched";
         if (precise) observation=observation with { State="new_category" };
@@ -69,14 +94,20 @@ internal static class ExpenseMemory
             var config = services.GetRequiredService<IConfiguration>();
             if (config.GetValue<bool>("AccountingAI:ExpenseEmbeddings"))
             {
-                var embeddingModel = config["AccountingAI:ExpenseEmbeddingModel"]?.Trim() is { Length: >0 } selected
-                    ? selected : "text-embedding-3-small";
-                try
+                var embeddingModel = EmbeddingModel(config);
+                if (!SupportsDimensions(embeddingModel))
+                {
+                    // Do not log the configured value: it may contain sensitive misconfigured data.
+                    services.GetRequiredService<ILoggerFactory>().CreateLogger("ExpenseMemory")
+                        .LogWarning("Unsupported expense embedding model. Use text-embedding-3-small or text-embedding-3-large. Using exact descriptions.");
+                }
+                else try
                 {
                     using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
                     limit.CancelAfter(TimeSpan.FromSeconds(6));
                     using var request = new HttpRequestMessage(HttpMethod.Post,"https://api.openai.com/v1/embeddings");
                     request.Headers.Authorization = new AuthenticationHeaderValue("Bearer",config["AccountingAI:ApiKey"]);
+                    // Only the filtered description leaves this boundary; never the source quote (Evidence).
                     request.Content = JsonContent.Create(new { model=embeddingModel, input=text, dimensions=256 });
                     using var response = await services.GetRequiredService<IHttpClientFactory>()
                         .CreateClient("accounting-ai").SendAsync(request,limit.Token);

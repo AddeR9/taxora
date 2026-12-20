@@ -61,7 +61,9 @@ internal static class ExpenseDiscoveryEndpoints
                         candidates=x.data.Decision.Candidates.Select(h=>new {h.Type.Name,h.Score,h.Source,h.Scope}) })
                 });
             }
+            var spaces = await ExpenseMemory.ActiveSpaceCounts(db,ct);
             return Results.Ok(new { groups, organizations=rows.Select(x=>new {id=x.doc.OrganizationId,name=x.organization}).Distinct(),
+                currentSpace=ExpenseMemory.CurrentSpace(config), spaces,
                 sharing=config.GetValue<bool>("AccountingAI:SharedExpensePatterns"),
                 compared=comparisons.Length,
                 retained=comparisons.Count(x=>x.Current != null && x.Current.Id==x.Decision.Candidates.FirstOrDefault()?.Type.Id),

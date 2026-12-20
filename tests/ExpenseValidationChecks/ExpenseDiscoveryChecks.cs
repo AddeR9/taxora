@@ -33,6 +33,23 @@ internal static class ExpenseDiscoveryChecks
         Check(Decide(org,fresh,next,[1,0],example with {Space="b"}).State=="new_category","vector space mismatch");
         Check(ExpenseDiscovery.Decide(org,fresh,observation,null,null,[example]).State=="matched","exact fallback");
         Check(saved.Correct(org,Guid.NewGuid(),"owner",null,DateTimeOffset.UtcNow)?.Current==null,"withdraw");
+        foreach (var quote in new[] {"Biltvätt, premium","Däck 205/55"})
+        {
+            var clean=ExpenseDiscovery.Clean(quote,180);
+            var withEvidence=observation with { Evidence=clean };
+            Check(clean==quote && Decide(org,fresh,withEvidence,[1,0]).State=="new_category",
+                "literal evidence with punctuation and digits");
+            Check((first with { Observation=withEvidence }).Correct(org,Guid.NewGuid(),"owner","Kontroll",DateTimeOffset.UtcNow)!=null,
+                "literal evidence remains correctable");
+        }
+        Check(ExpenseDiscovery.Clean("Däck\n205/55",180)==null,"reject control characters in evidence");
+        Check(ExpenseDiscovery.SafeText("Dubbdäck 205/55")=="Dubbdäck","filter digit tokens");
+        Check(ExpenseDiscovery.SafeText("Kontroll 850101-1234")=="Kontroll","filter identifier");
+        Check(ExpenseDiscovery.SafeText("Biltvätt, premium.;:")=="Biltvätt premium","trim trailing punctuation");
+        Check(ExpenseDiscovery.SafeText("Kontroll a@b.se https://example.invalid WWW.example.invalid")=="Kontroll","filter email and URL tokens");
+        Check(ExpenseDiscovery.SafeText("123 205/55")==null,"digits only");
+        Check(ExpenseDiscovery.SafeText("AB 123")==null,"fewer than three letters");
+        Check(ExpenseDiscovery.SafeText("Kontroll #") == null,"remaining invalid characters");
         Check(ExpenseDiscovery.Label("Bensin 123456")==null,"reject identifiers");
     }
 }
