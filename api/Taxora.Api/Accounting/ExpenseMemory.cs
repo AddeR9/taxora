@@ -99,13 +99,17 @@ internal static class ExpenseMemory
             // Rank all active examples first, then bound the response by distinct types.
             // PostgreSQL real[] keeps this portable without requiring an extension on existing databases.
             var sources = await db.Database.SqlQuery<MemoryRow>($"""
-                WITH latest AS (
-                    SELECT DISTINCT ON ("DocumentId") *
-                    FROM "ExpenseTypeRevisions"
-                    WHERE "OrganizationId"={doc.OrganizationId} AND "DocumentId"<>{doc.Id}
-                    ORDER BY "DocumentId","Sequence" DESC
+                WITH active AS (
+                    SELECT e.* FROM "CurrentExpenseExamples" e
+                    JOIN "AccountingDocuments" d ON d."Id"=e."DocumentId" AND d."OrganizationId"=e."OrganizationId"
+                    WHERE e."OrganizationId"={doc.OrganizationId} AND e."DocumentId"<>{doc.Id}
+                      AND d."Sha256"<>{doc.Sha256}
+                ), canonical AS (
+                    SELECT DISTINCT ON ("TypeId") "TypeId","Definition"
+                    FROM active ORDER BY "TypeId","Sequence" DESC
                 ), ranked AS (
-                    SELECT r."OrganizationId",r."DocumentId",r."TypeId",r."Definition"::text AS "Definition",
+                    SELECT r."OrganizationId",r."DocumentId",coalesce(c."TypeId",r."TypeId") AS "TypeId",
+                           coalesce(c."Definition",r."Definition")::text AS "Definition",
                            r."Description",r."Space",r."Vector",
                            CASE WHEN lower(r."Description")=lower({text}) THEN 1.0
                                 WHEN r."Space"=CAST({space} AS text) AND r."Vector" IS NOT NULL THEN (
@@ -113,10 +117,10 @@ internal static class ExpenseMemory
                                         nullif(sqrt(sum(x::double precision*x)*sum(y::double precision*y)),0)
                                     FROM unnest(r."Vector",CAST({vector} AS real[])) AS pair(x,y)
                                 ) ELSE 0 END AS score
-                    FROM latest r JOIN "AccountingDocuments" d
-                      ON d."Id"=r."DocumentId" AND d."OrganizationId"=r."OrganizationId"
-                    WHERE r."TypeId" IS NOT NULL AND d."ExcludedAt" IS NULL AND d."Sha256"<>{doc.Sha256}
-                      AND d."PostingHintsJson"::jsonb -> 'expenseDiscovery' IS NOT NULL
+                    FROM active r
+                    LEFT JOIN "ExpenseTypeAliases" a ON a."OrganizationId"=r."OrganizationId"
+                        AND a."Alias"=r."TypeId" AND a."RevokedAt" IS NULL
+                    LEFT JOIN canonical c ON c."TypeId"=a."Target"
                 ), best AS (
                     SELECT DISTINCT ON ("TypeId") * FROM ranked WHERE score>0
                     ORDER BY "TypeId",score DESC,"DocumentId"

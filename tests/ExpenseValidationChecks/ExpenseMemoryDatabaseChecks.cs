@@ -146,6 +146,20 @@ internal static class ExpenseMemoryDatabaseChecks
             !await SharedExpensePatterns.Revoke(db,user,shared.Source,default)) throw new Exception("shared boundary");
         if(ExpenseMemory.Read((await Upload(third)).PostingHintsJson)?.Decision.State!="new_category")
             throw new Exception("revoked pattern");
+        original=await Upload(org);
+        if(await Save(original.Revision,"Teknisk kontroll")==null)throw new Exception("second name");
+        async Task<string?> State()=>ExpenseMemory.Read((await Upload(org)).PostingHintsJson)?.Decision.State;
+        if(await State()!="ambiguous")throw new Exception("conflicting examples");
+        var types=await ExpenseAliases.Types(db,org,default);
+        var alias=types.Single(x=>x.Name=="Teknisk kontroll").Id;
+        var target=types.Single(x=>x.Name=="Instrumentkontroll").Id;
+        if(await ExpenseAliases.Merge(db,other,alias,target,user,default) ||
+           !await ExpenseAliases.Merge(db,org,alias,target,user,default) ||
+           await ExpenseAliases.Merge(db,org,target,alias,user,default)) throw new Exception("alias isolation or cycle");
+        var link=(await ExpenseAliases.Active(db,org,default)).Single();
+        if(await State()!="matched" || await ExpenseAliases.Undo(db,other,link.Id,user,default) ||
+           !await ExpenseAliases.Undo(db,org,link.Id,user,default) || await State()!="ambiguous")
+            throw new Exception("merge and undo");
         Console.WriteLine("Expense discovery PostgreSQL integration passed.");
     }
 }

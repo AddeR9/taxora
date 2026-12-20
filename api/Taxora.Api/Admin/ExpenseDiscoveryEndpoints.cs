@@ -10,8 +10,29 @@ namespace Taxora.Api.Admin;
 internal static class ExpenseDiscoveryEndpoints
 {
     internal sealed record Review(Guid Revision,string? Name,bool Dismiss);
+    internal sealed record AliasInput(Guid Alias, Guid Target);
     internal static void Map(RouteGroupBuilder group)
     {
+        var aliases=group.MapGroup("/expense-discovery/{org:guid}/aliases");
+        aliases.AddEndpointFilter(async (context,next) =>
+            context.HttpContext.RequestServices.GetRequiredService<IConfiguration>()
+                .GetValue<bool>("AccountingAI:ExpenseDiscovery") ? await next(context) : Results.NotFound());
+        aliases.MapGet("",async (Guid org,TaxoraDb db,CancellationToken ct) =>
+            Results.Ok(new { types=await ExpenseAliases.Types(db,org,ct),links=await ExpenseAliases.Active(db,org,ct) }));
+        aliases.MapPost("",async (Guid org,AliasInput input,TaxoraDb db,HttpContext http,IAntiforgery csrf,CancellationToken ct) =>
+        {
+            if (!Guid.TryParse(http.User.FindFirstValue(ClaimTypes.NameIdentifier),out var actor) ||
+                !await csrf.IsRequestValidAsync(http)) return Results.BadRequest();
+            return await ExpenseAliases.Merge(db,org,input.Alias,input.Target,actor,ct)
+                ? Results.NoContent() : Results.Conflict();
+        });
+        aliases.MapDelete("/{link:guid}",async (Guid org,Guid link,TaxoraDb db,HttpContext http,IAntiforgery csrf,CancellationToken ct) =>
+        {
+            if (!Guid.TryParse(http.User.FindFirstValue(ClaimTypes.NameIdentifier),out var actor) ||
+                !await csrf.IsRequestValidAsync(http)) return Results.BadRequest();
+            return await ExpenseAliases.Undo(db,org,link,actor,ct)
+                ? Results.NoContent() : Results.Conflict();
+        });
         group.MapGet("/expense-discovery",async (TaxoraDb db,IConfiguration config,int? page,CancellationToken ct) =>
         {
             if (!config.GetValue<bool>("AccountingAI:ExpenseDiscovery")) return Results.NotFound();
@@ -40,7 +61,8 @@ internal static class ExpenseDiscoveryEndpoints
                         candidates=x.data.Decision.Candidates.Select(h=>new {h.Type.Name,h.Score,h.Source,h.Scope}) })
                 });
             }
-            return Results.Ok(new { groups, sharing=config.GetValue<bool>("AccountingAI:SharedExpensePatterns"),
+            return Results.Ok(new { groups, organizations=rows.Select(x=>new {id=x.doc.OrganizationId,name=x.organization}).Distinct(),
+                sharing=config.GetValue<bool>("AccountingAI:SharedExpensePatterns"),
                 compared=comparisons.Length,
                 retained=comparisons.Count(x=>x.Current != null && x.Current.Id==x.Decision.Candidates.FirstOrDefault()?.Type.Id),
                 hasNext=results.Count>100, total=rows.Count,

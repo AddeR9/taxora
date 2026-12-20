@@ -1,10 +1,11 @@
+import {ExpenseAliases} from './ExpenseAliases';
 import {SharedExpensePatterns} from './SharedExpensePatterns';
 import {useEffect,useState} from 'react';
 import {LocalExpenseType,type Discovery} from '@/features/documents/LocalExpenseType';
 
 type Item={id:string;revision:string;fileName:string;proposal:Discovery;model:string;version:string;
   candidates:{source:string;scope:string;name:string;score:number}[]};
-type Page={sharing:boolean;compared:number;retained:number;groups:{organization:string;count:number;items:Item[]}[];matched:number;reviewed:number;total:number;hasNext:boolean};
+type Page={organizations:{id:string;name:string}[];sharing:boolean;compared:number;retained:number;groups:{organization:string;count:number;items:Item[]}[];matched:number;reviewed:number;total:number;hasNext:boolean};
 export function ExpenseDiscoveryQueue(){
   const [page,setPage]=useState(1);
   const [version,refresh]=useState(0);
@@ -35,6 +36,7 @@ export function ExpenseDiscoveryQueue(){
   if(!data)return <p role="status">Hämtar kostnadstyper…</p>;
   return <section>
     {data.sharing&&<SharedExpensePatterns/>}
+    <ExpenseAliases organizations={data.organizations}/>
     <p>På sidan · {data.total} underlag · {data.matched} matchningsförslag · {data.reviewed} hanterade</p>
     {data.compared>0&&<p>Av {data.compared} granskade matchningar behölls {data.retained} föreslagna namn.</p>}
     {!data.groups.length&&<p>Inga öppna förslag på den här sidan.</p>}
