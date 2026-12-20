@@ -45,7 +45,8 @@ public sealed class AccountingAnalysisWorker(IServiceScopeFactory scopes, IAccou
             var bytes = await store.ReadAsync(doc.ObjectKey, timeout.Token);
             if (bytes.LongLength != doc.ByteLength || Convert.ToHexString(SHA256.HashData(bytes)) != doc.Sha256)
                 throw new InvalidDataException("Original integrity");
-            var observed = analyzer is AccountingAnalyzer production
+            var observed = scope.ServiceProvider.GetRequiredService<IConfiguration>().GetValue<bool>("AccountingAI:ExpenseDiscovery") &&
+                analyzer is AccountingAnalyzer production
                 ? await production.ObserveAsync(bytes,doc.ContentType,timeout.Token)
                 : (Result: await analyzer.ReadAsync(bytes,doc.ContentType,timeout.Token), Observation: (ExpenseObservation?)null);
             var result = observed.Result;
@@ -63,7 +64,7 @@ public sealed class AccountingAnalysisWorker(IServiceScopeFactory scopes, IAccou
             var vat = Valid(reading.Vat);
             if (gross is {} g && vat is {} v && (Math.Abs(v) > Math.Abs(g) || (v != 0 && Math.Sign(v) != Math.Sign(g)))) vat = null;
             if (observed.Observation is {} observation && !reading.IsTestDocument && period.HasValue &&
-                kind is ("receipt" or "invoice") && reading.ExpenseCategory == "unknown" && hints != null && ExpenseMemory.IsEligible(hints))
+                kind is ("receipt" or "invoice") && hints != null && ExpenseMemory.IsEligible(hints))
             {
                 try
                 {

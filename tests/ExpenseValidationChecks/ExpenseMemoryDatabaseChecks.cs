@@ -9,10 +9,14 @@ internal static class ExpenseMemoryDatabaseChecks
     // Stub only the external embedding service. Exercise the HTTP contract, EF, real[] and cosine path.
     private sealed class Embeddings : HttpMessageHandler, IHttpClientFactory
     {
+        public int Requests;
+        public string? Model;
         public HttpClient CreateClient(string name) => new(this,disposeHandler:false);
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct)
         {
             using var body=System.Text.Json.JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+            Requests++;
+            Model=body.RootElement.GetProperty("model").GetString();
             var text=body.RootElement.GetProperty("input").GetString();
             if (request.RequestUri?.AbsolutePath!="/v1/embeddings" ||
                 body.RootElement.EnumerateObject().Count()!=3) throw new Exception("unexpected embedding payload");
@@ -78,8 +82,43 @@ internal static class ExpenseMemoryDatabaseChecks
         config["AccountingAI:ApiKey"]="fixture";
         original=await Upload(org,"Inspektion av instrument");
         var learned=await Save(original.Revision,"Teknisk kontroll") ?? throw new Exception("no vector save");
+        // Create 501 newer, unrelated reviewed examples. Copy only this synthetic CI document.
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            WITH copies AS (
+                INSERT INTO "AccountingDocuments"
+                SELECT (jsonb_populate_record(NULL::"AccountingDocuments",to_jsonb(d) ||
+                    jsonb_build_object('Id',gen_random_uuid(),'Revision',gen_random_uuid(),
+                        'Sha256',md5(i::text),'ObjectKey','other/'||i))).*
+                FROM "AccountingDocuments" d CROSS JOIN generate_series(1,501) i WHERE d."Id"={original.Id}
+                RETURNING "Id","OrganizationId","Revision"
+            )
+            INSERT INTO "ExpenseTypeRevisions" ("OrganizationId","DocumentId","Revision","PreviousRevision",
+                "ActorId","ActorRole","TypeId","Definition","Description","Space","Vector")
+            SELECT c."OrganizationId",c."Id",c."Revision",gen_random_uuid(),{user},'owner',gen_random_uuid(),
+                r."Definition",'Däckbyte',r."Space",ARRAY[0,1]::real[] || array_fill(0::real,ARRAY[254])
+            FROM copies c CROSS JOIN "ExpenseTypeRevisions" r WHERE r."Revision"={learned.Revision}
+            """);
         var similar=await Upload(org,"Instrumentbesiktning");
         if (ExpenseMemory.Read(similar.PostingHintsJson)?.Decision.State!="matched") throw new Exception("vector retrieval failed");
+        await db.AccountingDocuments.Where(d=>d.OrganizationId==org && d.ObjectKey.StartsWith("other/"))
+            .ExecuteUpdateAsync(s=>s.SetProperty(d=>d.ExcludedAt,(DateTimeOffset?)DateTimeOffset.UtcNow));
+        var known=hint.Replace("\"unknown\"","\"vehicle_repair\"");
+        if(!ExpenseMemory.IsEligible(known) || ExpenseMemory.IsEligible(known.Replace("vehicle_repair","complex")))
+            throw new Exception("ordinary subtype gate");
+        var broad=await ExpenseMemory.Observe(db,similar,known,evidence with {
+            State="matched",Description="Instrumentbesiktning"},"fixture",services,default);
+        if(ExpenseMemory.Read(broad)?.Decision.State!="matched" || !broad.Contains("vehicle_repair"))
+            throw new Exception("known category obscured learned subtype");
+        var handler=(Embeddings)services.GetRequiredService<IHttpClientFactory>();
+        var requests=handler.Requests;
+        var sensitive=await Upload(org,"Kontroll 850101-1234");
+        if(handler.Requests!=requests || ExpenseMemory.Read(sensitive.PostingHintsJson)?.Observation.Description!=null)
+            throw new Exception("identifier sent to embedding service");
+        config["AccountingAI:ExpenseEmbeddingModel"]="alternate-fixture";
+        var isolated=await Upload(org,"Instrumentbesiktning");
+        if(handler.Model!="alternate-fixture" || ExpenseMemory.Read(isolated.PostingHintsJson)?.Decision.State!="new_category")
+            throw new Exception("model configuration or space isolation");
+        config["AccountingAI:ExpenseEmbeddingModel"]=null;
         if (ExpenseMemory.Read((await Upload(org,"Däckbyte")).PostingHintsJson)?.Decision.State!="new_category")
             throw new Exception("negative transfer");
         if (ExpenseMemory.Read((await Upload(other,"Instrumentbesiktning")).PostingHintsJson)?.Decision.Candidates.Length!=0)

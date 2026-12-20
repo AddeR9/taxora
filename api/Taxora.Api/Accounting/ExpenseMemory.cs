@@ -47,7 +47,8 @@ internal static class ExpenseMemory
         if (json == null) return false;
         using var root = JsonDocument.Parse(json);
         var hint=root.RootElement;
-        return hint.TryGetProperty("category",out var category) && category.GetString()=="unknown" &&
+        return hint.TryGetProperty("category",out var category) && ExpenseCategoryPolicy.IsManualCorrectionCategory(category.GetString()) &&
+            category.GetString() != "vehicle_lease" &&
             (!hint.TryGetProperty("loanIdentity",out var loan) || loan.ValueKind==JsonValueKind.Null);
     }
 
@@ -57,12 +58,19 @@ internal static class ExpenseMemory
         string? space = null;
         float[]? vector = null;
         var examples = new List<ExpenseExample>();
+        observation = observation with {
+            Description=ExpenseDiscovery.SafeText(observation.Description),
+            Evidence=ExpenseDiscovery.SafeText(observation.Evidence,180)
+        };
+        var precise=observation.State=="matched";
+        if (precise) observation=observation with { State="new_category" };
         if (observation is { State:"new_category", Description: {} text, Evidence:not null })
         {
             var config = services.GetRequiredService<IConfiguration>();
             if (config.GetValue<bool>("AccountingAI:ExpenseEmbeddings"))
             {
-                const string embeddingModel = "text-embedding-3-small";
+                var embeddingModel = config["AccountingAI:ExpenseEmbeddingModel"]?.Trim() is { Length: >0 } selected
+                    ? selected : "text-embedding-3-small";
                 try
                 {
                     using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -88,19 +96,33 @@ internal static class ExpenseMemory
             }
 
             // Select the latest event *before* excluding withdrawals. Never revive an older name.
+            // Rank all active examples first, then bound the response by distinct types.
+            // PostgreSQL real[] keeps this portable without requiring an extension on existing databases.
             var sources = await db.Database.SqlQuery<MemoryRow>($"""
-                SELECT latest."OrganizationId",latest."DocumentId",latest."Definition"::text AS "Definition",
-                       latest."Description",latest."Space",latest."Vector"
-                FROM (
+                WITH latest AS (
                     SELECT DISTINCT ON ("DocumentId") *
                     FROM "ExpenseTypeRevisions"
                     WHERE "OrganizationId"={doc.OrganizationId} AND "DocumentId"<>{doc.Id}
                     ORDER BY "DocumentId","Sequence" DESC
-                ) latest
-                JOIN "AccountingDocuments" d ON d."Id"=latest."DocumentId" AND d."OrganizationId"=latest."OrganizationId"
-                WHERE latest."TypeId" IS NOT NULL AND d."ExcludedAt" IS NULL AND d."Sha256"<>{doc.Sha256}
-                  AND d."PostingHintsJson"::text LIKE '%"expenseDiscovery"%'
-                ORDER BY (latest."Description"={text}) DESC, latest."Sequence" DESC LIMIT 500
+                ), ranked AS (
+                    SELECT r."OrganizationId",r."DocumentId",r."TypeId",r."Definition"::text AS "Definition",
+                           r."Description",r."Space",r."Vector",
+                           CASE WHEN lower(r."Description")=lower({text}) THEN 1.0
+                                WHEN r."Space"=CAST({space} AS text) AND r."Vector" IS NOT NULL THEN (
+                                    SELECT sum(x::double precision*y) /
+                                        nullif(sqrt(sum(x::double precision*x)*sum(y::double precision*y)),0)
+                                    FROM unnest(r."Vector",CAST({vector} AS real[])) AS pair(x,y)
+                                ) ELSE 0 END AS score
+                    FROM latest r JOIN "AccountingDocuments" d
+                      ON d."Id"=r."DocumentId" AND d."OrganizationId"=r."OrganizationId"
+                    WHERE r."TypeId" IS NOT NULL AND d."ExcludedAt" IS NULL AND d."Sha256"<>{doc.Sha256}
+                      AND d."PostingHintsJson"::jsonb -> 'expenseDiscovery' IS NOT NULL
+                ), best AS (
+                    SELECT DISTINCT ON ("TypeId") * FROM ranked WHERE score>0
+                    ORDER BY "TypeId",score DESC,"DocumentId"
+                )
+                SELECT "OrganizationId","DocumentId","Definition","Description","Space","Vector"
+                FROM best ORDER BY score DESC,"DocumentId" LIMIT 5
                 """).ToListAsync(ct);
             foreach (var source in sources)
                 if (JsonSerializer.Deserialize<LocalExpenseType>(source.Definition,Options) is {} type)
@@ -109,6 +131,8 @@ internal static class ExpenseMemory
         var decision = ExpenseDiscovery.Decide(doc.OrganizationId,doc.Id,observation,space,vector,examples);
         if (decision.State=="new_category" && services.GetRequiredService<IConfiguration>().GetValue<bool>("AccountingAI:SharedExpensePatterns"))
             decision = await SharedExpensePatterns.Fallback(db,decision,observation.Description!,ct);
+        // Do not open a review case for every precise ordinary purchase.
+        if (precise && decision.State is not ("matched" or "ambiguous")) return hint;
         return Write(hint,new(observation,model,space,vector,decision,[]));
     }
 
@@ -137,7 +161,7 @@ internal static class ExpenseMemory
     {
         var doc = await target.AsNoTracking().SingleOrDefaultAsync(ct);
         if (doc == null || Read(doc.PostingHintsJson) is not {} data ||
-            DocumentAssessment.ReadHint(doc) is not { Category:"unknown",IsTestDocument:false,Allocation:null,
+            !IsEligible(doc.PostingHintsJson) || DocumentAssessment.ReadHint(doc) is not { IsTestDocument:false,Allocation:null,
                 LeaseConfirmation:null,LoanConfirmation:null,LoanIdentity:null,OwnerCategoryCorrection:null }) return null;
         if (role == "admin" && data.History.Length != 0) return null;
         var next = data.Correct(doc.OrganizationId,actor,role,label,DateTimeOffset.UtcNow);

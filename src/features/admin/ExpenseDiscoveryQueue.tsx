@@ -9,12 +9,13 @@ export function ExpenseDiscoveryQueue(){
   const [page,setPage]=useState(1);
   const [version,refresh]=useState(0);
   const [data,setData]=useState<Page>();
+  const [disabled,setDisabled]=useState(false);
   const [failed,setFailed]=useState(false);
   useEffect(()=>{
     const controller=new AbortController();
     setData(undefined);setFailed(false);
     fetch('/api/admin/expense-discovery?page='+page,{signal:controller.signal,cache:'no-store'})
-      .then(r=>{if(!r.ok)throw Error();return r.json() as Promise<Page>;})
+      .then(r=>{if(r.status===404){if(!controller.signal.aborted)setDisabled(true);return;}if(!r.ok)throw Error();return r.json() as Promise<Page>;})
       .then(d=>{if(!controller.signal.aborted)setData(d);})
       .catch(()=>{if(!controller.signal.aborted)setFailed(true);});
     return ()=>controller.abort();
@@ -29,6 +30,7 @@ export function ExpenseDiscoveryQueue(){
     if(!res.ok)throw Error();
     refresh(v=>v+1);
   }
+  if(disabled)return <p>Upptäckt av nya kostnadstyper är avstängd.</p>;
   if(failed)return <p role="alert">Kunde inte hämta kostnadstyper.</p>;
   if(!data)return <p role="status">Hämtar kostnadstyper…</p>;
   return <section>

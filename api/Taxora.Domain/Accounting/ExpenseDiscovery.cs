@@ -22,6 +22,13 @@ public sealed record ExpenseDiscovery(ExpenseObservation Observation, string Mod
         return string.Join(" ", value.Split(' ', StringSplitOptions.RemoveEmptyEntries)).Normalize();
     }
 
+    // Conservative text boundary for discovery. Do not copy numbers, addresses or URLs into vectors.
+    // This cannot identify every personal name. Embeddings require an explicit deployment opt-in.
+    public static string? SafeText(string? value, int limit = 90) =>
+        Clean(value,limit) is { } s && s.Any(char.IsLetter) &&
+        s.All(c => char.IsLetter(c) || " -/&()".Contains(c)) &&
+        !s.Contains("//",StringComparison.Ordinal) ? s : null;
+
     public static string? Label(string? value) =>
         Clean(value, 64) is { Length: >= 3 } s && s.Any(char.IsLetter) &&
         s.All(x => char.IsLetter(x) || " -/&()".Contains(x)) ? s : null;

@@ -13,6 +13,7 @@ internal static class SharedExpenseEndpoints
     {
         var patterns=group.MapGroup("/expense-patterns");
         patterns.AddEndpointFilter(async (context,next) =>
+            context.HttpContext.RequestServices.GetRequiredService<IConfiguration>().GetValue<bool>("AccountingAI:ExpenseDiscovery") &&
             context.HttpContext.RequestServices.GetRequiredService<IConfiguration>()
                 .GetValue<bool>("AccountingAI:SharedExpensePatterns") ? await next(context) : Results.NotFound());
         patterns.MapGet("",async (TaxoraDb db,CancellationToken ct) =>

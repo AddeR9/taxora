@@ -441,6 +441,8 @@ public static class AccountingDocumentEndpoints
                 (!input.LocalOnly && !OwnerCategoryPolicy.IsSupported(input.Category))) return Results.BadRequest();
             if (input.LocalOnly)
             {
+                if (!http.RequestServices.GetRequiredService<IConfiguration>().GetValue<bool>("AccountingAI:ExpenseDiscovery"))
+                    return Results.NotFound();
                 var local = await ExpenseMemory.Save(db,ExpenseMemory.Editable(db).Where(d => d.Id == id &&
                     d.OrganizationId == owner.Value.Organization && d.Revision == input.Revision),
                     owner.Value.User,"owner",input.LocalName,ct);

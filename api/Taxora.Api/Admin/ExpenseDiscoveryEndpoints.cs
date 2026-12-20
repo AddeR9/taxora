@@ -14,6 +14,7 @@ internal static class ExpenseDiscoveryEndpoints
     {
         group.MapGet("/expense-discovery",async (TaxoraDb db,IConfiguration config,int? page,CancellationToken ct) =>
         {
+            if (!config.GetValue<bool>("AccountingAI:ExpenseDiscovery")) return Results.NotFound();
             var index = Math.Clamp(page ?? 1,1,10000);
             var results = await (from d in ExpenseMemory.Editable(db).AsNoTracking()
                 join o in db.Organizations on d.OrganizationId equals o.Id
@@ -52,6 +53,8 @@ internal static class ExpenseDiscoveryEndpoints
         {
             if (!Guid.TryParse(http.User.FindFirstValue(ClaimTypes.NameIdentifier),out var actor) ||
                 !await csrf.IsRequestValidAsync(http) || (!input.Dismiss && input.Name == null)) return Results.BadRequest();
+            if (!http.RequestServices.GetRequiredService<IConfiguration>().GetValue<bool>("AccountingAI:ExpenseDiscovery"))
+                return Results.NotFound();
             var doc=await ExpenseMemory.Save(db,ExpenseMemory.Editable(db).Where(d => d.Id==id && d.Revision==input.Revision),
                 actor,"admin",input.Dismiss ? null : input.Name,ct);
             return doc == null ? Results.Conflict() : Results.NoContent();
