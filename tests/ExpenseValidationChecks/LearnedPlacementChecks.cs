@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using Taxora.Api.Accounting;
 using Taxora.Domain.Accounting;
 
@@ -113,5 +114,82 @@ internal static class LearnedPlacementChecks
             Check(c.Decision is { State: PlacementState.NotProposed, Proposal: null } && c.Decision.Reasons.Contains(c.Reason),
                 c.Name + " => " + c.Reason);
         Console.WriteLine("Learned placement checks passed.");
+    }
+
+    // Real PostgreSQL: admin learning writes knowledge once, places only the source company's document,
+    // reuses identical knowledge, refuses a conflicting phrase and leaves nothing behind when blocked.
+    internal static async Task Database(Taxora.Api.Data.TaxoraDb db, Guid user, Guid org, Guid other)
+    {
+        static void Check(bool value, string name)
+        {
+            if (!value) throw new Exception("Learned placement database: " + name);
+        }
+        var json = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+        var today = new DateOnly(2026, 12, 20);
+        var at = new DateTimeOffset(2026, 12, 20, 12, 0, 0, TimeSpan.Zero);
+        async Task<Taxora.Api.Data.AccountingDocument> Upload(Guid tenant, decimal? vat = 25m, string category = "fuel")
+        {
+            var id = Guid.NewGuid();
+            var lines = InvoiceLineValidation.Assess([new InvoiceLineReading("Drivmedel", 125m, "expense")], 125m);
+            var doc = new Taxora.Api.Data.AccountingDocument {
+                Id = id, Revision = Guid.NewGuid(), OrganizationId = tenant, UploadedByUserId = user, Kind = "receipt",
+                FileName = "synthetic.pdf", ContentType = "application/pdf", ByteLength = 10, ObjectKey = "placement/" + id,
+                Sha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(id.ToByteArray())),
+                AnalysisState = "sorted", PostingHintState = "done", Status = "needs_review",
+                Supplier = "Example AB", Currency = "SEK", GrossAmount = 125m, VatAmount = vat,
+                DocumentDate = new DateOnly(2026, 12, 1), Period = new DateOnly(2026, 12, 1),
+                PostingHintsJson = System.Text.Json.JsonSerializer.Serialize(new PostingHint(category,
+                    ExpenseCategoryPolicy.SuggestedAccount(category), "Manuellt kontrollerad kostnadstyp", "card",
+                    "support-manual-v1", "receipt", false, lines), json)
+            };
+            db.AccountingDocuments.Add(doc);
+            await db.SaveChangesAsync();
+            return doc;
+        }
+        PlacementKnowledge Knowledge(string category = "fuel") => PlacementKnowledge.Create(Guid.NewGuid(), 1,
+            "Drivmedel diesel", "Diesel fixture", category, ExpenseCategoryPolicy.SuggestedAccount(category),
+            PlacementVat.Deductible, user, at)!;
+        async Task<LearnedPlacementStore.Learned> Learn(Taxora.Api.Data.AccountingDocument doc, PlacementKnowledge k)
+        {
+            await using var tx = await db.Database.BeginTransactionAsync();
+            var result = await LearnedPlacementStore.Learn(db, doc, k, user, at, today, default);
+            if (result.Outcome is LearnedPlacementStore.Outcome.Proposed or LearnedPlacementStore.Outcome.NeedsPaymentAnswer)
+                await tx.CommitAsync();
+            return result;
+        }
+        Task<int> Count(string sql) => db.Database.SqlQueryRaw<int>(sql).SingleAsync();
+        var phraseRows = """SELECT count(*)::int AS "Value" FROM "PlacementKnowledge" WHERE upper("Phrase")='DIESEL FIXTURE'""";
+
+        var first = await Upload(org);
+        var learned = await Learn(first, Knowledge());
+        Check(learned.Outcome == LearnedPlacementStore.Outcome.NeedsPaymentAnswer, "unknown company payment account asks the customer");
+        Check(await Count(phraseRows) == 1, "knowledge stored once");
+        Check(await Count($"""SELECT count(*)::int AS "Value" FROM "PlacementProposals" WHERE "DocumentId"='{first.Id}' AND "State"='needs_payment_answer' AND "Source"='admin' AND "OrganizationId"='{org}'""") == 1,
+            "proposal only for the source company");
+        Check(await Count($"""SELECT count(*)::int AS "Value" FROM "PlacementProposals" WHERE "OrganizationId"='{other}'""") == 0,
+            "no proposal for another company");
+
+        var second = await Upload(other);
+        var reused = await Learn(second, Knowledge());
+        Check(reused.Outcome == LearnedPlacementStore.Outcome.NeedsPaymentAnswer && reused.Knowledge!.Id == learned.Knowledge!.Id &&
+            await Count(phraseRows) == 1, "identical treatment reuses knowledge");
+        var conflict = await Learn(await Upload(org, category: "vehicle_repair"), Knowledge("vehicle_repair"));
+        Check(conflict.Outcome == LearnedPlacementStore.Outcome.PhraseConflict && await Count(phraseRows) == 1,
+            "same phrase can never place differently");
+
+        var blocked = await Upload(org, vat: null);
+        Check((await Learn(blocked, Knowledge() with { Phrase = "Blocked fixture" })) is
+            { Outcome: LearnedPlacementStore.Outcome.Blocked } b && b.Reasons!.Contains("vat_missing"), "missing VAT blocks");
+        Check(await Count("""SELECT count(*)::int AS "Value" FROM "PlacementKnowledge" WHERE "Phrase"='Blocked fixture'""") == 0 &&
+            await Count($"""SELECT count(*)::int AS "Value" FROM "PlacementProposals" WHERE "DocumentId"='{blocked.Id}'""") == 0,
+            "blocked learning leaves nothing behind");
+
+        await Learn(first, Knowledge());
+        Check(await Count($"""SELECT count(*)::int AS "Value" FROM "PlacementProposals" WHERE "DocumentId"='{first.Id}' AND "State" IN ('proposed','needs_payment_answer')""") == 1 &&
+            await Count($"""SELECT count(*)::int AS "Value" FROM "PlacementProposals" WHERE "DocumentId"='{first.Id}' AND "State"='superseded'""") == 1,
+            "relearning supersedes the open proposal");
+        Check(await db.AccountingDocuments.AsNoTracking().CountAsync(d => d.Id == first.Id && d.Status == "needs_review" &&
+            d.ReviewedAt == null && d.PostingJson == null) == 1, "a proposal never reviews or posts the document");
+        Console.WriteLine("Learned placement PostgreSQL checks passed.");
     }
 }

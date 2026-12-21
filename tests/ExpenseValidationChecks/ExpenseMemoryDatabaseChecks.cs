@@ -179,6 +179,7 @@ internal static class ExpenseMemoryDatabaseChecks
            !await ExpenseAliases.Undo(db,org,link.Id,user,default) || await State()!="ambiguous")
             throw new Exception("merge and undo");
         await AutoPostingShadowChecks.Database(db,user,org);
+        await LearnedPlacementChecks.Database(db,user,org,other);
         Console.WriteLine("Expense discovery PostgreSQL integration passed.");
     }
 }

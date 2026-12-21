@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using Taxora.Api.Accounting;
 using Taxora.Api.Data;
 using Taxora.Api.Notifications;
+using Taxora.Domain.Accounting;
 
 namespace Taxora.Api.Admin;
 
@@ -15,7 +16,9 @@ public static class AdminCorrections
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     public sealed record Input(Guid Revision, bool Confirmed, string? Kind, string? Supplier,
         DateOnly? DocumentDate, string? Month, string? Currency, decimal? GrossAmount, decimal? VatAmount,
-        string? Category, bool IsTestDocument, string? Reason);
+        string? Category, bool IsTestDocument, string? Reason, LearnInput? Learn = null);
+    // Optional: approve the placement for this company and learn the general treatment.
+    public sealed record LearnInput(string? Label, string? Phrase, string? Vat, string? PaymentEvidence, bool WholeAmount);
     public sealed class HistoryRow
     {
         public Guid Id { get; set; }
@@ -85,6 +88,21 @@ public static class AdminCorrections
             var vat = input.VatAmount!.Value;
             if (Math.Abs(vat) > Math.Abs(gross) || (vat != 0 && Math.Sign(vat) != Math.Sign(gross)))
                 return Results.BadRequest(new { message = "Momsbeloppet måste stämma med totalbeloppet." });
+            var learn = input.Learn;
+            PlacementKnowledge? knowledge = null;
+            if (learn is not null)
+            {
+                if (!config.GetValue<bool>(LearnedPlacementStore.Flag))
+                    return Results.BadRequest(new { message = "Inlärning är inte aktiverad." });
+                if (input.Kind is not ("receipt" or "invoice") || currency != "SEK" || gross <= 0 || input.IsTestDocument ||
+                    !learn.WholeAmount || learn.PaymentEvidence is not ("card" or "cash" or "bank_transfer"))
+                    return Results.BadRequest(new { message = "Bara kvitton och fakturor i SEK där hela beloppet avser kostnadstypen och betalsättet syns kan läras in." });
+                var treatment = learn.Vat switch { "deductible" => PlacementVat.Deductible, "not_deductible" => PlacementVat.NotDeductible, _ => (PlacementVat)0 };
+                knowledge = PlacementKnowledge.Create(Guid.NewGuid(), 1, learn.Label, learn.Phrase, input.Category,
+                    ExpenseCategoryPolicy.SuggestedAccount(input.Category), treatment, actor, DateTimeOffset.UtcNow);
+                if (knowledge is null)
+                    return Results.BadRequest(new { message = "Benämning och sökfras får bara innehålla bokstäver, utan namn, nummer eller adresser. Kostnadstypen måste ha ett konto, och försäkring, fordonsskatt och trängselskatt har ingen avdragsgill moms." });
+            }
             var target = AdminEndpoints.Exceptions(db).Where(d => d.Id == id && d.Revision == input.Revision);
             var doc = await target.SingleOrDefaultAsync(ct);
             if (doc is null) return Results.Conflict(new { message = "Ärendet har ändrats eller är inte längre öppet. Uppdatera kön." });
@@ -118,9 +136,13 @@ public static class AdminCorrections
             var now = DateTimeOffset.UtcNow;
             var category = input.Category!;
             var test = input.IsTestDocument || PreviousTestFlag(doc.PostingHintsJson);
+            if (test && knowledge is not null) return Results.BadRequest(new { message = "Testunderlag kan inte läras in." });
             var account = !test && currency == "SEK" && gross > 0 && input.Kind is ("receipt" or "invoice") ? ExpenseCategoryPolicy.SuggestedAccount(category) : null;
+            // When learning, the admin attests payment method and that the whole amount is this one type.
             var hint = JsonSerializer.Serialize(new PostingHint(category, account, "Manuellt kontrollerad kostnadstyp",
-                "unknown", "support-manual-v1", input.Kind, test), JsonOptions);
+                knowledge is null ? "unknown" : learn!.PaymentEvidence!, "support-manual-v1", input.Kind, test,
+                knowledge is null ? null : InvoiceLineValidation.Assess([new InvoiceLineReading(knowledge.Label, gross, "expense")], gross)),
+                JsonOptions);
             var before = JsonSerializer.Serialize(new { doc.Revision, doc.Kind, doc.Period, doc.DocumentDate,
                 doc.Supplier, doc.Currency, doc.GrossAmount, doc.VatAmount, doc.AnalysisState, doc.PostingHintState,
                 doc.PostingHintsJson, doc.AnalysisModel }, JsonOptions);
@@ -144,6 +166,16 @@ public static class AdminCorrections
                 INSERT INTO "AdminDocumentCorrections" ("Id","DocumentId","ActorId","CreatedAt","PreviousRevision","NextRevision","BeforeJson","AfterJson","Reason")
                 VALUES ({Guid.NewGuid()},{id},{actor},{now},{input.Revision},{next},{before},{after},{note})
                 """, ct);
+            LearnedPlacementStore.Learned? learned = null;
+            if (knowledge is not null)
+            {
+                var updated = await db.AccountingDocuments.AsNoTracking().SingleAsync(d => d.Id == id, ct);
+                learned = await LearnedPlacementStore.Learn(db, updated, knowledge, actor, now, today, ct);
+                if (learned.Outcome == LearnedPlacementStore.Outcome.PhraseConflict)
+                    return Results.Conflict(new { message = $"Sökfrasen används redan för \"{learned.Knowledge!.Label}\" med en annan placering. Välj en annan sökfras." });
+                if (learned.Outcome == LearnedPlacementStore.Outcome.Blocked)
+                    return Results.BadRequest(new { message = "Underlaget kan inte placeras: " + string.Join(", ", learned.Reasons ?? []) });
+            }
             if(!test && input.Kind is ("receipt" or "invoice") && category!="unknown" &&
                 await db.OrganizationMembers.AnyAsync(m=>m.OrganizationId==doc.OrganizationId&&m.UserId==doc.UploadedByUserId,ct))
             {
@@ -157,7 +189,10 @@ public static class AdminCorrections
                 }
             }
             await tx.CommitAsync(ct);
-            loggerFactory.CreateLogger("Taxora.Admin.Corrections").LogInformation("Admin corrected document: actor={ActorId}, document={DocumentId}", actor, id);
+            loggerFactory.CreateLogger("Taxora.Admin.Corrections").LogInformation("Admin corrected document: actor={ActorId}, document={DocumentId}, learned={Learned}", actor, id, learned?.Knowledge?.Id);
+            if (learned is not null)
+                return Results.Ok(new { message = $"Underlaget är placerat hos kunden och Taxora har lärt sig \"{learned.Knowledge!.Label}\"." +
+                    (learned.Outcome == LearnedPlacementStore.Outcome.NeedsPaymentAnswer ? " Kunden får svara på hur det betalades." : "") });
             return Results.Ok(new { message = "Underlaget är korrigerat. Ordinarie granskning och kontering återstår." });
         });
     }

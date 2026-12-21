@@ -49,6 +49,7 @@ internal static class PersistenceArchitectureChecks
         Check(ids.Contains("20261213210000_TaxiJournalReversal",StringComparer.Ordinal), "taxi reversal migration discovered");
         Check(ids.Contains("20261213220000_TaxiJournalReplacement",StringComparer.Ordinal), "taxi replacement migration discovered");
         Check(ids.Contains("20261214150000_BankFormatIntake",StringComparer.Ordinal),"bank intake migration discovered");
+        Check(ids.Contains("20261221100000_LearnedPlacement",StringComparer.Ordinal),"learned placement migration discovered");
         Check(!db.Database.HasPendingModelChanges(),
             "configuration extraction preserves the existing EF model snapshot");
 

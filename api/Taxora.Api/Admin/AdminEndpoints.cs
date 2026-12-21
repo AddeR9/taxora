@@ -97,7 +97,7 @@ public static class AdminEndpoints
                     d.AnalysisState, d.PostingHintState }).Skip((index - 1) * 50).Take(50).ToListAsync(ct);
             return Results.Ok(new { items, total, page = index });
         });
-        group.MapGet("/exceptions/{id:guid}", async (Guid id, TaxoraDb db, CancellationToken ct) =>
+        group.MapGet("/exceptions/{id:guid}", async (Guid id, TaxoraDb db, IConfiguration config, CancellationToken ct) =>
         {
             var detail = await (from d in Exceptions(db)
                 join o in db.Organizations.AsNoTracking() on d.OrganizationId equals o.Id
@@ -108,7 +108,8 @@ public static class AdminEndpoints
             return detail is null ? Results.NotFound() : Results.Ok(new {
                 detail.Id,detail.organization,detail.FileName,detail.ContentType,detail.Kind,detail.Period,detail.Status,
                 detail.DocumentDate,detail.Supplier,detail.Currency,detail.GrossAmount,detail.VatAmount,detail.AnalysisState,
-                detail.PostingHintState,detail.PostingHintsJson,detail.Revision,categoryLabels=ExpenseCategoryPolicy.ManualLabels
+                detail.PostingHintState,detail.PostingHintsJson,detail.Revision,categoryLabels=ExpenseCategoryPolicy.ManualLabels,
+                learnEnabled=config.GetValue<bool>(LearnedPlacementStore.Flag)
             });
         });
         group.MapGet("/exceptions/{id:guid}/original", async (Guid id, HttpContext http, TaxoraDb db,
