@@ -8,3 +8,4 @@
 .support-receipt strong{text-align:center}.support-receipt small,.support-receipt time{font-size:12px;text-align:center}.support-receipt p,.support-receipt dl{margin:3px 0}.support-receipt hr{width:100%;border:0;border-top:1px dashed #aebac7}.support-receipt dd{margin:2px 0 6px}.support-receipt dt{font-size:12px;color:#52677b}
 
 .support-actions fieldset{display:grid;gap:12px;border:0;padding:0;margin:0;min-width:0}.support-actions .support-check{display:flex;align-items:flex-start;gap:8px}.support-actions .support-check input{width:auto;margin-top:3px}.support-workbench details{margin-top:8px}.support-workbench summary{cursor:pointer}.support-workbench .agency-original-preview{min-width:0}
+.support-actions fieldset.support-learn{border:1px solid #aebac7;border-radius:5px;padding:12px;background:#f5f6f7}.support-learn legend{font-weight:600;padding:0 4px}

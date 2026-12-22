@@ -45,14 +45,19 @@ public static class DocumentAssessment
     public static DocumentDateView DescribeDates(AccountingDocument d) =>
         DocumentDatePolicy.Describe(d.Kind, d.DocumentDate, d.Period, ReadHint(d)?.InvoiceDates);
 
-    public static DocumentAssessmentResult Evaluate(AccountingDocument d)
+    public static DocumentAssessmentResult Evaluate(AccountingDocument d) =>
+        DocumentAssessmentPolicy.Evaluate(Input(d), Today());
+
+    public static DocumentAssessmentInput Input(AccountingDocument d)
     {
         var h = ReadHint(d, out var invalid);
         DocumentHintFacts? facts = h is null ? null :
             new(h.Category, h.ExpenseAccount, h.DocumentKind, h.IsTestDocument, h.InvoiceLines, h.Allocation is not null);
-        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow, "Europe/Stockholm").DateTime);
-        return DocumentAssessmentPolicy.Evaluate(new(d.Kind, d.Status, d.AnalysisState, d.PostingHintState,
+        return new(d.Kind, d.Status, d.AnalysisState, d.PostingHintState,
             d.IncomeStatementJson is not null, d.PostingJson is not null, d.Period is not null,
-            d.DocumentDate, d.Supplier, d.Currency, d.GrossAmount, d.VatAmount, facts, invalid), today);
+            d.DocumentDate, d.Supplier, d.Currency, d.GrossAmount, d.VatAmount, facts, invalid);
     }
+
+    public static DateOnly Today() =>
+        DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTimeOffset.UtcNow, "Europe/Stockholm").DateTime);
 }
