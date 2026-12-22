@@ -23,19 +23,21 @@ public static class AdminDocumentDiagnostics
         h?.Allocation is null && h?.LoanConfirmation is null && h?.LeaseConfirmation is null && h?.IsTestDocument != true &&
         (d.PostingHintsJson == null || h != null) &&
         d.ContentType is ("application/pdf" or "image/jpeg" or "image/png" or "image/webp");
-    private static string Route(AccountingDocument d, PostingHint? h, string[] issues) =>
-        CanCorrect(d,h)?"admin_action":AdminWorkRouting.Classify(d.Status,d.PostingJson != null,d.AnalysisState,d.PostingHintState,
+    private static string Route(AccountingDocument d, PostingHint? h, string[] issues, bool unplaced = false) =>
+        CanCorrect(d,h,unplaced)?"admin_action":AdminWorkRouting.Classify(d.Status,d.PostingJson != null,d.AnalysisState,d.PostingHintState,
             d.Kind is ("invoice" or "receipt") && d.IncomeStatementJson == null && d.AnalysisState is not ("manual_akarnet" or "income_review"),
             h?.IsTestDocument == true,issues);
 
     private sealed record ProblemGroup(string Key,string Supplier,string Kind,string Issue,int Count);
     private static string GroupKey(WorkItem item) => AdminWorkRouting.ProblemKey(item.Supplier,item.Kind,item.PrimaryIssue);
-    internal static bool CanCorrect(AccountingDocument d, PostingHint? h) =>
+    // "unplaced": learned placement tried this exact revision and made no proposal.
+    internal static bool CanCorrect(AccountingDocument d, PostingHint? h, bool unplaced = false) =>
         d.ExcludedAt==null && d.Status == "needs_review" && d.PostingJson == null && d.IncomeStatementJson == null &&
         d.AnalysisState is not ("manual_akarnet" or "income_review" or "queued" or "processing") &&
         d.PostingHintState is not ("queued" or "processing") &&
         (d.AnalysisState == "failed" || d.PostingHintState == "failed" ||
-         (d.Kind=="other" && d.AnalysisState=="sorted" && d.Period==null && (d.Supplier==null||d.GrossAmount==null))) &&
+         (d.Kind=="other" && d.AnalysisState=="sorted" && d.Period==null && (d.Supplier==null||d.GrossAmount==null)) ||
+         (unplaced && d.Kind is ("receipt" or "invoice") && d.AnalysisState=="sorted" && d.PostingHintState=="done")) &&
         h?.Allocation is null && h?.LoanConfirmation is null && h?.LeaseConfirmation is null && h?.IsTestDocument!=true &&
         (d.PostingHintsJson == null || h != null) && !ProtectedHint(d.PostingHintsJson) &&
         d.ContentType is ("application/pdf" or "image/jpeg" or "image/png" or "image/webp");
@@ -56,18 +58,23 @@ public static class AdminDocumentDiagnostics
     private sealed record WorkItem(Guid Id,string Organization,string FileName,string? Supplier,
         string Kind,string Status,DateOnly? Period,DateTimeOffset CreatedAt,string AnalysisState,
         string? PostingHintState,string[] Issues,string Work,string PrimaryIssue);
-    private static WorkItem Item(AccountingDocument d,string organization)
+    private static WorkItem Item(AccountingDocument d,string organization,Dictionary<Guid,LearnedPlacementStore.Attempt>? unplaced=null)
     {
         var hint=Hint(d);var issues=DocumentAssessment.Evaluate(d).ReviewIssues.ToArray();
+        var notPlaced=IsUnplaced(d,unplaced);
+        if(notPlaced && !issues.Contains("not_placed"))issues=[..issues,"not_placed"];
         return new(d.Id,organization,d.FileName,d.Supplier,d.Kind,d.Status,d.Period,d.CreatedAt,
-            d.AnalysisState,d.PostingHintState,issues,Route(d,hint,issues),AdminWorkRouting.PrimaryIssue(issues));
+            d.AnalysisState,d.PostingHintState,issues,Route(d,hint,issues,notPlaced),AdminWorkRouting.PrimaryIssue(issues));
     }
+    private static bool IsUnplaced(AccountingDocument d,Dictionary<Guid,LearnedPlacementStore.Attempt>? unplaced) =>
+        unplaced is not null && unplaced.TryGetValue(d.Id,out var attempt) && attempt.Revision==d.Revision;
 
-    internal static async Task<object> Overview(TaxoraDb db,CancellationToken ct)
+    internal static async Task<object> Overview(TaxoraDb db,bool placement,CancellationToken ct)
     {
         var organizations=await db.Organizations.CountAsync(ct);
         var agencies=await db.AccountingAgencies.CountAsync(ct);
-        var failedDocuments=await AdminEndpoints.Exceptions(db).CountAsync(ct);
+        var failedDocuments=await AdminEndpoints.Exceptions(db,placement).CountAsync(ct);
+        var unplaced=placement?await LearnedPlacementStore.Unplaced(db,ct):null;
         int documents=0,interpreted=0,analysisFailed=0,adminAction=0,ownerAction=0,specialReview=0,processing=0;
         var attention=new List<WorkItem>();
         // Stream once for exact counts without retaining every document in memory.
@@ -78,7 +85,7 @@ public static class AdminDocumentDiagnostics
             var d=row.doc;documents++;
             if(d.AnalysisState=="failed")analysisFailed++;
             else if(d.AnalysisModel != null && d.AnalysisState is ("sorted" or "review"))interpreted++;
-            var item=Item(d,row.organization);
+            var item=Item(d,row.organization,unplaced);
             switch(item.Work)
             {
                 case "admin_action": adminAction++;if(attention.Count<5)attention.Add(item);break;
@@ -95,7 +102,7 @@ public static class AdminDocumentDiagnostics
 
     public static void Map(RouteGroupBuilder group)
     {
-        group.MapGet("/documents", async (TaxoraDb db, string? q, int? page, string? state, string? problem, CancellationToken ct) =>
+        group.MapGet("/documents", async (TaxoraDb db, IConfiguration config, string? q, int? page, string? state, string? problem, CancellationToken ct) =>
         {
             var term = (q ?? "").Trim().ToLowerInvariant();
             if (term.Length > 100 || state is not (null or "" or "all" or "needs_review" or "reviewed" or "failed" or "processing" or "admin_action" or "owner_action" or "special_review")) return Results.BadRequest();
@@ -109,6 +116,7 @@ public static class AdminDocumentDiagnostics
                 (d.Supplier != null && d.Supplier.ToLower().Contains(term)) ||
                 db.Organizations.Any(o=>o.Id == d.OrganizationId && o.DisplayName.ToLower().Contains(term)));
             var index = Math.Clamp(page ?? 1,1,100000);
+            var unplaced = AdminEndpoints.PlacementEnabled(config) ? await LearnedPlacementStore.Unplaced(db,ct) : null;
             var rows = from d in query join o in db.Organizations.AsNoTracking() on d.OrganizationId equals o.Id
                 orderby d.CreatedAt descending,d.Id select new { doc=d, organization=o.DisplayName };
             if(state is "admin_action" or "owner_action" or "special_review")
@@ -117,7 +125,7 @@ public static class AdminDocumentDiagnostics
                 var groups = new Dictionary<string,ProblemGroup>(StringComparer.Ordinal);
                 await foreach(var row in rows.AsAsyncEnumerable().WithCancellation(ct))
                 {
-                    var item=Item(row.doc,row.organization);
+                    var item=Item(row.doc,row.organization,unplaced);
                     if(item.Work!=state)continue;
                     if(state=="admin_action")
                     {
@@ -134,22 +142,25 @@ public static class AdminDocumentDiagnostics
             }
             var total=await query.CountAsync(ct);
             var selected=await rows.Skip((index-1)*50).Take(50).ToListAsync(ct);
-            return Results.Ok(new {items=selected.Select(r=>Item(r.doc,r.organization)),total,page=index});
+            return Results.Ok(new {items=selected.Select(r=>Item(r.doc,r.organization,unplaced)),total,page=index});
         });
-        group.MapGet("/documents/{id:guid}", async (Guid id,TaxoraDb db,IAccountingAnalyzer analyzer,CancellationToken ct) =>
+        group.MapGet("/documents/{id:guid}", async (Guid id,TaxoraDb db,IAccountingAnalyzer analyzer,IConfiguration config,CancellationToken ct) =>
         {
             var row = await (from document in Active(db) join o in db.Organizations.AsNoTracking() on document.OrganizationId equals o.Id
                 where document.Id == id select new { doc=document,organization=o.DisplayName }).SingleOrDefaultAsync(ct);
             if (row is null) return Results.NotFound();
             var d = row.doc; var h = Hint(d);
             var assessment = DocumentAssessment.Evaluate(d);
+            var attempt = AdminEndpoints.PlacementEnabled(config) ? await LearnedPlacementStore.AttemptFor(db,d.Id,d.Revision,ct) : null;
+            var unplaced = attempt is not null;
             var issues = assessment.ReviewIssues.ToArray();
+            if (unplaced) issues = [..issues,"not_placed"];
             var portalAssessment = DocumentReadModel.Describe(d);
             return Results.Ok(new { d.Id,row.organization,d.FileName,d.ContentType,d.Kind,d.Status,d.Period,d.DocumentDate,
                 d.Supplier,d.Currency,d.GrossAmount,d.VatAmount,d.AnalysisState,d.PostingHintState,d.AnalysisModel,
                 d.AIInputTokens,d.AIOutputTokens,d.HintInputTokens,d.HintOutputTokens,d.Revision,
-                hasPosting=assessment.HasPosting, hint=h, issues, work=Route(d,h,issues), assessment, dates=portalAssessment.Dates, supplierIdentity=portalAssessment.SupplierIdentity, portalAssessment,
-                canRetry=analyzer.Enabled && CanRetry(d,h), canCorrect=CanCorrect(d,h),
+                hasPosting=assessment.HasPosting, hint=h, issues, work=Route(d,h,issues,unplaced), assessment, dates=portalAssessment.Dates, supplierIdentity=portalAssessment.SupplierIdentity, portalAssessment,
+                canRetry=analyzer.Enabled && CanRetry(d,h), canCorrect=CanCorrect(d,h,unplaced), placementReasons=attempt?.Reasons,
                 primaryIssue=AdminWorkRouting.PrimaryIssue(issues),
                 canPreview=d.ContentType is ("application/pdf" or "image/jpeg" or "image/png" or "image/webp") });
         });

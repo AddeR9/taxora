@@ -93,6 +93,24 @@ public sealed class AccountingAnalysisWorker(IServiceScopeFactory scopes, IAccou
                     logger.LogWarning("Auto-posting shadow unavailable: {ErrorType}", ex.GetType().Name);
                 }
             }
+            // A proposal only suggests. Without an observation there is nothing to match, so the document is left as before.
+            if (scope.ServiceProvider.GetRequiredService<IConfiguration>().GetValue<bool>(LearnedPlacementStore.Flag) &&
+                observed.Observation is { } seen && kind is ("receipt" or "invoice"))
+            {
+                try
+                {
+                    var description = ExpenseDiscovery.SafeText(seen.Description);
+                    var memory = ExpenseMemory.Read(hints);
+                    await LearnedPlacementStore.Propose(db, doc.Id, description, async token =>
+                        memory is { Vector: { } v, Space: { } s } ? (s, v) :
+                            await ExpenseMemory.Embed(description!, scope.ServiceProvider, token), timeout.Token);
+                }
+                // Never let placement, including its timeout, turn a completed analysis into a failure.
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                {
+                    logger.LogWarning("Learned placement unavailable: {ErrorType}", ex.GetType().Name);
+                }
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex)
