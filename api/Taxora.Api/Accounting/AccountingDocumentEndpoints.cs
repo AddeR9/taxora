@@ -52,7 +52,7 @@ public static class AccountingDocumentEndpoints
 
     private const int MaxBytes = 25 * 1024 * 1024;
 
-    private static async Task<(Guid User, Guid Organization)?> Owner(HttpContext http, TaxoraDb db, CancellationToken ct)
+    internal static async Task<(Guid User, Guid Organization)?> Owner(HttpContext http, TaxoraDb db, CancellationToken ct)
     {
         if (!Guid.TryParse(http.User.FindFirstValue(ClaimTypes.NameIdentifier), out var user)) return null;
         var memberships = await db.OrganizationMembers.AsNoTracking().Where(x => x.UserId == user).Take(2).ToListAsync(ct);
@@ -116,18 +116,25 @@ public static class AccountingDocumentEndpoints
         return LoanRegistrationRules.Match(proposal,candidates);
     }
 
-    private static object Dto(AccountingDocument d,bool reviewEnabled=false)
+    private static object Dto(AccountingDocument d,bool reviewEnabled=false,LearnedPlacementStore.OpenProposal? placement=null,
+        bool unplaced=false,bool agencyDecides=false)
     {
         var assessment = DocumentAssessment.Evaluate(d);
         var allocation = AllocationView(d);
         var financing = FinancingView(d);
         var lease = LeaseView(d);
         var portalAssessment = Describe(d,assessment,CostAssessment(d,assessment,allocation,financing,lease));
+        // Only a proposal made for the current revision is shown; a changed document is not silently approved.
+        var current = placement is not null && placement.DocumentRevision == d.Revision ? placement : null;
         return new
         {
             d.Id, d.FileName, d.ContentType, d.ByteLength, d.Kind, d.Period, d.Status, d.CreatedAt,
             d.AnalysisState, d.DocumentDate, d.Supplier, d.Currency, d.GrossAmount, d.VatAmount, d.ReviewedAt,
-            adminReviewPending=reviewEnabled&&AdminDocumentDiagnostics.CanCorrect(d,DocumentAssessment.ReadHint(d)),
+            adminReviewPending=(reviewEnabled||unplaced)&&AdminDocumentDiagnostics.CanCorrect(d,DocumentAssessment.ReadHint(d),unplaced),
+            placement = current is null ? null : new { id = current.Id, state = current.State, label = current.Label,
+                category = current.Category, deductibleVat = current.DeductibleVat,
+                paymentEvidence = DocumentAssessment.ReadHint(d)?.PaymentEvidence,
+                checkedByTaxora = current.Source == "admin", canDecide = !agencyDecides },
             d.IncomeStatementJson, isExpenseCandidate = assessment.LegacyExpenseCandidate,
             expenseValidation = assessment.Validation, expenseAccountHint = assessment.AccountHint,
             expenseGuidance = assessment.Guidance, d.Revision, hasPosting = assessment.HasPosting,
@@ -153,7 +160,7 @@ public static class AccountingDocumentEndpoints
     {
         var api = app.MapGroup("/api/accounting-documents").RequireAuthorization();
 
-        api.MapGet("", async (int? page, HttpContext http, TaxoraDb db, CancellationToken ct) =>
+        api.MapGet("", async (int? page, HttpContext http, TaxoraDb db, IConfiguration config, CancellationToken ct) =>
         {
             if (page is < 0 or > 10000) return Results.BadRequest();
             var owner = await Owner(http, db, ct);
@@ -162,7 +169,12 @@ public static class AccountingDocumentEndpoints
             var docs = await db.AccountingDocuments.AsNoTracking()
                 .Where(d => d.OrganizationId == owner.Value.Organization && d.ExcludedAt == null)
                 .OrderByDescending(d => d.CreatedAt).ThenBy(d => d.Id).Skip((page ?? 0) * 200).Take(200).ToListAsync(ct);
-            return Results.Ok(docs.Select(d=>Dto(d,BankIntakeEndpoints.Enabled(http))));
+            var placement = config.GetValue<bool>(LearnedPlacementStore.Flag);
+            var open = placement ? await LearnedPlacementStore.Open(db, owner.Value.Organization, ct) : new();
+            var unplaced = placement ? await LearnedPlacementStore.Unplaced(db, ct, owner.Value.Organization) : new();
+            var agency = placement && await LearnedPlacementStore.HasAgency(db, owner.Value.Organization, ct);
+            return Results.Ok(docs.Select(d=>Dto(d,BankIntakeEndpoints.Enabled(http),open.GetValueOrDefault(d.Id),
+                unplaced.TryGetValue(d.Id,out var attempt)&&attempt.Revision==d.Revision,agency)));
         });
 
         api.MapGet("/{id:guid}/payment-details", async (Guid id, Guid revision, HttpContext http, TaxoraDb db, IConfiguration config, CancellationToken ct) =>

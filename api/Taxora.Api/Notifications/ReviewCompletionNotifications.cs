@@ -10,7 +10,7 @@ namespace Taxora.Api.Notifications;
 // notice and optional push claim are persisted with that resolution.
 public static class ReviewCompletionNotifications
 {
-    public static async Task AddAsync(TaxoraDb db,Guid org,Guid user,string message,CancellationToken ct)
+    public static async Task AddAsync(TaxoraDb db,Guid org,Guid user,string message,CancellationToken ct,string kind="review_complete")
     {
         if(db.Database.CurrentTransaction is null)throw new InvalidOperationException("Review notice requires the resolution transaction.");
         if(!await db.OrganizationMembers.AnyAsync(m=>m.OrganizationId==org&&m.UserId==user,ct))return;
@@ -18,8 +18,8 @@ public static class ReviewCompletionNotifications
         db.ReportNotices.Add(notice);
         await db.SaveChangesAsync(ct);
         await db.Database.ExecuteSqlInterpolatedAsync($"""
-            INSERT INTO "ReviewCompletionPush" ("NoticeId","OrganizationId","UserId","CreatedAt")
-            VALUES ({notice.Id},{org},{user},{notice.CreatedAt})
+            INSERT INTO "ReviewCompletionPush" ("NoticeId","OrganizationId","UserId","CreatedAt","Kind")
+            VALUES ({notice.Id},{org},{user},{notice.CreatedAt},{kind})
             """,ct);
     }
 }
@@ -34,6 +34,7 @@ public sealed class ReviewCompletionPushWorker(IServiceScopeFactory scopes,IConf
         public Guid NoticeId {get;set;}
         public Guid OrganizationId {get;set;}
         public Guid UserId {get;set;}
+        public string Kind {get;set;}="review_complete";
     }
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -41,7 +42,7 @@ public sealed class ReviewCompletionPushWorker(IServiceScopeFactory scopes,IConf
         using var timer=new PeriodicTimer(TimeSpan.FromSeconds(60));
         do
         {
-            if(!config.GetValue<bool>("BankIntake:Enabled")||!PushEndpoints.Enabled(config))continue;
+            if(!(config.GetValue<bool>("BankIntake:Enabled")||config.GetValue<bool>("AccountingAI:LearnedPlacement"))||!PushEndpoints.Enabled(config))continue;
             try
             {
                 await using var scope=scopes.CreateAsyncScope();
@@ -52,7 +53,7 @@ public sealed class ReviewCompletionPushWorker(IServiceScopeFactory scopes,IConf
                     UPDATE "ReviewCompletionPush" SET "HandledAt"={now} WHERE "HandledAt" IS NULL AND "CreatedAt"<{recent}
                     """,stoppingToken);
                 var rows=await db.Database.SqlQuery<Pending>($"""
-                    SELECT "NoticeId","OrganizationId","UserId" FROM "ReviewCompletionPush"
+                    SELECT "NoticeId","OrganizationId","UserId","Kind" FROM "ReviewCompletionPush"
                     WHERE "HandledAt" IS NULL AND "CreatedAt">={recent} ORDER BY "CreatedAt" LIMIT 50
                     """).ToListAsync(stoppingToken);
                 using var http=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(10)};
@@ -68,7 +69,7 @@ public sealed class ReviewCompletionPushWorker(IServiceScopeFactory scopes,IConf
                         &&await db.OrganizationMembers.AnyAsync(m=>m.OrganizationId==row.OrganizationId&&m.UserId==row.UserId,stoppingToken);
                     if(!await Visible())continue;
                     var devices=await db.DevicePushSubscriptions.AsNoTracking().Where(d=>d.UserId==row.UserId).Take(10).ToListAsync(stoppingToken);
-                    var payload=JsonSerializer.Serialize(new{type="review_complete",noticeId=row.NoticeId});
+                    var payload=JsonSerializer.Serialize(new{type=row.Kind=="placement_ready"?"placement_ready":"review_complete",noticeId=row.NoticeId});
                     foreach(var d in devices)
                     {
                         if(!PushEndpoints.ValidEndpoint(d.Endpoint))continue;

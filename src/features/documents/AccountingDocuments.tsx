@@ -12,6 +12,7 @@ import { LoanFinancingCard } from '@/features/documents/LoanFinancingCard';
 import { ExpensePreviewCard } from '@/features/documents/ExpensePreviewCard';
 import { CategoryOverrideEditor } from '@/features/documents/CategoryOverrideEditor';
 import { PaymentDetailsPanel } from '@/features/documents/PaymentDetailsPanel';
+import { PlacementReview } from '@/features/documents/PlacementReview';
 import type { LineAllocation, SavedAllocation, FinancingView, LeaseView } from '@/features/documents/accountingDocumentsApi';
 import { ReportActionsMenu } from '@/shared/ui/ReportActionsMenu';
 import { getUploadFeedback } from '@/features/documents/uploadFeedback';
@@ -141,9 +142,9 @@ function ManualReportRow({ doc, busy, onRemove }: { doc: DraftDocument; busy: bo
   </div>;
 }
 
-export function MonthlyDocuments({ documents, summary, months, onUpdate, onRemove, busy, onAllocate, onConfirmLoan, onConfirmLease, onCorrectCategory, bankMonth, bankRefresh, onBankChanged, paymentRefresh, onPaymentChanged }: {
+export function MonthlyDocuments({ documents, summary, months, onUpdate, onRemove, busy, onAllocate, onConfirmLoan, onConfirmLease, onCorrectCategory, bankMonth, bankRefresh, onBankChanged, paymentRefresh, onPaymentChanged, onPlacementChanged }: {
   documents: DraftDocument[]; summary: MonthlyCostSummary | null; months: string[]; busy: boolean;
-  paymentRefresh?:number; onPaymentChanged?:()=>void;
+  paymentRefresh?:number; onPaymentChanged?:()=>void; onPlacementChanged?:()=>void;
   onUpdate: (id: string, changes: Partial<Pick<DraftDocument, 'month' | 'kind'>>) => void;
   onRemove: (id: string) => void;
   onAllocate: (id: string, revision: string, choices: LineAllocation[]) => Promise<{revision: string; allocation: SavedAllocation}>;
@@ -166,7 +167,7 @@ export function MonthlyDocuments({ documents, summary, months, onUpdate, onRemov
   const [editing, setEditing] = useState<string | null>(null);
   const [paymentDetails,setPaymentDetails] = useState<string|null>(null);
   const uploadedReports = documents.filter(manualReport);
-  const ordinary = documents.filter(doc => !isIncomeDocument(doc) && !manualReport(doc) && !(doc.adminReviewPending&&!isCostDocument(doc)&&!isPrivateDocument(doc)));
+  const ordinary = documents.filter(doc => !isIncomeDocument(doc) && !manualReport(doc) && !doc.placement && !(doc.adminReviewPending&&!isCostDocument(doc)&&!isPrivateDocument(doc)));
   const financing = ordinary.filter(isFinancingDocument);
   const leases=ordinary.filter(isLeaseDocument);
   const costs = ordinary.filter(doc=>isCostDocument(doc)&&!isFinancingDocument(doc)&&!isLeaseDocument(doc));
@@ -220,6 +221,7 @@ export function MonthlyDocuments({ documents, summary, months, onUpdate, onRemov
     </div>;
   };
   return <div className="taxora-month-documents">
+    {onPlacementChanged && <PlacementReview documents={documents} busy={busy} onChanged={onPlacementChanged}/>}
     {uploadedReports.length > 0 && <><h3>Uppladdade Åkarnet-rapporter</h3>{uploadedReports.map(doc => <ManualReportRow key={doc.id} doc={doc} busy={busy} onRemove={onRemove}/>)}</>}
     <h3>Underlag <span className="taxora-section-count">{ordinary.length} st</span></h3>
     <details className="taxora-underlag-total"><summary>Underlagsutgifter{summary?.incomplete?' · ofullständigt':''}</summary><small>{summary?.total==null?'Summa saknas':formatDocumentAmount(summary.total,'SEK')} · preliminärt, ej bokfört</small>{!summary&&<small>Uppdatera för aktuell summa.</small>}</details>

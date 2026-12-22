@@ -33,6 +33,13 @@ self.addEventListener('push', event => {
     }));
     return;
   }
+  if (payload.type === 'placement_ready') {
+    event.waitUntil(self.registration.showNotification('Underlag väntar på ditt godkännande', {
+      body: 'Taxora har placerat underlag åt dig. Öppna Taxora och godkänn.',
+      icon: '/taxora-192.png', tag: 'placement-ready'
+    }));
+    return;
+  }
   if (payload.type === 'agency_notice') {
     const title = payload.kind === 'request' ? 'Ny kundförfrågan' : payload.kind === 'report' ? 'Ny månadsrapport' : 'Nya bokföringsunderlag';
     event.waitUntil(self.registration.showNotification(title, {
