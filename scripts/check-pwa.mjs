@@ -41,6 +41,12 @@ await push;
 assert.equal(notification.title,'Taxora');
 console.log('Monthly push notification and legacy fallback verified.');
 
+handlers.push({data:{json:()=>({type:'placement_ready',noticeId:'00000000-0000-0000-0000-000000000001'})},waitUntil:p=>push=p});
+await push;
+assert.equal(notification.title,'Underlag väntar på ditt godkännande');
+assert.equal(notification.tag,'placement-ready');
+assert.ok(!/\d/.test(notification.body),'placement push shows no amounts or identifiers');
+
 handlers.push({data:{json:()=>JSON.stringify({agencyName:'Byrå AB',monthLabel:'november 2026',month:'2026-11'})},waitUntil:p=>push=p});
 await push;
 assert.equal(notification.title,'Påminnelse från Byrå AB');

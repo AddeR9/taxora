@@ -127,6 +127,11 @@ internal static class LearnedPlacementChecks
         var json = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
         var today = new DateOnly(2026, 12, 20);
         var at = new DateTimeOffset(2026, 12, 20, 12, 0, 0, TimeSpan.Zero);
+        if (!await db.OrganizationMembers.AnyAsync(m => m.OrganizationId == other && m.UserId == user))
+        {
+            db.OrganizationMembers.Add(new Taxora.Api.Data.OrganizationMember { OrganizationId = other, UserId = user });
+            await db.SaveChangesAsync();
+        }
         async Task<Taxora.Api.Data.AccountingDocument> Upload(Guid tenant, decimal? vat = 25m, string category = "fuel")
         {
             var id = Guid.NewGuid();
@@ -225,6 +230,47 @@ internal static class LearnedPlacementChecks
             return Task.FromResult<(string?, float[]?)>(("fixture/256", vector));
         }, default);
         Check(semantic?.Proposal?.Category == "fuel" && embedded == 1, "semantic match requests one embedding");
+
+        // Customer decisions. The payment question is asked once per company and payment method.
+        var accepted = LearnedPlacementStore.Decision.Accepted;
+        async Task<LearnedPlacementStore.Decision> Accept(Taxora.Api.Data.AccountingDocument d, string? payment = null, Guid? revision = null)
+        {
+            var open = (await LearnedPlacementStore.Open(db, d.OrganizationId, default))[d.Id];
+            return await LearnedPlacementStore.Accept(db, d.OrganizationId, user, d.Id, open.Id, revision ?? d.Revision, payment, default);
+        }
+        Check(await Accept(elsewhere) == LearnedPlacementStore.Decision.PaymentAnswerRequired, "unknown payment is asked");
+        Check(await Accept(similar, "business", Guid.NewGuid()) == LearnedPlacementStore.Decision.Changed, "stale revision refused");
+        Check(await Accept(elsewhere, "business") == accepted, "accepted with answer");
+        var approved = await db.AccountingDocuments.AsNoTracking().SingleAsync(d => d.Id == elsewhere.Id);
+        Check(approved is { Status: "reviewed", ReviewedByAgencyId: null } && approved.ReviewedByUserId == user &&
+            approved.PostingJson!.Contains("\"learned_placement\"") && approved.PostingJson.Contains("\"1930\""),
+            "acceptance is a reviewed placement with the company's payment account");
+        Check((await LearnedPlacementStore.Open(db, other, default))[similar.Id] is { State: "proposed", PaymentAccount: "1930" },
+            "one answer readies other waiting proposals paid the same way");
+        Check(await LearnedPlacementStore.PaymentAccountFor(db, org, "card", default) is null, "answer is never shared with another company");
+
+        var later = await Upload(other, category: "unknown");
+        Check(await LearnedPlacementStore.Propose(db, later.Id, "Diesel fixture", NoEmbedding, default) is { State: PlacementState.Proposed },
+            "stored answer is reused for new documents");
+        Check(await LearnedPlacementStore.Reject(db, other, user, later.Id,
+            (await LearnedPlacementStore.Open(db, other, default))[later.Id].Id, later.Revision, default) == LearnedPlacementStore.Decision.Rejected &&
+            InAdminQueue(later.Id) &&
+            (await LearnedPlacementStore.AttemptFor(db, later.Id, later.Revision, default))?.Reasons.Contains("customer_rejected") == true,
+            "doesn't match sends the document to admin without removing it");
+        Check(await db.AccountingDocuments.AsNoTracking().CountAsync(d => d.Id == later.Id && d.ExcludedAt == null && d.Status == "needs_review") == 1,
+            "rejected document is kept");
+        // The admin-placed and the semantically matched card receipts both became ready after the single answer.
+        Check(await LearnedPlacementStore.AcceptAll(db, other, user, default) == 2, "accept all takes ready proposals");
+        Check(await db.ReportNotices.CountAsync(n => n.UserId == user && n.ReadAt == null && n.Message == LearnedPlacementStore.WaitingMessage) == 1,
+            "one unread waiting notice, never one per document");
+
+        var link = new Taxora.Api.Data.AgencyClientLink { OrganizationId = org, CustomerUserId = user, Status = "active" };
+        db.AgencyClientLinks.Add(link);
+        await db.SaveChangesAsync();
+        Check(await Accept(await db.AccountingDocuments.AsNoTracking().SingleAsync(d => d.Id == first.Id), "business") ==
+            LearnedPlacementStore.Decision.AgencyDecides, "a linked agency decides instead of the customer");
+        link.Status = "revoked";
+        await db.SaveChangesAsync();
         Console.WriteLine("Learned placement PostgreSQL checks passed.");
     }
 }

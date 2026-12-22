@@ -536,7 +536,7 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
                 documents={documents} refresh={paymentRefresh+bankRevision}/>}
               <MonthlyPaymentConfirmation month={row.key} documents={documents} refresh={paymentRefresh+bankRevision}
                 busy={busy} onChanged={paymentChanged}/>
-              {hasDocuments && <MonthlyDocuments paymentRefresh={paymentRefresh} onPaymentChanged={paymentChanged} documents={otherDocuments} summary={costs} months={documentMonths} onUpdate={updateDocument} onRemove={removeDocument} busy={busy} onAllocate={allocateDocument} onConfirmLoan={confirmLoanDocument} onConfirmLease={confirmLeaseDocument} onCorrectCategory={correctCategory} bankMonth={row.key} bankRefresh={bankRevision} onBankChanged={paymentChanged}/>}
+              {hasDocuments && <MonthlyDocuments paymentRefresh={paymentRefresh} onPaymentChanged={paymentChanged} onPlacementChanged={reloadDocuments} documents={otherDocuments} summary={costs} months={documentMonths} onUpdate={updateDocument} onRemove={removeDocument} busy={busy} onAllocate={allocateDocument} onConfirmLoan={confirmLoanDocument} onConfirmLease={confirmLeaseDocument} onCorrectCategory={correctCategory} bankMonth={row.key} bankRefresh={bankRevision} onBankChanged={paymentChanged}/>}
             </>}
           </div>
         </article>;

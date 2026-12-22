@@ -1,5 +1,7 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Taxora.Api.Data;
+using Taxora.Api.Notifications;
 using Taxora.Domain.Accounting;
 
 namespace Taxora.Api.Accounting;
@@ -52,10 +54,11 @@ internal static class LearnedPlacementStore
     }
 
     // Documents that were tried and not placed, and still have no open or accepted proposal.
-    internal static async Task<Dictionary<Guid, Attempt>> Unplaced(TaxoraDb db, CancellationToken ct) =>
+    internal static async Task<Dictionary<Guid, Attempt>> Unplaced(TaxoraDb db, CancellationToken ct, Guid? org = null) =>
         (await db.Database.SqlQuery<AttemptRow>($"""
             SELECT a."DocumentId",a."DocumentRevision",a."Reasons" FROM "PlacementAttempts" a
-            WHERE NOT EXISTS (SELECT 1 FROM "PlacementProposals" p WHERE p."DocumentId"=a."DocumentId"
+            WHERE (CAST({org} AS uuid) IS NULL OR a."OrganizationId"=CAST({org} AS uuid))
+              AND NOT EXISTS (SELECT 1 FROM "PlacementProposals" p WHERE p."DocumentId"=a."DocumentId"
                 AND p."State" IN ('proposed','needs_payment_answer','accepted'))
             """).ToListAsync(ct)).ToDictionary(r => r.DocumentId, r => new Attempt(r.DocumentRevision, r.Reasons));
 
@@ -82,13 +85,15 @@ internal static class LearnedPlacementStore
             if (vector != null) match = PlacementMatching.Match(description, space, vector, candidates);
         }
         var decision = PlacementPolicy.Decide(DocumentAssessment.Input(doc), DocumentAssessment.Today(),
-            DocumentAssessment.ReadHint(doc)?.PaymentEvidence, match, null);
+            DocumentAssessment.ReadHint(doc)?.PaymentEvidence, match,
+            await PaymentAccountFor(db, doc.OrganizationId, DocumentAssessment.ReadHint(doc)?.PaymentEvidence, ct));
         var now = DateTimeOffset.UtcNow;
         if (decision.Proposal is { } p)
         {
             var state = decision.State == PlacementState.Proposed ? "proposed" : "needs_payment_answer";
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
             // The revision guard drops the proposal if anyone changed the document meanwhile.
-            await db.Database.ExecuteSqlInterpolatedAsync($"""
+            var inserted = await db.Database.ExecuteSqlInterpolatedAsync($"""
                 INSERT INTO "PlacementProposals" ("Id","DocumentId","OrganizationId","DocumentRevision","KnowledgeId",
                     "KnowledgeVersion","Source","PolicyVersion","State","Category","ExpenseAccount","DeductibleVat",
                     "PaymentAccount","CreatedAt")
@@ -99,6 +104,8 @@ internal static class LearnedPlacementStore
                     AND d."ExcludedAt" IS NULL AND d."Status"='needs_review' AND d."PostingJson" IS NULL)
                 ON CONFLICT ("DocumentId") WHERE "State" IN ('proposed','needs_payment_answer') DO NOTHING
                 """, ct);
+            if (inserted == 1) await NotifyWaiting(db, doc.OrganizationId, doc.UploadedByUserId, ct);
+            await tx.CommitAsync(ct);
         }
         else
         {
@@ -138,7 +145,8 @@ internal static class LearnedPlacementStore
 
         var decision = PlacementPolicy.Decide(DocumentAssessment.Input(doc), today,
             DocumentAssessment.ReadHint(doc)?.PaymentEvidence,
-            new PlacementMatch(PlacementMatchState.Matched, knowledge, 1), null);
+            new PlacementMatch(PlacementMatchState.Matched, knowledge, 1),
+            await PaymentAccountFor(db, doc.OrganizationId, DocumentAssessment.ReadHint(doc)?.PaymentEvidence, ct));
         if (decision.Proposal is not { } proposal) return new(Outcome.Blocked, knowledge, decision.Reasons);
 
         if (created)
@@ -162,6 +170,170 @@ internal static class LearnedPlacementStore
                 {proposal.KnowledgeVersion},'admin',{decision.Version},{state},{proposal.Category},
                 {proposal.ExpenseAccount},{proposal.DeductibleVat},{proposal.PaymentAccount},{actor},{now})
             """, ct);
+        await NotifyWaiting(db, doc.OrganizationId, doc.UploadedByUserId, ct);
         return new(decision.State == PlacementState.Proposed ? Outcome.Proposed : Outcome.NeedsPaymentAnswer, knowledge);
+    }
+
+    internal const string WaitingMessage = "Taxora har placerat underlag åt dig. De väntar på ditt godkännande.";
+
+    internal static Task<bool> HasAgency(TaxoraDb db, Guid org, CancellationToken ct) =>
+        db.AgencyClientLinks.AnyAsync(l => l.OrganizationId == org && l.Status == "active", ct);
+
+    // Caller owns the transaction. One unread reminder is enough; never one notice per receipt.
+    private static async Task NotifyWaiting(TaxoraDb db, Guid org, Guid user, CancellationToken ct)
+    {
+        if (await HasAgency(db, org, ct) ||
+            await db.ReportNotices.AnyAsync(n => n.UserId == user && n.ReadAt == null && n.Message == WaitingMessage, ct))
+            return;
+        await ReviewCompletionNotifications.AddAsync(db, org, user, WaitingMessage, ct, "placement_ready");
+    }
+
+    // The company's own answer; never shared and never inferred from another company.
+    internal static async Task<string?> PaymentAccountFor(TaxoraDb db, Guid org, string? evidence, CancellationToken ct) =>
+        evidence is not ("card" or "cash" or "bank_transfer") ? null :
+        (await db.Database.SqlQuery<string>($"""
+            SELECT "PaymentAccount" AS "Value" FROM "PlacementPaymentAnswers"
+            WHERE "OrganizationId"={org} AND "PaymentEvidence"={evidence}
+            """).ToListAsync(ct)).SingleOrDefault();
+
+    internal static string? AccountForAnswer(string? evidence, string? answer) => (evidence, answer) switch
+    {
+        ("cash", "business") => "1910",
+        ("card" or "bank_transfer", "business") => "1930",
+        ("card" or "cash" or "bank_transfer", "private") => "2018",
+        _ => null
+    };
+
+    internal sealed class OpenProposal
+    {
+        public Guid Id { get; set; }
+        public Guid DocumentId { get; set; }
+        public Guid DocumentRevision { get; set; }
+        public string State { get; set; } = "";
+        public string Source { get; set; } = "";
+        public string Category { get; set; } = "";
+        public string Label { get; set; } = "";
+        public decimal DeductibleVat { get; set; }
+        public string? PaymentAccount { get; set; }
+    }
+
+    internal static async Task<Dictionary<Guid, OpenProposal>> Open(TaxoraDb db, Guid org, CancellationToken ct) =>
+        (await db.Database.SqlQuery<OpenProposal>($"""
+            SELECT p."Id",p."DocumentId",p."DocumentRevision",p."State",p."Source",p."Category",k."Label",
+                p."DeductibleVat",p."PaymentAccount"
+            FROM "PlacementProposals" p
+            JOIN "PlacementKnowledge" k ON k."Id"=p."KnowledgeId" AND k."Version"=p."KnowledgeVersion"
+            WHERE p."OrganizationId"={org} AND p."State" IN ('proposed','needs_payment_answer')
+            """).ToListAsync(ct)).ToDictionary(p => p.DocumentId);
+
+    internal enum Decision { Accepted, Rejected, NotFound, Changed, AgencyDecides, PaymentAnswerRequired, NoLongerValid }
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    // Approval of a proposal is a reviewed placement, not a ledger entry.
+    internal static async Task<Decision> Accept(TaxoraDb db, Guid org, Guid user, Guid documentId, Guid proposalId,
+        Guid revision, string? answer, CancellationToken ct)
+    {
+        if (await HasAgency(db, org, ct)) return Decision.AgencyDecides;
+        var proposal = (await Open(db, org, ct)).GetValueOrDefault(documentId);
+        if (proposal is null || proposal.Id != proposalId) return Decision.NotFound;
+        var doc = await db.AccountingDocuments.AsNoTracking().SingleOrDefaultAsync(d => d.Id == documentId &&
+            d.OrganizationId == org && d.Revision == revision && d.ExcludedAt == null &&
+            d.Status == "needs_review" && d.PostingJson == null, ct);
+        if (doc is null || proposal.DocumentRevision != revision) return Decision.Changed;
+        var evidence = DocumentAssessment.ReadHint(doc)?.PaymentEvidence;
+        var answered = proposal.PaymentAccount is null ? AccountForAnswer(evidence, answer) : null;
+        var account = proposal.PaymentAccount ?? await PaymentAccountFor(db, org, evidence, ct) ?? answered;
+        if (account is null) return Decision.PaymentAnswerRequired;
+
+        var stored = await db.Database.SqlQuery<ProposalRow>($"""
+            SELECT "KnowledgeId","KnowledgeVersion","ExpenseAccount" FROM "PlacementProposals" WHERE "Id"={proposalId}
+            """).SingleAsync(ct);
+        var knowledge = (await Current(db, ct)).SingleOrDefault(k => k.Id == stored.KnowledgeId);
+        var decision = knowledge is { IsActive: true } && knowledge.Version == stored.KnowledgeVersion
+            ? PlacementPolicy.Decide(DocumentAssessment.Input(doc), DocumentAssessment.Today(), evidence,
+                new PlacementMatch(PlacementMatchState.Matched, knowledge, 1), account)
+            : null;
+        if (decision?.Proposal is not { Lines.Count: > 0 } placed || placed.ExpenseAccount != stored.ExpenseAccount ||
+            placed.DeductibleVat != proposal.DeductibleVat)
+            return Decision.NoLongerValid;
+
+        var now = DateTimeOffset.UtcNow;
+        var posting = JsonSerializer.Serialize(new { expenseAccount = placed.ExpenseAccount, paymentAccount = account,
+            deductibleVat = placed.DeductibleVat, lines = placed.Lines, approvedBy = user, approvedAt = now,
+            source = "learned_placement", proposalId, knowledgeId = placed.KnowledgeId,
+            knowledgeVersion = placed.KnowledgeVersion }, Json);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var changed = await db.AccountingDocuments.Where(d => d.Id == documentId && d.OrganizationId == org &&
+                d.Revision == revision && d.ExcludedAt == null && d.Status == "needs_review" && d.PostingJson == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(d => d.Status, "reviewed")
+                .SetProperty(d => d.ReviewedAt, (DateTimeOffset?)now).SetProperty(d => d.ReviewedByUserId, (Guid?)user)
+                .SetProperty(d => d.ReviewedByAgencyId, (Guid?)null).SetProperty(d => d.PostingJson, posting)
+                .SetProperty(d => d.Revision, Guid.NewGuid()), ct);
+        if (changed != 1) return Decision.Changed;
+        if (await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE "PlacementProposals" SET "State"='accepted',"PaymentAccount"={account},"DecidedBy"={user},"DecidedAt"={now}
+            WHERE "Id"={proposalId} AND "OrganizationId"={org} AND "State" IN ('proposed','needs_payment_answer')
+            """, ct) != 1) return Decision.Changed;
+        if (answered is not null)
+        {
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO "PlacementPaymentAnswers" ("OrganizationId","PaymentEvidence","PaymentAccount","AnsweredBy","AnsweredAt")
+                VALUES ({org},{evidence},{answered},{user},{now})
+                ON CONFLICT ("OrganizationId","PaymentEvidence") DO UPDATE SET "PaymentAccount"=EXCLUDED."PaymentAccount",
+                    "AnsweredBy"=EXCLUDED."AnsweredBy","AnsweredAt"=EXCLUDED."AnsweredAt"
+                """, ct);
+            // The answer applies to every waiting proposal paid the same way in this company.
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE "PlacementProposals" p SET "State"='proposed',"PaymentAccount"={answered}
+                FROM "AccountingDocuments" d
+                WHERE p."OrganizationId"={org} AND p."State"='needs_payment_answer' AND d."Id"=p."DocumentId"
+                  AND d."OrganizationId"={org} AND d."PostingHintsJson"::jsonb->>'paymentEvidence'={evidence}
+                """, ct);
+        }
+        await tx.CommitAsync(ct);
+        return Decision.Accepted;
+    }
+
+    private sealed class ProposalRow
+    {
+        public Guid KnowledgeId { get; set; }
+        public int KnowledgeVersion { get; set; }
+        public string ExpenseAccount { get; set; } = "";
+    }
+
+    // "Doesn't match" never removes the document. It goes to admin for this exact revision.
+    internal static async Task<Decision> Reject(TaxoraDb db, Guid org, Guid user, Guid documentId, Guid proposalId,
+        Guid revision, CancellationToken ct)
+    {
+        if (await HasAgency(db, org, ct)) return Decision.AgencyDecides;
+        var now = DateTimeOffset.UtcNow;
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var rejected = await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE "PlacementProposals" p SET "State"='rejected',"DecidedBy"={user},"DecidedAt"={now}
+            WHERE p."Id"={proposalId} AND p."DocumentId"={documentId} AND p."OrganizationId"={org}
+              AND p."State" IN ('proposed','needs_payment_answer')
+              AND EXISTS (SELECT 1 FROM "AccountingDocuments" d WHERE d."Id"=p."DocumentId" AND d."OrganizationId"={org}
+                AND d."Revision"={revision} AND d."ExcludedAt" IS NULL AND d."Status"='needs_review' AND d."PostingJson" IS NULL)
+            """, ct);
+        if (rejected != 1) return Decision.Changed;
+        string[] reasons = ["customer_rejected"];
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO "PlacementAttempts" ("DocumentId","OrganizationId","DocumentRevision","PolicyVersion","Reasons","AttemptedAt")
+            VALUES ({documentId},{org},{revision},{PlacementPolicy.Version},CAST({reasons} AS text[]),{now})
+            ON CONFLICT ("DocumentId") DO UPDATE SET "DocumentRevision"=EXCLUDED."DocumentRevision",
+                "PolicyVersion"=EXCLUDED."PolicyVersion","Reasons"=EXCLUDED."Reasons","AttemptedAt"=EXCLUDED."AttemptedAt"
+            """, ct);
+        await tx.CommitAsync(ct);
+        return Decision.Rejected;
+    }
+
+    // Only ready proposals; anything that needs an answer or has changed is left for the customer.
+    internal static async Task<int> AcceptAll(TaxoraDb db, Guid org, Guid user, CancellationToken ct)
+    {
+        var accepted = 0;
+        foreach (var p in (await Open(db, org, ct)).Values.Where(p => p.State == "proposed"))
+            if (await Accept(db, org, user, p.DocumentId, p.Id, p.DocumentRevision, null, ct) == Decision.Accepted)
+                accepted++;
+        return accepted;
     }
 }

@@ -1,8 +1,9 @@
 import type { DocumentKind, DraftDocument } from '@/features/documents/AccountingDocuments';
+import type { PlacementView } from '@/features/documents/documents-core';
 import type { DocumentCostAssessment, MonthlyCostSnapshot } from '@/features/documents/costSummary';
 import type { PortalDocumentAssessment } from '@/features/documents/documentAssessmentView';
 
-type StoredDocument = { id: string; fileName: string; period: string | null; kind: DocumentKind; analysisState: string; status: string; adminReviewPending?:boolean; supplier?: string; documentDate?: string; grossAmount?: number; vatAmount?: number; currency?: string; incomeStatementJson?: string | null; expenseValidation?: ExpenseValidation | null; expenseAccountHint?: string | null; expenseGuidance?: ExpenseGuidance | null; revision?: string; costAssessment?: DocumentCostAssessment | null; portalAssessment?: PortalDocumentAssessment | null; hasPosting?: boolean; invoiceAllocation?: InvoiceAllocationView | null; financing?: FinancingView | null; lease?: LeaseView | null };
+type StoredDocument = { id: string; fileName: string; period: string | null; kind: DocumentKind; analysisState: string; status: string; adminReviewPending?:boolean; placement?: PlacementView | null; supplier?: string; documentDate?: string; grossAmount?: number; vatAmount?: number; currency?: string; incomeStatementJson?: string | null; expenseValidation?: ExpenseValidation | null; expenseAccountHint?: string | null; expenseGuidance?: ExpenseGuidance | null; revision?: string; costAssessment?: DocumentCostAssessment | null; portalAssessment?: PortalDocumentAssessment | null; hasPosting?: boolean; invoiceAllocation?: InvoiceAllocationView | null; financing?: FinancingView | null; lease?: LeaseView | null };
 const base = '/api/accounting-documents';
 export class DocumentRequestError extends Error {
   readonly code?: string;
@@ -172,4 +173,22 @@ export async function confirmLease(id:string,revision:string):Promise<{revision:
     body:JSON.stringify({revision,confirmed:true})
   }));
   return response.json();
+}
+
+export type PlacementPayment = 'business' | 'private';
+async function placementDecision(id:string,action:'accept'|'reject',proposalId:string,revision:string,payment?:PlacementPayment):Promise<string>{
+  const response=await checked(await fetch(base+'/'+encodeURIComponent(id)+'/placement/'+action,{
+    method:'POST',credentials:'include',cache:'no-store',headers:{'X-Taxora-CSRF':await csrf(),'Content-Type':'application/json'},
+    body:JSON.stringify({proposalId,revision,payment:payment??null,confirmed:true})
+  }));
+  return (await response.json() as {message:string}).message;
+}
+export const acceptPlacement=(id:string,proposalId:string,revision:string,payment?:PlacementPayment)=>placementDecision(id,'accept',proposalId,revision,payment);
+export const rejectPlacement=(id:string,proposalId:string,revision:string)=>placementDecision(id,'reject',proposalId,revision);
+export async function acceptAllPlacements():Promise<string>{
+  const response=await checked(await fetch(base+'/placements/accept-all',{
+    method:'POST',credentials:'include',cache:'no-store',headers:{'X-Taxora-CSRF':await csrf(),'Content-Type':'application/json'},
+    body:JSON.stringify({confirmed:true})
+  }));
+  return (await response.json() as {message:string}).message;
 }

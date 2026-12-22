@@ -182,7 +182,8 @@ public static class AdminCorrections
                 if (learned.Outcome == LearnedPlacementStore.Outcome.Blocked)
                     return Results.BadRequest(new { message = "Underlaget kan inte placeras: " + string.Join(", ", learned.Reasons ?? []) });
             }
-            if(!test && input.Kind is ("receipt" or "invoice") && category!="unknown" &&
+            // A learned placement sends its own "waiting for your approval" notice.
+            if(learned is null && !test && input.Kind is ("receipt" or "invoice") && category!="unknown" &&
                 await db.OrganizationMembers.AnyAsync(m=>m.OrganizationId==doc.OrganizationId&&m.UserId==doc.UploadedByUserId,ct))
             {
                 if(BankIntakeEndpoints.Enabled(http))
