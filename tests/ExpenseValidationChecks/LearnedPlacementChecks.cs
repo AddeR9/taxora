@@ -149,10 +149,11 @@ internal static class LearnedPlacementChecks
         PlacementKnowledge Knowledge(string category = "fuel") => PlacementKnowledge.Create(Guid.NewGuid(), 1,
             "Drivmedel diesel", "Diesel fixture", category, ExpenseCategoryPolicy.SuggestedAccount(category),
             PlacementVat.Deductible, user, at)!;
-        async Task<LearnedPlacementStore.Learned> Learn(Taxora.Api.Data.AccountingDocument doc, PlacementKnowledge k)
+        async Task<LearnedPlacementStore.Learned> Learn(Taxora.Api.Data.AccountingDocument doc, PlacementKnowledge k,
+            string? space = null, float[]? vector = null)
         {
             await using var tx = await db.Database.BeginTransactionAsync();
-            var result = await LearnedPlacementStore.Learn(db, doc, k, user, at, today, default);
+            var result = await LearnedPlacementStore.Learn(db, doc, k, user, at, today, default, space, vector);
             if (result.Outcome is LearnedPlacementStore.Outcome.Proposed or LearnedPlacementStore.Outcome.NeedsPaymentAnswer)
                 await tx.CommitAsync();
             return result;
@@ -190,6 +191,40 @@ internal static class LearnedPlacementChecks
             "relearning supersedes the open proposal");
         Check(await db.AccountingDocuments.AsNoTracking().CountAsync(d => d.Id == first.Id && d.Status == "needs_review" &&
             d.ReviewedAt == null && d.PostingJson == null) == 1, "a proposal never reviews or posts the document");
+
+        // Automatic matching: knowledge learned from one company places a similar document at another.
+        Task<(string?, float[]?)> NoEmbedding(CancellationToken _) => throw new Exception("embedding requested for exact match");
+        bool InAdminQueue(Guid id) => Taxora.Api.Admin.AdminEndpoints.Exceptions(db, true).Any(d => d.Id == id);
+        var elsewhere = await Upload(other, category: "unknown");
+        var auto = await LearnedPlacementStore.Propose(db, elsewhere.Id, "DIESEL FIXTURE", NoEmbedding, default);
+        Check(auto is { State: PlacementState.NeedsPaymentAnswer } &&
+            await Count($"""SELECT count(*)::int AS "Value" FROM "PlacementProposals" WHERE "DocumentId"='{elsewhere.Id}' AND "Source"='knowledge' AND "OrganizationId"='{other}' AND "Category"='fuel'""") == 1,
+            "exact phrase places another company's document");
+        Check(!InAdminQueue(elsewhere.Id), "placed document is not admin work");
+        await LearnedPlacementStore.Propose(db, elsewhere.Id, "DIESEL FIXTURE", NoEmbedding, default);
+        Check(await Count($"""SELECT count(*)::int AS "Value" FROM "PlacementProposals" WHERE "DocumentId"='{elsewhere.Id}'""") == 1,
+            "repeated proposal is idempotent");
+
+        var unknown = await Upload(other, category: "unknown");
+        var none = await LearnedPlacementStore.Propose(db, unknown.Id, "Kaffe och bulle",
+            _ => Task.FromResult<(string?, float[]?)>((null, null)), default);
+        Check(none is { State: PlacementState.NotProposed } && none.Reasons.Contains("no_knowledge") &&
+            (await LearnedPlacementStore.AttemptFor(db, unknown.Id, unknown.Revision, default))?.Reasons.Contains("no_knowledge") == true,
+            "unplaced document records why");
+        Check(InAdminQueue(unknown.Id), "unplaced document becomes admin work");
+        await db.AccountingDocuments.Where(d => d.Id == unknown.Id).ExecuteUpdateAsync(s => s.SetProperty(d => d.Revision, Guid.NewGuid()));
+        Check(!InAdminQueue(unknown.Id), "a changed document leaves the admin queue until tried again");
+
+        var vector = new float[256]; vector[3] = 1;
+        await Learn(await Upload(org), Knowledge() with { Phrase = "Vector fixture" }, "fixture/256", vector);
+        var similar = await Upload(other, category: "unknown");
+        var embedded = 0;
+        var semantic = await LearnedPlacementStore.Propose(db, similar.Id, "Tankstation", _ =>
+        {
+            embedded++;
+            return Task.FromResult<(string?, float[]?)>(("fixture/256", vector));
+        }, default);
+        Check(semantic?.Proposal?.Category == "fuel" && embedded == 1, "semantic match requests one embedding");
         Console.WriteLine("Learned placement PostgreSQL checks passed.");
     }
 }

@@ -103,7 +103,7 @@ public static class AdminCorrections
                 if (knowledge is null)
                     return Results.BadRequest(new { message = "Benämning och sökfras får bara innehålla bokstäver, utan namn, nummer eller adresser. Kostnadstypen måste ha ett konto, och försäkring, fordonsskatt och trängselskatt har ingen avdragsgill moms." });
             }
-            var target = AdminEndpoints.Exceptions(db).Where(d => d.Id == id && d.Revision == input.Revision);
+            var target = AdminEndpoints.Exceptions(db, AdminEndpoints.PlacementEnabled(config)).Where(d => d.Id == id && d.Revision == input.Revision);
             var doc = await target.SingleOrDefaultAsync(ct);
             if (doc is null) return Results.Conflict(new { message = "Ärendet har ändrats eller är inte längre öppet. Uppdatera kön." });
             // Legacy metadata correction replaces the hint. Never overwrite an owner-confirmed allocation.
@@ -150,9 +150,15 @@ public static class AdminCorrections
                 Supplier = supplier, Currency = currency, GrossAmount = gross, VatAmount = vat, AnalysisState = "sorted",
                 PostingHintState = "done", PostingHintsJson = hint, doc.AnalysisModel }, JsonOptions);
             var note = string.IsNullOrWhiteSpace(reason) ? "Rättat mot originalet" : reason;
+            // Only the admin-written phrase is embedded, never text from the original.
+            var (space, vector) = knowledge is null ? (null, null) : await ExpenseMemory.Embed(knowledge.Phrase, http.RequestServices, ct);
             await using var tx = await db.Database.BeginTransactionAsync(ct);
             // Preserve original, review status, posting and attribution. Conditional UPDATE is the concurrency gate.
-            var changed = await target.Where(d => d.Sha256 == doc.Sha256 && d.ObjectKey == doc.ObjectKey)
+            var changed = await db.AccountingDocuments.Where(d => d.Id == id && d.Revision == input.Revision &&
+                    d.ExcludedAt == null && d.Status == "needs_review" && d.PostingJson == null &&
+                    d.AnalysisState != "queued" && d.AnalysisState != "processing" &&
+                    d.PostingHintState != "queued" && d.PostingHintState != "processing" &&
+                    d.Sha256 == doc.Sha256 && d.ObjectKey == doc.ObjectKey)
                 .ExecuteUpdateAsync(s => s.SetProperty(d => d.Kind, input.Kind!)
                     .SetProperty(d => d.Period, (DateOnly?)period).SetProperty(d => d.DocumentDate, (DateOnly?)date)
                     .SetProperty(d => d.Supplier, supplier).SetProperty(d => d.Currency, currency)
@@ -170,7 +176,7 @@ public static class AdminCorrections
             if (knowledge is not null)
             {
                 var updated = await db.AccountingDocuments.AsNoTracking().SingleAsync(d => d.Id == id, ct);
-                learned = await LearnedPlacementStore.Learn(db, updated, knowledge, actor, now, today, ct);
+                learned = await LearnedPlacementStore.Learn(db, updated, knowledge, actor, now, today, ct, space, vector);
                 if (learned.Outcome == LearnedPlacementStore.Outcome.PhraseConflict)
                     return Results.Conflict(new { message = $"Sökfrasen används redan för \"{learned.Knowledge!.Label}\" med en annan placering. Välj en annan sökfras." });
                 if (learned.Outcome == LearnedPlacementStore.Outcome.Blocked)

@@ -77,6 +77,41 @@ internal static class ExpenseMemory
             ORDER BY "Space"
             """).ToListAsync(ct);
 
+    // Returns no vector when embeddings are off, unsupported or unavailable; callers fall back to exact text.
+    internal static async Task<(string? Space, float[]? Vector)> Embed(string text, IServiceProvider services, CancellationToken ct)
+    {
+        var config = services.GetRequiredService<IConfiguration>();
+        if (!config.GetValue<bool>("AccountingAI:ExpenseEmbeddings")) return (null, null);
+        var embeddingModel = EmbeddingModel(config);
+        if (!SupportsDimensions(embeddingModel))
+        {
+            // Do not log the configured value: it may contain sensitive misconfigured data.
+            services.GetRequiredService<ILoggerFactory>().CreateLogger("ExpenseMemory")
+                .LogWarning("Unsupported expense embedding model. Use text-embedding-3-small or text-embedding-3-large. Using exact descriptions.");
+            return (null, null);
+        }
+        try
+        {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limit.CancelAfter(TimeSpan.FromSeconds(6));
+            using var request = new HttpRequestMessage(HttpMethod.Post,"https://api.openai.com/v1/embeddings");
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer",config["AccountingAI:ApiKey"]);
+            request.Content = JsonContent.Create(new { model=embeddingModel, input=text, dimensions=256 });
+            using var response = await services.GetRequiredService<IHttpClientFactory>()
+                .CreateClient("accounting-ai").SendAsync(request,limit.Token);
+            response.EnsureSuccessStatusCode();
+            using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(limit.Token));
+            var values = body.RootElement.GetProperty("data")[0].GetProperty("embedding").Deserialize<float[]>();
+            if (values is { Length:256 } && values.All(float.IsFinite)) return (embeddingModel + "/256", values);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            services.GetRequiredService<ILoggerFactory>().CreateLogger("ExpenseMemory")
+                .LogWarning("Expense embedding unavailable. Using exact descriptions. {Failure}",ex.GetType().Name);
+        }
+        return (null, null);
+    }
+
     internal static async Task<string> Observe(TaxoraDb db, AccountingDocument doc, string hint,
         ExpenseObservation observation, string model, IServiceProvider services, CancellationToken ct)
     {
@@ -91,40 +126,8 @@ internal static class ExpenseMemory
         if (precise) observation=observation with { State="new_category" };
         if (observation is { State:"new_category", Description: {} text, Evidence:not null })
         {
-            var config = services.GetRequiredService<IConfiguration>();
-            if (config.GetValue<bool>("AccountingAI:ExpenseEmbeddings"))
-            {
-                var embeddingModel = EmbeddingModel(config);
-                if (!SupportsDimensions(embeddingModel))
-                {
-                    // Do not log the configured value: it may contain sensitive misconfigured data.
-                    services.GetRequiredService<ILoggerFactory>().CreateLogger("ExpenseMemory")
-                        .LogWarning("Unsupported expense embedding model. Use text-embedding-3-small or text-embedding-3-large. Using exact descriptions.");
-                }
-                else try
-                {
-                    using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    limit.CancelAfter(TimeSpan.FromSeconds(6));
-                    using var request = new HttpRequestMessage(HttpMethod.Post,"https://api.openai.com/v1/embeddings");
-                    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer",config["AccountingAI:ApiKey"]);
-                    // Only the filtered description leaves this boundary; never the source quote (Evidence).
-                    request.Content = JsonContent.Create(new { model=embeddingModel, input=text, dimensions=256 });
-                    using var response = await services.GetRequiredService<IHttpClientFactory>()
-                        .CreateClient("accounting-ai").SendAsync(request,limit.Token);
-                    response.EnsureSuccessStatusCode();
-                    using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(limit.Token));
-                    var values = body.RootElement.GetProperty("data")[0].GetProperty("embedding").Deserialize<float[]>();
-                    if (values is { Length:256 } && values.All(float.IsFinite))
-                    {
-                        space=embeddingModel + "/256"; vector=values;
-                    }
-                }
-                catch (Exception ex) when (!ct.IsCancellationRequested)
-                {
-                    services.GetRequiredService<ILoggerFactory>().CreateLogger("ExpenseMemory")
-                        .LogWarning("Expense embedding unavailable. Using exact descriptions. {Failure}",ex.GetType().Name);
-                }
-            }
+            // Only the filtered description leaves this boundary; never the source quote (Evidence).
+            (space, vector) = await Embed(text, services, ct);
 
             // Select the latest event *before* excluding withdrawals. Never revive an older name.
             // Rank all active examples first, then bound the response by distinct types.

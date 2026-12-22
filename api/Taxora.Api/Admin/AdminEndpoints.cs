@@ -47,8 +47,8 @@ public static class AdminEndpoints
         AdminDocumentDiagnostics.Map(group);
         BankIntakeEndpoints.MapAdmin(group);
 
-        group.MapGet("/overview", async (TaxoraDb db, CancellationToken ct) =>
-            Results.Ok(await AdminDocumentDiagnostics.Overview(db,ct)));
+        group.MapGet("/overview", async (TaxoraDb db, IConfiguration config, CancellationToken ct) =>
+            Results.Ok(await AdminDocumentDiagnostics.Overview(db,PlacementEnabled(config),ct)));
 
         group.MapGet("/organizations", async (TaxoraDb db, string? q, int? page, CancellationToken ct) =>
         {
@@ -80,9 +80,9 @@ public static class AdminEndpoints
             return Results.Ok(new { items, total, page = index });
         });
 
-        group.MapGet("/exceptions", async (TaxoraDb db, int? page, string? q, string? failure, CancellationToken ct) =>
+        group.MapGet("/exceptions", async (TaxoraDb db, IConfiguration config, int? page, string? q, string? failure, CancellationToken ct) =>
         {
-            var query = Exceptions(db);
+            var query = Exceptions(db, PlacementEnabled(config));
             var term = (q ?? "").Trim().ToLowerInvariant();
             if (term.Length > 100 || failure is not (null or "" or "analysis" or "posting")) return Results.BadRequest();
             if (failure == "analysis") query = query.Where(d => d.AnalysisState == "failed");
@@ -99,23 +99,26 @@ public static class AdminEndpoints
         });
         group.MapGet("/exceptions/{id:guid}", async (Guid id, TaxoraDb db, IConfiguration config, CancellationToken ct) =>
         {
-            var detail = await (from d in Exceptions(db)
+            var detail = await (from d in Exceptions(db, PlacementEnabled(config))
                 join o in db.Organizations.AsNoTracking() on d.OrganizationId equals o.Id
                 where d.Id == id
                 select new { d.Id, organization = o.DisplayName, d.FileName, d.ContentType, d.Kind,
                     d.Period, d.Status, d.DocumentDate, d.Supplier, d.Currency, d.GrossAmount, d.VatAmount,
                     d.AnalysisState, d.PostingHintState, d.PostingHintsJson, d.Revision }).SingleOrDefaultAsync(ct);
+            var attempt = detail is null || !PlacementEnabled(config) ? null :
+                await LearnedPlacementStore.AttemptFor(db, detail.Id, detail.Revision, ct);
             return detail is null ? Results.NotFound() : Results.Ok(new {
                 detail.Id,detail.organization,detail.FileName,detail.ContentType,detail.Kind,detail.Period,detail.Status,
                 detail.DocumentDate,detail.Supplier,detail.Currency,detail.GrossAmount,detail.VatAmount,detail.AnalysisState,
                 detail.PostingHintState,detail.PostingHintsJson,detail.Revision,categoryLabels=ExpenseCategoryPolicy.ManualLabels,
-                learnEnabled=config.GetValue<bool>(LearnedPlacementStore.Flag)
+                learnEnabled=PlacementEnabled(config),placementReasons=attempt?.Reasons
             });
         });
         group.MapGet("/exceptions/{id:guid}/original", async (Guid id, HttpContext http, TaxoraDb db,
-            IAccountingObjectStore store, CancellationToken ct) =>
+            IAccountingObjectStore store, IConfiguration config, CancellationToken ct) =>
         {
-            var doc = await Exceptions(db).SingleOrDefaultAsync(d => d.Id == id, ct);
+            var placement = PlacementEnabled(config);
+            var doc = await Exceptions(db, placement).SingleOrDefaultAsync(d => d.Id == id, ct);
             if (doc is null) return Results.NotFound();
             if (doc.ContentType is not ("application/pdf" or "image/jpeg" or "image/png" or "image/webp"))
                 return Results.StatusCode(415);
@@ -124,18 +127,33 @@ public static class AdminEndpoints
             if (bytes.LongLength != doc.ByteLength || Convert.ToHexString(SHA256.HashData(bytes)) != doc.Sha256)
                 return Results.Problem("Originalets integritet kunde inte verifieras.");
             // Recheck the item is still in the queue after object storage I/O.
-            if (!await Exceptions(db).AnyAsync(d => d.Id == id && d.Revision == doc.Revision, ct))
+            if (!await Exceptions(db, placement).AnyAsync(d => d.Id == id && d.Revision == doc.Revision, ct))
                 return Results.Conflict();
             http.Response.Headers["X-Content-Type-Options"] = "nosniff";
             return Results.File(bytes, doc.ContentType, doc.FileName);
         });
     }
-    internal static IQueryable<AccountingDocument> Exceptions(TaxoraDb db) =>
-        db.AccountingDocuments.AsNoTracking().Where(d => d.ExcludedAt == null &&
+    internal static IQueryable<AccountingDocument> Exceptions(TaxoraDb db, bool placement = false)
+    {
+        // With learned placement, an ordinary document tried at its current revision and left unplaced is also admin work.
+        var source = placement ? db.AccountingDocuments.FromSqlRaw("""
+            SELECT d.* FROM "AccountingDocuments" d
+            WHERE d."AnalysisState"='failed' OR d."PostingHintState"='failed'
+               OR (d."Kind"='other' AND d."AnalysisState"='sorted' AND d."Period" IS NULL AND (d."Supplier" IS NULL OR d."GrossAmount" IS NULL))
+               OR (d."Kind" IN ('receipt','invoice') AND d."AnalysisState"='sorted' AND d."PostingHintState"='done'
+                   AND EXISTS (SELECT 1 FROM "PlacementAttempts" a WHERE a."DocumentId"=d."Id" AND a."DocumentRevision"=d."Revision")
+                   AND NOT EXISTS (SELECT 1 FROM "PlacementProposals" p WHERE p."DocumentId"=d."Id"
+                       AND p."State" IN ('proposed','needs_payment_answer','accepted')))
+            """) : db.AccountingDocuments;
+        var common = source.AsNoTracking().Where(d => d.ExcludedAt == null &&
             d.Status == "needs_review" && d.PostingJson == null && d.IncomeStatementJson == null &&
             d.AnalysisState != "manual_akarnet" && d.AnalysisState != "income_review" &&
             d.AnalysisState != "queued" && d.AnalysisState != "processing" &&
-            d.PostingHintState != "queued" && d.PostingHintState != "processing" &&
-            (d.AnalysisState == "failed" || d.PostingHintState == "failed" ||
-             (d.Kind=="other" && d.AnalysisState=="sorted" && d.Period==null && (d.Supplier==null||d.GrossAmount==null))));
+            d.PostingHintState != "queued" && d.PostingHintState != "processing");
+        return placement ? common : common.Where(d =>
+            d.AnalysisState == "failed" || d.PostingHintState == "failed" ||
+            (d.Kind=="other" && d.AnalysisState=="sorted" && d.Period==null && (d.Supplier==null||d.GrossAmount==null)));
+    }
+
+    internal static bool PlacementEnabled(IConfiguration config) => config.GetValue<bool>(LearnedPlacementStore.Flag);
 }
