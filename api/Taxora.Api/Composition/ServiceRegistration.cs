@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Taxora.Api.Accounting;
 using Taxora.Api.Agencies;
@@ -59,6 +60,7 @@ internal static class ServiceRegistration
             });
         }
 
+        builder.Services.AddDataProtection();
         builder.Services.AddSingleton<IAccountingObjectStore, S3AccountingObjectStore>();
         builder.Services.AddHttpClient("accounting-ai", client => client.Timeout = TimeSpan.FromSeconds(90));
         builder.Services.AddSingleton<IAccountingAnalyzer, AccountingAnalyzer>();

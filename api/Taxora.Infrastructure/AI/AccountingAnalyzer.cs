@@ -50,10 +50,7 @@ public sealed class AccountingAnalyzer(IConfiguration config, IHttpClientFactory
         if (!Enabled) throw new InvalidOperationException("Analysis disabled");
         // Limit external request size and token cost. Oversized files are retained for manual review.
         if (bytes.Length > 10 * 1024 * 1024) throw new InvalidDataException("Analysis size limit");
-        var data = "data:" + contentType + ";base64," + Convert.ToBase64String(bytes);
-        object document = contentType == "application/pdf"
-            ? new { type = "input_file", filename = "document.pdf", file_data = data }
-            : new { type = "input_image", image_url = data };
+        var document = DocumentAiInput.ByMediaType(bytes, contentType);
         using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.openai.com/v1/responses");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", config["AccountingAI:ApiKey"]);
         request.Content = JsonContent.Create(new {

@@ -1,18 +1,13 @@
-using System.Globalization;
-using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using ExcelDataReader;
-using Microsoft.VisualBasic.FileIO;
 
 namespace Taxora.Api.Accounting;
 
 // Transport layer: lossless table candidates, no bank-specific interpretation.
 public static class BankDocumentReader
 {
-    private static readonly CultureInfo Invariant=CultureInfo.InvariantCulture;
-    // Admin-only diagnostic. No raw content is sent to AI or shared knowledge.
+    // Admin-only diagnostic. Raw inspection is not sent by the legacy AI path.
     public static BankRawInspection? InspectRaw(byte[] bytes,string extension)
     {
         if(extension!=".csv"||bytes.Length is <1 or >1_000_000)return null;
@@ -29,67 +24,48 @@ public static class BankDocumentReader
         }
         return new(encoding,lines.ToArray(),truncated);
     }
-    private static (string Text,string Encoding) DecodeCsv(byte[] bytes)
-    {
-        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-        if(bytes.AsSpan().StartsWith(new byte[]{0xff,0xfe}))
-            return (new UnicodeEncoding(false,true,true).GetString(bytes,2,bytes.Length-2),"UTF-16 LE");
-        if(bytes.AsSpan().StartsWith(new byte[]{0xfe,0xff}))
-            return (new UnicodeEncoding(true,true,true).GetString(bytes,2,bytes.Length-2),"UTF-16 BE");
-        try{return (new UTF8Encoding(false,true).GetString(bytes).TrimStart('\uFEFF'),"UTF-8");}
-        catch(DecoderFallbackException){return (Encoding.GetEncoding(1252).GetString(bytes),"Windows-1252");}
-    }
+    private static (string Text,string Encoding) DecodeCsv(byte[] bytes)=>TabularDocumentReader.DecodeDelimited(bytes);
     public static BankTableRead Read(byte[] bytes,string extension)
     {
-        if(bytes.Length is <1 or >2_000_000) return new(null,"file_size");
-        try
+        if(bytes.Length is <1 or >2_000_000)return new(null,"file_size");
+        if(extension==".csv")
         {
-            if(extension==".csv")
-            {
-                var candidates=Candidates(bytes,extension);
-                return candidates.Length==1?new(candidates[0],null):new(null,"unsupported_table");
-            }
-            if(extension is not (".xls" or ".xlsx"))return new(null,"unsupported_table");
-            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-            using var stream=new MemoryStream(bytes,false);
-            if(BankWorkbookImport.IsXlsx(bytes))
-            {
-                using(var archive=new ZipArchive(stream,ZipArchiveMode.Read,true))
-                    if(archive.Entries.Count>200||archive.Entries.Sum(e=>e.Length)>32_000_000L)return new(null,"file_size");
-                stream.Position=0;
-            }
-            else if(!bytes.AsSpan().StartsWith(new byte[]{0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1}))return new(null,"invalid_table");
-            using var excel=ExcelReaderFactory.CreateReader(stream);
-            if(excel.ResultsCount!=1 || excel.FieldCount is <3 or >32)return new(null,"unsupported_table");
-            var list=new List<string[]>();
-            var physicalRows=0;
-            while(excel.Read())
-            {
-                if(++physicalRows>5100||list.Count>=5001)return new(null,"row_limit");
-                var row=new string[excel.FieldCount];
-                for(int i=0;i<row.Length;i++)
-                {
-                    var value=excel.GetValue(i);
-                    row[i]=value switch
-                    {
-                        null=>"",
-                        string s=>s,
-                        DateTime d when d.TimeOfDay==TimeSpan.Zero=>d.ToString("yyyy-MM-dd",Invariant),
-                        double n when double.IsFinite(n)=>n.ToString("R",Invariant),
-                        int n=>n.ToString(Invariant),
-                        decimal n=>n.ToString(Invariant),
-                        _=>throw new FormatException()
-                    };
-                }
-                // Do not skip non-empty or malformed transaction rows.
-                if(row.All(string.IsNullOrWhiteSpace))continue;
-                list.Add(row);
-            }
-            var table=Make(list,"excel");
-            return table is null?new(null,"unsupported_table"):new(table,null);
+            var candidates=Candidates(bytes,extension);
+            return candidates.Length==1?new(candidates[0],null):new(null,"unsupported_table");
         }
-        catch(Exception ex) when(ex is not OutOfMemoryException and not OperationCanceledException)
-        {return new(null,"invalid_table");}
+        if(extension is not (".xls" or ".xlsx"))return new(null,"unsupported_table");
+
+        var document=TabularDocumentReader.Read(bytes,extension);
+        if(document.Error is not null)return new(null,document.Error);
+        var populated=document.Sources.Where(s=>s.PopulatedRows>0).ToArray();
+        // Never silently import only one of multiple populated worksheets.
+        // All of them remain available for the source-inspection tools.
+        if(populated.Length!=1)return new(null,populated.Length>1?"multiple_populated_sheets":"unsupported_table");
+        var source=populated[0];
+        var rows=source.Rows.Where(r=>r.Cells.Any(c=>!string.IsNullOrWhiteSpace(c))).ToArray();
+        if(rows.Length>5001)return new(null,"row_limit");
+        if(rows.Any(r=>!r.ProjectionCompatible))return new(null,"unsupported_cell_type");
+        var list=rows.Select(r=>r.Cells).ToList();
+        if(list.Count<2||list.Any(r=>r.Length!=list[0].Length))return new(null,"unsupported_table");
+        var layout=document.Sources.Length==1?"excel":"excel:single-populated-sheet";
+
+        // Trim only columns which are empty across the entire worksheet.
+        var left=0;var right=list[0].Length;
+        while(right-left>3&&list.All(r=>string.IsNullOrWhiteSpace(r[left])))left++;
+        while(right-left>3&&list.All(r=>string.IsNullOrWhiteSpace(r[right-1])))right--;
+        if(left>0||right!=list[0].Length)
+        {
+            list=list.Select(r=>r.Skip(left).Take(right-left).ToArray()).ToList();
+            layout+=":empty-edges";
+        }
+
+        // Retain every nonempty row except a generic, recognized metadata prefix.
+        // An unknown or malformed preamble is inspectable but never skipped.
+        var header=HeaderRecord(list);
+        if(header<0||header>=list.Count)return new(null,"unsupported_table");
+        if(header>0){list=list.Skip(header).ToList();layout+=":metadata";}
+        var table=Make(list,layout);
+        return table is null?new(null,"unsupported_table"):new(table,null);
     }
     // Bounded declarative CSV recipe: no code execution or arbitrary row deletion.
     public sealed record CsvRecipe(string Delimiter,int HeaderRecord);
@@ -97,41 +73,9 @@ public static class BankDocumentReader
     private static readonly string[] Delimiters=[";",",","\t","|","^","~"];
     private sealed record CsvRecords(string Delimiter,List<string[]> Rows,bool Directive);
     private static CsvRecords[] ReadCsvRecords(byte[] bytes)
-    {
-        if(bytes.Length is <1 or >1_000_000)return [];
-        string text;try{(text,_)=DecodeCsv(bytes);}catch(DecoderFallbackException){return [];}
-        if(text.Contains('\0'))return [];
-        // Excel-style separator directive is a transport instruction, not a row.
-        string? declared=null;
-        using(var lines=new StringReader(text))
-        {
-            var first=lines.ReadLine();
-            if(first is {Length:5}&&first.StartsWith("sep=",StringComparison.OrdinalIgnoreCase)&&Delimiters.Contains(first[4..]))
-            {
-                declared=first[4..];
-                text=lines.ReadToEnd();
-            }
-        }
-        var result=new List<CsvRecords>();
-        foreach(var delimiter in declared is null?Delimiters:new[]{declared})
-        {
-            try
-            {
-                using var reader=new TextFieldParser(new StringReader(text));
-                reader.SetDelimiters(delimiter);reader.HasFieldsEnclosedInQuotes=true;reader.TrimWhiteSpace=false;
-                var rows=new List<string[]>();
-                while(!reader.EndOfData)
-                {
-                    var row=reader.ReadFields();
-                    if(row is null||rows.Count>=5001||row.Length>32)throw new FormatException();
-                    rows.Add(row);
-                }
-                result.Add(new(delimiter,rows,declared is not null));
-            }
-            catch(Exception ex) when(ex is FormatException or MalformedLineException or ArgumentException){}
-        }
-        return result.ToArray();
-    }
+        =>TabularDocumentReader.Read(bytes,".csv").Sources
+            .Where(s=>s.Delimiter is not null&&s.ColumnCount<=32)
+            .Select(s=>new CsvRecords(s.Delimiter!,s.Rows.Select(r=>r.Cells).ToList(),s.SeparatorDirective)).ToArray();
     // Probe before requiring a rectangular table. The caller must mask all cells.
     public static CsvProbe[] ProbeCsv(byte[] bytes,Func<string,string> mask)
         =>ReadCsvRecords(bytes).Select(r=>new CsvProbe(r.Delimiter,HeaderRecord(r.Rows),
