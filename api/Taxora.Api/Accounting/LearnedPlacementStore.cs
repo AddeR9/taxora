@@ -226,14 +226,24 @@ internal static class LearnedPlacementStore
             WHERE p."OrganizationId"={org} AND p."State" IN ('proposed','needs_payment_answer')
             """).ToListAsync(ct)).ToDictionary(p => p.DocumentId);
 
-    internal enum Decision { Accepted, Rejected, NotFound, Changed, AgencyDecides, PaymentAnswerRequired, NoLongerValid }
+    internal enum Decision { Accepted, Rejected, NotFound, Changed, AgencyDecides, PaymentAnswerRequired, NoLongerValid, Forbidden }
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    // The customer decides when no agency is linked; otherwise only an owner/admin of the linked agency.
+    private static async Task<Decision?> Gate(TaxoraDb db, Guid org, Guid user, Guid? agency, CancellationToken ct) =>
+        agency is null
+            ? await HasAgency(db, org, ct) ? Decision.AgencyDecides : null
+            : await AgencyWriter(db, org, user, agency.Value).AnyAsync(ct) ? null : Decision.Forbidden;
+
+    private static IQueryable<AgencyClientLink> AgencyWriter(TaxoraDb db, Guid org, Guid user, Guid agency) =>
+        db.AgencyClientLinks.Where(l => l.OrganizationId == org && l.Status == "active" && l.AgencyId == agency &&
+            db.AgencyMembers.Any(m => m.AgencyId == agency && m.UserId == user && (m.Role == "owner" || m.Role == "admin")));
 
     // Approval of a proposal is a reviewed placement, not a ledger entry.
     internal static async Task<Decision> Accept(TaxoraDb db, Guid org, Guid user, Guid documentId, Guid proposalId,
-        Guid revision, string? answer, CancellationToken ct)
+        Guid revision, string? answer, CancellationToken ct, Guid? agency = null)
     {
-        if (await HasAgency(db, org, ct)) return Decision.AgencyDecides;
+        if (await Gate(db, org, user, agency, ct) is { } refused) return refused;
         var proposal = (await Open(db, org, ct)).GetValueOrDefault(documentId);
         if (proposal is null || proposal.Id != proposalId) return Decision.NotFound;
         var doc = await db.AccountingDocuments.AsNoTracking().SingleOrDefaultAsync(d => d.Id == documentId &&
@@ -260,14 +270,21 @@ internal static class LearnedPlacementStore
         var now = DateTimeOffset.UtcNow;
         var posting = JsonSerializer.Serialize(new { expenseAccount = placed.ExpenseAccount, paymentAccount = account,
             deductibleVat = placed.DeductibleVat, lines = placed.Lines, approvedBy = user, approvedAt = now,
-            source = "learned_placement", proposalId, knowledgeId = placed.KnowledgeId,
+            agencyId = agency, source = "learned_placement", proposalId, knowledgeId = placed.KnowledgeId,
             knowledgeVersion = placed.KnowledgeVersion }, Json);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        var changed = await db.AccountingDocuments.Where(d => d.Id == documentId && d.OrganizationId == org &&
-                d.Revision == revision && d.ExcludedAt == null && d.Status == "needs_review" && d.PostingJson == null)
+        var target = db.AccountingDocuments.Where(d => d.Id == documentId && d.OrganizationId == org &&
+            d.Revision == revision && d.ExcludedAt == null && d.Status == "needs_review" && d.PostingJson == null);
+        // The same agency access is rechecked by the conditional write.
+        if (agency is Guid writer)
+        {
+            var links = AgencyWriter(db, org, user, writer);
+            target = target.Where(d => links.Any());
+        }
+        var changed = await target
             .ExecuteUpdateAsync(s => s.SetProperty(d => d.Status, "reviewed")
                 .SetProperty(d => d.ReviewedAt, (DateTimeOffset?)now).SetProperty(d => d.ReviewedByUserId, (Guid?)user)
-                .SetProperty(d => d.ReviewedByAgencyId, (Guid?)null).SetProperty(d => d.PostingJson, posting)
+                .SetProperty(d => d.ReviewedByAgencyId, agency).SetProperty(d => d.PostingJson, posting)
                 .SetProperty(d => d.Revision, Guid.NewGuid()), ct);
         if (changed != 1) return Decision.Changed;
         if (await db.Database.ExecuteSqlInterpolatedAsync($"""
@@ -303,9 +320,9 @@ internal static class LearnedPlacementStore
 
     // "Doesn't match" never removes the document. It goes to admin for this exact revision.
     internal static async Task<Decision> Reject(TaxoraDb db, Guid org, Guid user, Guid documentId, Guid proposalId,
-        Guid revision, CancellationToken ct)
+        Guid revision, CancellationToken ct, Guid? agency = null)
     {
-        if (await HasAgency(db, org, ct)) return Decision.AgencyDecides;
+        if (await Gate(db, org, user, agency, ct) is { } refused) return refused;
         var now = DateTimeOffset.UtcNow;
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var rejected = await db.Database.ExecuteSqlInterpolatedAsync($"""
@@ -316,7 +333,7 @@ internal static class LearnedPlacementStore
                 AND d."Revision"={revision} AND d."ExcludedAt" IS NULL AND d."Status"='needs_review' AND d."PostingJson" IS NULL)
             """, ct);
         if (rejected != 1) return Decision.Changed;
-        string[] reasons = ["customer_rejected"];
+        string[] reasons = [agency is null ? "customer_rejected" : "agency_rejected"];
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO "PlacementAttempts" ("DocumentId","OrganizationId","DocumentRevision","PolicyVersion","Reasons","AttemptedAt")
             VALUES ({documentId},{org},{revision},{PlacementPolicy.Version},CAST({reasons} AS text[]),{now})
@@ -328,12 +345,27 @@ internal static class LearnedPlacementStore
     }
 
     // Only ready proposals; anything that needs an answer or has changed is left for the customer.
-    internal static async Task<int> AcceptAll(TaxoraDb db, Guid org, Guid user, CancellationToken ct)
+    internal static async Task<int> AcceptAll(TaxoraDb db, Guid org, Guid user, CancellationToken ct, Guid? agency = null)
     {
         var accepted = 0;
         foreach (var p in (await Open(db, org, ct)).Values.Where(p => p.State == "proposed"))
-            if (await Accept(db, org, user, p.DocumentId, p.Id, p.DocumentRevision, null, ct) == Decision.Accepted)
+            if (await Accept(db, org, user, p.DocumentId, p.Id, p.DocumentRevision, null, ct, agency) == Decision.Accepted)
                 accepted++;
         return accepted;
+    }
+
+    // Labels for a page of review-queue rows across companies; the caller has already scoped access.
+    internal static async Task<Dictionary<Guid, string>> OpenLabels(TaxoraDb db, Guid[] documentIds, CancellationToken ct) =>
+        documentIds.Length == 0 ? new() : (await db.Database.SqlQuery<LabelRow>($"""
+            SELECT p."DocumentId",k."Label" FROM "PlacementProposals" p
+            JOIN "PlacementKnowledge" k ON k."Id"=p."KnowledgeId" AND k."Version"=p."KnowledgeVersion"
+            JOIN "AccountingDocuments" d ON d."Id"=p."DocumentId" AND d."Revision"=p."DocumentRevision"
+            WHERE p."DocumentId" = ANY({documentIds}) AND p."State" IN ('proposed','needs_payment_answer')
+            """).ToListAsync(ct)).ToDictionary(r => r.DocumentId, r => r.Label);
+
+    private sealed class LabelRow
+    {
+        public Guid DocumentId { get; set; }
+        public string Label { get; set; } = "";
     }
 }

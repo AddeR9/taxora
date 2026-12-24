@@ -8,7 +8,9 @@ import { AgencyOriginalPreview } from '@/features/agency-portal/AgencyOriginalPr
 import type {PortalDocumentAssessment} from '@/features/documents/documentAssessmentView';
 import {categoryNames,currentPortalAssessment,portalAssessmentLabels} from '@/features/documents/documentAssessmentView';
 
-type Doc = { id: string; fileName: string; kind: DocumentKind; period: string | null; documentDate: string | null; supplier: string | null; grossAmount: number | null; vatAmount: number | null; currency: string | null; status: string; analysisState: string; revision: string; portalAssessment?: PortalDocumentAssessment | null; reviewedAt: string | null; postingJson: string | null; postingHintsJson: string | null; postingHintState: string | null; postingHintStartedAt: string | null };
+type Placement = { id: string; state: 'proposed' | 'needs_payment_answer'; label: string; category: string; deductibleVat: number; paymentEvidence?: string | null; checkedByTaxora: boolean };
+type Doc = { id: string; fileName: string; kind: DocumentKind; period: string | null; documentDate: string | null; supplier: string | null; grossAmount: number | null; vatAmount: number | null; currency: string | null; status: string; analysisState: string; revision: string; portalAssessment?: PortalDocumentAssessment | null; reviewedAt: string | null; postingJson: string | null; postingHintsJson: string | null; postingHintState: string | null; postingHintStartedAt: string | null; placement?: Placement | null };
+const placementPayments=(evidence?:string|null):[string,string][]=>evidence==='cash'?[['business','Företagets kassa (1910)'],['private','Privat (2018)']]:[['business','Företagets konto (1930)'],['private','Privat (2018)']];
 type Review = { kind: DocumentKind; supplier: string; documentDate: string; month: string; currency: string; grossAmount: string; vatAmount: string };
 type Hint = {category:string; expenseAccount:string|null; evidence:string|null; paymentEvidence:string; ruleVersion:string;documentKind?:DocumentKind|null;isTestDocument?:boolean};
 const hint = (d:Doc):Hint|null => {
@@ -61,6 +63,7 @@ export function PeriodDocuments({ organizationId, month, refreshVersion, onRevie
   const [postingConfirmed,setPostingConfirmed] = useState(false);
   const [ordinaryExpense,setOrdinaryExpense] = useState(false);
   const [hintReload,setHintReload]=useState(0);
+  const [placementPayment,setPlacementPayment]=useState<Record<string,string>>({});
   useEffect(() => {
     let live = true;
     const abort = new AbortController();
@@ -129,6 +132,18 @@ export function PeriodDocuments({ organizationId, month, refreshVersion, onRevie
     setDeductible(proposal?.category==='fuel'&&d.currency==='SEK'&&d.vatAmount!=null&&d.vatAmount>=0?String(d.vatAmount):d.vatAmount===0?'0':'');setPostingConfirmed(false);setOrdinaryExpense(false);
   };
   const openReopen=(d:Doc)=>{setSelected(null);setForm(null);setPostingDoc(null);setReopenDoc(d);setReason('');setError('');};
+  const readyPlacements=docs.filter(d=>d.placement?.state==='proposed'&&canReview(d)).length;
+  const acceptAllPlacements=async()=>{
+    if(busy)return;
+    setBusy(true);onBusy(true);setError('');setNotice('');
+    try{
+      const {token}=await checked(await fetch('/api/auth/csrf',{credentials:'include',cache:'no-store'}));
+      const result=await checked(await fetch(base+'/placements/accept-all',{method:'POST',credentials:'include',
+        headers:{'Content-Type':'application/json','X-Taxora-CSRF':token},body:JSON.stringify({confirmed:true})}));
+      setNotice(result.message);setPage(0);onReviewed();
+    }catch(e){setError(e instanceof Error?e.message:'Åtgärden misslyckades.');}
+    finally{setBusy(false);onBusy(false);}
+  };
   const ordinarySupported=!!postingDoc&&postingDoc.currency==='SEK'&&['receipt','invoice'].includes(postingDoc.kind)&&
     postingDoc.grossAmount!=null&&postingDoc.grossAmount>0&&postingDoc.vatAmount!=null&&postingDoc.vatAmount>=0&&postingDoc.vatAmount<=postingDoc.grossAmount;
   const vat=Number(deductible.replace(',','.'));
@@ -139,15 +154,23 @@ export function PeriodDocuments({ organizationId, month, refreshVersion, onRevie
     {!queueMode&&<div className="agency-portal-section-heading">
       <h4>{month === 'unassigned' ? 'Underlag utan månad' : 'Bokföringsunderlag'}</h4>
       {targetId?<button type="button" className="portal-minor-action" disabled={busy} onClick={()=>{setTargetId(undefined);setPage(0);}}>Visa alla underlag i perioden</button>:<label className="agency-period-filter">Granskning <select value={filter} disabled={busy} onChange={e=>{setFilter(e.target.value);setPage(0);}}><option value="">Alla</option><option value="pending">Ej granskade</option><option value="reviewed">Granskade</option></select></label>}
+      {readyPlacements>1&&<button type="button" className="agency-primary agency-small" disabled={busy} onClick={()=>void acceptAllPlacements()}>Godkänn alla {readyPlacements} placeringar</button>}
     </div>}
     {error && <p role="alert" className="portal-feedback portal-feedback-error">{error}</p>}
     {notice && <p role="status" className="portal-feedback">{notice}</p>}
     {loading ? <p role="status">Hämtar underlag …</p> : queueMode ? (!selected&&<p>Underlaget kan inte längre granskas i denna vy.</p>) : !docs.length ? <p>Inga underlag i detta urval.</p> : <div className="agency-table-wrap"><table className="agency-table">
       <thead><tr><th>Underlag</th><th>Datum</th><th>Belopp inkl. moms</th><th>Moms</th><th>Status</th><th>Åtgärd</th></tr></thead>
-      <tbody>{docs.map(d=><tr key={d.id}><td><strong>{d.supplier || d.fileName}</strong><span className="agency-client-contact">{manualReport(d)?"Manuellt uppladdad Åkarnet-rapport":kindLabels[d.kind]} · {d.fileName}</span>{manualReport(d)&&<span className="agency-client-contact">Ej verifierad mot Åkarnet-kontot. Får inte konteras här.</span>}{!manualReport(d)&&!d.postingJson&&<span className="agency-client-contact">{portalLabels(d)?portalLabels(d)!.category+' · '+portalLabels(d)!.classification:'Bedömning saknas'}</span>}</td>
+      <tbody>{docs.map(d=><tr key={d.id}><td><strong>{d.supplier || d.fileName}</strong><span className="agency-client-contact">{manualReport(d)?"Manuellt uppladdad Åkarnet-rapport":kindLabels[d.kind]} · {d.fileName}</span>{manualReport(d)&&<span className="agency-client-contact">Ej verifierad mot Åkarnet-kontot. Får inte konteras här.</span>}{!manualReport(d)&&!d.postingJson&&<span className="agency-client-contact">{portalLabels(d)?portalLabels(d)!.category+' · '+portalLabels(d)!.classification:'Bedömning saknas'}</span>}{d.placement&&<span className="agency-placement-badge">{d.placement.checkedByTaxora?'Kontrollerat av Taxora':'Placerad automatiskt'}: {d.placement.label} · {d.placement.deductibleVat>0?'avdragsgill moms '+money(d.placement.deductibleVat,'SEK'):'ingen avdragsgill moms'}</span>}</td>
         <td>{manualReport(d)?(d.period?monthLabel(d.period.slice(0,7))+' (preliminär)':'Period okänd'):(d.documentDate ?? 'Datum saknas')}</td>
         <td>{money(d.grossAmount,d.currency)}</td><td>{money(d.vatAmount,d.currency)}</td><td><span className={'agency-period-status ' + (d.status === 'reviewed' ? 'is-complete' : pending(d) ? '' : 'is-pending')}>{label(d)}</span></td>
         <td className="agency-doc-action-cell"><div className="agency-doc-actions">
+          {d.placement&&canReview(d)&&<div className="agency-placement-actions">
+            {d.placement.state==='needs_payment_answer'&&<label>Betalt från<select value={placementPayment[d.id]??''} disabled={busy} onChange={e=>setPlacementPayment(p=>({...p,[d.id]:e.target.value}))}><option value="">Välj</option>{placementPayments(d.placement.paymentEvidence).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>}
+            <button type="button" className="agency-primary agency-small" disabled={busy||(d.placement.state==='needs_payment_answer'&&!placementPayment[d.id])}
+              onClick={()=>void mutate(d,'placement/accept',{proposalId:d.placement!.id,payment:placementPayment[d.id]||null,confirmed:true})}>Godkänn placering</button>
+            <button type="button" className="portal-minor-action agency-small" disabled={busy}
+              onClick={()=>void mutate(d,'placement/reject',{proposalId:d.placement!.id,confirmed:true})}>Stämmer inte</button>
+          </div>}
           {canReview(d) && <button type="button" disabled={busy} className="agency-doc-main-action" onClick={()=>open(d)}>{hasReviewFields(d)?'Granska & kontera':'Komplettera'}</button>}
           {d.status==='reviewed'&&<button type="button" className="agency-doc-main-action" disabled={busy||hintPending(d)} onClick={()=>openPosting(d)}>{d.postingJson?'Visa kontering':'Kontera'}</button>}
           <div className="agency-doc-secondary-actions">
