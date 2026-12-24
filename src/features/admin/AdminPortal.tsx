@@ -1,4 +1,5 @@
 import {AccountRules} from './AccountRules';
+import {PlacementKnowledge} from './PlacementKnowledge';
 import {ExpenseDiscoveryQueue} from './ExpenseDiscoveryQueue';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -8,15 +9,15 @@ import { BankIntakeWorkbench } from '@/features/admin/BankIntakeWorkbench';
 import { AdminDocumentDetail, diagnosticLabel } from '@/features/admin/AdminDocumentDetail';
 import { AdminExceptionDetail, CorrectionHistory, type CorrectionRow } from '@/features/admin/AdminExceptionDetail';
 
-type Section = 'overview' | 'organizations' | 'agencies' | 'exceptions' | 'corrections' | 'documents' | 'bank-intake' | 'expense-discovery' | 'account-rules';
-type Overview = { organizations: number; agencies: number; documents: number; failedDocuments: number; interpreted:number; analysisFailed:number; interpretationRate:number|null; adminAction:number; ownerAction:number; specialReview:number; processing:number; attention:Entry[] };
+type Section = 'overview' | 'organizations' | 'agencies' | 'exceptions' | 'corrections' | 'documents' | 'bank-intake' | 'expense-discovery' | 'account-rules' | 'placement-knowledge';
+type Overview = { organizations: number; agencies: number; documents: number; failedDocuments: number; interpreted:number; analysisFailed:number; interpretationRate:number|null; adminAction:number; ownerAction:number; specialReview:number; processing:number; attention:Entry[]; placementReview?:number|null };
 type Entry = { id: string; name?: string; status?: string; createdAt: string; members?: number; documents?: number; clients?: number; organization?: string; organizationId?: string; kind?: string; fileName?: string; period?: string | null; analysisState?: string; postingHintState?: string | null; supplier?: string | null; issues?: string[]; work?: string; primaryIssue?: string };
 type ProblemGroup = {key:string;supplier:string;kind:string;issue:string;count:number};
 type Page = { items: Entry[]; total: number; page: number; groups?:ProblemGroup[];groupCount?:number };
 type HistoryPage = { items: CorrectionRow[]; total: number; page: number };
 const sections: { key: Section; label: string }[] = [
   { key: 'overview', label: 'Översikt' }, { key: 'organizations', label: 'Företagare' },
-  { key: 'agencies', label: 'Redovisningsbyråer' }, { key: 'exceptions', label: 'Avvikelsehantering' }, { key: 'documents', label: 'Avvikelsehantering' }, {key:'corrections',label:'Åtgärdshistorik'}, {key:'account-rules',label:'Kontoregler'}, {key:'expense-discovery',label:'Nya kostnadstyper'}, {key:'bank-intake',label:'Importformat'},
+  { key: 'agencies', label: 'Redovisningsbyråer' }, { key: 'exceptions', label: 'Avvikelsehantering' }, { key: 'documents', label: 'Avvikelsehantering' }, {key:'corrections',label:'Åtgärdshistorik'}, {key:'account-rules',label:'Kontoregler'}, {key:'placement-knowledge',label:'Inlärda placeringar'}, {key:'expense-discovery',label:'Nya kostnadstyper'}, {key:'bank-intake',label:'Importformat'},
 ];
 const statuses: Record<string, string> = { active: 'Aktiv', pending_review: 'Väntar på granskning', needs_details: 'Uppgifter saknas', complete: 'Komplett', approved: 'Godkänd', failed: 'Misslyckad' };
 const workLabels:Record<string,string>={admin_action:'Adminåtgärd',owner_action:'Inväntar företagare',special_review:'Särskild bedömning',processing:'Bearbetas',none:'Ingen identifierad åtgärd'};
@@ -51,7 +52,7 @@ export function AdminPortal({ brand, onLogout, role }: { brand: ReactNode; onLog
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true); setError(''); setData(null); setHistory(null);
-    if(section==='account-rules'||section==='bank-intake'||section==='expense-discovery'){setLoading(false);return ()=>controller.abort();}
+    if(section==='account-rules'||section==='bank-intake'||section==='expense-discovery'||section==='placement-knowledge'){setLoading(false);return ()=>controller.abort();}
     const params = new URLSearchParams({ q: query, page: String(page), failure: failure === 'all' ? '' : failure, state: failure, problem: section==='documents'?problem:'' });
     fetch('/api/admin/' + section + '?' + params, { credentials: 'include', cache: 'no-store', signal: controller.signal })
       .then(async response => {
@@ -88,6 +89,7 @@ export function AdminPortal({ brand, onLogout, role }: { brand: ReactNode; onLog
         {error && <p role="alert" className="taxora-admin-error">{error}</p>}
         {loading && <p role="status">Hämtar uppgifter…</p>}
         {!denied&&section==='account-rules'&&role==='superadmin'&&<AccountRules key={refresh}/>}
+        {!denied&&section==='placement-knowledge'&&role==='superadmin'&&<PlacementKnowledge key={refresh}/>}
         {!denied&&section==='expense-discovery'&&role==='superadmin'&&<ExpenseDiscoveryQueue key={refresh}/>}
         {!denied&&section==='bank-intake'&&role==='superadmin'&&<BankIntakeWorkbench key={refresh}/>}
         {!denied && !loading && !error && section === 'overview' && overview && <div className="taxora-admin-dashboard">
@@ -97,6 +99,7 @@ export function AdminPortal({ brand, onLogout, role }: { brand: ReactNode; onLog
             <div><span>AI-tolkning slutförd utan tekniskt fel</span><strong>{overview.interpretationRate==null?'–':overview.interpretationRate.toLocaleString('sv-SE')+' %'}</strong><small>{overview.analysisFailed} misslyckade · ej mått på bokföringskvalitet</small></div>
             <button type="button" className={overview.adminAction?'taxora-kpi-attention':''} onClick={()=>openWork('admin_action')}><span>Behöver adminåtgärd</span><strong>{overview.adminAction}</strong><small>Öppna arbetslistan</small></button>
             <button type="button" onClick={()=>openWork('owner_action')}><span>Inväntar företagare</span><strong>{overview.ownerAction}</strong><small>Ingen adminåtgärd i nuläget</small></button>
+            {overview.placementReview!=null&&<button type="button" className={overview.placementReview?'taxora-kpi-attention':''} onClick={()=>changeSection('placement-knowledge')}><span>Inlärda placeringar att se över</span><strong>{overview.placementReview}</strong><small>Flera företag har svarat att placeringen inte stämmer</small></button>}
           </div>
           <section className="taxora-admin-panel taxora-admin-attention"><div className="taxora-admin-section-heading"><h2>Ärenden som kräver din uppmärksamhet</h2><button type="button" onClick={()=>openWork('admin_action')}>Visa alla ({overview.adminAction})</button></div>
           {!overview.attention.length?<p role="status">Inga identifierade adminärenden just nu.</p>:overview.attention.map(item=><button type="button" className="taxora-admin-action-row" key={item.id} onClick={()=>openWork('admin_action',item.id)}><span className="taxora-admin-action-dot" aria-hidden="true">!</span><span><strong>{item.supplier||item.fileName}</strong><small>{item.organization} · {item.period?.slice(0,7)??'Okänd period'}</small><small>{(item.issues??[]).map(diagnosticLabel).join(' · ')}</small></span><span aria-hidden="true">›</span></button>)}</section>
