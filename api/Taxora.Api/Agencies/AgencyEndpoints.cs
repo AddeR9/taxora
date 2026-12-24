@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.EntityFrameworkCore;
+using Taxora.Api.Accounting;
 using Taxora.Api.Auth;
 using Taxora.Api.Data;
 using Taxora.Api.Organizations;
@@ -483,7 +484,7 @@ public static class AgencyEndpoints
 
         // Only work that the caller may actually review is included. Never fetch originals in the queue.
         agency.MapGet("/review-queue", async (string? month, string? kind, string? search, int? page,
-            HttpContext ctx, TaxoraDb db, CancellationToken ct) =>
+            HttpContext ctx, TaxoraDb db, IConfiguration config, CancellationToken ct) =>
         {
             var uid = CurrentUser(ctx);
             if (uid is null) return Results.Unauthorized();
@@ -564,7 +565,11 @@ public static class AgencyEndpoints
                     customerName = x.c.Name, kind = x.d.Kind, period = x.d.Period, fileName = x.d.FileName,
                     supplier = x.d.Supplier, grossAmount = x.d.GrossAmount, currency = x.d.Currency, createdAt = x.d.CreatedAt })
                 .ToListAsync(ct);
-            return Results.Ok(new { summary, total, rows = documentRows });
+            var placed = config.GetValue<bool>(LearnedPlacementStore.Flag)
+                ? await LearnedPlacementStore.OpenLabels(db, documentRows.Select(r => r.id).ToArray(), ct) : new();
+            return Results.Ok(new { summary, total, rows = documentRows.Select(r => new { r.id, r.organizationId, r.customerId,
+                r.customerName, r.kind, r.period, r.fileName, r.supplier, r.grossAmount, r.currency, r.createdAt,
+                placement = placed.GetValueOrDefault(r.id) }) });
         });
 
         agency.MapGet("/clients/{customerId:guid}/reports", async (Guid customerId,

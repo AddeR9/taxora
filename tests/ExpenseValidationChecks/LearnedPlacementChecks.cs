@@ -264,11 +264,34 @@ internal static class LearnedPlacementChecks
         Check(await db.ReportNotices.CountAsync(n => n.UserId == user && n.ReadAt == null && n.Message == LearnedPlacementStore.WaitingMessage) == 1,
             "one unread waiting notice, never one per document");
 
-        var link = new Taxora.Api.Data.AgencyClientLink { OrganizationId = org, CustomerUserId = user, Status = "active" };
+        var agencyFirm = new Taxora.Api.Data.AccountingAgency { Name = "Fixture Redovisning", OrganizationNumber = "000000-0000" };
+        db.AccountingAgencies.Add(agencyFirm);
+        db.AgencyMembers.Add(new Taxora.Api.Data.AgencyMember { AgencyId = agencyFirm.Id, UserId = user, Role = "owner" });
+        var link = new Taxora.Api.Data.AgencyClientLink { OrganizationId = org, CustomerUserId = user, AgencyId = agencyFirm.Id,
+            Status = "active", ActivatedAt = at };
         db.AgencyClientLinks.Add(link);
         await db.SaveChangesAsync();
-        Check(await Accept(await db.AccountingDocuments.AsNoTracking().SingleAsync(d => d.Id == first.Id), "business") ==
-            LearnedPlacementStore.Decision.AgencyDecides, "a linked agency decides instead of the customer");
+        var firstNow = await db.AccountingDocuments.AsNoTracking().SingleAsync(d => d.Id == first.Id);
+        Check(await Accept(firstNow, "business") == LearnedPlacementStore.Decision.AgencyDecides,
+            "a linked agency decides instead of the customer");
+        var firstProposal = (await LearnedPlacementStore.Open(db, org, default))[first.Id].Id;
+        Check(await LearnedPlacementStore.Accept(db, org, Guid.NewGuid(), first.Id, firstProposal, firstNow.Revision,
+            "business", default, agencyFirm.Id) == LearnedPlacementStore.Decision.Forbidden, "only the agency's own writers decide");
+        Check(await LearnedPlacementStore.Accept(db, org, user, first.Id, firstProposal, firstNow.Revision,
+            "business", default, agencyFirm.Id) == accepted, "agency writer accepts with the company's payment answer");
+        var byAgency = await db.AccountingDocuments.AsNoTracking().SingleAsync(d => d.Id == first.Id);
+        Check(byAgency.ReviewedByAgencyId == agencyFirm.Id && byAgency.PostingJson!.Contains(agencyFirm.Id.ToString()),
+            "agency approval is attributed to the agency");
+        var agencyDoc = await Upload(org, category: "unknown");
+        Check(await LearnedPlacementStore.Propose(db, agencyDoc.Id, "Diesel fixture", NoEmbedding, default) is { State: PlacementState.Proposed },
+            "the answer given by the agency is reused for that company");
+        Check(await LearnedPlacementStore.Reject(db, org, user, agencyDoc.Id,
+            (await LearnedPlacementStore.Open(db, org, default))[agencyDoc.Id].Id, agencyDoc.Revision, default, agencyFirm.Id) ==
+            LearnedPlacementStore.Decision.Rejected &&
+            (await LearnedPlacementStore.AttemptFor(db, agencyDoc.Id, agencyDoc.Revision, default))?.Reasons.Contains("agency_rejected") == true,
+            "agency rejection routes the document to admin");
+        Check(await db.ReportNotices.CountAsync(n => n.UserId == user && n.Message == LearnedPlacementStore.WaitingMessage) == 1,
+            "no customer notice while an agency decides");
         link.Status = "revoked";
         await db.SaveChangesAsync();
         Console.WriteLine("Learned placement PostgreSQL checks passed.");

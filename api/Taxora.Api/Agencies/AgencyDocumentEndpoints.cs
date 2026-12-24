@@ -161,7 +161,7 @@ public static class AgencyDocumentEndpoints
                 retryAt = r.CreatedAt + cooldown });
             return Results.Ok(new { counts, reports, pushAvailable, reminders });
         });
-        api.MapGet("", async (Guid org, int? page, string? month, string? status, Guid? documentId, HttpContext http, TaxoraDb db, CancellationToken ct) =>
+        api.MapGet("", async (Guid org, int? page, string? month, string? status, Guid? documentId, HttpContext http, TaxoraDb db, IConfiguration config, CancellationToken ct) =>
         {
             var uid = UserId(http);
             if (uid is null) return Results.Unauthorized();
@@ -184,10 +184,15 @@ public static class AgencyDocumentEndpoints
             var documents = await query
                 .OrderByDescending(d => d.Period).ThenByDescending(d => d.CreatedAt).ThenBy(d => d.Id)
                 .Skip((page ?? 0) * 100).Take(100).ToListAsync(ct);
+            var open = config.GetValue<bool>(LearnedPlacementStore.Flag) ? await LearnedPlacementStore.Open(db, org, ct) : new();
+            object? Placement(AccountingDocument d) => open.GetValueOrDefault(d.Id) is { } p && p.DocumentRevision == d.Revision
+                ? new { id = p.Id, state = p.State, label = p.Label, category = p.Category, deductibleVat = p.DeductibleVat,
+                    paymentEvidence = DocumentAssessment.ReadHint(d)?.PaymentEvidence, checkedByTaxora = p.Source == "admin" }
+                : null;
             return Results.Ok(documents.Select(d => new { d.Id, d.FileName, d.Kind, d.Period, d.DocumentDate, d.Supplier,
                 d.GrossAmount, d.VatAmount, d.Currency, d.Status, d.AnalysisState, d.Revision, d.ReviewedAt,
                 d.PostingJson, d.PostingHintsJson, d.PostingHintState, d.PostingHintStartedAt, d.IncomeStatementJson,
-                portalAssessment = DocumentReadModel.Describe(d) }));
+                portalAssessment = DocumentReadModel.Describe(d), placement = Placement(d) }));
         });
 
         api.MapGet("/{id:guid}/original", async (Guid org, Guid id, HttpContext http, TaxoraDb db,
