@@ -113,6 +113,10 @@ internal static class LearnedPlacementChecks
         foreach (var c in cases)
             Check(c.Decision is { State: PlacementState.NotProposed, Proposal: null } && c.Decision.Reasons.Contains(c.Reason),
                 c.Name + " => " + c.Reason);
+        PlacementKnowledgeStats Stats(long rejectingOrganizations) => new(10, 5, 3, 2, 6, rejectingOrganizations);
+        Check(!PlacementKnowledgeHealth.NeedsReview(Stats(1), true), "one company is not a signal");
+        Check(PlacementKnowledgeHealth.NeedsReview(Stats(2), true), "two independent companies flag the knowledge");
+        Check(!PlacementKnowledgeHealth.NeedsReview(Stats(5), false), "revoked knowledge is never flagged");
         Console.WriteLine("Learned placement checks passed.");
     }
 
@@ -294,6 +298,32 @@ internal static class LearnedPlacementChecks
             "no customer notice while an agency decides");
         link.Status = "revoked";
         await db.SaveChangesAsync();
+
+        // Health and revocation: aggregate counts, waiting proposals back to admin, approved ones kept.
+        var health = (await LearnedPlacementStore.Health(db, default)).Single(h => h.Id == learned.Knowledge!.Id);
+        Check(health.Accepted >= 3 && health.Rejected >= 2 && health.RejectingOrganizations == 2,
+            "health counts decisions and distinct rejecting companies");
+        Check(PlacementKnowledgeHealth.NeedsReview(new(health.Proposals, health.Accepted, health.Rejected, health.Open,
+            health.Organizations, health.RejectingOrganizations), true), "two rejecting companies flag the knowledge");
+        var waiting = await Upload(other, category: "unknown");
+        await LearnedPlacementStore.Propose(db, waiting.Id, "Diesel fixture", NoEmbedding, default);
+        Check((await LearnedPlacementStore.Revoke(db, health.Id, health.Version + 1, user, null, default)).Result ==
+            LearnedPlacementStore.Revocation.Changed, "stale version is refused");
+        var revoked = await LearnedPlacementStore.Revoke(db, health.Id, health.Version, user, "Fixture", default);
+        Check(revoked is { Result: LearnedPlacementStore.Revocation.Revoked, Returned: 1 }, "waiting proposal is returned");
+        Check(InAdminQueue(waiting.Id) &&
+            (await LearnedPlacementStore.AttemptFor(db, waiting.Id, waiting.Revision, default))?.Reasons.Contains("knowledge_revoked") == true,
+            "returned document is admin work with the reason");
+        Check(await db.AccountingDocuments.AsNoTracking().CountAsync(d => d.Id == elsewhere.Id && d.Status == "reviewed") == 1,
+            "approved placements stay approved");
+        Check((await LearnedPlacementStore.Revoke(db, health.Id, health.Version + 1, user, null, default)).Result ==
+            LearnedPlacementStore.Revocation.Changed, "cannot revoke twice");
+        var afterRevoke = await Upload(other, category: "unknown");
+        Check(await LearnedPlacementStore.Propose(db, afterRevoke.Id, "Diesel fixture",
+            _ => Task.FromResult<(string?, float[]?)>((null, null)), default) is { State: PlacementState.NotProposed },
+            "revoked knowledge no longer places documents");
+        Check((await LearnedPlacementStore.Health(db, default)).Single(h => h.Id == health.Id) is { RevokedAt: not null, RevokeReason: "Fixture" },
+            "revocation is recorded as a new version");
         Console.WriteLine("Learned placement PostgreSQL checks passed.");
     }
 }
