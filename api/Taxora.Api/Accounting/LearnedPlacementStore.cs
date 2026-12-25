@@ -368,4 +368,81 @@ internal static class LearnedPlacementStore
         public Guid DocumentId { get; set; }
         public string Label { get; set; } = "";
     }
+
+    internal sealed class HealthRow
+    {
+        public Guid Id { get; set; }
+        public int Version { get; set; }
+        public string Label { get; set; } = "";
+        public string Phrase { get; set; } = "";
+        public string Category { get; set; } = "";
+        public string ExpenseAccount { get; set; } = "";
+        public short Vat { get; set; }
+        public DateTimeOffset ApprovedAt { get; set; }
+        public DateTimeOffset? RevokedAt { get; set; }
+        public string? RevokeReason { get; set; }
+        public long Proposals { get; set; }
+        public long Accepted { get; set; }
+        public long Rejected { get; set; }
+        public long Open { get; set; }
+        public long Organizations { get; set; }
+        public long RejectingOrganizations { get; set; }
+    }
+
+    // Aggregates only. Never returns company names, documents or the source of the knowledge.
+    internal static Task<List<HealthRow>> Health(TaxoraDb db, CancellationToken ct) =>
+        db.Database.SqlQuery<HealthRow>($"""
+            WITH latest AS (SELECT DISTINCT ON ("Id") * FROM "PlacementKnowledge" ORDER BY "Id","Version" DESC)
+            SELECT l."Id",l."Version",l."Label",l."Phrase",l."Category",l."ExpenseAccount",l."Vat",l."ApprovedAt",
+                l."RevokedAt",l."RevokeReason",
+                count(p."Id") FILTER (WHERE p."State"<>'superseded') AS "Proposals",
+                count(p."Id") FILTER (WHERE p."State"='accepted') AS "Accepted",
+                count(p."Id") FILTER (WHERE p."State"='rejected') AS "Rejected",
+                count(p."Id") FILTER (WHERE p."State" IN ('proposed','needs_payment_answer')) AS "Open",
+                count(DISTINCT p."OrganizationId") FILTER (WHERE p."State"<>'superseded') AS "Organizations",
+                count(DISTINCT p."OrganizationId") FILTER (WHERE p."State"='rejected') AS "RejectingOrganizations"
+            FROM latest l LEFT JOIN "PlacementProposals" p ON p."KnowledgeId"=l."Id"
+            GROUP BY l."Id",l."Version",l."Label",l."Phrase",l."Category",l."ExpenseAccount",l."Vat",l."ApprovedAt",
+                l."RevokedAt",l."RevokeReason"
+            ORDER BY l."RevokedAt" IS NOT NULL, l."Label", l."Id"
+            """).ToListAsync(ct);
+
+    internal enum Revocation { Revoked, NotFound, Changed }
+
+    // New immutable version. Waiting proposals go back to admin; approved placements stay as approved.
+    internal static async Task<(Revocation Result, int Returned)> Revoke(TaxoraDb db, Guid id, int expectedVersion,
+        Guid actor, string? reason, CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await db.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT pg_advisory_xact_lock(hashtext({"placement-knowledge:" + id}))", ct);
+        var current = (await Current(db, ct)).SingleOrDefault(k => k.Id == id);
+        if (current is null) return (Revocation.NotFound, 0);
+        if (current.Version != expectedVersion || !current.IsActive) return (Revocation.Changed, 0);
+        var now = DateTimeOffset.UtcNow;
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO "PlacementKnowledge" ("Id","Version","Label","Phrase","Category","ExpenseAccount","Vat",
+                "ApprovedBy","ApprovedAt","SourceDocumentId","Space","Vector","RevokedAt","RevokedBy","RevokeReason")
+            SELECT "Id","Version"+1,"Label","Phrase","Category","ExpenseAccount","Vat","ApprovedBy","ApprovedAt",
+                "SourceDocumentId","Space","Vector",{now},{actor},{reason}
+            FROM "PlacementKnowledge" WHERE "Id"={id} AND "Version"={expectedVersion}
+            """, ct);
+        string[] reasons = ["knowledge_revoked"];
+        // Only documents unchanged since the proposal are routed; a changed document is tried again anyway.
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO "PlacementAttempts" ("DocumentId","OrganizationId","DocumentRevision","PolicyVersion","Reasons","AttemptedAt")
+            SELECT p."DocumentId",p."OrganizationId",p."DocumentRevision",{PlacementPolicy.Version},CAST({reasons} AS text[]),{now}
+            FROM "PlacementProposals" p JOIN "AccountingDocuments" d ON d."Id"=p."DocumentId" AND d."Revision"=p."DocumentRevision"
+            WHERE p."KnowledgeId"={id} AND p."State" IN ('proposed','needs_payment_answer')
+              AND d."ExcludedAt" IS NULL AND d."Status"='needs_review' AND d."PostingJson" IS NULL
+            ON CONFLICT ("DocumentId") DO UPDATE SET "DocumentRevision"=EXCLUDED."DocumentRevision",
+                "PolicyVersion"=EXCLUDED."PolicyVersion","Reasons"=EXCLUDED."Reasons","AttemptedAt"=EXCLUDED."AttemptedAt"
+            """, ct);
+        var returned = await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE "PlacementProposals" SET "State"='superseded'
+            WHERE "KnowledgeId"={id} AND "State" IN ('proposed','needs_payment_answer')
+            """, ct);
+        await tx.CommitAsync(ct);
+        return (Revocation.Revoked, returned);
+    }
 }

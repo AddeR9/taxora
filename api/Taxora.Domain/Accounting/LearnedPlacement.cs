@@ -36,6 +36,18 @@ public sealed record PlacementKnowledge(Guid Id, int Version, string Label, stri
     }
 }
 
+public sealed record PlacementKnowledgeStats(long Proposals, long Accepted, long Rejected, long Open,
+    long Organizations, long RejectingOrganizations);
+
+// A signal for admin, never an automatic revocation. One company may reject for its own reasons.
+public static class PlacementKnowledgeHealth
+{
+    public const int FlagAfterRejectingOrganizations = 2;
+
+    public static bool NeedsReview(PlacementKnowledgeStats stats, bool active) =>
+        active && stats.RejectingOrganizations >= FlagAfterRejectingOrganizations;
+}
+
 public sealed record PlacementCandidate(PlacementKnowledge Knowledge, string? Space, float[]? Vector);
 public enum PlacementMatchState { None, Matched, Ambiguous }
 public sealed record PlacementMatch(PlacementMatchState State, PlacementKnowledge? Knowledge, double Score);

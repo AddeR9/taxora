@@ -95,9 +95,12 @@ public static class AdminDocumentDiagnostics
             }
         }
         var attempts=interpreted+analysisFailed;
+        var placementReview=placement?(await LearnedPlacementStore.Health(db,ct)).Count(r=>
+            Taxora.Domain.Accounting.PlacementKnowledgeHealth.NeedsReview(new(r.Proposals,r.Accepted,r.Rejected,r.Open,
+                r.Organizations,r.RejectingOrganizations),r.RevokedAt is null)):(int?)null;
         return new { organizations,agencies,documents,failedDocuments,interpreted,analysisFailed,
             interpretationRate=attempts==0?(decimal?)null:Math.Round(100m*interpreted/attempts,1),
-            adminAction,ownerAction,specialReview,processing,attention };
+            adminAction,ownerAction,specialReview,processing,attention,placementReview };
     }
 
     public static void Map(RouteGroupBuilder group)
