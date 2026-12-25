@@ -7,7 +7,8 @@ namespace Taxora.Api.Accounting;
 
 // Deliberately narrow configurable table format. No source or account identity
 // follows from matching a column structure. Never execute expressions/macros.
-public sealed record BankTable(string Signature,string[] Headers,string[][] Rows,string Layout);
+public sealed record BankTable(string Signature,string[] Headers,string[][] Rows,string Layout,
+    IReadOnlyDictionary<string,string>? Metadata=null);
 public sealed record BankTableMapping(int Date,int Description,int Amount,int? Balance,string DateFormat,string DecimalMark,
     int? Source=null,int? Account=null,int? Currency=null,int? Debit=null,int? Credit=null,bool DebitNegative=false,bool InvertAmount=false);
 public sealed record BankTableRead(BankTable? Table,string? Error);
@@ -43,6 +44,16 @@ public static class BankTableImport
             hints.Add("Nordea");
         if(table is not null)
         {
+            if(table.Metadata?.GetValueOrDefault("clearing") is { } metaClearing)
+            {
+                if(SwedishClearingRegistry.Find(metaClearing) is not { } metaInstitute)return null;
+                hints.Add(metaInstitute);
+            }
+            if(table.Metadata?.GetValueOrDefault("bank") is { } metaBank)
+            {
+                if(!known.TryGetValue(metaBank,out var bank))return null;
+                hints.Add(bank);
+            }
             var source=Array.FindIndex(table.Headers,h=>h is "bank" or "banknamn" or "bank name");
             if(source>=0)
             {
@@ -74,7 +85,7 @@ public static class BankTableImport
         var date=Find("date","datum","bokföringsdag","bokföringsdatum","booking date");
         var description=Find("description","text","beskrivning","transaktionstext","rubrik");
         var amount=Find("amount","belopp");
-        var balance=Find("saldo","balance");
+        var balance=Find("saldo","balance","bokfört saldo");
         if(date<0||description<0||amount<0)return null;
         var source=Find("bank","banknamn","bank name");
         var account=Find("kontonummer","account number","account");
@@ -84,11 +95,22 @@ public static class BankTableImport
             table.Rows.Any(row=>row[amount].Contains(','))?",":".",source<0?null:source,account<0?null:account,currency<0?null:currency);
         return m;
     }
-    // Only explicit, constant CSV source/account/currency columns can participate
-    // in automatic account binding. No filename, suffix, row amounts, or inferred
-    // provider. Excel numeric cells may lose account leading zeroes, so not used.
+    // Explicit, constant CSV source/account/currency columns, or a text "Clearingnummer:" /
+    // "Kontonummer:" / "Valuta: SEK" header block above the table. No filename, suffix or row amounts.
+    // Numeric Excel cells may lose account leading zeroes, so only text metadata is used for Excel.
     public static string? VerifiedIdentityKey(BankTable table,BankTableMapping mapping,Guid org)
     {
+        if(org!=Guid.Empty&&table.Rows.Length>0&&mapping.Source is null&&mapping.Account is null&&mapping.Currency is null&&
+           table.Metadata is { } meta&&meta.GetValueOrDefault("currency")=="SEK"&&
+           meta.GetValueOrDefault("clearing") is { } clearingText&&meta.GetValueOrDefault("account") is { } accountText)
+        {
+            var clearing=clearingText.Replace("-","").Replace(" ","");
+            var institute=SwedishClearingRegistry.Find(clearing);
+            var number=BankWorkbookImport.NormalizeAccount(accountText);
+            if(institute is null||number is null||!Regex.IsMatch(clearing,@"^[0-9]{4,5}$"))return null;
+            return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+                "bank-intake-binding-v2|"+org.ToString("N")+"|"+table.Signature+"|"+institute+"|"+clearing+"|"+number)));
+        }
         if(org==Guid.Empty||!table.Layout.StartsWith("csv:",StringComparison.Ordinal)||
            mapping.Source is not int source||mapping.Account is not int account||mapping.Currency is not int currency||
            new[]{source,account,currency}.Distinct().Count()!=3||

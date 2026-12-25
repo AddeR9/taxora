@@ -34,3 +34,6 @@
 .bi-agent-answer{border-left:3px solid #7790aa;padding:8px 12px}.bi-agent-answer ul{margin:8px 0;padding-left:20px}
 .bi-agent textarea{font:inherit;min-height:70px;resize:vertical;border:1px solid #b8c5d3;border-radius:6px;padding:10px;box-sizing:border-box;width:100%}
 .bi-agent small{color:#52677b}.bi-agent button{justify-self:end}
+.bi-unreadable{border:1px solid #F6C844;border-left:4px solid #F6C844;border-radius:9px;padding:16px;background:#fffbeb;display:grid;gap:6px}.bi-unreadable h3{margin:0;font-size:17px}.bi-unreadable p{margin:0;color:#52677b;line-height:1.5}
+.bi-return{border:1px solid #d7dde6;border-radius:9px;padding:16px;display:grid;gap:10px}.bi-return summary{cursor:pointer;font-weight:600;color:#395b80}.bi-return p{margin:0;color:#52677b}.bi-return fieldset,.bi-new-account fieldset{border:0;padding:0;margin:0;display:grid;gap:8px}.bi-return button{justify-self:start}
+.bi-new-account{display:grid;gap:8px;padding:12px;background:#F5F6F7;border-radius:7px}.bi-new-account legend{font-weight:600;margin-bottom:4px}

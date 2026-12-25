@@ -85,7 +85,9 @@ public static class BankDocumentReader
                 if(row.All(string.IsNullOrWhiteSpace))continue;
                 list.Add(row);
             }
-            var table=Make(list,"excel");
+            var (header,metadata)=ExcelPreamble(list);
+            if(header<0)return new(null,"unsupported_table");
+            var table=Make(list.Skip(header).ToList(),header>0?"excel:preamble":"excel",metadata);
             return table is null?new(null,"unsupported_table"):new(table,null);
         }
         catch(Exception ex) when(ex is not OutOfMemoryException and not OperationCanceledException)
@@ -156,7 +158,14 @@ public static class BankDocumentReader
         // later record can never silently discard a transaction.
         if(recipe.HeaderRecord!=index||index<0||index>=records.Rows.Count)return null;
         var layout="csv:"+records.Delimiter+(records.Directive?":directive":"")+(index>0?":metadata":"");
-        return Make(records.Rows.Skip(index).ToList(),layout);
+        var metadata=new Dictionary<string,string>(StringComparer.Ordinal);
+        foreach(var row in records.Rows.Take(index))
+            if(TryMetadata(row,out var label,out var value)&&MetadataKey(label) is { } key)
+            {
+                if(metadata.TryGetValue(key,out var seen)&&seen!=value)return null;
+                metadata[key]=value;
+            }
+        return Make(records.Rows.Skip(index).ToList(),layout,metadata.Count==0?null:metadata);
     }
     public static BankTable? Select(byte[] bytes,string extension,string? signature)
         => signature is null?Read(bytes,extension).Table:Candidates(bytes,extension).SingleOrDefault(t=>t.Signature==signature);
@@ -196,11 +205,43 @@ public static class BankDocumentReader
             &&value.Length is >0 and <=100&&!value.Any(char.IsControl);
     }
 
-    private static BankTable? Make(List<string[]> rows,string layout)
+    private static string? MetadataKey(string label)=>label switch
+    {
+        "konto" or "kontonummer" or "personkonto" or "account" or "account number"=>"account",
+        "clearingnummer" or "clearing" or "clearing number"=>"clearing",
+        "valuta" or "currency"=>"currency",
+        "bank"=>"bank",
+        _=>null
+    };
+
+    // Bank exports often put title, holder, period and account lines above the table. Only short
+    // rows (at most two filled cells) before the first wide row are skipped; a transaction has more.
+    private static (int Header,IReadOnlyDictionary<string,string>? Metadata) ExcelPreamble(List<string[]> rows)
+    {
+        var metadata=new Dictionary<string,string>(StringComparer.Ordinal);
+        for(var i=0;i<rows.Count&&i<=12;i++)
+        {
+            var filled=rows[i].Where(c=>!string.IsNullOrWhiteSpace(c)).ToArray();
+            if(filled.Length>=3)return (i,metadata.Count==0?null:metadata);
+            foreach(var cell in filled)
+            {
+                var colon=cell.IndexOf(':');
+                if(colon<=0||MetadataKey(cell[..colon].Trim().ToLowerInvariant()) is not { } key)continue;
+                var value=cell[(colon+1)..].Trim();
+                if(value.Length is <1 or >100||value.Any(char.IsControl)||key=="currency"&&value!="SEK")return (-1,null);
+                if(metadata.TryGetValue(key,out var seen)&&seen!=value)return (-1,null);
+                metadata[key]=value;
+            }
+        }
+        return (-1,null);
+    }
+
+    private static BankTable? Make(List<string[]> rows,string layout,IReadOnlyDictionary<string,string>? metadata=null)
     {
         if(rows.Count<2)return null;
         // Generic transport normalization, never discard populated cells.
-        if(layout.StartsWith("csv:",StringComparison.Ordinal)&&rows.All(r=>r.Length==rows[0].Length))
+        if((layout.StartsWith("csv:",StringComparison.Ordinal)||layout.StartsWith("excel",StringComparison.Ordinal))&&
+            rows.All(r=>r.Length==rows[0].Length))
         {
             var width=rows[0].Length;
             while(width>3&&rows.All(r=>string.IsNullOrWhiteSpace(r[width-1])))width--;
@@ -216,7 +257,7 @@ public static class BankDocumentReader
             rows.Skip(1).Any(row=>row.Length!=headers.Length||row.Any(s=>s.Length>1000||s.Any(char.IsControl))))return null;
         // Only the structural digest is shared. No header text/values in registry.
         var sig=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new[]{layout}.Concat(headers).ToArray()))));
-        return new(sig,headers,rows.Skip(1).ToArray(),layout);
+        return new(sig,headers,rows.Skip(1).ToArray(),layout,metadata);
     }
 
 }

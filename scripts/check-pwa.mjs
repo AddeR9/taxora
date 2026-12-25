@@ -47,6 +47,11 @@ assert.equal(notification.title,'Underlag väntar på ditt godkännande');
 assert.equal(notification.tag,'placement-ready');
 assert.ok(!/\d/.test(notification.body),'placement push shows no amounts or identifiers');
 
+handlers.push({data:{json:()=>({type:'action_needed',noticeId:'00000000-0000-0000-0000-000000000002'})},waitUntil:p=>push=p});
+await push;
+assert.equal(notification.title,'Taxora behöver en ny fil från dig');
+assert.ok(!/\d/.test(notification.body),'action push shows no file names or identifiers');
+
 handlers.push({data:{json:()=>JSON.stringify({agencyName:'Byrå AB',monthLabel:'november 2026',month:'2026-11'})},waitUntil:p=>push=p});
 await push;
 assert.equal(notification.title,'Påminnelse från Byrå AB');
