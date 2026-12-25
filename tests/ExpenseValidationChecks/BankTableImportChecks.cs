@@ -96,6 +96,77 @@ internal static class BankTableImportChecks
         Check(BankTableImport.VerifiedIdentityKey(Read(accountCsv.Replace("SEK","EUR")).Table!,im,org) is null,"foreign currency cannot bind");
         Check(BankTableImport.Project(Read(accountCsv.Replace("SEK","EUR")).Table!,im,today).Error=="currency_mismatch","foreign currency cannot import");
         Check(BankTableImport.VerifiedIdentityKey(table,map,org) is null,"format alone does not establish account");
+
+        // Bank Excel export with title, holder, period and account lines above the table (synthetic values).
+        object?[][] preamble=[
+            ["Transaktioner Example",null,null,null,null,null,null,null,null,null],
+            ["Example Holder",null,null,null,null,null,null,null,null,null],
+            ["Skapad 2026-12-14 14:38 CET",null,null,"Alla insättningar och uttag",null,null,null,null,null,null],
+            ["Valuta: SEK",null,null,"2026-11-01 till 2026-11-30",null,null,null,null,null,null],
+            ["Clearingnummer: 81234",null,null,null,null,null,null,null,null,null],
+            ["Kontonummer: 0012345678",null,null,null,null,null,null,null,null,null],
+            [null,null,null,null,null,null,null,null,null,null],
+            ["Radnummer","Bokföringsdag","Transaktionsdag","Valutadag","Referens","Beskrivning","Belopp","Bokfört saldo","",""],
+            ["1","2026-11-02","2026-11-02","2026-11-02","","Synthetic fuel",-200.5,799.5,"",""],
+            ["2","2026-11-04","2026-11-04","2026-11-04","REF1","Synthetic payout",1200,1999.5,"",""]];
+        var excel=BankTableImport.Read(Xlsx(preamble),".xlsx").Table;
+        Check(excel is { Layout:"excel:preamble", Headers.Length:8, Rows.Length:2 },"excel preamble is skipped");
+        Check(excel!.Metadata?["clearing"]=="81234"&&excel.Metadata["account"]=="0012345678"&&excel.Metadata["currency"]=="SEK","text metadata kept");
+        var excelMap=BankTableImport.Suggest(excel)!;
+        Check(excelMap is { Date:1, Description:5, Amount:6, Balance:7, DecimalMark:"." },"export columns suggested");
+        Check(BankTableImport.Project(excel,excelMap,today) is { Error:null, Count:2 },"excel export validates with balance");
+        Check(BankTableImport.BankHint("Transaktioner_2026-12-14_14-38-43.xlsx",excel)=="Swedbank","clearing metadata identifies the institute");
+        var excelKey=BankTableImport.VerifiedIdentityKey(excel,excelMap,org);
+        Check(excelKey is not null&&excelKey!=BankTableImport.VerifiedIdentityKey(excel,excelMap,Guid.NewGuid()),"text account metadata binds per tenant");
+        Check(excelKey!=BankTableImport.VerifiedIdentityKey(excel with {Metadata=new Dictionary<string,string>{["clearing"]="81234",["account"]="0012345679",["currency"]="SEK"}},excelMap,org),"full account number matters");
+        Check(BankTableImport.VerifiedIdentityKey(excel with {Metadata=new Dictionary<string,string>{["account"]="0012345678",["currency"]="SEK"}},excelMap,org) is null,"no binding without clearing number");
+        var eur=preamble.Select(r=>r.ToArray()).ToArray();eur[3][0]="Valuta: EUR";
+        Check(BankTableImport.Read(Xlsx(eur),".xlsx").Table is null,"foreign currency preamble rejected");
+        var noHeader=preamble.Take(7).ToArray();
+        Check(BankTableImport.Read(Xlsx(noHeader),".xlsx").Table is null,"preamble without table is unreadable");
         Console.WriteLine("Bank table mapping, observed period and scoped identity checks passed.");
+    }
+
+    // Minimal workbook with inline strings and numbers; no styles or formulas.
+    private static byte[] Xlsx(object?[][] rows)
+    {
+        static string Col(int i)=>((char)('A'+i)).ToString();
+        static string Esc(string s)=>System.Security.SecurityElement.Escape(s)!;
+        var width=rows.Max(r=>r.Length);
+        var sheet=new StringBuilder($"<?xml version=\"1.0\" encoding=\"UTF-8\"?><worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><dimension ref=\"A1:{Col(width-1)}{rows.Length}\"/><sheetData>");
+        for(var r=0;r<rows.Length;r++)
+        {
+            sheet.Append($"<row r=\"{r+1}\">");
+            for(var c=0;c<rows[r].Length;c++)
+            {
+                var v=rows[r][c];
+                if(v is null)continue;
+                if(v is "")sheet.Append($"<c r=\"{Col(c)}{r+1}\"/>");
+                else if(v is string s)sheet.Append($"<c r=\"{Col(c)}{r+1}\" t=\"inlineStr\"><is><t xml:space=\"preserve\">{Esc(s)}</t></is></c>");
+                else sheet.Append($"<c r=\"{Col(c)}{r+1}\"><v>{Convert.ToString(v,System.Globalization.CultureInfo.InvariantCulture)}</v></c>");
+            }
+            sheet.Append("</row>");
+        }
+        sheet.Append("</sheetData></worksheet>");
+        return Zip(new()
+        {
+            ["[Content_Types].xml"]="<?xml version=\"1.0\" encoding=\"UTF-8\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/></Types>",
+            ["_rels/.rels"]="<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>",
+            ["xl/workbook.xml"]="<?xml version=\"1.0\" encoding=\"UTF-8\"?><workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"Blad1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+            ["xl/_rels/workbook.xml.rels"]="<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+            ["xl/worksheets/sheet1.xml"]=sheet.ToString()
+        });
+    }
+
+    private static byte[] Zip(Dictionary<string,string> parts)
+    {
+        using var stream=new MemoryStream();
+        using(var zip=new System.IO.Compression.ZipArchive(stream,System.IO.Compression.ZipArchiveMode.Create,true))
+            foreach(var (name,content) in parts)
+            {
+                using var writer=new StreamWriter(zip.CreateEntry(name).Open(),new UTF8Encoding(false));
+                writer.Write(content);
+            }
+        return stream.ToArray();
     }
 }

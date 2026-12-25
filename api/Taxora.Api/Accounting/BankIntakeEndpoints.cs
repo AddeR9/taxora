@@ -64,7 +64,23 @@ public static class BankIntakeEndpoints
     public sealed record AnalysisInput(Guid Revision,string? Question,string? Signature=null,BankTableMapping? Mapping=null,AnalysisTurn[]? History=null);
     public sealed record WithdrawInput(Guid Revision);
     public sealed record ResolveInput(Guid Revision,BankTableMapping? Mapping,Guid AccountId,int ExpectedVersion,
-        string? PreviewHash,string? Reason,bool Confirmed,bool BindAccount=false,string? InstituteHint=null,string? Signature=null);
+        string? PreviewHash,string? Reason,bool Confirmed,bool BindAccount=false,string? InstituteHint=null,string? Signature=null,
+        string? NewAccountLabel=null,string? NewAccountKind=null);
+    public sealed record ReturnInput(Guid Revision,string? Reason,string? Note,bool Confirmed);
+    // Plain language for the customer; the admin's optional note is appended.
+    private static readonly Dictionary<string,string> ReturnMessages=new(StringComparer.Ordinal)
+    {
+        ["unreadable"]="Vi kunde inte läsa ett kontoutdrag som du laddade upp. Exportera det gärna på nytt från din bank och ladda upp filen igen.",
+        ["wrong_file"]="En fil du laddade upp ser inte ut att vara ett kontoutdrag. Ladda gärna upp kontoutdraget från din bank.",
+        ["incomplete"]="Ett kontoutdrag du laddade upp verkar sakna transaktioner eller en del av perioden. Ladda gärna upp ett komplett utdrag.",
+        ["other"]="Vi behöver en ny version av ett kontoutdrag som du laddade upp."
+    };
+    // Prefilled label only: bank plus the last four digits, never the full account number.
+    private static string? SuggestedAccountLabel(BankTable? table,string? institute)
+    {
+        var account=BankWorkbookImport.NormalizeAccount(table?.Metadata?.GetValueOrDefault("account"));
+        return account is null?null:(institute??"Bankkonto")+" ····"+account[^4..];
+    }
     public sealed record FormatInput(int ExpectedVersion,int? RestoreVersion);
     internal static bool Enabled(HttpContext http)=>http.RequestServices.GetRequiredService<IConfiguration>().GetValue<bool>("BankIntake:Enabled")&&
         AdminSession.Enabled(http.RequestServices.GetRequiredService<IConfiguration>(),http.RequestServices.GetRequiredService<IWebHostEnvironment>());
@@ -313,7 +329,7 @@ public static class BankIntakeEndpoints
             return Results.Ok(new{row.Id,row.FileName,row.Revision,row.CreatedAt,
                 headers=table?.Headers,signature=table?.Signature,error=table is null?"unsupported_table":null,layouts=candidates.Select(t=>new BankLayoutOption(t.Signature,t.Layout,t.Headers,t.Rows.Length)),raw=BankDocumentReader.InspectRaw(row.Original,row.Extension),bankHint,selectedInstitute,learnedInstitute=version is {Enabled:true}?version.InstituteHint:null,institutes=SwedishClearingRegistry.Institutes(),version=version?.Version??0,
                 approved=version?.Enabled==true,aiEnabled=new BankFormatAiProposer(config,clients).Enabled,proposal=table is null?null:Mapping(version)??BankTableImport.Suggest(table),
-                dateFormats=BankInterpretationProfile.DateFormats,accounts});
+                dateFormats=BankInterpretationProfile.DateFormats,accounts,suggestedAccountLabel=SuggestedAccountLabel(table,selectedInstitute)});
         });
         group.MapGet("/bank-intake/{id:guid}/original",async(Guid id,HttpContext http,TaxoraDb db,CancellationToken ct)=>{
             var row=await Case(db,id,ct);
@@ -402,8 +418,11 @@ public static class BankIntakeEndpoints
         }).RequireRateLimiting("profile-update");
         group.MapPost("/bank-intake/{id:guid}/resolve",async(Guid id,ResolveInput input,HttpContext http,IAntiforgery csrf,
             IConfiguration config,TaxoraDb db,CancellationToken ct)=>{
+            var newLabel=input.NewAccountLabel?.Trim();
+            var newAccount=input.AccountId==Guid.Empty;
             if(Actor(http) is not Guid actor||!await csrf.IsRequestValidAsync(http)||!input.Confirmed||
-               input.Mapping is null||input.AccountId==Guid.Empty||input.Reason is not {Length:>0 and <=500}||
+               input.Mapping is null||input.Reason is not {Length:>0 and <=500}||
+               (newAccount&&(newLabel is not {Length:>0 and <=80}||newLabel.Any(char.IsControl)||input.NewAccountKind is not ("business" or "private" or "mixed")))||
                string.IsNullOrWhiteSpace(input.Reason)||input.Reason.Any(char.IsControl)||input.ExpectedVersion<0|| (input.InstituteHint is not null&&!SwedishClearingRegistry.IsInstitute(input.InstituteHint)))
                 return Results.BadRequest(new{message="Verifiera kontot, SEK, kolumner och beloppstecken mot originalet."});
             try
@@ -412,6 +431,18 @@ public static class BankIntakeEndpoints
                 var row=await Case(db,id,ct);
                 if(row is null||row.Revision!=input.Revision||row.ResolvedAt is not null||!Intact(row))return Results.Conflict();
                 if(await Organization(db,row.UploadedBy,ct)!=row.OrganizationId)return Results.Conflict(new{message="Uppladdarens behörighet har ändrats."});
+                if(newAccount)
+                {
+                    // The customer's own account, created from this verified statement. The kind is the admin's explicit choice.
+                    var normalized=newLabel!.ToUpperInvariant();
+                    if(await db.BankImportAccounts.AnyAsync(a=>a.OrganizationId==row.OrganizationId&&a.NormalizedLabel==normalized,ct))
+                        return Results.Conflict(new{message="Det finns redan ett konto med det namnet. Välj det i listan."});
+                    var created=new BankImportAccount{OrganizationId=row.OrganizationId,CreatedByUserId=actor,
+                        Label=newLabel,NormalizedLabel=normalized,Kind=input.NewAccountKind!};
+                    db.BankImportAccounts.Add(created);
+                    await db.SaveChangesAsync(ct);
+                    input=input with{AccountId=created.Id};
+                }
                 var account=await db.BankImportAccounts.AsNoTracking().SingleOrDefaultAsync(a=>a.Id==input.AccountId&&a.OrganizationId==row.OrganizationId,ct);
                 if(account is null)return Results.Conflict(new{message="Verifierat konto saknas."});
                 var table=BankDocumentReader.Select(row.Original,row.Extension,input.Signature);
@@ -447,6 +478,29 @@ public static class BankIntakeEndpoints
             catch(Exception e) when(e is DBConcurrencyException || e is PostgresException {SqlState:"23505" or "40001" or "40P01" or "23514"} ||
                  e is DbUpdateException {InnerException:PostgresException {SqlState:"23505" or "40001" or "40P01" or "23514"}})
             {return Results.Conflict(new{message="Ärendet ändrades samtidigt. Ingen ny import sparades."});}
+        }).RequireRateLimiting("profile-update");
+        // Some files can't be fixed here; the customer is told what to upload instead. Nothing is imported.
+        group.MapPost("/bank-intake/{id:guid}/return",async(Guid id,ReturnInput input,HttpContext http,IAntiforgery csrf,
+            IConfiguration config,TaxoraDb db,CancellationToken ct)=>{
+            var note=input.Note?.Trim();
+            if(Actor(http) is not Guid actor||!await csrf.IsRequestValidAsync(http)||!input.Confirmed||
+               input.Reason is null||!ReturnMessages.TryGetValue(input.Reason,out var text)||
+               note?.Length>200||note?.Any(char.IsControl)==true)
+                return Results.BadRequest(new{message="Välj en anledning och skriv högst 200 tecken."});
+            if(await AdminSession.ActiveRole(http,actor,config)!="superadmin")return Results.Forbid();
+            await using var tx=await db.Database.BeginTransactionAsync(ct);
+            var row=await Case(db,id,ct);
+            if(row is null||row.ResolvedAt is not null||row.Revision!=input.Revision)
+                return Results.Conflict(new{message="Ärendet har ändrats. Uppdatera listan."});
+            var changed=await db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE "BankIntakeCases" SET "WithdrawnAt"={DateTimeOffset.UtcNow},"WithdrawnBy"={actor},"ReturnReason"={input.Reason},"Revision"={Guid.NewGuid()}
+                WHERE "Id"={id} AND "Revision"={input.Revision} AND "ResolvedAt" IS NULL AND "WithdrawnAt" IS NULL
+                """,ct);
+            if(changed!=1)return Results.Conflict(new{message="Ärendet har ändrats. Uppdatera listan."});
+            await ReviewCompletionNotifications.AddAsync(db,row.OrganizationId,row.UploadedBy,
+                string.IsNullOrEmpty(note)?text:text+" "+note,ct,"action_needed");
+            await tx.CommitAsync(ct);
+            return Results.Ok(new{message="Kunden har fått besked om att ladda upp en ny fil."});
         }).RequireRateLimiting("profile-update");
         // Bounded replay: each case is independently transactional and a
         // conflict never rolls back an unrelated customer's successful import.

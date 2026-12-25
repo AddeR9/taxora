@@ -40,6 +40,13 @@ self.addEventListener('push', event => {
     }));
     return;
   }
+  if (payload.type === 'action_needed') {
+    event.waitUntil(self.registration.showNotification('Taxora behöver en ny fil från dig', {
+      body: 'Öppna Taxora för att se vad som behövs.',
+      icon: '/taxora-192.png', tag: 'action-needed'
+    }));
+    return;
+  }
   if (payload.type === 'agency_notice') {
     const title = payload.kind === 'request' ? 'Ny kundförfrågan' : payload.kind === 'report' ? 'Ny månadsrapport' : 'Nya bokföringsunderlag';
     event.waitUntil(self.registration.showNotification(title, {

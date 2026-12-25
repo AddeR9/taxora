@@ -69,7 +69,7 @@ public sealed class ReviewCompletionPushWorker(IServiceScopeFactory scopes,IConf
                         &&await db.OrganizationMembers.AnyAsync(m=>m.OrganizationId==row.OrganizationId&&m.UserId==row.UserId,stoppingToken);
                     if(!await Visible())continue;
                     var devices=await db.DevicePushSubscriptions.AsNoTracking().Where(d=>d.UserId==row.UserId).Take(10).ToListAsync(stoppingToken);
-                    var payload=JsonSerializer.Serialize(new{type=row.Kind=="placement_ready"?"placement_ready":"review_complete",noticeId=row.NoticeId});
+                    var payload=JsonSerializer.Serialize(new{type=row.Kind is "placement_ready" or "action_needed"?row.Kind:"review_complete",noticeId=row.NoticeId});
                     foreach(var d in devices)
                     {
                         if(!PushEndpoints.ValidEndpoint(d.Endpoint))continue;
