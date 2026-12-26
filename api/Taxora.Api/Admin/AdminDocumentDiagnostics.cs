@@ -164,6 +164,8 @@ public static class AdminDocumentDiagnostics
                 d.AIInputTokens,d.AIOutputTokens,d.HintInputTokens,d.HintOutputTokens,d.Revision,
                 hasPosting=assessment.HasPosting, hint=h, issues, work=Route(d,h,issues,unplaced), assessment, dates=portalAssessment.Dates, supplierIdentity=portalAssessment.SupplierIdentity, portalAssessment,
                 canRetry=analyzer.Enabled && CanRetry(d,h), canCorrect=CanCorrect(d,h,unplaced), placementReasons=attempt?.Reasons,
+                canPost=AdminManualPosting.CanPost(d,h), postingCategories=AdminManualPosting.Categories(),
+                learnEnabled=AdminEndpoints.PlacementEnabled(config),
                 primaryIssue=AdminWorkRouting.PrimaryIssue(issues),
                 canPreview=d.ContentType is ("application/pdf" or "image/jpeg" or "image/png" or "image/webp") });
         });

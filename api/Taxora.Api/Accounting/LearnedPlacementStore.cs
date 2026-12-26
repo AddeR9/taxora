@@ -150,13 +150,7 @@ internal static class LearnedPlacementStore
         if (decision.Proposal is not { } proposal) return new(Outcome.Blocked, knowledge, decision.Reasons);
 
         if (created)
-            await db.Database.ExecuteSqlInterpolatedAsync($"""
-                INSERT INTO "PlacementKnowledge" ("Id","Version","Label","Phrase","Category","ExpenseAccount","Vat",
-                    "ApprovedBy","ApprovedAt","SourceDocumentId","Space","Vector")
-                VALUES ({knowledge.Id},{knowledge.Version},{knowledge.Label},{knowledge.Phrase},{knowledge.Category},
-                    {knowledge.ExpenseAccount},{(short)knowledge.Vat},{knowledge.ApprovedBy},{knowledge.ApprovedAt},{doc.Id},
-                    {(vector == null ? null : space)},CAST({vector} AS real[]))
-                """, ct);
+            await Insert(db, knowledge, doc.Id, space, vector, ct);
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             UPDATE "PlacementProposals" SET "State"='superseded'
             WHERE "DocumentId"={doc.Id} AND "State" IN ('proposed','needs_payment_answer')
@@ -173,6 +167,35 @@ internal static class LearnedPlacementStore
         await NotifyWaiting(db, doc.OrganizationId, doc.UploadedByUserId, ct);
         return new(decision.State == PlacementState.Proposed ? Outcome.Proposed : Outcome.NeedsPaymentAnswer, knowledge);
     }
+
+    // Caller owns the transaction. Knowledge only: the source document was completed by admin.
+    // Returns the stored knowledge, or Conflict when the phrase already places documents differently.
+    internal static async Task<(PlacementKnowledge Knowledge, bool Conflict)> Remember(TaxoraDb db,
+        PlacementKnowledge candidate, Guid sourceDocumentId, string? space, float[]? vector, CancellationToken ct)
+    {
+        if (db.Database.CurrentTransaction is null)
+            throw new InvalidOperationException("Learning requires an explicit transaction.");
+        await db.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT pg_advisory_xact_lock(hashtext({"placement:" + candidate.Phrase.ToUpperInvariant()}))", ct);
+        var existing = (await Current(db, ct)).Where(k => k.IsActive &&
+            string.Equals(k.Phrase, candidate.Phrase, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (existing.Length > 0)
+            return existing.FirstOrDefault(k => k.Category == candidate.Category &&
+                k.ExpenseAccount == candidate.ExpenseAccount && k.Vat == candidate.Vat) is { } same
+                ? (same, false) : (existing[0], true);
+        await Insert(db, candidate, sourceDocumentId, space, vector, ct);
+        return (candidate, false);
+    }
+
+    private static Task<int> Insert(TaxoraDb db, PlacementKnowledge k, Guid sourceDocumentId, string? space,
+        float[]? vector, CancellationToken ct) =>
+        db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO "PlacementKnowledge" ("Id","Version","Label","Phrase","Category","ExpenseAccount","Vat",
+                "ApprovedBy","ApprovedAt","SourceDocumentId","Space","Vector")
+            VALUES ({k.Id},{k.Version},{k.Label},{k.Phrase},{k.Category},
+                {k.ExpenseAccount},{(short)k.Vat},{k.ApprovedBy},{k.ApprovedAt},{sourceDocumentId},
+                {(vector == null ? null : space)},CAST({vector} AS real[]))
+            """, ct);
 
     internal const string WaitingMessage = "Taxora har placerat underlag åt dig. De väntar på ditt godkännande.";
 
