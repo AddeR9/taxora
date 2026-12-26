@@ -6,6 +6,7 @@ ExpenseDiscoveryChecks.Run();
 AutoPostingShadowChecks.Run();
 LearnedPlacementChecks.Run();
 ManualPostingChecks.Run();
+DocumentVerificationChecks.Run();
 ExpenseObservationChecks.Run().GetAwaiter().GetResult();
 ExpenseMemoryDatabaseChecks.Run().GetAwaiter().GetResult();
 var today = new DateOnly(2026, 11, 28);
@@ -753,6 +754,7 @@ if (Environment.GetEnvironmentVariable("TAXORA_PAYMENT_TEST_DB") is { Length: > 
     await AccountingUpgradeChecks.RunAsync(paymentTestConnection);
     await PaymentSettlementStoreChecks.RunAsync(paymentTestConnection);
     await ManualPaymentChecks.RunPostgresAsync(paymentTestConnection);
+    await DocumentVerificationChecks.RunPostgresAsync(paymentTestConnection);
 }
 
 

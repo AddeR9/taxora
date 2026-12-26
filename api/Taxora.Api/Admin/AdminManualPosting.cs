@@ -69,9 +69,10 @@ public static class AdminManualPosting
             loggerFactory.CreateLogger("Taxora.Admin.ManualPosting").LogInformation(
                 "Admin posted document manually: actor={ActorId}, document={DocumentId}, template={Template}, knowledge={KnowledgeId}",
                 actor, id, input.Template, learned?.Id);
-            return Results.Ok(new { message = learned is null
+            return Results.Ok(new { message = (learned is null
                 ? "Underlaget är konterat och klart. Kunden har fått en notis."
-                : $"Underlaget är konterat och klart. Kunden har fått en notis och Taxora känner nu igen \"{learned.Label}\"." });
+                : $"Underlaget är konterat och klart. Kunden har fått en notis och Taxora känner nu igen \"{learned.Label}\".")
+                + VerificationText(done.Verification) });
         }).RequireRateLimiting("profile-update");
     }
 }

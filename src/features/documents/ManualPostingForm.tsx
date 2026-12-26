@@ -30,6 +30,7 @@ export function ManualPostingForm({source,categories,endpoint,learnMode,onDone}:
   const [category,setCategory]=useState(known?.id??'');
   const [deduct,setDeduct]=useState(!known?.noVat);
   const [payment,setPayment]=useState('');
+  const [paidOn,setPaidOn]=useState(source.kind==='receipt'?source.documentDate??'':'');
   const [loanAccount,setLoanAccount]=useState('2350');
   const [principal,setPrincipal]=useState(isLoan?text(sum(source.lines,'loan_principal')/100):'');
   const [interest,setInterest]=useState(isLoan?text(sum(source.lines,'interest')/100):'0');
@@ -77,7 +78,7 @@ export function ManualPostingForm({source,categories,endpoint,learnMode,onDone}:
         body:JSON.stringify({revision:source.revision,confirmed:true,kind,supplier:supplier.trim(),documentDate:date,month,grossAmount:g,vatAmount:v,template,
           category:template==='expense'?category:null,deductVat:deductible>0,paymentAccount:payment,
           loanAccount:template==='loan'?loanAccount:null,principal:template==='loan'?p:null,interest:template==='loan'?i:null,fees:template==='loan'?f:null,
-          reason:reason.trim()||null,learn:learning?{label:label.trim(),phrase:phrase.trim()}:null})});
+          reason:reason.trim()||null,paymentDate:payment&&payment!=='2440'&&paidOn?paidOn:null,learn:learning?{label:label.trim(),phrase:phrase.trim()}:null})});
       const result=await r.json().catch(()=>({}));
       if(!r.ok)throw Error(result.message??'Konteringen kunde inte sparas. Uppdatera och försök igen.');
       onDone(result.message);
@@ -113,6 +114,8 @@ export function ManualPostingForm({source,categories,endpoint,learnMode,onDone}:
           {isLoan&&<small>Förifyllt från fakturaraderna. Kontrollera mot originalet.</small>}
         </>}
         <label>Hur betalades det?<select value={payment} onChange={e=>change(setPayment)(e.target.value)}><option value="">Välj</option>{payments.map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>
+        {payment&&payment!=='2440'&&<label>Betaldatum<input type="date" value={paidOn} max={new Date().toISOString().slice(0,10)} onChange={e=>change(setPaidOn)(e.target.value)}/><small>{paidOn?'Verifikationen får detta datum (kontantmetoden).':'Lämna tomt om det inte är betalt än. Då bokförs det när betalningen är känd.'}</small></label>}
+        {payment==='2440'&&<small>Bokförs när fakturan är betald.</small>}
         {lines.length>0&&<div className="taxora-admin-scroll"><table><thead><tr><th>Konto</th><th>Debet</th><th>Kredit</th></tr></thead><tbody>{lines.map((l,n)=><tr key={n}><td>{l.account} {l.name}</td><td>{l.debit?money(l.debit):''}</td><td>{l.credit?money(l.credit):''}</td></tr>)}</tbody></table></div>}
         {learnEnabled&&template==='expense'&&<fieldset className="support-learn"><legend>Kunskapsdatabasen</legend>
           <label className="support-check"><input type="checkbox" checked={learn} onChange={e=>change(setLearn)(e.target.checked)}/> {learnMode==='suggest'?'Föreslå som regel till Taxora så att liknande underlag känns igen':'Spara som regel så att Taxora känner igen liknande underlag'}</label>

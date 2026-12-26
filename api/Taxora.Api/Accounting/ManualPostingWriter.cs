@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Taxora.Api.Data;
 using Taxora.Api.Notifications;
 using Taxora.Domain.Accounting;
+using Taxora.Infrastructure.Persistence.Accounting;
 
 namespace Taxora.Api.Accounting;
 
@@ -15,10 +16,10 @@ internal static class ManualPostingWriter
     public sealed record Input(Guid Revision, bool Confirmed, string? Kind, string? Supplier, DateOnly? DocumentDate,
         string? Month, decimal? GrossAmount, decimal? VatAmount, string? Template, string? Category, bool DeductVat,
         string? PaymentAccount, string? LoanAccount, decimal? Principal, decimal? Interest, decimal? Fees,
-        string? Reason, LearnInput? Learn = null);
+        string? Reason, LearnInput? Learn = null, DateOnly? PaymentDate = null);
     public sealed record LearnInput(string? Label, string? Phrase);
     internal sealed record Valid(string Kind, string Supplier, DateOnly Date, DateOnly Period, decimal Gross, decimal Vat,
-        ManualPostingTemplate Template, ManualPostingResult Built, string? Category, string? Reason);
+        ManualPostingTemplate Template, ManualPostingResult Built, string? Category, string? Reason, DateOnly? PaymentDate);
 
     internal static bool CanPost(AccountingDocument d, PostingHint? h, bool allowReviewed = false) =>
         d.ExcludedAt == null && d.PostingJson == null && d.IncomeStatementJson == null &&
@@ -59,14 +60,16 @@ internal static class ManualPostingWriter
             !DateOnly.TryParseExact(input.Month + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var period) ||
             period.Year < today.Year - 2 || period > new DateOnly(today.Year, today.Month, 1) ||
             input.GrossAmount is not decimal gross || input.VatAmount is not decimal vat ||
+            input.PaymentDate is DateOnly paid && (paid > today || paid.Year < today.Year - 2) ||
             reason?.Length > 500 || reason?.Any(char.IsControl) == true)
-            return (null, "Kontrollera dokumenttyp, leverantör, datum, period, belopp och moms.");
+            return (null, "Kontrollera dokumenttyp, leverantör, datum, betaldatum, period, belopp och moms.");
         var template = input.Template switch { "expense" => ManualPostingTemplate.Expense, "loan" => ManualPostingTemplate.Loan, _ => (ManualPostingTemplate)0 };
         var built = ManualPosting.Build(new(template, gross, vat, input.PaymentAccount, input.Category, input.DeductVat,
             input.LoanAccount, input.Principal ?? 0m, input.Interest ?? 0m, input.Fees ?? 0m));
         if (built.Error is not null) return (null, Errors.GetValueOrDefault(built.Error, "Konteringen kunde inte skapas."));
         return (new(input.Kind, supplier, date, period, gross, vat, template,
-            built, template == ManualPostingTemplate.Expense ? input.Category : null, string.IsNullOrWhiteSpace(reason) ? null : reason), null);
+            built, template == ManualPostingTemplate.Expense ? input.Category : null, string.IsNullOrWhiteSpace(reason) ? null : reason,
+            input.PaymentAccount == "2440" ? null : input.PaymentDate), null);
     }
 
     // Only the treatment is learned: label and phrase are written by a person, never taken from the original.
@@ -75,7 +78,16 @@ internal static class ManualPostingWriter
         PlacementKnowledge.Create(Guid.NewGuid(), 1, learn.Label, learn.Phrase, v.Category, v.Built.ExpenseAccount,
             v.Built.DeductibleVat > 0m ? PlacementVat.Deductible : PlacementVat.NotDeductible, actor, DateTimeOffset.UtcNow);
 
-    internal sealed record Completed(Guid Revision, string Hint, string Posting);
+    internal sealed record Completed(Guid Revision, string Hint, string Posting, DocumentVerificationWriter.Outcome Verification);
+
+    internal static string VerificationText(DocumentVerificationWriter.Outcome o) => o.Result switch
+    {
+        DocumentVerificationWriter.Result.Registered or DocumentVerificationWriter.Result.Unchanged => $" Bokfört som verifikation {o.Number}.",
+        DocumentVerificationWriter.Result.Corrected => $" Tidigare verifikation är rättad och ersatt av verifikation {o.Number}.",
+        DocumentVerificationWriter.Result.Reversed => " Tidigare verifikation är rättad. Bokförs igen när betalningen är känd.",
+        DocumentVerificationWriter.Result.PeriodLocked => " Perioden är stängd, så ingen verifikation skapades.",
+        _ => " Bokförs när betalningen är känd."
+    };
 
     // Caller owns the transaction and passes the scope that proves write access.
     internal static async Task<Completed?> Complete(TaxoraDb db, IQueryable<AccountingDocument> scope, AccountingDocument doc,
@@ -112,7 +124,10 @@ internal static class ManualPostingWriter
             UPDATE "PlacementProposals" SET "State"='superseded'
             WHERE "DocumentId"={doc.Id} AND "State" IN ('proposed','needs_payment_answer')
             """, ct);
-        return new(next, hint, posting);
+        var label = v.Category is { } c ? ExpenseCategoryPolicy.ManualLabels.GetValueOrDefault(c) : "Billån";
+        var verification = await DocumentVerificationWriter.ApplyAsync(db, new(doc.OrganizationId, doc.Id, v.Kind, v.Date,
+            v.Supplier, label, v.Built.Lines, input.PaymentAccount, v.PaymentDate, actor, agency, source), now, ct);
+        return new(next, hint, posting, verification);
     }
 
     // Caller owns the transaction.

@@ -761,6 +761,13 @@ public static class AccountingDocumentEndpoints
             if (!await antiforgery.IsRequestValidAsync(http)) return Results.BadRequest();
             var now = DateTimeOffset.UtcNow;
             var excludedRevision = Guid.NewGuid();
+            // A booked document stays; it is corrected through a new posting, never removed.
+            if (await db.Database.SqlQuery<bool>($"""
+                SELECT EXISTS (SELECT 1 FROM "DocumentVerifications" v WHERE v."OrganizationId"={owner.Value.Organization}
+                    AND v."DocumentId"={id} AND v."Kind" IN (0,2)
+                    AND NOT EXISTS (SELECT 1 FROM "DocumentVerifications" r WHERE r."OriginalId"=v."Id" AND r."Kind"=1)) AS "Value"
+                """).SingleAsync(ct))
+                return Results.Conflict(new { message = "Underlaget är bokfört och kan inte tas bort." });
             var count = await db.AccountingDocuments.Where(d => d.Id == id && d.OrganizationId == owner.Value.Organization &&
                 d.ExcludedAt == null && d.Status == "needs_review" && d.PostingJson == null)
                 .ExecuteUpdateAsync(s => s.SetProperty(d => d.ExcludedAt, now)

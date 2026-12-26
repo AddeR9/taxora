@@ -81,6 +81,21 @@ public sealed class EfAccountingJournalReader(DbContextOptions<TaxoraDb> options
                 FROM "TaxiJournalReplacementEntries" tp JOIN "TaxiJournalEntries" t
                     ON t."OrganizationId"=tp."OrganizationId" AND t."Id"=tp."OriginalEntryId"
                 WHERE tp."OrganizationId"={org} AND tp."FiscalYear"={year}
+                UNION ALL
+                SELECT v."Id",v."FiscalYearId",v."FiscalYear",v."Month",v."RegistrationNumber",
+                    v."Kind"::int,v."AccountingDate",v."AccountingDate",v."Description",COALESCE(v."Reason",vr."Reason"),
+                    {DocumentVerificationPolicy.RuleVersion}::text,v."DocumentId",v."DocumentRevision",v."RegisteredBy",v."RegisteredAt",
+                    v."OriginalId",vo."RegistrationNumber",
+                    CASE WHEN v."Kind"=1 THEN v."Id" ELSE vr."Id" END,
+                    CASE WHEN v."Kind"=2 THEN v."Id" WHEN v."Kind"=1 THEN vor."Id" ELSE vp."Id" END,
+                    v."Total",v."Total"
+                FROM "DocumentVerifications" v
+                LEFT JOIN "DocumentVerifications" vo ON vo."OrganizationId"=v."OrganizationId" AND vo."Id"=v."OriginalId"
+                LEFT JOIN "DocumentVerifications" vr ON vr."OrganizationId"=v."OrganizationId" AND vr."OriginalId"=v."Id" AND vr."Kind"=1
+                LEFT JOIN "DocumentVerifications" vp ON vp."OrganizationId"=v."OrganizationId" AND vp."OriginalId"=v."Id" AND vp."Kind"=2
+                LEFT JOIN "DocumentVerifications" vor ON vor."OrganizationId"=v."OrganizationId" AND v."Kind"=1
+                    AND vor."OriginalId"=v."OriginalId" AND vor."Kind"=2
+                WHERE v."OrganizationId"={org} AND v."FiscalYear"={year}
             ) AS entries
             WHERE ({month} = 0 OR entries."Month" = {month})
                 AND entries."RegistrationNumber" > {after}
@@ -121,6 +136,9 @@ public sealed class EfAccountingJournalReader(DbContextOptions<TaxoraDb> options
             UNION ALL
             SELECT "EntryId","LineNumber","Account","Side","Amount" FROM "TaxiJournalReplacementLines"
             WHERE "OrganizationId"={org} AND "EntryId"=ANY({ids})
+            UNION ALL
+            SELECT "VerificationId","LineNumber","Account","Side","Amount" FROM "DocumentVerificationLines"
+            WHERE "OrganizationId"={org} AND "VerificationId"=ANY({ids})
             """).ToListAsync(ct);
 
         var byEntry = rows.ToLookup(l => l.EntryId);

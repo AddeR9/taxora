@@ -245,7 +245,7 @@ public static class AgencyDocumentEndpoints
                 new(input.Revision, input.ExpenseAccount, input.PaymentAccount, input.DeductibleVat, input.Confirmed), ct);
             return result switch
             {
-                ApproveExpenseError.None => Results.Ok(new { message = "Konteringsförslaget har godkänts. Det är inte bokfört." }),
+                ApproveExpenseError.None => Results.Ok(new { message = "Konteringen är godkänd. Kvitton bokförs direkt, fakturor när betalningen är känd." }),
                 ApproveExpenseError.InvalidRequest => Results.BadRequest(),
                 ApproveExpenseError.Forbidden => Results.Forbid(),
                 ApproveExpenseError.InvalidAccounts => Results.BadRequest(new { message = "Välj konton och ange avdragsgill moms." }),

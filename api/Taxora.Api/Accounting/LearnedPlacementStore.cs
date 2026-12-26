@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Taxora.Api.Data;
 using Taxora.Api.Notifications;
 using Taxora.Domain.Accounting;
+using Taxora.Infrastructure.Persistence.Accounting;
 
 namespace Taxora.Api.Accounting;
 
@@ -377,6 +378,8 @@ internal static class LearnedPlacementStore
             UPDATE "PlacementProposals" SET "State"='accepted',"PaymentAccount"={account},"DecidedBy"={user},"DecidedAt"={now}
             WHERE "Id"={proposalId} AND "OrganizationId"={org} AND "State" IN ('proposed','needs_payment_answer')
             """, ct) != 1) return Decision.Changed;
+        await DocumentVerificationWriter.ApplyAsync(db, new(org, documentId, doc.Kind, doc.DocumentDate, doc.Supplier,
+            proposal.Label, placed.Lines, account, null, user, agency, "learned_placement"), now, ct);
         if (answered is not null)
         {
             await db.Database.ExecuteSqlInterpolatedAsync($"""
