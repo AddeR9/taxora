@@ -83,6 +83,15 @@ internal static class LearnedPlacementChecks
             vat: PlacementVat.NotDeductible)!;
         var insured = Decide(doc with { Vat = 0m }, m: matched with { Knowledge = insurance });
         Check(insured.State == PlacementState.Proposed && insured.Proposal!.Lines.Count == 2, "no deduction gives two lines");
+        var invoice = doc with { Kind = "invoice", Hint = hint with { Kind = "invoice" } };
+        foreach (var evidence in new[] { "unpaid_invoice", "unknown", null })
+        {
+            var unpaid = Decide(invoice, payment: evidence, account: null);
+            Check(unpaid is { State: PlacementState.Proposed, Proposal.PaymentAccount: "2440" } &&
+                unpaid.Proposal.Lines.SequenceEqual(new ExpenseDraftLine[] { new("5611", 100m, 0m), new("2641", 25m, 0m), new("2440", 0m, 125m) }),
+                "invoice without payment proof is placed as unpaid: " + evidence);
+        }
+        Check(Decide(invoice, payment: "card", account: null).State == PlacementState.NeedsPaymentAnswer, "paid invoice still asks how it was paid");
 
         var cases = new (string Name, PlacementDecision Decision, string Reason)[]
         {
@@ -93,8 +102,8 @@ internal static class LearnedPlacementChecks
             ("account conflict", Decide(doc with { Hint = hint with { Category = "fuel", Account = "5613" } }), "account_conflict"),
             ("missing VAT", Decide(doc with { Vat = null }), "vat_missing"),
             ("foreign currency", Decide(doc with { Currency = "EUR" }), "unsupported_or_missing_currency"),
-            ("unpaid invoice", Decide(payment: "unpaid_invoice"), "payment_not_established"),
-            ("unknown payment", Decide(payment: null), "payment_not_established"),
+            ("receipt marked unpaid", Decide(payment: "unpaid_invoice"), "payment_not_established"),
+            ("receipt with unknown payment", Decide(payment: null), "payment_not_established"),
             ("lease", Decide(doc with { Hint = hint with { Category = "vehicle_lease", Account = "5615" } }), "classification_special_review"),
             ("complex", Decide(doc with { Hint = hint with { Category = "complex" } }), "classification_special_review"),
             ("test document", Decide(doc with { Hint = hint with { IsTest = true } }), "test_document"),
