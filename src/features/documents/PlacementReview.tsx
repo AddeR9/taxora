@@ -37,6 +37,7 @@ export function PlacementReview({ documents, busy, onChanged }: {
       const p = doc.placement!;
       const chosen = answer[doc.id];
       const needsAnswer = p.state === 'needs_payment_answer';
+      const unpaid = doc.kind === 'invoice' && !(p.paymentEvidence && paidWith[p.paymentEvidence]);
       return <article key={doc.id} className="taxora-placement-row">
         <div className="taxora-cost-row">
           <CostCategoryIcon category={p.category}/>
@@ -45,7 +46,7 @@ export function PlacementReview({ documents, busy, onChanged }: {
           {doc.grossAmount != null && <strong className="taxora-report-amount">{formatDocumentAmount(doc.grossAmount, doc.currency)}</strong>}
         </div>
         <p className="taxora-placement-what"><span className="taxora-placement-badge">{p.checkedByTaxora ? 'Kontrollerat av Taxora' : 'Placerad automatiskt'}</span>
-          {' '}Placeras som <strong>{p.label}</strong>. {p.deductibleVat > 0 ? 'Du får dra av momsen, ' + formatDocumentAmount(p.deductibleVat, 'SEK') + '.' : 'Ingen moms att dra av.'}</p>
+          {' '}Placeras som <strong>{p.label}</strong>. {p.deductibleVat > 0 ? 'Du får dra av momsen, ' + formatDocumentAmount(p.deductibleVat, 'SEK') + '.' : 'Ingen moms att dra av.'}{unpaid ? ' När fakturan är betald trycker du "Den är betald", så bokförs den.' : ''}</p>
         {p.canDecide && needsAnswer && <fieldset className="taxora-placement-question" disabled={disabled}>
           <legend>Hur betalades det?</legend>
           {answers(p.paymentEvidence).map(([value, label]) => <label key={value}><input type="radio" name={'placement-' + doc.id} checked={chosen === value} onChange={() => setAnswer(a => ({ ...a, [doc.id]: value }))}/> {label}</label>)}

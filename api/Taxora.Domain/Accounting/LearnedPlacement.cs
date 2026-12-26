@@ -123,20 +123,23 @@ public static class PlacementPolicy
         if (hint?.Lines?.Lines.Any(l => l.Nature is not ("expense" or "fee" or "rounding") || l.SubscriptionSuffix != null) == true)
             reasons.Add("mixed_lines");
         if (PlacementKnowledge.HasNoVat(k.Category) && document.Vat > 0m) reasons.Add("unexpected_vat");
-        if (paymentEvidence is not ("card" or "cash" or "bank_transfer")) reasons.Add("payment_not_established");
-        if (companyPaymentAccount != null && !ExpensePostingPolicy.IsPreviewPaymentAccount(companyPaymentAccount))
+        // An invoice without proof of payment is placed as unpaid; the customer confirms payment later.
+        var unpaidInvoice = document.Kind == "invoice" && paymentEvidence is not ("card" or "cash" or "bank_transfer");
+        if (!unpaidInvoice && paymentEvidence is not ("card" or "cash" or "bank_transfer")) reasons.Add("payment_not_established");
+        var payment = unpaidInvoice ? "2440" : companyPaymentAccount;
+        if (payment != null && !ExpensePostingPolicy.IsPreviewPaymentAccount(payment))
             reasons.Add("unsupported_payment_account");
         if (reasons.Count > 0) return NotProposed(reasons.ToArray());
 
         var deductible = k.Vat == PlacementVat.Deductible ? document.Vat!.Value : 0m;
-        PlacementProposal Proposal(string? payment, IReadOnlyList<ExpenseDraftLine> lines) =>
-            new(k.Id, k.Version, k.Label, k.Category, k.ExpenseAccount, deductible, payment, lines);
-        if (companyPaymentAccount is null)
+        PlacementProposal Proposal(string? account, IReadOnlyList<ExpenseDraftLine> lines) =>
+            new(k.Id, k.Version, k.Label, k.Category, k.ExpenseAccount, deductible, account, lines);
+        if (payment is null)
             return new(Version, PlacementState.NeedsPaymentAnswer, [], Proposal(null, []));
         var built = ExpensePostingPolicy.BuildLines(document.Gross!.Value, document.Vat!.Value,
-            k.ExpenseAccount, companyPaymentAccount, deductible);
+            k.ExpenseAccount, payment, deductible);
         return built.Count == 0 ? NotProposed(["unbalanced"])
-            : new(Version, PlacementState.Proposed, [], Proposal(companyPaymentAccount, built));
+            : new(Version, PlacementState.Proposed, [], Proposal(payment, built));
     }
 
     private static PlacementDecision NotProposed(string[] reasons) =>
