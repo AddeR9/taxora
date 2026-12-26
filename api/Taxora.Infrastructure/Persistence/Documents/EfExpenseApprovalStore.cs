@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Taxora.Api.Accounting;
 using Taxora.Api.Data;
 using Taxora.Application.Documents;
+using Taxora.Infrastructure.Persistence.Accounting;
 using static Taxora.Infrastructure.Persistence.Documents.AgencyDocumentQueries;
 
 namespace Taxora.Infrastructure.Persistence.Documents;
@@ -41,11 +42,22 @@ public sealed class EfExpenseApprovalStore(TaxoraDb db) : IExpenseApprovalStore
     public async Task<bool> SaveAsync(Guid organizationId, Guid documentId, Guid revision,
         ExpenseApproval approval, CancellationToken ct)
     {
-        // Preserve the approved proposal JSON contract; no ledger writes.
+        // Preserve the approved proposal JSON contract.
         var posting = JsonSerializer.Serialize(approval, JsonOptions);
-        var count = await Target(approval.ApprovedBy, organizationId, approval.AgencyId, documentId, revision)
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var target = Target(approval.ApprovedBy, organizationId, approval.AgencyId, documentId, revision);
+        var doc = await target.AsNoTracking().FirstOrDefaultAsync(ct);
+        if (doc is null) return false;
+        var count = await target
             .ExecuteUpdateAsync(s => s.SetProperty(d => d.PostingJson, posting)
                 .SetProperty(d => d.Revision, Guid.NewGuid()), ct);
-        return count == 1;
+        if (count != 1) return false;
+        var category = DocumentAssessment.ReadHint(doc)?.Category;
+        await DocumentVerificationWriter.ApplyAsync(db, new(organizationId, documentId, doc.Kind, doc.DocumentDate,
+            doc.Supplier, category is null ? null : ExpenseCategoryPolicy.ManualLabels.GetValueOrDefault(category),
+            approval.Lines, approval.PaymentAccount, null, approval.ApprovedBy, approval.AgencyId, "agency_posting"),
+            approval.ApprovedAt, ct);
+        await tx.CommitAsync(ct);
+        return true;
     }
 }

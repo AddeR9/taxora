@@ -54,9 +54,10 @@ public static class AgencyManualPosting
             loggerFactory.CreateLogger("Taxora.Agency.ManualPosting").LogInformation(
                 "Agency posted document manually: actor={ActorId}, agency={AgencyId}, document={DocumentId}, template={Template}, suggested={Suggested}",
                 uid, agency, id, input.Template, suggestion is not null);
-            return Results.Ok(new { message = suggestion is null
+            return Results.Ok(new { message = (suggestion is null
                 ? "Underlaget är konterat och klart. Kunden har fått en notis."
-                : "Underlaget är konterat och klart. Kunden har fått en notis och regeln är skickad till Taxora för godkännande." });
+                : "Underlaget är konterat och klart. Kunden har fått en notis och regeln är skickad till Taxora för godkännande.")
+                + VerificationText(done.Verification) });
         }).RequireRateLimiting("profile-update");
     }
 }
