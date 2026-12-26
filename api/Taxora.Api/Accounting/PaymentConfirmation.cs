@@ -24,7 +24,7 @@ internal static class PaymentConfirmation
     internal static async Task<Dictionary<Guid, (long Number, int Year)>> Booked(TaxoraDb db, Guid org, CancellationToken ct) =>
         (await db.Database.SqlQuery<Booking>($"""
             SELECT v."DocumentId",v."RegistrationNumber",v."FiscalYear" FROM "DocumentVerifications" v
-            WHERE v."OrganizationId"={org} AND v."Kind" IN (0,2)
+            WHERE v."OrganizationId"={org} AND v."Kind" IN (0,2) AND v."DocumentId" IS NOT NULL
               AND NOT EXISTS (SELECT 1 FROM "DocumentVerifications" r WHERE r."OriginalId"=v."Id" AND r."Kind"=1)
             """).ToListAsync(ct)).ToDictionary(b => b.DocumentId, b => (b.RegistrationNumber, b.FiscalYear));
 

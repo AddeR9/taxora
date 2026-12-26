@@ -12,8 +12,11 @@ public static class DocumentVerificationWriter
     public sealed record Request(Guid OrganizationId, Guid DocumentId, string Kind, DateOnly? DocumentDate,
         string? Supplier, string? Label, IEnumerable<ExpenseDraftLine> Lines, string? PaymentAccount,
         DateOnly? PaymentDate, Guid Actor, Guid? Agency, string Source);
+    public sealed record SalesRequest(Guid OrganizationId, Guid ReportId, DateOnly Period, string Description,
+        IEnumerable<ExpenseDraftLine> Lines, Guid Actor, Guid? Agency);
     public enum Result { None, Registered, Corrected, Reversed, Unchanged, WaitingForPayment, PeriodLocked }
     public sealed record Outcome(Result Result, long? Number = null);
+    private sealed record Target(Guid Org, Guid? DocumentId, Guid? ReportId, Guid Revision, Guid Actor, Guid? Agency, string Source);
 
     private sealed class ActiveRow
     {
@@ -42,21 +45,42 @@ public static class DocumentVerificationWriter
     // Caller owns the transaction and has already completed the document at its current revision.
     public static async Task<Outcome> ApplyAsync(TaxoraDb db, Request r, DateTimeOffset now, CancellationToken ct)
     {
+        var today = Today(now);
+        var revision = await db.AccountingDocuments.Where(d => d.Id == r.DocumentId && d.OrganizationId == r.OrganizationId)
+            .Select(d => d.Revision).SingleAsync(ct);
+        return await Core(db, new(r.OrganizationId, r.DocumentId, null, revision, r.Actor, r.Agency, r.Source),
+            DocumentVerificationPolicy.Lines(r.Lines),
+            DocumentVerificationPolicy.AccountingDate(r.Kind, r.DocumentDate, r.PaymentAccount, r.PaymentDate, today),
+            Describe(r.Supplier, r.Label), now, ct);
+    }
+
+    // Caller owns the transaction and has already approved the report's sales at its current revision.
+    public static async Task<Outcome> ApplySalesAsync(TaxoraDb db, SalesRequest r, DateTimeOffset now, CancellationToken ct)
+    {
+        var revision = await db.MonthlyReports.Where(x => x.Id == r.ReportId && x.OrganizationId == r.OrganizationId)
+            .Select(x => x.SalesPostingRevision).SingleAsync(ct);
+        return await Core(db, new(r.OrganizationId, null, r.ReportId, revision!.Value, r.Actor, r.Agency, "sales_report"),
+            DocumentVerificationPolicy.Lines(r.Lines), DocumentVerificationPolicy.SalesDate(r.Period, Today(now)),
+            Describe(r.Description, null), now, ct);
+    }
+
+    private static async Task<Outcome> Core(TaxoraDb db, Target t, IReadOnlyList<VerificationLine>? newLines,
+        DateOnly? newDate, string description, DateTimeOffset now, CancellationToken ct)
+    {
         if (db.Database.CurrentTransaction is null)
             throw new InvalidOperationException("Verification requires an explicit transaction.");
         var today = Today(now);
-        var newDate = DocumentVerificationPolicy.AccountingDate(r.Kind, r.DocumentDate, r.PaymentAccount, r.PaymentDate, today);
-        var newLines = DocumentVerificationPolicy.Lines(r.Lines);
         var active = (await db.Database.SqlQuery<ActiveRow>($"""
             SELECT v."Id",v."AccountingDate",v."RegistrationNumber",v."Description" FROM "DocumentVerifications" v
-            WHERE v."OrganizationId"={r.OrganizationId} AND v."DocumentId"={r.DocumentId} AND v."Kind" IN (0,2)
+            WHERE v."OrganizationId"={t.Org} AND v."Kind" IN (0,2)
+              AND (v."DocumentId"={t.DocumentId} OR v."ReportId"={t.ReportId})
               AND NOT EXISTS (SELECT 1 FROM "DocumentVerifications" x WHERE x."OriginalId"=v."Id" AND x."Kind"=1)
             """).ToListAsync(ct)).SingleOrDefault();
         IReadOnlyList<VerificationLine>? activeLines = null;
         if (active is not null)
             activeLines = (await db.Database.SqlQuery<LineRow>($"""
                 SELECT "Account","Side","Amount" FROM "DocumentVerificationLines"
-                WHERE "OrganizationId"={r.OrganizationId} AND "VerificationId"={active.Id} ORDER BY "LineNumber"
+                WHERE "OrganizationId"={t.Org} AND "VerificationId"={active.Id} ORDER BY "LineNumber"
                 """).ToListAsync(ct)).Select(l => new VerificationLine(l.Account, l.Side, l.Amount)).ToArray();
         var plan = DocumentVerificationPolicy.Plan(activeLines, active?.AccountingDate, newLines, newDate);
         switch (plan)
@@ -64,24 +88,18 @@ public static class DocumentVerificationWriter
             case VerificationPlan.None: return new(Result.WaitingForPayment);
             case VerificationPlan.Unchanged: return new(Result.Unchanged, active!.RegistrationNumber);
         }
-        var revision = await db.AccountingDocuments.Where(d => d.Id == r.DocumentId && d.OrganizationId == r.OrganizationId)
-            .Select(d => d.Revision).SingleAsync(ct);
-        Guid? reversal = null;
         if (active is not null)
         {
             var date = DocumentVerificationPolicy.ReversalDate(active.AccountingDate, today);
-            var period = await OpenPeriod(db, r.OrganizationId, date, ct);
+            var period = await OpenPeriod(db, t.Org, date, ct);
             if (period is null) return new(Result.PeriodLocked);
-            reversal = Guid.NewGuid();
-            await Insert(db, r, reversal.Value, 1, active.Id, revision, date, period, "Rättelse av verifikation " + active.RegistrationNumber,
+            await Insert(db, t, Guid.NewGuid(), 1, active.Id, date, period, "Rättelse av verifikation " + active.RegistrationNumber,
                 "Kontering ändrad", DocumentVerificationPolicy.Reverse(activeLines!), now, ct);
             if (plan == VerificationPlan.ReverseOnly) return new(Result.Reversed);
         }
-        var entryPeriod = await OpenPeriod(db, r.OrganizationId, newDate!.Value, ct);
+        var entryPeriod = await OpenPeriod(db, t.Org, newDate!.Value, ct);
         if (entryPeriod is null) return new(Result.PeriodLocked);
-        var id = Guid.NewGuid();
-        var description = Describe(r.Supplier, r.Label);
-        var number = await Insert(db, r, id, (short)(active is null ? 0 : 2), active?.Id, revision, newDate.Value, entryPeriod,
+        var number = await Insert(db, t, Guid.NewGuid(), (short)(active is null ? 0 : 2), active?.Id, newDate.Value, entryPeriod,
             description, null, newLines!, now, ct);
         return new(active is null ? Result.Registered : Result.Corrected, number);
     }
@@ -119,25 +137,27 @@ public static class DocumentVerificationWriter
         return period.LockedAt is null && period.Revision == period.OpenRevision ? period : null;
     }
 
-    private static async Task<long> Insert(TaxoraDb db, Request r, Guid id, short kind, Guid? original, Guid revision,
+    private static async Task<long> Insert(TaxoraDb db, Target t, Guid id, short kind, Guid? original,
         DateOnly date, PeriodRow period, string description, string? reason, IReadOnlyList<VerificationLine> lines,
         DateTimeOffset now, CancellationToken ct)
     {
         var total = DocumentVerificationPolicy.Total(lines);
         var registeredAt = AccountingWorkspaceMapper.UtcMicroseconds(now);
+        Guid? documentRevision = t.DocumentId is null ? null : t.Revision;
+        Guid? reportRevision = t.ReportId is null ? null : t.Revision;
         var number = (await db.Database.SqlQuery<long>($"""
             INSERT INTO "DocumentVerifications" ("Id","OrganizationId","FiscalYearId","FiscalYear","Month","PeriodRevision",
-                "Kind","DocumentId","DocumentRevision","OriginalId","AccountingDate","Description","Reason","Source",
-                "RegisteredBy","RegisteredByAgencyId","RegisteredAt","Total")
-            VALUES ({id},{r.OrganizationId},{period.FiscalYearId},{date.Year},{date.Month},{period.Revision},
-                {kind},{r.DocumentId},{revision},{original},{date},{description},{reason},{r.Source},
-                {r.Actor},{r.Agency},{registeredAt},{total})
+                "Kind","DocumentId","DocumentRevision","ReportId","ReportRevision","OriginalId","AccountingDate","Description",
+                "Reason","Source","RegisteredBy","RegisteredByAgencyId","RegisteredAt","Total")
+            VALUES ({id},{t.Org},{period.FiscalYearId},{date.Year},{date.Month},{period.Revision},
+                {kind},{t.DocumentId},{documentRevision},{t.ReportId},{reportRevision},{original},{date},{description},
+                {reason},{t.Source},{t.Actor},{t.Agency},{registeredAt},{total})
             RETURNING "RegistrationNumber" AS "Value"
             """).ToListAsync(ct)).Single();
         for (var i = 0; i < lines.Count; i++)
             await db.Database.ExecuteSqlInterpolatedAsync($"""
                 INSERT INTO "DocumentVerificationLines" ("OrganizationId","VerificationId","LineNumber","Account","Side","Amount")
-                VALUES ({r.OrganizationId},{id},{i + 1},{lines[i].Account},{lines[i].Side},{lines[i].Amount})
+                VALUES ({t.Org},{id},{i + 1},{lines[i].Account},{lines[i].Side},{lines[i].Amount})
                 """, ct);
         return number;
     }

@@ -39,6 +39,13 @@ public static class DocumentVerificationPolicy
 
     public static decimal Total(IEnumerable<VerificationLine> lines) => lines.Where(l => l.Side == 0).Sum(l => l.Amount);
 
+    // Monthly sales summary is booked on the last day of the report month, once that day has passed.
+    public static DateOnly? SalesDate(DateOnly period, DateOnly today)
+    {
+        var last = new DateOnly(period.Year, period.Month, DateTime.DaysInMonth(period.Year, period.Month));
+        return last <= today && last.Year >= 2000 ? last : null;
+    }
+
     public static string? PaidFromAccount(string? paidFrom) => paidFrom switch
     {
         "business" => "1930", "private" => "2018", "cash" => "1910", _ => null
