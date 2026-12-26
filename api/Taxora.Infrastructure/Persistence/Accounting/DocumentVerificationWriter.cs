@@ -14,6 +14,7 @@ public static class DocumentVerificationWriter
         DateOnly? PaymentDate, Guid Actor, Guid? Agency, string Source);
     public sealed record SalesRequest(Guid OrganizationId, Guid ReportId, DateOnly Period, string Description,
         IEnumerable<ExpenseDraftLine> Lines, Guid Actor, Guid? Agency);
+    // PeriodLocked writes no verification; the caller must then roll back its approval instead of committing.
     public enum Result { None, Registered, Corrected, Reversed, Unchanged, WaitingForPayment, PeriodLocked }
     public sealed record Outcome(Result Result, long? Number = null);
     private sealed record Target(Guid Org, Guid? DocumentId, Guid? ReportId, Guid Revision, Guid Actor, Guid? Agency, string Source);
@@ -93,15 +94,20 @@ public static class DocumentVerificationWriter
             var date = DocumentVerificationPolicy.ReversalDate(active.AccountingDate, today);
             var period = await OpenPeriod(db, t.Org, date, ct);
             if (period is null) return new(Result.PeriodLocked);
+            // A correction is admitted whole: never a reversal whose replacement period is locked.
+            var replacementPeriod = plan == VerificationPlan.ReverseOnly ? null : await OpenPeriod(db, t.Org, newDate!.Value, ct);
+            if (plan != VerificationPlan.ReverseOnly && replacementPeriod is null) return new(Result.PeriodLocked);
             await Insert(db, t, Guid.NewGuid(), 1, active.Id, date, period, "Rättelse av verifikation " + active.RegistrationNumber,
                 "Kontering ändrad", DocumentVerificationPolicy.Reverse(activeLines!), now, ct);
             if (plan == VerificationPlan.ReverseOnly) return new(Result.Reversed);
+            var replacement = await Insert(db, t, Guid.NewGuid(), 2, active.Id, newDate!.Value, replacementPeriod!,
+                description, null, newLines!, now, ct);
+            return new(Result.Corrected, replacement);
         }
         var entryPeriod = await OpenPeriod(db, t.Org, newDate!.Value, ct);
         if (entryPeriod is null) return new(Result.PeriodLocked);
-        var number = await Insert(db, t, Guid.NewGuid(), (short)(active is null ? 0 : 2), active?.Id, newDate.Value, entryPeriod,
-            description, null, newLines!, now, ct);
-        return new(active is null ? Result.Registered : Result.Corrected, number);
+        var number = await Insert(db, t, Guid.NewGuid(), 0, null, newDate.Value, entryPeriod, description, null, newLines!, now, ct);
+        return new(Result.Registered, number);
     }
 
     private static string Describe(string? supplier, string? label)

@@ -22,6 +22,8 @@ public static class PlacementEndpoints
         LearnedPlacementStore.Decision.NoLongerValid =>
             Results.Conflict(new { code = "proposal_outdated", message = "Förslaget gäller inte längre. Taxora tittar på underlaget igen." }),
         LearnedPlacementStore.Decision.Forbidden => Results.StatusCode(StatusCodes.Status403Forbidden),
+        LearnedPlacementStore.Decision.PeriodLocked =>
+            Results.Conflict(new { code = "period_locked", message = ManualPostingWriter.PeriodLockedText }),
         _ => Results.Conflict(new { code = "stale_revision", message = "Underlaget har ändrats. Uppdatera listan." })
     };
 

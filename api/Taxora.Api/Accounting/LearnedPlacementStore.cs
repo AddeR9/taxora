@@ -313,7 +313,7 @@ internal static class LearnedPlacementStore
             WHERE p."OrganizationId"={org} AND p."State" IN ('proposed','needs_payment_answer')
             """).ToListAsync(ct)).ToDictionary(p => p.DocumentId);
 
-    internal enum Decision { Accepted, Rejected, NotFound, Changed, AgencyDecides, PaymentAnswerRequired, NoLongerValid, Forbidden }
+    internal enum Decision { Accepted, Rejected, NotFound, Changed, AgencyDecides, PaymentAnswerRequired, NoLongerValid, Forbidden, PeriodLocked }
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     // The customer decides when no agency is linked; otherwise only an owner/admin of the linked agency.
@@ -378,8 +378,10 @@ internal static class LearnedPlacementStore
             UPDATE "PlacementProposals" SET "State"='accepted',"PaymentAccount"={account},"DecidedBy"={user},"DecidedAt"={now}
             WHERE "Id"={proposalId} AND "OrganizationId"={org} AND "State" IN ('proposed','needs_payment_answer')
             """, ct) != 1) return Decision.Changed;
-        await DocumentVerificationWriter.ApplyAsync(db, new(org, documentId, doc.Kind, doc.DocumentDate, doc.Supplier,
-            proposal.Label, placed.Lines, account, null, user, agency, "learned_placement"), now, ct);
+        if ((await DocumentVerificationWriter.ApplyAsync(db, new(org, documentId, doc.Kind, doc.DocumentDate, doc.Supplier,
+            proposal.Label, placed.Lines, account, null, user, agency, "learned_placement"), now, ct)).Result ==
+            DocumentVerificationWriter.Result.PeriodLocked)
+            return Decision.PeriodLocked;
         if (answered is not null)
         {
             await db.Database.ExecuteSqlInterpolatedAsync($"""

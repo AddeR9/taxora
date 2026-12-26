@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Taxora.Api.Accounting;
 using Taxora.Api.Data;
 using Taxora.Domain.Accounting;
+using Taxora.Infrastructure.Persistence.Accounting;
 using static Taxora.Api.Accounting.ManualPostingWriter;
 
 namespace Taxora.Api.Admin;
@@ -46,6 +47,8 @@ public static class AdminManualPosting
             var done = await Complete(db, db.AccountingDocuments.Where(d => d.Status == "needs_review" && d.ReviewedAt == null),
                 doc, valid, input, actor, null, "admin_manual", knowledge?.Id, now, ct);
             if (done is null) return Results.Conflict(new { message = "Underlaget ändrades samtidigt. Uppdatera." });
+            if (done.Verification.Result == DocumentVerificationWriter.Result.PeriodLocked)
+                return Results.Conflict(new { message = PeriodLockedText });
             var before = JsonSerializer.Serialize(new { doc.Revision, doc.Kind, doc.Period, doc.DocumentDate, doc.Supplier,
                 doc.Currency, doc.GrossAmount, doc.VatAmount, doc.AnalysisState, doc.PostingHintState, doc.PostingHintsJson, doc.Status }, JsonOptions);
             var after = JsonSerializer.Serialize(new { done.Revision, valid.Kind, valid.Period, DocumentDate = valid.Date,

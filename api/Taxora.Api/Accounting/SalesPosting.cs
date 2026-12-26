@@ -91,15 +91,22 @@ public static class SalesPosting
         var outcome = await DocumentVerificationWriter.ApplySalesAsync(db, new(org, report.Id, report.Period,
             "Taxiintäkter via Åkarnet " + month, snapshot.Lines.Select(l => new ExpenseDraftLine(l.Account, l.Debit, l.Credit)),
             actor, agency), now, ct);
-        await tx.CommitAsync(ct);
+        if (outcome.Result != DocumentVerificationWriter.Result.PeriodLocked) await tx.CommitAsync(ct);
         return outcome;
     }
+
+    internal static IResult Response(DocumentVerificationWriter.Outcome? outcome, string changed) => outcome switch
+    {
+        null => Results.Conflict(new { message = changed }),
+        { Result: DocumentVerificationWriter.Result.PeriodLocked } => Results.Conflict(new { message = BookingText(outcome) }),
+        _ => Results.Ok(new { message = BookingText(outcome) })
+    };
 
     internal static string BookingText(DocumentVerificationWriter.Outcome o) => o.Result switch
     {
         DocumentVerificationWriter.Result.Registered or DocumentVerificationWriter.Result.Unchanged => $"Försäljningen är bokförd som verifikation {o.Number}.",
         DocumentVerificationWriter.Result.Corrected => $"Försäljningen är rättad och bokförd som verifikation {o.Number}.",
-        DocumentVerificationWriter.Result.PeriodLocked => "Försäljningen är godkänd, men månaden är stängd så den bokfördes inte.",
+        DocumentVerificationWriter.Result.PeriodLocked => "Månaden är stängd, så försäljningen kunde inte godkännas eller bokföras. Inget har ändrats.",
         _ => "Försäljningen är godkänd men kunde inte bokföras."
     };
 

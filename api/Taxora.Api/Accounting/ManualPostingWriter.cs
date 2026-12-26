@@ -80,12 +80,13 @@ internal static class ManualPostingWriter
 
     internal sealed record Completed(Guid Revision, string Hint, string Posting, DocumentVerificationWriter.Outcome Verification);
 
+    internal const string PeriodLockedText = "Perioden är stängd, så underlaget kunde inte bokföras. Inget har ändrats.";
+
     internal static string VerificationText(DocumentVerificationWriter.Outcome o) => o.Result switch
     {
         DocumentVerificationWriter.Result.Registered or DocumentVerificationWriter.Result.Unchanged => $" Bokfört som verifikation {o.Number}.",
         DocumentVerificationWriter.Result.Corrected => $" Tidigare verifikation är rättad och ersatt av verifikation {o.Number}.",
         DocumentVerificationWriter.Result.Reversed => " Tidigare verifikation är rättad. Bokförs igen när betalningen är känd.",
-        DocumentVerificationWriter.Result.PeriodLocked => " Perioden är stängd, så ingen verifikation skapades.",
         _ => " Bokförs när betalningen är känd."
     };
 
