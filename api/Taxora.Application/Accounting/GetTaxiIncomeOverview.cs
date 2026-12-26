@@ -45,8 +45,7 @@ public sealed class GetTaxiIncomeOverview(ITaxiIncomeOverviewSource source)
     {
         var overlap = sources.Count > 1;
         var items = sources.Select(s => new TaxiIncomeOverviewItem(s.ReportId,
-            s.Provider switch { TaxiIncomeProvider.Akarnet => "akarnet", TaxiIncomeProvider.Uber => "uber",
-                TaxiIncomeProvider.Bolt => "bolt", _ => "unknown" },
+            s.Provider is { } provider ? TaxiIncomeSources.Key(provider) : "unknown",
             TaxiIncomeDecisionPolicy.OverviewCode(s,overlap), s.Report?.Amounts.GrossFare)).ToArray();
         return new(Array.AsReadOnly(items), overlap);
     }

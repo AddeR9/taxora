@@ -13,7 +13,7 @@ const states = {
   replacement_history:'Rättelsehistorik finns',
   legacy_review:'Tidigare hantering behöver ses över'
 } as const;
-const providers = {akarnet:'Åkarnet',uber:'Uber',bolt:'Bolt',unknown:'Intäktsunderlag'} as const;
+const providers = {akarnet:'Åkarnet',cabman:'Cabman',uber:'Uber',bolt:'Bolt',unknown:'Intäktsunderlag'} as const;
 type Item = {reportId:string;provider:keyof typeof providers;state:keyof typeof states;reportedGross:number|null};
 type Overview = {items:Item[];possibleOverlap:boolean};
 

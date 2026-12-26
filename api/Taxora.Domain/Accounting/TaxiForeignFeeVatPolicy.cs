@@ -35,7 +35,7 @@ public static class TaxiForeignFeeVatPolicy
         ArgumentNullException.ThrowIfNull(report);
         if(facts is null) return Fail(TaxiVatState.NeedsEvidence,TaxiForeignFeeVatIssue.InvoiceEvidence);
         if(facts.Origin!=report.Origin || facts.EvidenceId==Guid.Empty ||
-            report.Provider is not (TaxiIncomeProvider.Uber or TaxiIncomeProvider.Bolt) ||
+            !TaxiIncomeSources.IsPlatform(report.Provider) ||
             !Enum.IsDefined(facts.SupplierTerritory))
             return Fail(TaxiVatState.Conflict,TaxiForeignFeeVatIssue.InvalidScope);
         if(!ExpensePostingPolicy.IsValidMoney(facts.TaxableBaseSek) || facts.TaxableBaseSek<=0m ||

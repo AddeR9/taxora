@@ -54,5 +54,5 @@ public static class TaxiSettlementPolicy
 
     private static bool ValidCoverage(TaxiCoverage? coverage) =>
         coverage is not null && coverage.OrganizationId != Guid.Empty && coverage.SourceId != Guid.Empty &&
-        coverage.Source is ("akarnet" or "uber" or "bolt") && coverage.Start != default && coverage.End >= coverage.Start;
+        TaxiIncomeSources.FindKey(coverage.Source) is not null && coverage.Start != default && coverage.End >= coverage.Start;
 }
