@@ -1,10 +1,15 @@
 import { useState } from 'react';
+import { TaxoraIcon, type TaxoraIconName } from '@/shared/ui/TaxoraIcon';
 import '@/features/documents/accountingDocuments.css';
 
 export type BookingView = { state: 'booked' | 'awaiting_payment'; number?: number | null; year?: number | null };
 
 const today = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Stockholm' }).format(new Date());
-const sources: [string, string][] = [['business', 'Företagets konto eller kort'], ['private', 'Privat, egna pengar'], ['cash', 'Kontant']];
+const sources: [string, string, TaxoraIconName][] = [
+  ['business', 'Företagets konto eller kort', 'card'],
+  ['private', 'Privata pengar', 'person'],
+  ['cash', 'Kontant', 'finance'],
+];
 
 // Cash method: a completed document is booked when the customer confirms it is paid. No bank match needed.
 export function PaymentConfirmationCard({ id, revision, kind, documentDate, booking, endpoint, onChanged }:
@@ -15,7 +20,9 @@ export function PaymentConfirmationCard({ id, revision, kind, documentDate, book
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   if (booking.state === 'booked')
-    return <p className="taxora-booking is-booked">Bokförd · verifikation {booking.number}</p>;
+    return <p className="taxora-booking is-booked" role="status">
+      <TaxoraIcon name="confirmed" size={17}/> Bokförd · verifikation {booking.number}
+    </p>;
   async function confirm() {
     if (busy || !date) return;
     setBusy(true); setError('');
@@ -33,15 +40,28 @@ export function PaymentConfirmationCard({ id, revision, kind, documentDate, book
     finally { setBusy(false); }
   }
   return <div className="taxora-booking is-waiting" data-document={id}>
-    <p><strong>Väntar på betalning.</strong> Bokförs när du bekräftar att den är betald.</p>
-    {!open ? <button type="button" className="taxora-doc-link" onClick={() => setOpen(true)}>Den är betald</button>
-      : <form className="taxora-doc-edit" onSubmit={e => { e.preventDefault(); void confirm(); }}>
-        <label>Betaldatum<input type="date" required value={date} max={today()} disabled={busy} onChange={e => setDate(e.target.value)}/></label>
-        <fieldset disabled={busy}><legend>Betalt från</legend>{sources.map(([v, l]) =>
-          <label key={v}><input type="radio" name={'paid-from-' + id} checked={from === v} onChange={() => setFrom(v)}/> {l}</label>)}</fieldset>
-        {error && <p role="alert">{error}</p>}
-        <button type="submit" disabled={busy || !date}>{busy ? 'Sparar…' : 'Bekräfta betalning'}</button>
-        <button type="button" className="taxora-doc-link" disabled={busy} onClick={() => setOpen(false)}>Avbryt</button>
-      </form>}
+    {!open ? <div className="booking-summary">
+      <span><TaxoraIcon name="clock"/> Väntar på betalning</span>
+      <button type="button" className="booking-primary" onClick={() => setOpen(true)}>Den är betald</button>
+    </div> : <form onSubmit={e => { e.preventDefault(); void confirm(); }}>
+      <label className="booking-date">
+        <TaxoraIcon name="calendar"/> Betaldatum
+        <input type="date" required value={date} max={today()} disabled={busy} onChange={e => setDate(e.target.value)}/>
+      </label>
+      <fieldset disabled={busy}>
+        <legend>Betalt från</legend>
+        {sources.map(([v, label, icon]) =>
+          <label key={v} className="booking-source">
+            <TaxoraIcon name={icon}/>
+            <span>{label}</span>
+            <input type="radio" name={'paid-from-' + id} value={v} checked={from === v} onChange={() => setFrom(v)}/>
+          </label>)}
+      </fieldset>
+      {error && <p role="alert">{error}</p>}
+      <div className="booking-actions">
+        <button type="submit" className="booking-primary" disabled={busy || !date}>{busy ? 'Sparar…' : 'Bekräfta betalning'}</button>
+        <button type="button" className="taxora-doc-link" disabled={busy} onClick={() => {setError(''); setOpen(false);}}>Avbryt</button>
+      </div>
+    </form>}
   </div>;
 }

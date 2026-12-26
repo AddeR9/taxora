@@ -353,7 +353,96 @@
 .taxora-upload-feedback div>span{font-size:13px;overflow-wrap:anywhere;color:#536477}
 .taxora-upload-feedback-received{background:#f0f8f2;border-color:#c4dfca;color:#166534}
 .taxora-upload-feedback-received div>span{color:#315f3c}
-.taxora-booking{margin:6px 0 0;font-size:13px;color:#0c2344}.taxora-booking p{margin:0}
-.taxora-booking.is-booked{display:inline-block;background:#f0f8f2;color:#166534;border-radius:999px;padding:3px 10px;font-weight:650}
-.taxora-booking.is-waiting{border-left:3px solid #f6c844;background:#f5f6f7;padding:8px 12px;border-radius:4px}
-.taxora-booking fieldset{border:0;padding:0;margin:0;display:grid;gap:4px}.taxora-booking legend{font-weight:650;margin-bottom:4px}
+
+.taxora-booking {
+  margin: 6px 0 0;
+  color: #0c2344;
+  font-size: 14px;
+  line-height: 1.4;
+  white-space: normal;
+  text-align: left;
+}
+.taxora-booking svg { flex: none; }
+.taxora-booking.is-booked {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  justify-self: start;
+  background: #f0f8f2;
+  color: #166534;
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-weight: 650;
+  font-size: 13px;
+}
+.taxora-booking.is-waiting {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  border-top: 1px solid #e0e6eb;
+  padding-top: 10px;
+}
+.taxora-booking :is(.booking-summary, .booking-actions, .booking-date) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-weight: 650;
+}
+.taxora-booking .booking-summary { justify-content: space-between; }
+.taxora-booking .booking-summary span { display: flex; align-items: center; gap: 6px; }
+.taxora-booking .booking-summary svg { color: #a56a00; }
+.taxora-booking .booking-date {
+  padding-bottom: 10px;
+  border-bottom: 1px solid #e0e6eb;
+}
+.taxora-booking .booking-date input {
+  box-sizing: border-box;
+  margin-left: auto;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  font: inherit;
+  font-weight: 500;
+  color: inherit;
+  background: white;
+  border: 1px solid #ccd5e0;
+  border-radius: 7px;
+  padding: 6px;
+}
+.taxora-booking fieldset { border: 0; min-width: 0; padding: 0; margin: 12px 0; }
+.taxora-booking legend { font-weight: 700; padding: 0; margin-bottom: 8px; }
+.taxora-booking .booking-source {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  box-sizing: border-box;
+  min-height: 46px;
+  padding: 9px 12px;
+  border: 1px solid #c5cfdb;
+  border-radius: 8px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.taxora-booking .booking-source + .booking-source { margin-top: 6px; }
+.taxora-booking .booking-source:has(:checked) {
+  background: #eaf3ff;
+  border-color: #0c2344;
+  box-shadow: inset 0 0 0 1px #0c2344;
+}
+.taxora-booking .booking-source input { width: 19px; height: 19px; margin: 0; accent-color: #0c2344; }
+.taxora-booking .booking-primary {
+  background: #0c2344;
+  color: white;
+  border: 0;
+  border-radius: 8px;
+  padding: 10px 14px;
+  min-height: 44px;
+  font: inherit;
+  cursor: pointer;
+}
+.taxora-booking .booking-actions .booking-primary { flex: 1 1 auto; }
+.taxora-booking :is(button,input):focus-visible { outline: 3px solid #3773b6; outline-offset: 2px; }
+.taxora-booking button:disabled { opacity: .6; cursor: default; }
+.taxora-booking [role=alert] { color: #a52222; margin: 8px 0; }
