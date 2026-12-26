@@ -78,7 +78,7 @@ public sealed class AccountingAnalyzer(IConfiguration config, IHttpClientFactory
                         var reading = rootValue.Deserialize<DocumentReading>() ?? throw new InvalidDataException("Empty analysis");
                         string? Field(string key) => rootValue.TryGetProperty(key, out var v) ? v.GetString() : null;
                         var observation = new ExpenseObservation(ExpenseDiscovery.SafeText(Field("purchase_description")),
-                            ExpenseDiscovery.Label(Field("purchase_parent")), ExpenseDiscovery.Clean(reading.ExpenseEvidence,180),
+                            ExpenseDiscovery.Label(Field("purchase_parent")), ExpenseDiscovery.CleanEvidence(reading.ExpenseEvidence),
                             reading.Ambiguous ? "ambiguous" : Field("discovery_state") ?? "insufficient_evidence");
                         return (new AnalysisResult(reading, Tokens("input_tokens"), Tokens("output_tokens")), observation);
                     }

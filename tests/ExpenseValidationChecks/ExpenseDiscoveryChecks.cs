@@ -35,14 +35,21 @@ internal static class ExpenseDiscoveryChecks
         Check(saved.Correct(org,Guid.NewGuid(),"owner",null,DateTimeOffset.UtcNow)?.Current==null,"withdraw");
         foreach (var quote in new[] {"Biltvätt, premium","Däck 205/55"})
         {
-            var clean=ExpenseDiscovery.Clean(quote,180);
+            var clean=ExpenseDiscovery.CleanEvidence(quote);
             var withEvidence=observation with { Evidence=clean };
             Check(clean==quote && Decide(org,fresh,withEvidence,[1,0]).State=="new_category",
                 "literal evidence with punctuation and digits");
             Check((first with { Observation=withEvidence }).Correct(org,Guid.NewGuid(),"owner","Kontroll",DateTimeOffset.UtcNow)!=null,
                 "literal evidence remains correctable");
         }
-        Check(ExpenseDiscovery.Clean("Däck\n205/55",180)==null,"reject control characters in evidence");
+        Check(ExpenseDiscovery.CleanEvidence("Däck\n205/55")=="Däck 205/55","normalize LF in evidence");
+        Check(ExpenseDiscovery.CleanEvidence("Biltvätt,\r\npremium")=="Biltvätt, premium","normalize CRLF in evidence");
+        Check(ExpenseDiscovery.CleanEvidence("Däck\r205/55")=="Däck 205/55","normalize CR in evidence");
+        Check(ExpenseDiscovery.CleanEvidence("Däck\u0000205/55")==null,"reject other control characters in evidence");
+        Check(ExpenseDiscovery.CleanEvidence(new string('a',179)+"\r\n")==null,"retain raw evidence length limit");
+        Check(ExpenseDiscovery.CleanEvidence("\r\n")==null,"require actual evidence");
+        Check(ExpenseDiscovery.SafeText("Däck\n205/55")==null,"unchanged description control-character filter");
+        Check(ExpenseDiscovery.Label("Biltvätt\npremium")==null,"unchanged label control-character filter");
         Check(ExpenseDiscovery.SafeText("Dubbdäck 205/55")=="Dubbdäck","filter digit tokens");
         Check(ExpenseDiscovery.SafeText("Kontroll 850101-1234")=="Kontroll","filter identifier");
         Check(ExpenseDiscovery.SafeText("Biltvätt, premium.;:")=="Biltvätt premium","trim trailing punctuation");

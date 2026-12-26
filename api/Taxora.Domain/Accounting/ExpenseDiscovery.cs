@@ -22,8 +22,13 @@ public sealed record ExpenseDiscovery(ExpenseObservation Observation, string Mod
         return string.Join(" ", value.Split(' ', StringSplitOptions.RemoveEmptyEntries)).Normalize();
     }
 
+    // A literal source quote can span rendered lines (PDF/OCR). Treat CR/LF as
+    // word boundaries before Clean; retain its raw length and other control-character checks.
+    public static string? CleanEvidence(string? value) =>
+        Clean(value?.Replace('\r',' ').Replace('\n',' '),180);
+
     // Description only: reduce digit/identifier leakage in exact matching and embeddings.
-    // This is not anonymization and does not identify personal names. Evidence uses Clean instead.
+    // This is not anonymization and does not identify personal names. Evidence uses CleanEvidence instead.
     public static string? SafeText(string? value, int limit = 90)
     {
         if (Clean(value,limit) is not { } s) return null;

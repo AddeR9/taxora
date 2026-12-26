@@ -120,7 +120,7 @@ internal static class ExpenseMemory
         var examples = new List<ExpenseExample>();
         observation = observation with {
             Description=ExpenseDiscovery.SafeText(observation.Description),
-            Evidence=ExpenseDiscovery.Clean(observation.Evidence,180)
+            Evidence=ExpenseDiscovery.CleanEvidence(observation.Evidence)
         };
         var precise=observation.State=="matched";
         if (precise) observation=observation with { State="new_category" };
