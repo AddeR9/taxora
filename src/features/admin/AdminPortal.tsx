@@ -10,21 +10,32 @@ import { AdminDocumentDetail, diagnosticLabel } from '@/features/admin/AdminDocu
 import { AdminExceptionDetail, CorrectionHistory, type CorrectionRow } from '@/features/admin/AdminExceptionDetail';
 
 type Section = 'overview' | 'organizations' | 'agencies' | 'exceptions' | 'corrections' | 'documents' | 'bank-intake' | 'expense-discovery' | 'account-rules' | 'placement-knowledge';
-type Overview = { organizations: number; agencies: number; documents: number; failedDocuments: number; interpreted:number; analysisFailed:number; interpretationRate:number|null; adminAction:number; ownerAction:number; specialReview:number; processing:number; attention:Entry[]; placementReview?:number|null; placementSuggestions?:number|null };
-type Entry = { id: string; name?: string; status?: string; createdAt: string; members?: number; documents?: number; clients?: number; organization?: string; organizationId?: string; kind?: string; fileName?: string; period?: string | null; analysisState?: string; postingHintState?: string | null; supplier?: string | null; issues?: string[]; work?: string; primaryIssue?: string };
+type Overview = { organizations: number; agencies: number; documents: number; failedDocuments: number; interpreted:number; analysisFailed:number; interpretationRate:number|null; adminAction:number; ownerAction:number; specialReview:number; processing:number; agencyWork?:number; attention:Entry[]; placementReview?:number|null; placementSuggestions?:number|null };
+type Entry = { id: string; name?: string; status?: string; createdAt: string; members?: number; documents?: number; clients?: number; organization?: string; organizationId?: string; agency?: string | null; kind?: string; fileName?: string; period?: string | null; analysisState?: string; postingHintState?: string | null; supplier?: string | null; issues?: string[]; work?: string; primaryIssue?: string };
 type ProblemGroup = {key:string;supplier:string;kind:string;issue:string;count:number};
 type Page = { items: Entry[]; total: number; page: number; groups?:ProblemGroup[];groupCount?:number };
 type HistoryPage = { items: CorrectionRow[]; total: number; page: number };
 const sections: { key: Section; label: string }[] = [
-  { key: 'overview', label: 'Översikt' }, { key: 'organizations', label: 'Företagare' },
-  { key: 'agencies', label: 'Redovisningsbyråer' }, { key: 'exceptions', label: 'Avvikelsehantering' }, { key: 'documents', label: 'Avvikelsehantering' }, {key:'corrections',label:'Åtgärdshistorik'}, {key:'account-rules',label:'Kontoregler'}, {key:'placement-knowledge',label:'Inlärda placeringar'}, {key:'expense-discovery',label:'Nya kostnadstyper'}, {key:'bank-intake',label:'Importformat'},
+  { key: 'overview', label: 'Översikt' }, { key: 'documents', label: 'Avvikelser' }, {key:'bank-intake',label:'Bankfiler'},
+  { key: 'organizations', label: 'Företagare' }, { key: 'agencies', label: 'Redovisningsbyråer' },
+  {key:'placement-knowledge',label:'Kunskapsdatabas'},
+  {key:'corrections',label:'Åtgärdshistorik'}, {key:'account-rules',label:'Kontoregler'}, {key:'expense-discovery',label:'Nya kostnadstyper'},
+  { key: 'exceptions', label: 'Avvikelsehantering' },
+];
+// Daily work first; rarely used tools are collapsed under "Mer".
+const navGroups:{title:string|null;items:Section[];more?:boolean}[]=[
+  {title:null,items:['overview','documents','bank-intake']},
+  {title:'Kunder',items:['organizations','agencies']},
+  {title:'Lärande',items:['placement-knowledge']},
+  {title:'Mer',items:['corrections','account-rules','expense-discovery'],more:true},
 ];
 const statuses: Record<string, string> = { active: 'Aktiv', pending_review: 'Väntar på granskning', needs_details: 'Uppgifter saknas', complete: 'Komplett', approved: 'Godkänd', failed: 'Misslyckad' };
-const workLabels:Record<string,string>={admin_action:'Adminåtgärd',owner_action:'Inväntar företagare',special_review:'Särskild bedömning',processing:'Bearbetas',none:'Ingen identifierad åtgärd'};
+const workLabels:Record<string,string>={admin_action:'Adminåtgärd',owner_action:'Inväntar företagare',special_review:'Särskild bedömning',processing:'Bearbetas',agency:'Hos redovisningsbyrå',none:'Ingen identifierad åtgärd'};
 const workViews = [
-  {key:'admin_action',label:'Behöver åtgärdas',description:'Tekniska problem som behöver undersökas av admin.'},
+  {key:'admin_action',label:'Behöver åtgärdas',description:'Underlag som Taxora inte kunde hantera. Kontera och gör klart, eller rätta tolkningen.'},
+  {key:'special_review',label:'Särskild bedömning',description:'Bokföringsfrågor som kräver bedömning, till exempel lån. Kontera manuellt.'},
+  {key:'agency',label:'Hos redovisningsbyrå',description:'Kunder med redovisningsbyrå. Byrån konterar och godkänner normalt. Du kan hjälpa till vid behov.'},
   {key:'owner_action',label:'Inväntar företagare',description:'Företagaren behöver komplettera. Ingen adminåtgärd just nu.'},
-  {key:'special_review',label:'Särskild bedömning',description:'Bokföringsfrågor som kräver separat bedömning, inte ett bekräftat systemfel.'},
   {key:'processing',label:'Bearbetas',description:'Analys pågår. Ingen åtgärd ännu.'},
   {key:'all',label:'Alla underlag',description:'Sök i samtliga aktiva underlag, även utan avvikelse.'}
 ];
@@ -82,7 +93,11 @@ export function AdminPortal({ brand, onLogout, role }: { brand: ReactNode; onLog
   return <div className="taxora-admin">
     <header className="taxora-admin-header">{brand}<span>{role === 'superadmin' ? 'Superadmin' : 'Support'} · Förhandsversion</span><button type="button" disabled={signingOut} onClick={signOut}>Logga ut</button></header>
     <div className="taxora-admin-layout">
-      {!denied && <nav aria-label="Adminnavigation">{sections.filter(item => role === 'superadmin' ? item.key !== 'exceptions' : item.key === 'exceptions').map(item => <button type="button" key={item.key} aria-current={section === item.key ? 'page' : undefined} onClick={() => changeSection(item.key)}>{item.label}</button>)}</nav>}
+      {!denied && <nav aria-label="Adminnavigation">{role==='superadmin'?navGroups.map(group=>{
+        const buttons=group.items.map(key=><button type="button" key={key} aria-current={section === key ? 'page' : undefined} onClick={() => changeSection(key)}>{sections.find(s=>s.key===key)!.label}</button>);
+        return group.more?<details key={group.title} className="taxora-admin-nav-more" open={group.items.includes(section)||undefined}><summary>{group.title}</summary>{buttons}</details>
+          :<div key={group.title??'main'} className="taxora-admin-nav-group">{group.title&&<span>{group.title}</span>}{buttons}</div>;
+      }):<button type="button" aria-current="page" onClick={() => changeSection('exceptions')}>Avvikelsehantering</button>}</nav>}
       <main>
         <div className="taxora-admin-heading"><div><p>Intern arbetsyta · Staging</p><h1>{denied ? 'Åtkomst nekad' : sections.find(item => item.key === section)?.label}</h1></div><button type="button" disabled={loading} onClick={() => {setSelectedException(null);setLegacyDetail(false);setRefresh(x => x + 1);}}>Uppdatera</button></div>
         {feedback && <p className="support-feedback" role="status">{feedback}</p>}
@@ -99,13 +114,14 @@ export function AdminPortal({ brand, onLogout, role }: { brand: ReactNode; onLog
             <div><span>AI-tolkning slutförd utan tekniskt fel</span><strong>{overview.interpretationRate==null?'–':overview.interpretationRate.toLocaleString('sv-SE')+' %'}</strong><small>{overview.analysisFailed} misslyckade · ej mått på bokföringskvalitet</small></div>
             <button type="button" className={overview.adminAction?'taxora-kpi-attention':''} onClick={()=>openWork('admin_action')}><span>Behöver adminåtgärd</span><strong>{overview.adminAction}</strong><small>Öppna arbetslistan</small></button>
             <button type="button" onClick={()=>openWork('owner_action')}><span>Inväntar företagare</span><strong>{overview.ownerAction}</strong><small>Ingen adminåtgärd i nuläget</small></button>
-            {overview.placementReview!=null&&<button type="button" className={overview.placementReview?'taxora-kpi-attention':''} onClick={()=>changeSection('placement-knowledge')}><span>Inlärda placeringar att se över</span><strong>{overview.placementReview}</strong><small>Flera företag har svarat att placeringen inte stämmer</small></button>}
+            {overview.placementReview!=null&&<button type="button" className={overview.placementReview?'taxora-kpi-attention':''} onClick={()=>changeSection('placement-knowledge')}><span>Kunskapsdatabas att se över</span><strong>{overview.placementReview}</strong><small>Flera företag har svarat att placeringen inte stämmer</small></button>}
             {!!overview.placementSuggestions&&<button type="button" className="taxora-kpi-attention" onClick={()=>changeSection('placement-knowledge')}><span>Regelförslag från byråer</span><strong>{overview.placementSuggestions}</strong><small>Väntar på ditt godkännande</small></button>}
           </div>
           <section className="taxora-admin-panel taxora-admin-attention"><div className="taxora-admin-section-heading"><h2>Ärenden som kräver din uppmärksamhet</h2><button type="button" onClick={()=>openWork('admin_action')}>Visa alla ({overview.adminAction})</button></div>
           {!overview.attention.length?<p role="status">Inga identifierade adminärenden just nu.</p>:overview.attention.map(item=><button type="button" className="taxora-admin-action-row" key={item.id} onClick={()=>openWork('admin_action',item.id)}><span className="taxora-admin-action-dot" aria-hidden="true">!</span><span><strong>{item.supplier||item.fileName}</strong><small>{item.organization} · {item.period?.slice(0,7)??'Okänd period'}</small><small>{(item.issues??[]).map(diagnosticLabel).join(' · ')}</small></span><span aria-hidden="true">›</span></button>)}</section>
           <div className="taxora-admin-secondary">
             <button type="button" onClick={()=>openWork('special_review')}>Särskild bokföringsbedömning <strong>{overview.specialReview}</strong></button>
+            {overview.agencyWork!=null&&<button type="button" onClick={()=>openWork('agency')}>Hos redovisningsbyrå <strong>{overview.agencyWork}</strong></button>}
             <button type="button" onClick={()=>openWork('processing')}>Bearbetas <strong>{overview.processing}</strong></button>
             <button type="button" onClick={()=>changeSection('organizations')}>Registrerade företag <strong>{overview.organizations}</strong></button>
             <button type="button" onClick={()=>changeSection('agencies')}>Redovisningsbyråer <strong>{overview.agencies}</strong></button>
@@ -133,7 +149,7 @@ export function AdminPortal({ brand, onLogout, role }: { brand: ReactNode; onLog
           : <p>Verkliga avvikelser i dokumenttolkning och konteringsförslag. Öppna ett ärende för att kontrollera originalet. Endast ej granskade, ej konterade dokument.</p>)}
         {!denied && !loading && !error && section !== 'overview' && section !== 'corrections' && !selectedException && data && <section className="taxora-admin-panel">
           <div className="taxora-admin-section-heading"><h2>{section==='documents'?(problem?'Underlag i vald grupp':workViews.find(v=>v.key===failure)?.label??'Underlag'):'Resultat'}</h2><span className="taxora-admin-muted">{data.total.toLocaleString('sv-SE')} poster</span></div>
-          {data.items.length===0 ? <p>{section==='documents'&&failure==='admin_action'?'Inga underlag kräver adminåtgärd.':'Inga poster att visa.'}</p> : section==='documents' ? <div className="taxora-admin-document-list">{data.items.map(item=><button type="button" className="taxora-admin-document-row" key={item.id} onClick={()=>{setLegacyDetail(false);setSelectedException(item.id);}}><span className={'taxora-admin-document-icon '+(item.work==='admin_action'?'is-attention':'')} aria-hidden="true">{item.work==='admin_action'?'!':'▤'}</span><span className="taxora-admin-document-identity"><strong>{item.supplier||item.fileName||item.kind}</strong><small>{item.organization} · {item.period?.slice(0,7)??'Okänd period'}</small><small>{item.fileName}</small></span><span className="taxora-admin-document-state"><strong>{workLabels[item.work??'none']??'–'}</strong>{item.issues?.length?<small>{diagnosticLabel(item.primaryIssue??item.issues[0])}{item.issues.length>1?' · +'+(item.issues.length-1)+' ytterligare':''}</small>:null}</span><span className="taxora-admin-document-open">Öppna <span aria-hidden="true">›</span></span></button>)}</div> : <div className="taxora-admin-scroll"><table><thead><tr>{(section === 'exceptions' ? ['Företag', 'Dokument-ID / typ', 'Period', 'Avvikelse', 'Uppladdat'] : ['Namn', 'Status', 'Medlemmar', section === 'agencies' ? 'Aktiva kunder' : 'Dokument', 'Registrerat']).map(label => <th key={label} scope="col">{label}</th>)}</tr></thead><tbody>
+          {data.items.length===0 ? <p>{section==='documents'&&failure==='admin_action'?'Inga underlag kräver adminåtgärd.':'Inga poster att visa.'}</p> : section==='documents' ? <div className="taxora-admin-document-list">{data.items.map(item=><button type="button" className="taxora-admin-document-row" key={item.id} onClick={()=>{setLegacyDetail(false);setSelectedException(item.id);}}><span className={'taxora-admin-document-icon '+(item.work==='admin_action'?'is-attention':'')} aria-hidden="true">{item.work==='admin_action'?'!':'▤'}</span><span className="taxora-admin-document-identity"><strong>{item.supplier||item.fileName||item.kind}</strong><small>{item.organization}{item.agency?' · '+item.agency:''} · {item.period?.slice(0,7)??'Okänd period'}</small><small>{item.fileName}</small></span><span className="taxora-admin-document-state"><strong>{workLabels[item.work??'none']??'–'}</strong>{item.issues?.length?<small>{diagnosticLabel(item.primaryIssue??item.issues[0])}{item.issues.length>1?' · +'+(item.issues.length-1)+' ytterligare':''}</small>:null}</span><span className="taxora-admin-document-open">Öppna <span aria-hidden="true">›</span></span></button>)}</div> : <div className="taxora-admin-scroll"><table><thead><tr>{(section === 'exceptions' ? ['Företag', 'Dokument-ID / typ', 'Period', 'Avvikelse', 'Uppladdat'] : ['Namn', 'Status', 'Medlemmar', section === 'agencies' ? 'Aktiva kunder' : 'Dokument', 'Registrerat']).map(label => <th key={label} scope="col">{label}</th>)}</tr></thead><tbody>
             {data.items.map(item => section === 'exceptions' ? <tr key={item.id}><td>{item.organization}</td><td><button type="button" onClick={()=>setSelectedException(item.id)}>Öppna {item.fileName ?? item.kind}</button><small>{item.id}</small></td><td>{item.period?.slice(0, 7) ?? 'Okänd'}</td><td>{[item.analysisState === 'failed' ? 'Dokumenttolkning' : '', item.postingHintState === 'failed' ? 'Konteringsförslag' : ''].filter(Boolean).join(' / ')}</td><td>{formatDate(item.createdAt)}</td></tr> : <tr key={item.id}><td>{item.name}</td><td>{statuses[item.status ?? ''] ?? item.status}</td><td>{item.members}</td><td>{section === 'agencies' ? item.clients : item.documents}</td><td>{formatDate(item.createdAt)}</td></tr>)}
           </tbody></table></div>}
           <div className="taxora-admin-pagination"><button type="button" disabled={page <= 1} onClick={() => setPage(p => p - 1)}>Föregående</button><span>Sida {page} av {Math.max(1, Math.ceil(data.total / 50))}</span><button type="button" disabled={page * 50 >= data.total} onClick={() => setPage(p => p + 1)}>Nästa</button></div>
