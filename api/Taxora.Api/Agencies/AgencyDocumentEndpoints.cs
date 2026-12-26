@@ -52,7 +52,8 @@ public static class AgencyDocumentEndpoints
             if (!await scope.AnyAsync(ct)) return Results.NotFound();
             http.Response.Headers.CacheControl = "no-store, private";
             return Results.Ok(new { details.Status, details.Summary, details.HasFile, details.ManualUpload,
-                salesPosting = report.Source == "akarnet" ? SalesPosting.View(report, details) : null });
+                salesPosting = report.Source == "akarnet" ? SalesPosting.View(report, details) : null,
+                salesBooking = await SalesPosting.BookedNumber(db, org, report.Id, ct) });
         });
 
         api.MapPost("/reports/{reportId:guid}/sales-posting", async (Guid org, Guid reportId, SalesPostingInput input,
@@ -75,18 +76,10 @@ public static class AgencyDocumentEndpoints
             var snapshot = SalesPosting.Create(details, input.PaymentAccount, uid.Value, agency.Value);
             if (snapshot is null || snapshot.SourceDocumentId != input.SourceDocumentId)
                 return Results.Conflict(new { message = "Rapporten eller beloppen kan inte verifieras. Uppdatera perioden." });
-            // Recheck authorization, revision, newest eligible original and active sync atomically.
-            var target = scope.Where(r =>
-                db.SourceDocuments.Where(d => d.MonthlyReportId == r.Id && d.OrganizationId == org &&
-                    (d.ValidationStatus == "pending_review" || d.ValidationStatus == "verified_empty"))
-                    .OrderByDescending(d => d.CreatedAt).ThenByDescending(d => d.Id)
-                    .Select(d => (Guid?)d.Id).FirstOrDefault() == snapshot.SourceDocumentId &&
-                !db.SyncRuns.Any(run => run.OrganizationId == org && run.Provider == r.Source && run.Period == r.Period &&
-                    (run.State == "queued" || run.State == "awaiting_login" || run.State == "fetching" || run.State == "validating")));
-            var json = SalesPosting.Serialize(snapshot);
-            var count = await target.ExecuteUpdateAsync(s => s.SetProperty(r => r.SalesPostingJson, json)
-                .SetProperty(r => r.SalesPostingRevision, (Guid?)Guid.NewGuid()), ct);
-            return count == 1 ? Results.Ok(new { message = "Försäljningskonteringen har godkänts. Ingen bokföring har skett." })
+            if (!SalesPosting.MonthEnded(report.Period, DateTimeOffset.UtcNow))
+                return Results.Conflict(new { message = "Månaden är inte slut ännu. Godkänn försäljningen efter månadens sista dag." });
+            var outcome = await SalesPosting.ApproveAsync(db, scope, org, report, snapshot, uid.Value, agency.Value, ct);
+            return outcome is not null ? Results.Ok(new { message = SalesPosting.BookingText(outcome) })
                 : Results.Conflict(new { message = "Rapporten har ändrats eller hämtas om. Uppdatera perioden." });
         });
 

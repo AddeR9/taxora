@@ -40,6 +40,9 @@ internal static class DocumentVerificationChecks
 
         Check(DocumentVerificationPolicy.ReversalDate(receipt, today) == today, "reversal dated today in same year");
         Check(DocumentVerificationPolicy.ReversalDate(new DateOnly(2025, 6, 1), today) == new DateOnly(2025, 12, 31), "reversal stays in original year");
+        Check(DocumentVerificationPolicy.SalesDate(new DateOnly(2026, 11, 1), today) == new DateOnly(2026, 11, 30), "sales booked on month end");
+        Check(DocumentVerificationPolicy.SalesDate(new DateOnly(2026, 12, 1), today) is null, "current month waits until it ends");
+        Check(DocumentVerificationPolicy.SalesDate(new DateOnly(2024, 2, 1), today) == new DateOnly(2024, 2, 29), "leap year month end");
 
         Check(DocumentVerificationPolicy.PaidFromAccount("business") == "1930" && DocumentVerificationPolicy.PaidFromAccount("private") == "2018" &&
             DocumentVerificationPolicy.PaidFromAccount("cash") == "1910" && DocumentVerificationPolicy.PaidFromAccount("2440") is null, "paid-from choices");
@@ -153,6 +156,31 @@ internal static class DocumentVerificationChecks
         var paidPage = await reader.ReadAsync(new GetAccountingJournalRequest(org, owner, date.Year, null, 5), CancellationToken.None);
         Check(paidPage.Page!.Entries is [{ RegistrationNumber: 6, AccountingDate: var booked } paidEntry] && booked == date &&
             paidEntry.Lines.Single(l => l.Account == "1930").Credit == 357m, "invoice booked on the payment date against the bank");
+
+        var report = Guid.NewGuid();
+        var lastMonth = new DateOnly(DocumentVerificationWriter.Today(now).Year, DocumentVerificationWriter.Today(now).Month, 1).AddMonths(-1);
+        await using (var seed = new TaxoraDb(options))
+        {
+            seed.MonthlyReports.Add(new MonthlyReport { Id = report, UserId = owner, OrganizationId = org, Period = lastMonth,
+                Source = "akarnet", Status = "verified", SalesPostingJson = "{}", SalesPostingRevision = Guid.NewGuid() });
+            await seed.SaveChangesAsync();
+        }
+        ExpenseDraftLine[] sales = [new("1580", 1060m, 0m), new("3003", 0m, 1000m), new("2631", 0m, 60m)];
+        async Task<DocumentVerificationWriter.Outcome> Sell(ExpenseDraftLine[] lines)
+        {
+            await using var db = new TaxoraDb(options);
+            await using var tx = await db.Database.BeginTransactionAsync();
+            var outcome = await DocumentVerificationWriter.ApplySalesAsync(db, new(org, report, lastMonth, "Taxiintäkter via Åkarnet",
+                lines, owner, null), now, CancellationToken.None);
+            await tx.CommitAsync();
+            return outcome;
+        }
+        var sold = await Sell(sales);
+        Check(sold.Result == DocumentVerificationWriter.Result.Registered && sold.Number is not null, "approved month sales are booked");
+        Check((await Sell(sales)).Result == DocumentVerificationWriter.Result.Unchanged, "same sales are not booked twice");
+        var salesPage = await reader.ReadAsync(new GetAccountingJournalRequest(org, owner, lastMonth.Year, lastMonth.Month), CancellationToken.None);
+        Check(salesPage.Page!.Entries.Any(e => e.DocumentId == report && e.AccountingDate == lastMonth.AddMonths(1).AddDays(-1) &&
+            e.Lines.Single(l => l.Account == "2631").Credit == 60m), "sales verification on the last day of the month");
         Console.WriteLine("Document verification PostgreSQL checks passed.");
     }
 }

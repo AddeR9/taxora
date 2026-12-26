@@ -84,7 +84,8 @@ public sealed class EfAccountingJournalReader(DbContextOptions<TaxoraDb> options
                 UNION ALL
                 SELECT v."Id",v."FiscalYearId",v."FiscalYear",v."Month",v."RegistrationNumber",
                     v."Kind"::int,v."AccountingDate",v."AccountingDate",v."Description",COALESCE(v."Reason",vr."Reason"),
-                    {DocumentVerificationPolicy.RuleVersion}::text,v."DocumentId",v."DocumentRevision",v."RegisteredBy",v."RegisteredAt",
+                    {DocumentVerificationPolicy.RuleVersion}::text,COALESCE(v."DocumentId",v."ReportId"),
+                    COALESCE(v."DocumentRevision",v."ReportRevision"),v."RegisteredBy",v."RegisteredAt",
                     v."OriginalId",vo."RegistrationNumber",
                     CASE WHEN v."Kind"=1 THEN v."Id" ELSE vr."Id" END,
                     CASE WHEN v."Kind"=2 THEN v."Id" WHEN v."Kind"=1 THEN vor."Id" ELSE vp."Id" END,

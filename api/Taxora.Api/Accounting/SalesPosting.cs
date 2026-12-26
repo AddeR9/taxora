@@ -1,6 +1,10 @@
+using System.Globalization;
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
 using Taxora.Api.Connections;
 using Taxora.Api.Data;
+using Taxora.Domain.Accounting;
+using Taxora.Infrastructure.Persistence.Accounting;
 
 namespace Taxora.Api.Accounting;
 
@@ -39,7 +43,7 @@ public static class SalesPosting
             : details.Status == "completed_empty" && details.SourceDocumentId.HasValue ? "empty"
             : IsSupported(details) ? "ready" : "blocked";
         var message = state switch {
-            "approved" => "Försäljningsförslaget är godkänt. Det är inte bokfört.",
+            "approved" => "Försäljningen är godkänd.",
             "stale" => "Rapporten har ändrats eller kan inte verifieras. Återöppna och kontrollera konteringen.",
             "empty" => "Verifierat tom rapport – ingen försäljningskontering behövs.",
             "ready" => details.ManualUpload
@@ -61,4 +65,53 @@ public static class SalesPosting
             s.PaidGross, s.PaidNet, s.PaidVat, lines, "akarnet-app-v1");
     }
     public static string Serialize(SalesPostingSnapshot snapshot) => JsonSerializer.Serialize(snapshot, Json);
+
+    public static bool MonthEnded(DateOnly period, DateTimeOffset now) =>
+        DocumentVerificationPolicy.SalesDate(period, DocumentVerificationWriter.Today(now)) is not null;
+
+    // The scope must prove write access at the expected revision. Approval books the month's sales at once.
+    internal static async Task<DocumentVerificationWriter.Outcome?> ApproveAsync(TaxoraDb db, IQueryable<MonthlyReport> scope,
+        Guid org, MonthlyReport report, SalesPostingSnapshot snapshot, Guid actor, Guid? agency, CancellationToken ct)
+    {
+        // Recheck revision, newest eligible original and active sync atomically.
+        var target = scope.Where(r =>
+            db.SourceDocuments.Where(d => d.MonthlyReportId == r.Id && d.OrganizationId == org &&
+                (d.ValidationStatus == "pending_review" || d.ValidationStatus == "verified_empty"))
+                .OrderByDescending(d => d.CreatedAt).ThenByDescending(d => d.Id)
+                .Select(d => (Guid?)d.Id).FirstOrDefault() == snapshot.SourceDocumentId &&
+            !db.SyncRuns.Any(run => run.OrganizationId == org && run.Provider == r.Source && run.Period == r.Period &&
+                (run.State == "queued" || run.State == "awaiting_login" || run.State == "fetching" || run.State == "validating")));
+        var json = Serialize(snapshot);
+        var now = DateTimeOffset.UtcNow;
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var count = await target.ExecuteUpdateAsync(s => s.SetProperty(r => r.SalesPostingJson, json)
+            .SetProperty(r => r.SalesPostingRevision, (Guid?)Guid.NewGuid()), ct);
+        if (count != 1) return null;
+        var month = report.Period.ToString("MMMM yyyy", CultureInfo.GetCultureInfo("sv-SE"));
+        var outcome = await DocumentVerificationWriter.ApplySalesAsync(db, new(org, report.Id, report.Period,
+            "Taxiintäkter via Åkarnet " + month, snapshot.Lines.Select(l => new ExpenseDraftLine(l.Account, l.Debit, l.Credit)),
+            actor, agency), now, ct);
+        await tx.CommitAsync(ct);
+        return outcome;
+    }
+
+    internal static string BookingText(DocumentVerificationWriter.Outcome o) => o.Result switch
+    {
+        DocumentVerificationWriter.Result.Registered or DocumentVerificationWriter.Result.Unchanged => $"Försäljningen är bokförd som verifikation {o.Number}.",
+        DocumentVerificationWriter.Result.Corrected => $"Försäljningen är rättad och bokförd som verifikation {o.Number}.",
+        DocumentVerificationWriter.Result.PeriodLocked => "Försäljningen är godkänd, men månaden är stängd så den bokfördes inte.",
+        _ => "Försäljningen är godkänd men kunde inte bokföras."
+    };
+
+    private sealed class BookingRow
+    {
+        public long RegistrationNumber { get; set; }
+    }
+
+    internal static async Task<long?> BookedNumber(TaxoraDb db, Guid org, Guid reportId, CancellationToken ct) =>
+        (await db.Database.SqlQuery<BookingRow>($"""
+            SELECT v."RegistrationNumber" FROM "DocumentVerifications" v
+            WHERE v."OrganizationId"={org} AND v."ReportId"={reportId} AND v."Kind" IN (0,2)
+              AND NOT EXISTS (SELECT 1 FROM "DocumentVerifications" r WHERE r."OriginalId"=v."Id" AND r."Kind"=1)
+            """).ToListAsync(ct)).SingleOrDefault()?.RegistrationNumber;
 }

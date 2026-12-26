@@ -24,6 +24,7 @@ import { listDocuments, listMonthlyCostSummaries, uploadDocument, saveDocument, 
 import type { LineAllocation } from '@/features/documents/accountingDocumentsApi';
 import '@/features/documents/accountingDocuments.css';
 import { getReportDetails, reportDownloadUrl } from '@/features/connections/connectionApi';
+import { SalesApprovalCard } from '@/features/customer-portal/SalesApprovalCard';
 import type { ReportDetails } from '@/features/connections/connectionApi';
 import type { Report } from '@/features/connections/connectionApi';
 
@@ -525,6 +526,7 @@ export function MonthlyReports({ reports, reportsLoading, reportsFailed, onRetry
                     {detail?.manualUpload && <small>Manuellt uppladdad rapport – kontrollera hela perioden.</small>}
                     {(detail?.hasFile ?? row.report.hasFile) && <a className="taxora-download-month" href={reportDownloadUrl(row.report.id)} download aria-label={`Ladda ned Excel-underlag för ${row.label}`}><MonthIcon name="download"/> Ladda ned original</a>}
                   </div>}
+                  <SalesApprovalCard reportId={row.report.id} refreshKey={detail?.status}/>
                 </div>}
                 {incomeDocuments.map(doc => <IncomeStatementCard key={doc.id} json={doc.incomeStatementJson} fileName={doc.fileName} originalUrl={'/api/accounting-documents/' + encodeURIComponent(doc.id) + '/original'} busy={busy} onRetry={doc.status === "needs_review" ? () => retryDocument(doc.id) : undefined} onRemove={doc.status === "needs_review" ? () => removeDocument(doc.id) : undefined}/>)}
                 {possibleOverlap && <small className="taxora-overlap-note">Intäkter visas separat tills eventuella överlappningar har kontrollerats.</small>}
