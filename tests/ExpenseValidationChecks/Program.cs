@@ -5,6 +5,7 @@ ExpenseBenchmark.Check();
 ExpenseDiscoveryChecks.Run();
 AutoPostingShadowChecks.Run();
 LearnedPlacementChecks.Run();
+ManualPostingChecks.Run();
 ExpenseObservationChecks.Run().GetAwaiter().GetResult();
 ExpenseMemoryDatabaseChecks.Run().GetAwaiter().GetResult();
 var today = new DateOnly(2026, 11, 28);

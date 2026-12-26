@@ -7,12 +7,13 @@ import { reportStatus } from '@/features/customer-portal/MonthlyReports';
 import { AgencyOriginalPreview } from '@/features/agency-portal/AgencyOriginalPreview';
 import type {PortalDocumentAssessment} from '@/features/documents/documentAssessmentView';
 import {categoryNames,currentPortalAssessment,portalAssessmentLabels} from '@/features/documents/documentAssessmentView';
+import { ManualPostingForm, type PostingCategory } from '@/features/documents/ManualPostingForm';
 
 type Placement = { id: string; state: 'proposed' | 'needs_payment_answer'; label: string; category: string; deductibleVat: number; paymentEvidence?: string | null; checkedByTaxora: boolean };
 type Doc = { id: string; fileName: string; kind: DocumentKind; period: string | null; documentDate: string | null; supplier: string | null; grossAmount: number | null; vatAmount: number | null; currency: string | null; status: string; analysisState: string; revision: string; portalAssessment?: PortalDocumentAssessment | null; reviewedAt: string | null; postingJson: string | null; postingHintsJson: string | null; postingHintState: string | null; postingHintStartedAt: string | null; placement?: Placement | null };
 const placementPayments=(evidence?:string|null):[string,string][]=>evidence==='cash'?[['business','Företagets kassa (1910)'],['private','Privat (2018)']]:[['business','Företagets konto (1930)'],['private','Privat (2018)']];
 type Review = { kind: DocumentKind; supplier: string; documentDate: string; month: string; currency: string; grossAmount: string; vatAmount: string };
-type Hint = {category:string; expenseAccount:string|null; evidence:string|null; paymentEvidence:string; ruleVersion:string;documentKind?:DocumentKind|null;isTestDocument?:boolean};
+type Hint = {category:string; expenseAccount:string|null; evidence:string|null; paymentEvidence:string; ruleVersion:string;documentKind?:DocumentKind|null;isTestDocument?:boolean;invoiceLines?:{lines:{description:string|null;amount:number|null;nature:string}[]}|null;allocation?:unknown;leaseConfirmation?:unknown};
 const hint = (d:Doc):Hint|null => {
   try{return d.postingHintsJson?JSON.parse(d.postingHintsJson) as Hint:null;}catch{return null;}
 };
@@ -31,6 +32,10 @@ const label = (d: Doc) => portalLabels(d)?.review ?? 'Bedömning saknas';
 const hasReviewFields = (d:Doc) => !!d.period && !!d.documentDate && !!d.supplier && !!d.currency && d.grossAmount != null && d.vatAmount != null;
 const money = (value: number | null, currency: string | null) => value == null ? '–' : value.toLocaleString('sv-SE', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + ' ' + (currency ?? '');
 const canReview = (d: Doc) => !manualReport(d) && d.status === 'needs_review' && !pending(d);
+// Mirrors the server gate; the server decides.
+const canPostManually = (d: Doc) => !manualReport(d) && !pending(d) && !hintPending(d) && !d.postingJson && (d.currency==null||d.currency==='SEK') &&
+  (d.status==='needs_review'||d.status==='reviewed') && !hint(d)?.isTestDocument && !hint(d)?.allocation && !hint(d)?.leaseConfirmation;
+type PostingOptions = { categories: PostingCategory[]; suggestEnabled: boolean };
 const initial = (d: Doc): Review => ({ kind:d.kind==='other'&&hint(d)?.documentKind?hint(d)!.documentKind!:d.kind, supplier:d.supplier??'', documentDate:d.documentDate??'', month:d.period?.slice(0,7)??'', currency:d.currency??'', grossAmount:d.grossAmount==null?'':String(d.grossAmount), vatAmount:d.vatAmount==null?'':String(d.vatAmount) });
 async function checked(response: Response) {
   if (response.ok) return response.json();
@@ -64,10 +69,19 @@ export function PeriodDocuments({ organizationId, month, refreshVersion, onRevie
   const [ordinaryExpense,setOrdinaryExpense] = useState(false);
   const [hintReload,setHintReload]=useState(0);
   const [placementPayment,setPlacementPayment]=useState<Record<string,string>>({});
+  const [manualDoc,setManualDoc]=useState<Doc|null>(null);
+  const [postingOptions,setPostingOptions]=useState<PostingOptions|null>(null);
+  const openManual=async(d:Doc)=>{
+    setSelected(null);setForm(null);setPostingDoc(null);setReopenDoc(null);setError('');setNotice('');
+    try{
+      const options=postingOptions??await checked(await fetch(base+'/manual-posting-options',{credentials:'include',cache:'no-store'})) as PostingOptions;
+      setPostingOptions(options);setManualDoc(d);
+    }catch(e){setError(e instanceof Error?e.message:'Kunde inte öppna konteringen.');}
+  };
   useEffect(() => {
     let live = true;
     const abort = new AbortController();
-    setLoading(true); setError(''); setDocs([]); setSelected(null); setForm(null); setConfirmed(false); setPostingDoc(null); setReopenDoc(null);
+    setLoading(true); setError(''); setDocs([]); setSelected(null); setForm(null); setConfirmed(false); setPostingDoc(null); setReopenDoc(null); setManualDoc(null);
     const params = new URLSearchParams({page:String(page), month, status:filter});
     if(targetId)params.set('documentId',targetId);
     fetch(base + '?' + params, { credentials: 'include', cache: 'no-store', signal: abort.signal }).then(checked)
@@ -85,7 +99,7 @@ export function PeriodDocuments({ organizationId, month, refreshVersion, onRevie
       .finally(() => { if (live) setLoading(false); });
     return () => { live = false; abort.abort(); };
   }, [base,page,refreshVersion,month,filter,hintReload,targetId]);
-  useEffect(()=>{if(busy||selected||postingDoc||reopenDoc||!docs.some(hintPending))return;const timer=window.setTimeout(()=>setHintReload(v=>v+1),4000);return()=>window.clearTimeout(timer);},[docs,busy,selected,postingDoc,reopenDoc]);
+  useEffect(()=>{if(busy||selected||postingDoc||reopenDoc||manualDoc||!docs.some(hintPending))return;const timer=window.setTimeout(()=>setHintReload(v=>v+1),4000);return()=>window.clearTimeout(timer);},[docs,busy,selected,postingDoc,reopenDoc,manualDoc]);
   useEffect(()=>{
     if(initialDocumentId&&selected?.id===initialDocumentId&&!focusedTarget.current){
       focusedTarget.current=true;
@@ -112,7 +126,7 @@ export function PeriodDocuments({ organizationId, month, refreshVersion, onRevie
     finally { reviewSubmitting.current=false;setBusy(false); onBusy(false); }
   };
   const change = (key: keyof Review, value: string) => { setConfirmed(false); setForm(old => old ? { ...old, [key]:value } : old); };
-  const open = (d:Doc) => { setPostingDoc(null);setReopenDoc(null);setSelected(d); setForm(initial(d)); setConfirmed(false); setError(''); setNotice(''); };
+  const open = (d:Doc) => { setPostingDoc(null);setReopenDoc(null);setManualDoc(null);setSelected(d); setForm(initial(d)); setConfirmed(false); setError(''); setNotice(''); };
   const mutate = async (d:Doc, action:string, body:object) => {
     if(busy)return;
     setBusy(true);onBusy(true);setError('');setNotice('');
@@ -125,7 +139,7 @@ export function PeriodDocuments({ organizationId, month, refreshVersion, onRevie
     finally{setBusy(false);onBusy(false);}
   };
   const openPosting=(d:Doc)=>{
-    setSelected(null);setForm(null);setReopenDoc(null);setPostingDoc(d);setError('');setNotice('');
+    setSelected(null);setForm(null);setReopenDoc(null);setManualDoc(null);setPostingDoc(d);setError('');setNotice('');
     const proposal=hint(d);
     setExpense(proposal?.expenseAccount??'');setPayment('');
     // Full input VAT is a preliminary fuel example only; human confirms actual deduction.
@@ -173,6 +187,7 @@ export function PeriodDocuments({ organizationId, month, refreshVersion, onRevie
           </div>}
           {canReview(d) && <button type="button" disabled={busy} className="agency-doc-main-action" onClick={()=>open(d)}>{hasReviewFields(d)?'Granska & kontera':'Komplettera'}</button>}
           {d.status==='reviewed'&&<button type="button" className="agency-doc-main-action" disabled={busy||hintPending(d)} onClick={()=>openPosting(d)}>{d.postingJson?'Visa kontering':'Kontera'}</button>}
+          {canPostManually(d)&&<button type="button" className="agency-doc-main-action" disabled={busy} onClick={()=>void openManual(d)}>Kontera och gör klart</button>}
           <div className="agency-doc-secondary-actions">
             <a href={base+'/'+encodeURIComponent(d.id)+'/original'} download><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>Ladda ned original</a>
             {d.status==='reviewed'&&<button type="button" disabled={busy} onClick={()=>openReopen(d)}><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 1 2.6 6.4M3 5v7h7"/></svg>Återöppna</button>}
@@ -206,11 +221,18 @@ export function PeriodDocuments({ organizationId, month, refreshVersion, onRevie
       <label>Orsak<input className="agency-posting-input" required maxLength={500} value={reason} onChange={e=>setReason(e.target.value)} disabled={busy}/></label>
       <div className="agency-row-actions"><button className="agency-primary" disabled={busy||!reason.trim()} type="submit">Återöppna underlag</button><button className="portal-minor-action" disabled={busy} type="button" onClick={()=>setReopenDoc(null)}>Avbryt</button></div>
     </form>}
+    {manualDoc&&postingOptions&&<section className="agency-review-form">
+      <div className="agency-portal-section-heading"><div><h3>Kontera och gör klart</h3><p>{manualDoc.supplier||manualDoc.fileName} · {money(manualDoc.grossAmount,manualDoc.currency)}</p></div><button type="button" className="portal-minor-action agency-small" disabled={busy} onClick={()=>setManualDoc(null)}>Stäng</button></div>
+      <div className="agency-review-split"><AgencyOriginalPreview key={manualDoc.id} url={base+'/'+encodeURIComponent(manualDoc.id)+'/original'} fileName={manualDoc.fileName}/>
+        <ManualPostingForm key={manualDoc.revision} endpoint={base+'/'+encodeURIComponent(manualDoc.id)+'/manual-posting'} learnMode={postingOptions.suggestEnabled?'suggest':null} categories={postingOptions.categories}
+          source={{id:manualDoc.id,revision:manualDoc.revision,kind:manualDoc.kind,supplier:manualDoc.supplier,documentDate:manualDoc.documentDate,period:manualDoc.period,grossAmount:manualDoc.grossAmount,vatAmount:manualDoc.vatAmount,category:hint(manualDoc)?.category,lines:hint(manualDoc)?.invoiceLines?.lines}}
+          onDone={message=>{setManualDoc(null);setNotice(message);setPage(0);onReviewed();}}/></div>
+    </section>}
     {postingDoc&&<section className="agency-review-form">
       <div className="agency-portal-section-heading"><div><h3>Konteringsförslag</h3><p>{postingDoc.supplier||postingDoc.fileName} · {money(postingDoc.grossAmount,postingDoc.currency)}</p></div><button type="button" className="portal-minor-action agency-small" disabled={busy} onClick={()=>setPostingDoc(null)}>Stäng</button></div>
       {hint(postingDoc)?.isTestDocument&&<p><strong>Fiktiv testdata – inte ett giltigt bokföringsunderlag.</strong></p>}
       <p>Uppgifterna är granskade mot originalet. <a href={base+'/'+encodeURIComponent(postingDoc.id)+'/original'} download>Ladda ned original</a></p>
-      {saved?<p className="agency-period-status is-complete">Kontering godkänd – inte bokförd</p>:!ordinarySupported?<p role="status">Detta underlag kräver avancerad kontering som ännu inte stöds.</p>:<>
+      {saved?<p className="agency-period-status is-complete">Kontering godkänd – inte bokförd</p>:!ordinarySupported?<p role="status">Detta underlag kräver avancerad kontering. Använd "Kontera och gör klart" för billån.</p>:<>
         <p>Enkel kontering för vanliga kostnader i SEK. AI föreslår kostnadskonto när inköpet är tydligt. Kontrollera kontoplan, betalning och moms.</p>
         {hint(postingDoc)?.expenseAccount?<div className="agency-period-report-detail"><strong>{hint(postingDoc)?.ruleVersion==='support-manual-v1'?'Manuellt kostnadsförslag':'Automatiskt konteringsförslag'} · {categoryNames[hint(postingDoc)!.category]}</strong><p>{hint(postingDoc)?.evidence} · {paymentNames[hint(postingDoc)!.paymentEvidence]}</p>{hint(postingDoc)?.category==='fuel'&&<p>Moms från kvittot är förifylld som preliminärt förslag om full avdragsrätt. Ändra vid behov.</p>}</div>:<p>AI har inget säkert kostnadskonto. Kontera manuellt.</p>}
         <fieldset className="agency-review-fields" disabled={busy}>

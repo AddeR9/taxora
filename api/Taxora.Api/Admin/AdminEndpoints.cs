@@ -40,6 +40,7 @@ public static class AdminEndpoints
         });
 
         AdminCorrections.Map(group);
+        AdminManualPosting.Map(group);
         PlacementKnowledgeEndpoints.Map(group);
         ExpenseDiscoveryEndpoints.Map(group);
         AutoPostingShadowEndpoints.Map(group);
