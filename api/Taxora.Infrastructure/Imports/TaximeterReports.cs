@@ -49,13 +49,19 @@ public static class TaximeterReports
         var vat = Find(sheets, "Översikt_moms") ?? throw new InvalidDataException("Missing VAT overview");
         var channels = new Dictionary<(TaximeterPaymentChannel, TaxiIncomeProvider?), (decimal Gross, int Trips)>();
         var unmapped = new List<TaximeterUnmapped>();
-        decimal tips = 0m, gross = 0m;
+        var deviations = new List<TaximeterDeviation>();
+        void Total(string code, decimal reported, decimal calculated)
+        {
+            if (reported != calculated) deviations.Add(new(code, reported, calculated, 1));
+        }
+        decimal tips = 0m, gross = 0m, amount = 0m;
         var trips = 0;
         var totals = Table(payments, ["Typ", "Antal", "Bruttosumma", "Dricks"], (label, cell) =>
         {
             var rowGross = Amount(cell("Bruttosumma"));
             var rowTrips = Count(cell("Antal"));
             tips += Amount(cell("Dricks"));
+            amount += Amount(cell("Totalbelopp"));
             gross += rowGross;
             trips += rowTrips;
             if (rowGross == 0m && rowTrips == 0) return;
@@ -64,20 +70,23 @@ public static class TaximeterReports
                 var prior = channels.GetValueOrDefault(key);
                 channels[key] = (prior.Gross + rowGross, prior.Trips + rowTrips);
             }
-            else unmapped.Add(new(label, rowGross, rowTrips));
-        });
-        if (totals is null || Amount(totals("Bruttosumma")) != gross || Count(totals("Antal")) != trips)
-            throw new InvalidDataException("Payment overview totals do not add up");
+            else unmapped.Add(new(label, null, rowGross, rowTrips));
+        }) ?? throw new InvalidDataException("Payment overview has no total row");
+        Total("payment_trips_total", Count(totals("Antal")), trips);
+        Total("payment_gross_total", Amount(totals("Bruttosumma")), gross);
+        Total("payment_tips_total", Amount(totals("Dricks")), tips);
+        Total("payment_amount_total", Amount(totals("Totalbelopp")), amount);
         var rates = new List<TaximeterVatRate>();
         var vatTotals = Table(vat, ["Procent", "Bruttosumma", "Nettosumma", "Andel moms", "Antal"], (label, cell) =>
             rates.Add(new(Percent(label), Amount(cell("Bruttosumma")), Amount(cell("Nettosumma")),
-                Amount(cell("Andel moms")), Count(cell("Antal")))));
-        if (vatTotals is null || Amount(vatTotals("Bruttosumma")) != rates.Sum(r => r.Gross) ||
-            Amount(vatTotals("Andel moms")) != rates.Sum(r => r.Vat))
-            throw new InvalidDataException("VAT overview totals do not add up");
+                Amount(cell("Andel moms")), Count(cell("Antal"))))) ?? throw new InvalidDataException("VAT overview has no total row");
+        Total("vat_gross_total", Amount(vatTotals("Bruttosumma")), rates.Sum(r => r.Gross));
+        Total("vat_net_total", Amount(vatTotals("Nettosumma")), rates.Sum(r => r.Net));
+        Total("vat_amount_total", Amount(vatTotals("Andel moms")), rates.Sum(r => r.Vat));
+        Total("vat_trips_total", Count(vatTotals("Antal")), rates.Sum(r => r.Trips));
         return new(TaxiIncomeProvider.Cabman, month, Version,
             channels.Select(c => new TaximeterChannelSales(c.Key.Item1, c.Key.Item2, c.Value.Gross, c.Value.Trips)).ToArray(),
-            rates, unmapped, tips, 0);
+            rates, unmapped, tips, 0, deviations);
     }
 
     private static (TaximeterPaymentChannel, TaxiIncomeProvider?)? CabmanChannel(string label)
@@ -90,17 +99,26 @@ public static class TaximeterReports
     }
 
     // Åkarnet (Halda) exports one row per trip. A shift belongs to the month it started.
+    // Observed in real exports: Price = VatBrutto + Vat2Brutto on every paid trip, and Price = Waste on a no-show.
+    // Extras (luggage, airport …) are surcharges inside the fare. Tips may be on top of Price or outside it,
+    // but never inside the VAT lines we book. Discount and Excess have not been seen and are not guessed.
     public static TaximeterSalesSummary ReadAkarnet(byte[] bytes, DateOnly month)
     {
         var sheet = Load(bytes).FirstOrDefault() ?? throw new InvalidDataException("Empty workbook");
         if (sheet.Rows.Count == 0) throw new InvalidDataException("Missing header row");
         var head = sheet.Rows[0].Select((c, i) => (Name: Text(c), i)).Where(h => h.Name.Length > 0)
             .GroupBy(h => h.Name, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First().i, StringComparer.OrdinalIgnoreCase);
-        if (new[] { "Shift", "ShiftStartTime", "PaymentType", "VatPercent", "VatNetto", "VatAmount", "VatBrutto" }.Any(h => !head.ContainsKey(h)))
+        if (new[] { "Shift", "ShiftStartTime", "PaymentType", "Price", "VatPercent", "VatNetto", "VatAmount", "VatBrutto" }.Any(h => !head.ContainsKey(h)))
             throw new InvalidDataException("Unknown Åkarnet format");
         var channels = new Dictionary<(TaximeterPaymentChannel, TaxiIncomeProvider?), (decimal Gross, int Trips)>();
-        var unmapped = new Dictionary<string, (decimal Gross, int Trips)>(StringComparer.Ordinal);
+        var unmapped = new Dictionary<(string Label, string? Code), (decimal Gross, int Trips)>();
         var rates = new Dictionary<decimal, (decimal Gross, decimal Net, decimal Vat, int Trips)>();
+        var deviations = new Dictionary<string, (decimal Reported, decimal Calculated, int Count)>(StringComparer.Ordinal);
+        void Deviation(string code, decimal reported, decimal calculated)
+        {
+            var prior = deviations.GetValueOrDefault(code);
+            deviations[code] = (prior.Reported + reported, prior.Calculated + calculated, prior.Count + 1);
+        }
         decimal tips = 0m;
         var noShows = 0;
         foreach (var row in sheet.Rows.Skip(1))
@@ -110,21 +128,37 @@ public static class TaximeterReports
             var start = ShiftStart(Cell("ShiftStartTime"));
             if (new DateOnly(start.Year, start.Month, 1) != month) continue;
             var paymentType = Normalize(Text(Cell("PaymentType")));
-            if (paymentType == "bom") { noShows++; continue; }
+            var price = Amount(Cell("Price"));
+            var waste = Amount(Cell("Waste"));
+            if (paymentType == "bom")
+            {
+                noShows++;
+                if (Math.Abs(price - waste) > RoundingTolerance) Deviation("no_show_amount_mismatch", price, waste);
+                continue;
+            }
             var lines = new[] { ("VatPercent", "VatNetto", "VatAmount", "VatBrutto"), ("Vat2Percent", "Vat2Netto", "Vat2Amount", "Vat2Brutto") }
                 .Select(n => (Percent: Amount(Cell(n.Item1)), Net: Amount(Cell(n.Item2)), Vat: Amount(Cell(n.Item3)), Gross: Amount(Cell(n.Item4))))
                 .Where(l => l.Gross != 0m || l.Net != 0m || l.Vat != 0m).ToArray();
-            if (paymentType.Length == 0 && lines.Length == 0) continue;
-            if (lines.Any(l => Math.Abs(l.Net + l.Vat - l.Gross) > 0.02m))
+            if (paymentType.Length == 0 && lines.Length == 0 && price == 0m) continue;
+            if (lines.Any(l => Math.Abs(l.Net + l.Vat - l.Gross) > RoundingTolerance))
                 throw new InvalidDataException("Trip VAT does not add up");
             var tripGross = lines.Sum(l => l.Gross);
-            tips += Amount(Cell("Tips"));
+            var tripTips = Amount(Cell("Tips"));
+            tips += tripTips;
+            if (Math.Abs(price - tripGross) > RoundingTolerance && (tripTips == 0m || Math.Abs(price - tripGross - tripTips) > RoundingTolerance))
+                Deviation("trip_price_mismatch", price, tripGross);
+            var extras = AkarnetExtras.Sum(e => Amount(Cell(e)));
+            if (extras > tripGross + RoundingTolerance) Deviation("extras_exceed_fare", extras, tripGross);
+            var unverified = Math.Abs(Amount(Cell("Discount"))) + Math.Abs(Amount(Cell("Excess")));
+            if (unverified != 0m) Deviation("unverified_price_component", unverified, 0m);
+            if (waste != 0m) Deviation("waste_on_paid_trip", waste, 0m);
             foreach (var l in lines)
             {
                 var prior = rates.GetValueOrDefault(l.Percent);
                 rates[l.Percent] = (prior.Gross + l.Gross, prior.Net + l.Net, prior.Vat + l.Vat, prior.Trips + 1);
             }
-            if (AkarnetChannel(paymentType, Normalize(Text(Cell("Type")))) is { } key)
+            var code = Text(Cell("Type"));
+            if (AkarnetChannel(paymentType, Normalize(code)) is { } key)
             {
                 var prior = channels.GetValueOrDefault(key);
                 channels[key] = (prior.Gross + tripGross, prior.Trips + 1);
@@ -132,8 +166,8 @@ public static class TaximeterReports
             else
             {
                 var label = Text(Cell("PaymentType")) is { Length: > 0 } t ? t : "Okänd betalning";
-                var prior = unmapped.GetValueOrDefault(label);
-                unmapped[label] = (prior.Gross + tripGross, prior.Trips + 1);
+                var prior = unmapped.GetValueOrDefault((label, code.Length > 0 ? code : null));
+                unmapped[(label, code.Length > 0 ? code : null)] = (prior.Gross + tripGross, prior.Trips + 1);
             }
         }
         // Row amounts are rounded per trip; a summed rate is balanced on its net amount.
@@ -141,9 +175,15 @@ public static class TaximeterReports
             .Select(r => new TaximeterVatRate(r.Key, r.Gross, r.Gross - r.Vat, r.Vat, r.Trips)).ToArray();
         return new(TaxiIncomeProvider.Akarnet, month, Version,
             channels.Select(c => new TaximeterChannelSales(c.Key.Item1, c.Key.Item2, Round(c.Value.Gross), c.Value.Trips)).ToArray(),
-            vatRates, unmapped.Select(u => new TaximeterUnmapped(u.Key, Round(u.Value.Gross), u.Value.Trips)).ToArray(),
-            Round(tips), noShows);
+            vatRates, unmapped.Select(u => new TaximeterUnmapped(u.Key.Label, u.Key.Code, Round(u.Value.Gross), u.Value.Trips)).ToArray(),
+            Round(tips), noShows,
+            deviations.Select(d => new TaximeterDeviation(d.Key, Round(d.Value.Reported), Round(d.Value.Calculated), d.Value.Count)).ToArray());
     }
+
+    // The same per-trip rounding allowance as the existing Åkarnet sales calculation.
+    private const decimal RoundingTolerance = 0.02m;
+    private static readonly string[] AkarnetExtras =
+        ["LuggageExtra", "EscortExtra", "StairsExtra", "MedicalExtra", "PreBookingExtra", "InvalidExtra", "AirportExtra", "OtherExtra"];
 
     // Åkarnet marks platform app payments with a short platform code in "Type".
     private static readonly Dictionary<string, string> AkarnetPlatformCodes = new(StringComparer.Ordinal) { ["ube"] = "uber", ["bol"] = "bolt" };

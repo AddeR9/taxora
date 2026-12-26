@@ -29,8 +29,10 @@ internal static class TaximeterSalesChecks
             ["6.00", 16048d, 15139.65d, 908.35d, 84d],
             ["Totalt", 16048d, 15139.65d, 908.35d, 84d]
         ];
-        byte[] Cabman(object?[][] p) => Workbook(new() { ["Totalt_för_valda_förare"] = [["Namn", "Bruttobelopp"], ["Totalt", 16048d]],
-            ["Betalningsöversikt"] = p, ["Översikt_körpass"] = [["Produktivitetstyp"]], ["Översikt_moms"] = vat, ["Fordonssummering"] = [["Fordon"]] });
+        byte[] Cabman(object?[][] p, object?[][]? v = null) => Workbook(new() { ["Totalt_för_valda_förare"] = [["Namn", "Bruttobelopp"], ["Totalt", 16048d]],
+            ["Betalningsöversikt"] = p, ["Översikt_körpass"] = [["Produktivitetstyp"]], ["Översikt_moms"] = v ?? vat, ["Fordonssummering"] = [["Fordon"]] });
+        object?[][] Copy(object?[][] rows) => rows.Select(r => r.ToArray()).ToArray();
+        string[] Deviations(TaximeterSalesSummary s) => s.Deviations.Select(d => d.Code).Order().ToArray();
 
         var cabman = TaximeterReports.ReadCabman(Cabman(payments), month);
         Check(TaximeterReports.Detect(Cabman(payments)) == TaxiIncomeProvider.Cabman, "Cabman export detected");
@@ -41,26 +43,58 @@ internal static class TaximeterSalesChecks
         Check(Channel(cabman, TaximeterPaymentChannel.Platform, TaxiIncomeProvider.Uber) == 13247m &&
             Channel(cabman, TaximeterPaymentChannel.Cash) == 2332m && Channel(cabman, TaximeterPaymentChannel.Card) == 56m &&
             Channel(cabman, TaximeterPaymentChannel.Swish) == 413m, "Cabman payment channels");
-        Check(TaximeterSalesPolicy.Assess(cabman).State == TaximeterSalesState.Ready, "Cabman month is ready");
+        Check(TaximeterSalesPolicy.Assess(cabman).State == TaximeterSalesState.Ready && cabman.Deviations.Count == 0, "Cabman month is ready");
 
-        var online = payments.Select(r => r.ToArray()).ToArray();
+        var online = Copy(payments);
         online[4] = ["Online betalning", 1d, 413d, null, 413d, 0.0119d];
         var review = TaximeterReports.ReadCabman(Cabman(online), month);
-        Check(review.Unmapped is [{ Label: "Online betalning", Gross: 413m }] &&
+        Check(review.Unmapped is [{ Label: "Online betalning", Code: null, Gross: 413m }] &&
             TaximeterSalesPolicy.Assess(review) is { State: TaximeterSalesState.NeedsReview } a && a.Issues.Contains("unmapped_payment_type"),
             "unknown payment type is kept for review, not guessed");
-        var broken = payments.Select(r => r.ToArray()).ToArray();
+
+        var broken = Copy(payments);
         broken[5] = ["Totalt", 84d, 16000d, 0d, 16000d, 1d];
-        Check(Throws(() => TaximeterReports.ReadCabman(Cabman(broken), month)), "payment totals must add up");
+        var brokenGross = TaximeterReports.ReadCabman(Cabman(broken), month);
+        Check(Deviations(brokenGross) is ["payment_amount_total", "payment_gross_total"] &&
+            brokenGross.Deviations.Single(d => d.Code == "payment_gross_total") is { Reported: 16000m, Calculated: 16048m } &&
+            TaximeterSalesPolicy.Assess(brokenGross) is { State: TaximeterSalesState.NeedsReview } g && g.Issues.Contains("report_deviation"),
+            "a gross total that does not match its rows stops automatic booking and goes to review");
+        var brokenNet = Copy(vat);
+        brokenNet[2] = ["Totalt", 16048d, 15000d, 908.35d, 84d];
+        var netDeviation = TaximeterReports.ReadCabman(Cabman(payments, brokenNet), month);
+        Check(netDeviation.Deviations is [{ Code: "vat_net_total", Reported: 15000m, Calculated: 15139.65m }] &&
+            TaximeterSalesPolicy.Assess(netDeviation).State == TaximeterSalesState.NeedsReview,
+            "the reported net total must match the VAT rows");
+        var brokenCount = Copy(vat);
+        brokenCount[2] = ["Totalt", 16048d, 15139.65d, 908.35d, 80d];
+        Check(Deviations(TaximeterReports.ReadCabman(Cabman(payments, brokenCount), month)) is ["vat_trips_total"],
+            "the VAT trip count must match its rows");
+        var tipped = Copy(payments);
+        tipped[2] = ["Kontant", 6d, 2332d, 50d, 2382d, 0.0714d];
+        tipped[5] = ["Totalt", 84d, 16048d, 0d, 16048d, 1d];
+        var tipsDeviation = TaximeterReports.ReadCabman(Cabman(tipped), month);
+        Check(Deviations(tipsDeviation) is ["payment_amount_total", "payment_tips_total"] &&
+            tipsDeviation.Deviations.Single(d => d.Code == "payment_tips_total") is { Reported: 0m, Calculated: 50m } &&
+            TaximeterSalesPolicy.Assess(tipsDeviation).State == TaximeterSalesState.NeedsReview,
+            "the reported tips total must match the payment rows");
+        tipped[5] = ["Totalt", 84d, 16048d, 50d, 16098d, 1d];
+        var tips = TaximeterReports.ReadCabman(Cabman(tipped), month);
+        Check(tips is { Tips: 50m, Gross: 16048m, Deviations.Count: 0 } &&
+            TaximeterSalesPolicy.Assess(tips).Issues is ["tips_reported"], "consistent tips are no sales and are reviewed as their own event");
+        var noTotal = Copy(payments)[..5];
+        Check(Throws(() => TaximeterReports.ReadCabman(Cabman(noTotal), month)), "a payment overview without a total row is not read");
 
         Check(TaximeterReports.CabmanMonthFromFileName("Intäktsrapport för körpass_2026-11-01_2026-11-30.xlsx") == month &&
             TaximeterReports.CabmanMonthFromFileName("Intäktsrapport för körpass_2026-11-01_2026-11-15.xlsx") is null,
             "Cabman period only from a full calendar month");
 
         object?[] Header() => ["Shift", "CarRegisterNumber", "ShiftStartTime", "ShiftEndTime", "PaymentType", "Type", "Price",
-            "VatPercent", "VatNetto", "VatAmount", "VatBrutto", "Waste", "Tips"];
-        object?[] Trip(string shift, string start, string pay, string type, double gross, double net, double vat, double waste = 0, double tips = 0) =>
-            [shift, "ABC123", start, start, pay, type, gross, 6d, net, vat, gross, waste, tips];
+            "VatPercent", "VatNetto", "VatAmount", "VatBrutto", "Vat2Percent", "Vat2Netto", "Vat2Amount", "Vat2Brutto",
+            "LuggageExtra", "AirportExtra", "Discount", "Waste", "Excess", "Tips"];
+        object?[] Trip(string shift, string start, string pay, string type, double gross, double net, double vat, double waste = 0,
+            double tips = 0, double? price = null, double gross2 = 0, double net2 = 0, double vat2 = 0, double luggage = 0, double discount = 0) =>
+            [shift, "ABC123", start, start, pay, type, price ?? gross + gross2, 6d, net, vat, gross,
+                gross2 == 0 ? 0d : 12d, net2, vat2, gross2, luggage, 0d, discount, waste, 0d, tips];
         byte[] Akarnet(params object?[][] rows) => Workbook(new() { ["ShiftSummary_fi"] = [Header(), .. rows] });
         var shifts = Akarnet(
             Trip("1", "2026-11-02 15:03:09", "Appbetalning", "bol", 181, 170.75, 10.25),
@@ -76,16 +110,48 @@ internal static class TaximeterSalesChecks
         Check(Channel(akarnet, TaximeterPaymentChannel.Platform, TaxiIncomeProvider.Bolt) == 181m &&
             Channel(akarnet, TaximeterPaymentChannel.Platform, TaxiIncomeProvider.Uber) == 238m &&
             Channel(akarnet, TaximeterPaymentChannel.Cash) == 106m, "Åkarnet channels from payment type and platform code");
-        Check(TaximeterSalesPolicy.Assess(akarnet).State == TaximeterSalesState.Ready, "Åkarnet month is ready");
+        Check(akarnet.Deviations.Count == 0 && TaximeterSalesPolicy.Assess(akarnet).Issues is ["tips_reported"],
+            "Åkarnet month with tips is reviewed only for the tips");
         var gift = TaximeterReports.ReadAkarnet(Akarnet(Trip("1", "2026-11-02 10:00:00", "Presentkort", "", 106, 100, 6),
-            Trip("1", "2026-11-02 10:00:00", "Appbetalning", "xyz", 106, 100, 6)), month);
-        Check(gift.Unmapped.Count == 2 && TaximeterSalesPolicy.Assess(gift).State == TaximeterSalesState.NeedsReview,
+            Trip("1", "2026-11-02 10:00:00", "Appbetalning", "xyz", 106, 100, 6),
+            Trip("1", "2026-11-02 11:00:00", "Appbetalning", "xyz", 53, 50, 3),
+            Trip("1", "2026-11-02 12:00:00", "Appbetalning", "FRE", 53, 50, 3)), month);
+        Check(gift.Unmapped.Count == 3 && TaximeterSalesPolicy.Assess(gift).State == TaximeterSalesState.NeedsReview,
             "unknown payment type or platform code goes to review");
+        Check(gift.Unmapped.Any(u => u is { Label: "Appbetalning", Code: "xyz", Gross: 159m, Trips: 2 }) &&
+            gift.Unmapped.Any(u => u is { Label: "Appbetalning", Code: "FRE", Gross: 53m, Trips: 1 }) &&
+            gift.Unmapped.Any(u => u is { Label: "Presentkort", Code: null, Gross: 106m }),
+            "the original platform code of an unknown app payment is preserved per code");
         Check(Throws(() => TaximeterReports.ReadAkarnet(Akarnet(Trip("1", "2026-11-02 10:00:00", "Kontant", "", 106, 100, 5)), month)),
             "trip VAT must add up");
 
+        TaximeterSalesSummary One(params object?[][] rows) => TaximeterReports.ReadAkarnet(Akarnet(rows), month);
+        const string day = "2026-11-02 10:00:00";
+        var twoRates = One(Trip("1", day, "Kontant", "", 106, 100, 6, gross2: 112, net2: 100, vat2: 12));
+        Check(twoRates is { Gross: 218m, Deviations.Count: 0, VatRates.Count: 2 }, "price is the sum of all VAT lines");
+        var mismatch = One(Trip("1", day, "Appbetalning", "bol", 181, 170.75, 10.25, price: 200));
+        Check(mismatch is { Gross: 181m, Deviations: [{ Code: "trip_price_mismatch", Reported: 200m, Calculated: 181m, Count: 1 }] } &&
+            TaximeterSalesPolicy.Assess(mismatch) is { State: TaximeterSalesState.NeedsReview } m && m.Issues.Contains("report_deviation"),
+            "a price that does not match VatBrutto stops automatic booking");
+        Check(Deviations(One(Trip("1", day, "Appbetalning", "bol", 181, 170.75, 10.25, price: 181.02))).Length == 0 &&
+            Deviations(One(Trip("1", day, "Appbetalning", "bol", 181, 170.75, 10.25, price: 181.03))) is ["trip_price_mismatch"],
+            "per-trip rounding allows two öre");
+        Check(Deviations(One(Trip("1", day, "Kontant", "", 106, 100, 6, tips: 20, price: 126))).Length == 0 &&
+            Deviations(One(Trip("1", day, "Kontant", "", 106, 100, 6, tips: 20))).Length == 0 &&
+            Deviations(One(Trip("1", day, "Kontant", "", 106, 100, 6, tips: 20, price: 130))) is ["trip_price_mismatch"],
+            "tips may be on top of the price or outside it, nothing else");
+        Check(Deviations(One(Trip("1", day, "Kontant", "", 106, 100, 6, luggage: 20))).Length == 0 &&
+            Deviations(One(Trip("1", day, "Kontant", "", 106, 100, 6, luggage: 120))) is ["extras_exceed_fare"],
+            "surcharges are part of the fare");
+        Check(Deviations(One(Trip("1", day, "Kontant", "", 106, 100, 6, discount: 10))) is ["unverified_price_component"],
+            "a discount is not guessed");
+        Check(Deviations(One(Trip("1", day, "Appbetalning", "ube", 106, 100, 6, waste: 106))) is ["waste_on_paid_trip"] &&
+            One(Trip("1", day, "Bom", "-", 731, 689.62, 41.38, waste: 700)) is { ExcludedNoShows: 1, Gross: 0m,
+                Deviations: [{ Code: "no_show_amount_mismatch", Reported: 731m, Calculated: 700m }] },
+            "no-show fee and waste must agree");
+
         TaximeterSalesSummary Summary(TaximeterChannelSales channel) => new(TaxiIncomeProvider.Cabman, month, "t",
-            [channel], [new(6m, 106m, 100m, 6m, 1)], [], 0m, 0);
+            [channel], [new(6m, 106m, 100m, 6m, 1)], [], 0m, 0, []);
         Check(TaximeterSalesPolicy.Assess(Summary(new(TaximeterPaymentChannel.Platform, TaxiIncomeProvider.Akarnet, 106m, 1))).State ==
             TaximeterSalesState.Invalid, "a platform channel must name a platform");
         Check(TaximeterSalesPolicy.Assess(Summary(new(TaximeterPaymentChannel.Cash, null, 100m, 1))).Issues.Contains("channels_do_not_match_vat_total"),
