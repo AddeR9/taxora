@@ -98,9 +98,10 @@ public static class AdminDocumentDiagnostics
         var placementReview=placement?(await LearnedPlacementStore.Health(db,ct)).Count(r=>
             Taxora.Domain.Accounting.PlacementKnowledgeHealth.NeedsReview(new(r.Proposals,r.Accepted,r.Rejected,r.Open,
                 r.Organizations,r.RejectingOrganizations),r.RevokedAt is null)):(int?)null;
+        var placementSuggestions=placement?(await LearnedPlacementStore.Suggestions(db,ct)).Count:(int?)null;
         return new { organizations,agencies,documents,failedDocuments,interpreted,analysisFailed,
             interpretationRate=attempts==0?(decimal?)null:Math.Round(100m*interpreted/attempts,1),
-            adminAction,ownerAction,specialReview,processing,attention,placementReview };
+            adminAction,ownerAction,specialReview,processing,attention,placementReview,placementSuggestions };
     }
 
     public static void Map(RouteGroupBuilder group)
@@ -164,7 +165,7 @@ public static class AdminDocumentDiagnostics
                 d.AIInputTokens,d.AIOutputTokens,d.HintInputTokens,d.HintOutputTokens,d.Revision,
                 hasPosting=assessment.HasPosting, hint=h, issues, work=Route(d,h,issues,unplaced), assessment, dates=portalAssessment.Dates, supplierIdentity=portalAssessment.SupplierIdentity, portalAssessment,
                 canRetry=analyzer.Enabled && CanRetry(d,h), canCorrect=CanCorrect(d,h,unplaced), placementReasons=attempt?.Reasons,
-                canPost=AdminManualPosting.CanPost(d,h), postingCategories=AdminManualPosting.Categories(),
+                canPost=AdminManualPosting.CanPost(d,h), postingCategories=ManualPostingWriter.Categories(),
                 learnEnabled=AdminEndpoints.PlacementEnabled(config),
                 primaryIssue=AdminWorkRouting.PrimaryIssue(issues),
                 canPreview=d.ContentType is ("application/pdf" or "image/jpeg" or "image/png" or "image/webp") });

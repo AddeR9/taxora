@@ -19,6 +19,7 @@ internal static class EndpointRegistration
         app.MapPushEndpoints();
         app.MapAgencyNoticeEndpoints();
         app.MapAgencyDocumentEndpoints();
+        AgencyManualPosting.Map(app);
         app.MapProfileAndCenterEndpoints();
         app.MapAccountingDocumentEndpoints();
         app.MapPlacementEndpoints();

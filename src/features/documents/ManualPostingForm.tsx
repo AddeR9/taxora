@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import '@/features/admin/support-workbench.css';
 
 export type PostingCategory={id:string;label:string;account:string;noVat:boolean};
 type Line={description:string|null;amount:number|null;nature:string};
@@ -15,7 +16,8 @@ const cents=(n:number)=>Math.round(n*100);
 const sum=(lines:Line[]|undefined,nature:string)=>lines?.filter(l=>l.nature===nature&&l.amount!=null).reduce((a,l)=>a+cents(l.amount!),0)??0;
 const generalText=(s:string,max:number)=>s.trim().length<=max&&/^[\p{L} \-/&()]+$/u.test(s.trim())&&(s.match(/\p{L}/gu)?.length??0)>=3;
 
-export function AdminManualPosting({source,categories,learnEnabled,onDone}:{source:Source;categories:PostingCategory[];learnEnabled:boolean;onDone:(message:string)=>void}){
+export function ManualPostingForm({source,categories,endpoint,learnMode,onDone}:{source:Source;categories:PostingCategory[];endpoint:string;learnMode:'save'|'suggest'|null;onDone:(message:string)=>void}){
+  const learnEnabled=learnMode!==null;
   const isLoan=!!source.lines?.some(l=>l.nature==='loan_principal');
   const known=categories.find(c=>c.id===source.category);
   const [template,setTemplate]=useState<Template>(isLoan?'loan':'expense');
@@ -71,7 +73,7 @@ export function AdminManualPosting({source,categories,learnEnabled,onDone}:{sour
       const csrf=await fetch('/api/auth/csrf',{credentials:'include',cache:'no-store'});
       if(!csrf.ok)throw Error('Sessionen behöver förnyas.');
       const {token}=await csrf.json();
-      const r=await fetch('/api/admin/documents/'+encodeURIComponent(source.id)+'/manual-posting',{method:'POST',credentials:'include',cache:'no-store',headers:{'Content-Type':'application/json','X-Taxora-CSRF':token},
+      const r=await fetch(endpoint,{method:'POST',credentials:'include',cache:'no-store',headers:{'Content-Type':'application/json','X-Taxora-CSRF':token},
         body:JSON.stringify({revision:source.revision,confirmed:true,kind,supplier:supplier.trim(),documentDate:date,month,grossAmount:g,vatAmount:v,template,
           category:template==='expense'?category:null,deductVat:deductible>0,paymentAccount:payment,
           loanAccount:template==='loan'?loanAccount:null,principal:template==='loan'?p:null,interest:template==='loan'?i:null,fees:template==='loan'?f:null,
@@ -113,10 +115,10 @@ export function AdminManualPosting({source,categories,learnEnabled,onDone}:{sour
         <label>Hur betalades det?<select value={payment} onChange={e=>change(setPayment)(e.target.value)}><option value="">Välj</option>{payments.map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>
         {lines.length>0&&<div className="taxora-admin-scroll"><table><thead><tr><th>Konto</th><th>Debet</th><th>Kredit</th></tr></thead><tbody>{lines.map((l,n)=><tr key={n}><td>{l.account} {l.name}</td><td>{l.debit?money(l.debit):''}</td><td>{l.credit?money(l.credit):''}</td></tr>)}</tbody></table></div>}
         {learnEnabled&&template==='expense'&&<fieldset className="support-learn"><legend>Kunskapsdatabasen</legend>
-          <label className="support-check"><input type="checkbox" checked={learn} onChange={e=>change(setLearn)(e.target.checked)}/> Spara som regel så att Taxora känner igen liknande underlag</label>
+          <label className="support-check"><input type="checkbox" checked={learn} onChange={e=>change(setLearn)(e.target.checked)}/> {learnMode==='suggest'?'Föreslå som regel till Taxora så att liknande underlag känns igen':'Spara som regel så att Taxora känner igen liknande underlag'}</label>
           {learn&&<>
             <label>Benämning<input value={label} maxLength={64} onChange={e=>change(setLabel)(e.target.value)}/></label>
-            <label>Sökfras<input value={phrase} maxLength={90} placeholder="Trängselskatt" onChange={e=>change(setPhrase)(e.target.value)}/><small>Allmän beskrivning av köpet. Inga namn, nummer eller adresser. Gäller alla företag, inga kunduppgifter delas.</small></label>
+            <label>Sökfras<input value={phrase} maxLength={90} placeholder="Trängselskatt" onChange={e=>change(setPhrase)(e.target.value)}/><small>Allmän beskrivning av köpet. Inga namn, nummer eller adresser. Gäller alla företag, inga kunduppgifter delas.{learnMode==='suggest'?' Taxora granskar förslaget innan det börjar användas.':''}</small></label>
           </>}
         </fieldset>}
         {template==='loan'&&<small>Lån sparas inte som regel ännu.</small>}

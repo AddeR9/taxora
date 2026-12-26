@@ -171,7 +171,7 @@ internal static class LearnedPlacementStore
     // Caller owns the transaction. Knowledge only: the source document was completed by admin.
     // Returns the stored knowledge, or Conflict when the phrase already places documents differently.
     internal static async Task<(PlacementKnowledge Knowledge, bool Conflict)> Remember(TaxoraDb db,
-        PlacementKnowledge candidate, Guid sourceDocumentId, string? space, float[]? vector, CancellationToken ct)
+        PlacementKnowledge candidate, Guid? sourceDocumentId, string? space, float[]? vector, CancellationToken ct)
     {
         if (db.Database.CurrentTransaction is null)
             throw new InvalidOperationException("Learning requires an explicit transaction.");
@@ -187,7 +187,7 @@ internal static class LearnedPlacementStore
         return (candidate, false);
     }
 
-    private static Task<int> Insert(TaxoraDb db, PlacementKnowledge k, Guid sourceDocumentId, string? space,
+    private static Task<int> Insert(TaxoraDb db, PlacementKnowledge k, Guid? sourceDocumentId, string? space,
         float[]? vector, CancellationToken ct) =>
         db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO "PlacementKnowledge" ("Id","Version","Label","Phrase","Category","ExpenseAccount","Vat",
@@ -196,6 +196,69 @@ internal static class LearnedPlacementStore
                 {k.ExpenseAccount},{(short)k.Vat},{k.ApprovedBy},{k.ApprovedAt},{sourceDocumentId},
                 {(vector == null ? null : space)},CAST({vector} AS real[]))
             """, ct);
+
+    // An agency suggestion is never knowledge until a superadmin approves it.
+    internal static Task<int> Suggest(TaxoraDb db, PlacementKnowledge k, Guid agency, Guid documentId, CancellationToken ct) =>
+        db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO "PlacementSuggestions" ("Id","AgencyId","DocumentId","Label","Phrase","Category","ExpenseAccount","Vat",
+                "SuggestedBy","SuggestedAt","State")
+            VALUES ({Guid.NewGuid()},{agency},{documentId},{k.Label},{k.Phrase},{k.Category},{k.ExpenseAccount},{(short)k.Vat},
+                {k.ApprovedBy},{k.ApprovedAt},'pending')
+            """, ct);
+
+    internal sealed class SuggestionRow
+    {
+        public Guid Id { get; set; }
+        public string Agency { get; set; } = "";
+        public Guid? DocumentId { get; set; }
+        public string Label { get; set; } = "";
+        public string Phrase { get; set; } = "";
+        public string Category { get; set; } = "";
+        public string ExpenseAccount { get; set; } = "";
+        public short Vat { get; set; }
+        public DateTimeOffset SuggestedAt { get; set; }
+    }
+
+    internal static Task<List<SuggestionRow>> Suggestions(TaxoraDb db, CancellationToken ct) =>
+        db.Database.SqlQuery<SuggestionRow>($"""
+            SELECT s."Id",a."Name" AS "Agency",s."DocumentId",s."Label",s."Phrase",s."Category",s."ExpenseAccount",s."Vat",s."SuggestedAt"
+            FROM "PlacementSuggestions" s JOIN "AccountingAgencies" a ON a."Id"=s."AgencyId"
+            WHERE s."State"='pending' ORDER BY s."SuggestedAt",s."Id" LIMIT 200
+            """).ToListAsync(ct);
+
+    internal enum SuggestionDecision { Approved, Rejected, NotFound, PhraseConflict, Invalid }
+
+    // Caller owns the transaction. Approval creates knowledge under the superadmin's name.
+    internal static async Task<(SuggestionDecision Result, PlacementKnowledge? Knowledge)> Decide(TaxoraDb db, Guid id,
+        bool approve, Guid actor, Func<string, Task<(string? Space, float[]? Vector)>> embed, CancellationToken ct)
+    {
+        if (db.Database.CurrentTransaction is null)
+            throw new InvalidOperationException("Deciding requires an explicit transaction.");
+        var row = (await db.Database.SqlQuery<SuggestionRow>($"""
+            SELECT s."Id",'' AS "Agency",s."DocumentId",s."Label",s."Phrase",s."Category",s."ExpenseAccount",s."Vat",s."SuggestedAt"
+            FROM "PlacementSuggestions" s WHERE s."Id"={id} AND s."State"='pending' FOR UPDATE
+            """).ToListAsync(ct)).SingleOrDefault();
+        if (row is null) return (SuggestionDecision.NotFound, null);
+        var now = DateTimeOffset.UtcNow;
+        if (!approve)
+        {
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE "PlacementSuggestions" SET "State"='rejected',"DecidedBy"={actor},"DecidedAt"={now} WHERE "Id"={id}
+                """, ct);
+            return (SuggestionDecision.Rejected, null);
+        }
+        var candidate = PlacementKnowledge.Create(Guid.NewGuid(), 1, row.Label, row.Phrase, row.Category, row.ExpenseAccount,
+            (PlacementVat)row.Vat, actor, now);
+        if (candidate is null) return (SuggestionDecision.Invalid, null);
+        var (space, vector) = await embed(candidate.Phrase);
+        var (knowledge, conflict) = await Remember(db, candidate, row.DocumentId, space, vector, ct);
+        if (conflict) return (SuggestionDecision.PhraseConflict, knowledge);
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE "PlacementSuggestions" SET "State"='approved',"DecidedBy"={actor},"DecidedAt"={now},"KnowledgeId"={knowledge.Id}
+            WHERE "Id"={id}
+            """, ct);
+        return (SuggestionDecision.Approved, knowledge);
+    }
 
     internal const string WaitingMessage = "Taxora har placerat underlag åt dig. De väntar på ditt godkännande.";
 
