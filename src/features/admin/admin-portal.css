@@ -9,6 +9,8 @@
 .taxora-admin-layout>nav{background:#0c2344;padding:22px 12px;display:flex;flex-direction:column;gap:6px}
 .taxora-admin-layout>nav button{text-align:left;color:#fff;background:transparent;border-color:transparent}
 .taxora-admin-layout>nav button[aria-current=page]{background:#263f60;border-left:4px solid #f6c844}
+.taxora-admin-nav-group,.taxora-admin-nav-more{display:flex;flex-direction:column;gap:6px}.taxora-admin-nav-group+.taxora-admin-nav-group,.taxora-admin-nav-more{margin-top:14px}
+.taxora-admin-nav-group>span,.taxora-admin-nav-more>summary{color:#aebac7;font-size:12px;text-transform:uppercase;letter-spacing:.06em;padding:0 12px}.taxora-admin-nav-more>summary{cursor:pointer}
 .taxora-admin-layout>main{padding:30px;min-width:0}
 .taxora-admin-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:24px;flex-wrap:wrap}
 .taxora-admin-heading p{font-size:14px;color:#52677b;margin:0 0 6px}

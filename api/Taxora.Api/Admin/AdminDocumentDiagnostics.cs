@@ -57,14 +57,23 @@ public static class AdminDocumentDiagnostics
 
     private sealed record WorkItem(Guid Id,string Organization,string FileName,string? Supplier,
         string Kind,string Status,DateOnly? Period,DateTimeOffset CreatedAt,string AnalysisState,
-        string? PostingHintState,string[] Issues,string Work,string PrimaryIssue);
-    private static WorkItem Item(AccountingDocument d,string organization,Dictionary<Guid,LearnedPlacementStore.Attempt>? unplaced=null)
+        string? PostingHintState,string[] Issues,string Work,string PrimaryIssue,string? Agency=null);
+    // Customers with an accounting agency get their own list so they don't fill the admin queue.
+    internal static async Task<Dictionary<Guid,string>> AgencyLinks(TaxoraDb db,CancellationToken ct) =>
+        (await (from l in db.AgencyClientLinks.AsNoTracking() join a in db.AccountingAgencies.AsNoTracking() on l.AgencyId equals a.Id
+            where l.Status=="active" && l.OrganizationId!=null orderby l.OrganizationId,a.Name select new { OrganizationId=l.OrganizationId!.Value,a.Name }).ToListAsync(ct))
+        .GroupBy(x=>x.OrganizationId).ToDictionary(g=>g.Key,g=>g.First().Name);
+    private static WorkItem Item(AccountingDocument d,string organization,Dictionary<Guid,LearnedPlacementStore.Attempt>? unplaced=null,
+        Dictionary<Guid,string>? agencies=null)
     {
         var hint=Hint(d);var issues=DocumentAssessment.Evaluate(d).ReviewIssues.ToArray();
         var notPlaced=IsUnplaced(d,unplaced);
         if(notPlaced && !issues.Contains("not_placed"))issues=[..issues,"not_placed"];
+        var agency=agencies?.GetValueOrDefault(d.OrganizationId);
+        var work=Route(d,hint,issues,notPlaced);
+        if(agency is not null && work is "admin_action" or "special_review")work="agency";
         return new(d.Id,organization,d.FileName,d.Supplier,d.Kind,d.Status,d.Period,d.CreatedAt,
-            d.AnalysisState,d.PostingHintState,issues,Route(d,hint,issues,notPlaced),AdminWorkRouting.PrimaryIssue(issues));
+            d.AnalysisState,d.PostingHintState,issues,work,AdminWorkRouting.PrimaryIssue(issues),agency);
     }
     private static bool IsUnplaced(AccountingDocument d,Dictionary<Guid,LearnedPlacementStore.Attempt>? unplaced) =>
         unplaced is not null && unplaced.TryGetValue(d.Id,out var attempt) && attempt.Revision==d.Revision;
@@ -75,7 +84,8 @@ public static class AdminDocumentDiagnostics
         var agencies=await db.AccountingAgencies.CountAsync(ct);
         var failedDocuments=await AdminEndpoints.Exceptions(db,placement).CountAsync(ct);
         var unplaced=placement?await LearnedPlacementStore.Unplaced(db,ct):null;
-        int documents=0,interpreted=0,analysisFailed=0,adminAction=0,ownerAction=0,specialReview=0,processing=0;
+        var agencyLinks=await AgencyLinks(db,ct);
+        int documents=0,interpreted=0,analysisFailed=0,adminAction=0,ownerAction=0,specialReview=0,processing=0,agencyWork=0;
         var attention=new List<WorkItem>();
         // Stream once for exact counts without retaining every document in memory.
         var rows=from d in Active(db) join o in db.Organizations.AsNoTracking() on d.OrganizationId equals o.Id
@@ -85,13 +95,14 @@ public static class AdminDocumentDiagnostics
             var d=row.doc;documents++;
             if(d.AnalysisState=="failed")analysisFailed++;
             else if(d.AnalysisModel != null && d.AnalysisState is ("sorted" or "review"))interpreted++;
-            var item=Item(d,row.organization,unplaced);
+            var item=Item(d,row.organization,unplaced,agencyLinks);
             switch(item.Work)
             {
                 case "admin_action": adminAction++;if(attention.Count<5)attention.Add(item);break;
                 case "owner_action":ownerAction++;break;
                 case "special_review":specialReview++;break;
                 case "processing":processing++;break;
+                case "agency":agencyWork++;break;
             }
         }
         var attempts=interpreted+analysisFailed;
@@ -101,7 +112,7 @@ public static class AdminDocumentDiagnostics
         var placementSuggestions=placement?(await LearnedPlacementStore.Suggestions(db,ct)).Count:(int?)null;
         return new { organizations,agencies,documents,failedDocuments,interpreted,analysisFailed,
             interpretationRate=attempts==0?(decimal?)null:Math.Round(100m*interpreted/attempts,1),
-            adminAction,ownerAction,specialReview,processing,attention,placementReview,placementSuggestions };
+            adminAction,ownerAction,specialReview,processing,agencyWork,attention,placementReview,placementSuggestions };
     }
 
     public static void Map(RouteGroupBuilder group)
@@ -109,7 +120,7 @@ public static class AdminDocumentDiagnostics
         group.MapGet("/documents", async (TaxoraDb db, IConfiguration config, string? q, int? page, string? state, string? problem, CancellationToken ct) =>
         {
             var term = (q ?? "").Trim().ToLowerInvariant();
-            if (term.Length > 100 || state is not (null or "" or "all" or "needs_review" or "reviewed" or "failed" or "processing" or "admin_action" or "owner_action" or "special_review")) return Results.BadRequest();
+            if (term.Length > 100 || state is not (null or "" or "all" or "needs_review" or "reviewed" or "failed" or "processing" or "admin_action" or "owner_action" or "special_review" or "agency")) return Results.BadRequest();
             if (!string.IsNullOrEmpty(problem) && (state != "admin_action" || problem.Length != 64 || !problem.All(Uri.IsHexDigit))) return Results.BadRequest();
             var query = Active(db);
             if (state == "needs_review") query = query.Where(d=>d.Status == "needs_review");
@@ -121,15 +132,16 @@ public static class AdminDocumentDiagnostics
                 db.Organizations.Any(o=>o.Id == d.OrganizationId && o.DisplayName.ToLower().Contains(term)));
             var index = Math.Clamp(page ?? 1,1,100000);
             var unplaced = AdminEndpoints.PlacementEnabled(config) ? await LearnedPlacementStore.Unplaced(db,ct) : null;
+            var agencies = await AgencyLinks(db,ct);
             var rows = from d in query join o in db.Organizations.AsNoTracking() on d.OrganizationId equals o.Id
                 orderby d.CreatedAt descending,d.Id select new { doc=d, organization=o.DisplayName };
-            if(state is "admin_action" or "owner_action" or "special_review")
+            if(state is "admin_action" or "owner_action" or "special_review" or "agency")
             {
                 int count=0;var items=new List<WorkItem>();
                 var groups = new Dictionary<string,ProblemGroup>(StringComparer.Ordinal);
                 await foreach(var row in rows.AsAsyncEnumerable().WithCancellation(ct))
                 {
-                    var item=Item(row.doc,row.organization,unplaced);
+                    var item=Item(row.doc,row.organization,unplaced,agencies);
                     if(item.Work!=state)continue;
                     if(state=="admin_action")
                     {
@@ -146,7 +158,7 @@ public static class AdminDocumentDiagnostics
             }
             var total=await query.CountAsync(ct);
             var selected=await rows.Skip((index-1)*50).Take(50).ToListAsync(ct);
-            return Results.Ok(new {items=selected.Select(r=>Item(r.doc,r.organization,unplaced)),total,page=index});
+            return Results.Ok(new {items=selected.Select(r=>Item(r.doc,r.organization,unplaced,agencies)),total,page=index});
         });
         group.MapGet("/documents/{id:guid}", async (Guid id,TaxoraDb db,IAccountingAnalyzer analyzer,IConfiguration config,CancellationToken ct) =>
         {
@@ -160,10 +172,13 @@ public static class AdminDocumentDiagnostics
             var issues = assessment.ReviewIssues.ToArray();
             if (unplaced) issues = [..issues,"not_placed"];
             var portalAssessment = DocumentReadModel.Describe(d);
+            var agency = (await AgencyLinks(db,ct)).GetValueOrDefault(d.OrganizationId);
+            var work = Route(d,h,issues,unplaced);
+            if (agency is not null && work is "admin_action" or "special_review") work = "agency";
             return Results.Ok(new { d.Id,row.organization,d.FileName,d.ContentType,d.Kind,d.Status,d.Period,d.DocumentDate,
                 d.Supplier,d.Currency,d.GrossAmount,d.VatAmount,d.AnalysisState,d.PostingHintState,d.AnalysisModel,
                 d.AIInputTokens,d.AIOutputTokens,d.HintInputTokens,d.HintOutputTokens,d.Revision,
-                hasPosting=assessment.HasPosting, hint=h, issues, work=Route(d,h,issues,unplaced), assessment, dates=portalAssessment.Dates, supplierIdentity=portalAssessment.SupplierIdentity, portalAssessment,
+                hasPosting=assessment.HasPosting, hint=h, issues, work, agency, assessment, dates=portalAssessment.Dates, supplierIdentity=portalAssessment.SupplierIdentity, portalAssessment,
                 canRetry=analyzer.Enabled && CanRetry(d,h), canCorrect=CanCorrect(d,h,unplaced), placementReasons=attempt?.Reasons,
                 canPost=AdminManualPosting.CanPost(d,h), postingCategories=ManualPostingWriter.Categories(),
                 learnEnabled=AdminEndpoints.PlacementEnabled(config),
