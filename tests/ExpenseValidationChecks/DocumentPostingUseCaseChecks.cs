@@ -75,8 +75,10 @@ internal static class DocumentPostingUseCaseChecks
         Check(await Approve(command) == ApproveExpenseError.LeaseReviewRequired && store.Writes == 0, "lease guard");
         store.Facts = store.Facts with { IsLease = false };
         Check(await Approve(command) == ApproveExpenseError.WriteConflict, "conditional write conflict");
-        store.Save = true;
-        Check(await Approve(command) == ApproveExpenseError.None && store.Writes == 2 &&
+        store.Save = ApproveExpenseError.PeriodLocked;
+        Check(await Approve(command) == ApproveExpenseError.PeriodLocked, "locked period is reported, not a success");
+        store.Save = ApproveExpenseError.None;
+        Check(await Approve(command) == ApproveExpenseError.None && store.Writes == 3 &&
             store.Organization == org && store.User == user && store.Document == id &&
             store.Revision == revision && store.Token == ct, "approval scope and revision");
         var approval = store.Approval!;
@@ -123,7 +125,7 @@ internal static class DocumentPostingUseCaseChecks
     {
         public Guid? Agency { get; set; }
         public ApprovalDocumentFacts? Facts { get; set; }
-        public bool Save { get; set; }
+        public ApproveExpenseError Save { get; set; } = ApproveExpenseError.WriteConflict;
         public int AgencyCalls { get; private set; }
         public int Reads { get; private set; }
         public int Writes { get; private set; }
@@ -147,7 +149,7 @@ internal static class DocumentPostingUseCaseChecks
             User = userId; Organization = organizationId; Document = documentId; Revision = revision; Token = ct;
             return Task.FromResult(agencyId == Agency ? Facts : null);
         }
-        public Task<bool> SaveAsync(Guid organizationId, Guid documentId, Guid revision, ExpenseApproval approval, CancellationToken ct)
+        public Task<ApproveExpenseError> SaveAsync(Guid organizationId, Guid documentId, Guid revision, ExpenseApproval approval, CancellationToken ct)
         {
             Writes++;
             Organization = organizationId; Document = documentId; Revision = revision; Approval = approval; Token = ct;

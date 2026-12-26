@@ -79,8 +79,7 @@ public static class AgencyDocumentEndpoints
             if (!SalesPosting.MonthEnded(report.Period, DateTimeOffset.UtcNow))
                 return Results.Conflict(new { message = "Månaden är inte slut ännu. Godkänn försäljningen efter månadens sista dag." });
             var outcome = await SalesPosting.ApproveAsync(db, scope, org, report, snapshot, uid.Value, agency.Value, ct);
-            return outcome is not null ? Results.Ok(new { message = SalesPosting.BookingText(outcome) })
-                : Results.Conflict(new { message = "Rapporten har ändrats eller hämtas om. Uppdatera perioden." });
+            return SalesPosting.Response(outcome, "Rapporten har ändrats eller hämtas om. Uppdatera perioden.");
         });
 
         api.MapPost("/reports/{reportId:guid}/sales-reopen", async (Guid org, Guid reportId, SalesReopenInput input,
@@ -249,6 +248,7 @@ public static class AgencyDocumentEndpoints
                 ApproveExpenseError.LeaseReviewRequired => Results.Conflict(new { message = "Leasingunderlaget kräver särskild bedömning innan kontering." }),
                 ApproveExpenseError.Unbalanced => Results.BadRequest(),
                 ApproveExpenseError.WriteConflict => Results.Conflict(new { message = "Underlaget har ändrats. Uppdatera listan." }),
+                ApproveExpenseError.PeriodLocked => Results.Conflict(new { message = ManualPostingWriter.PeriodLockedText }),
                 _ => throw new ArgumentOutOfRangeException(nameof(result))
             };
         });

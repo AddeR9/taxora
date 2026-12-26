@@ -5,7 +5,7 @@ namespace Taxora.Application.Documents;
 public sealed record ApproveExpenseCommand(Guid Revision, string? ExpenseAccount, string? PaymentAccount,
     decimal? DeductibleVat, bool Confirmed);
 public enum ApproveExpenseError { None, InvalidRequest, Forbidden, InvalidAccounts, SourceChanged,
-    InvalidAmounts, InvalidClassification, LeaseReviewRequired, Unbalanced, WriteConflict }
+    InvalidAmounts, InvalidClassification, LeaseReviewRequired, Unbalanced, WriteConflict, PeriodLocked }
 public sealed record ApprovalDocumentFacts(decimal? Gross, decimal? Vat, bool InvalidClassification,
     bool IsLease, InvoiceLineAssessment? InvoiceLines, bool LeaseConfirmed);
 public sealed record ExpenseApproval(string ExpenseAccount, string PaymentAccount, decimal DeductibleVat,
@@ -17,7 +17,8 @@ public interface IExpenseApprovalStore
     Task<ApprovalDocumentFacts?> ReadAsync(Guid userId, Guid organizationId, Guid agencyId,
         Guid documentId, Guid revision, CancellationToken ct);
     // Recheck the same active membership, document scope and revision on the conditional write.
-    Task<bool> SaveAsync(Guid organizationId, Guid documentId, Guid revision,
+    // Returns None, WriteConflict, or PeriodLocked when nothing was written.
+    Task<ApproveExpenseError> SaveAsync(Guid organizationId, Guid documentId, Guid revision,
         ExpenseApproval approval, CancellationToken ct);
 }
 
@@ -49,7 +50,6 @@ public sealed class ApproveExpensePosting(IExpenseApprovalStore store, TimeProvi
         if (!ExpensePostingPolicy.IsBalanced(lines)) return ApproveExpenseError.Unbalanced;
         var approval = new ExpenseApproval(input.ExpenseAccount!, input.PaymentAccount!, confirmedVat,
             lines, userId, agency.Value, clock.GetUtcNow());
-        return await store.SaveAsync(organizationId, documentId, input.Revision, approval, ct)
-            ? ApproveExpenseError.None : ApproveExpenseError.WriteConflict;
+        return await store.SaveAsync(organizationId, documentId, input.Revision, approval, ct);
     }
 }

@@ -95,8 +95,7 @@ public static class ConnectionEndpoints
             if (!SalesPosting.MonthEnded(report.Period, DateTimeOffset.UtcNow))
                 return Results.Conflict(new { message = "Månaden är inte slut ännu." });
             var outcome = await SalesPosting.ApproveAsync(db, scope, org, report, snapshot, uid.Value, null, ct);
-            return outcome is not null ? Results.Ok(new { message = SalesPosting.BookingText(outcome) })
-                : Results.Conflict(new { message = "Rapporten har ändrats. Uppdatera sidan." });
+            return SalesPosting.Response(outcome, "Rapporten har ändrats. Uppdatera sidan.");
         }).RequireRateLimiting("profile-update");
 
         // Retain the existing summary contract for older clients.

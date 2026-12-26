@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Taxora.Api.Accounting;
 using Taxora.Api.Data;
 using Taxora.Domain.Accounting;
+using Taxora.Infrastructure.Persistence.Accounting;
 using static Taxora.Api.Accounting.ManualPostingWriter;
 using static Taxora.Infrastructure.Persistence.Documents.AgencyDocumentQueries;
 
@@ -58,6 +59,8 @@ public static class AgencyManualPosting
             await using var tx = await db.Database.BeginTransactionAsync(ct);
             var done = await Complete(db, scope, doc, valid, input, uid, agency, "agency_manual", null, DateTimeOffset.UtcNow, ct);
             if (done is null) return Results.Conflict(new { message = "Underlaget ändrades samtidigt. Uppdatera listan." });
+            if (done.Verification.Result == DocumentVerificationWriter.Result.PeriodLocked)
+                return Results.Conflict(new { message = PeriodLockedText });
             if (suggestion is not null) await LearnedPlacementStore.Suggest(db, suggestion, agency, id, ct);
             await Notify(http, db, doc, $"Din redovisningsbyrå har kontrollerat ditt underlag från {valid.Supplier}. Det är klart och du behöver inte göra något.", ct);
             await tx.CommitAsync(ct);

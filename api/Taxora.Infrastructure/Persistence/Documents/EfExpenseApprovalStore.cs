@@ -39,7 +39,7 @@ public sealed class EfExpenseApprovalStore(TaxoraDb db) : IExpenseApprovalStore
         return new(doc.GrossAmount, doc.VatAmount, invalid, lease, hint?.InvoiceLines, hint?.LeaseConfirmation is not null);
     }
 
-    public async Task<bool> SaveAsync(Guid organizationId, Guid documentId, Guid revision,
+    public async Task<ApproveExpenseError> SaveAsync(Guid organizationId, Guid documentId, Guid revision,
         ExpenseApproval approval, CancellationToken ct)
     {
         // Preserve the approved proposal JSON contract.
@@ -47,17 +47,18 @@ public sealed class EfExpenseApprovalStore(TaxoraDb db) : IExpenseApprovalStore
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var target = Target(approval.ApprovedBy, organizationId, approval.AgencyId, documentId, revision);
         var doc = await target.AsNoTracking().FirstOrDefaultAsync(ct);
-        if (doc is null) return false;
+        if (doc is null) return ApproveExpenseError.WriteConflict;
         var count = await target
             .ExecuteUpdateAsync(s => s.SetProperty(d => d.PostingJson, posting)
                 .SetProperty(d => d.Revision, Guid.NewGuid()), ct);
-        if (count != 1) return false;
+        if (count != 1) return ApproveExpenseError.WriteConflict;
         var category = DocumentAssessment.ReadHint(doc)?.Category;
-        await DocumentVerificationWriter.ApplyAsync(db, new(organizationId, documentId, doc.Kind, doc.DocumentDate,
+        var outcome = await DocumentVerificationWriter.ApplyAsync(db, new(organizationId, documentId, doc.Kind, doc.DocumentDate,
             doc.Supplier, category is null ? null : ExpenseCategoryPolicy.ManualLabels.GetValueOrDefault(category),
             approval.Lines, approval.PaymentAccount, null, approval.ApprovedBy, approval.AgencyId, "agency_posting"),
             approval.ApprovedAt, ct);
+        if (outcome.Result == DocumentVerificationWriter.Result.PeriodLocked) return ApproveExpenseError.PeriodLocked;
         await tx.CommitAsync(ct);
-        return true;
+        return ApproveExpenseError.None;
     }
 }

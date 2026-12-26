@@ -3,8 +3,10 @@ using Microsoft.EntityFrameworkCore;
 using Taxora.Api.Accounting;
 using Taxora.Api.Data;
 using Taxora.Application.Accounting;
+using Taxora.Application.Documents;
 using Taxora.Domain.Accounting;
 using Taxora.Infrastructure.Persistence.Accounting;
+using Taxora.Infrastructure.Persistence.Documents;
 
 internal static class DocumentVerificationChecks
 {
@@ -181,6 +183,141 @@ internal static class DocumentVerificationChecks
         var salesPage = await reader.ReadAsync(new GetAccountingJournalRequest(org, owner, lastMonth.Year, lastMonth.Month), CancellationToken.None);
         Check(salesPage.Page!.Entries.Any(e => e.DocumentId == report && e.AccountingDate == lastMonth.AddMonths(1).AddDays(-1) &&
             e.Lines.Single(l => l.Account == "2631").Credit == 60m), "sales verification on the last day of the month");
+        await AtomicCorrectionsAsync(options, admin, owner);
         Console.WriteLine("Document verification PostgreSQL checks passed.");
+    }
+
+    // A correction is all or nothing: a locked replacement period keeps the original active and the approval unchanged.
+    private static async Task AtomicCorrectionsAsync(DbContextOptions<TaxoraDb> options, Guid admin, Guid owner)
+    {
+        var org = Guid.NewGuid();
+        var agencyUser = Guid.NewGuid();
+        var doc = Guid.NewGuid();
+        var june = new DateTimeOffset(2026, 6, 15, 10, 0, 0, TimeSpan.Zero);
+        var march = new DateOnly(2026, 3, 10);
+        var agency = new AccountingAgency { Name = "Atomic Redovisning", OrganizationNumber = "000000-0001" };
+        var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        await using (var seed = new TaxoraDb(options))
+        {
+            seed.Organizations.Add(new Organization { Id = org, DisplayName = "Atomic correction CI" });
+            seed.Users.Add(new TaxoraUser { Id = agencyUser, Email = agencyUser + "@example.invalid",
+                NormalizedEmail = (agencyUser + "@example.invalid").ToUpperInvariant() });
+            seed.OrganizationMembers.Add(new OrganizationMember { OrganizationId = org, UserId = owner, Role = "owner" });
+            seed.AccountingAgencies.Add(agency);
+            seed.AgencyMembers.Add(new AgencyMember { AgencyId = agency.Id, UserId = agencyUser, Role = "owner" });
+            seed.AgencyClientLinks.Add(new AgencyClientLink { OrganizationId = org, CustomerUserId = owner, AgencyId = agency.Id,
+                Status = "active", ActivatedAt = june });
+            seed.AccountingDocuments.Add(new AccountingDocument
+            {
+                Id = doc, OrganizationId = org, UploadedByUserId = owner, FileName = "receipt.pdf", ContentType = "application/pdf",
+                ObjectKey = "fixture/" + doc, Sha256 = doc.ToString("N").PadRight(64, '0'), ByteLength = 100,
+                Kind = "receipt", AnalysisState = "sorted", PostingHintState = "done", Revision = Guid.NewGuid(),
+                DocumentDate = march, Period = new DateOnly(2026, 3, 1), Supplier = "Fuel AB", Currency = "SEK",
+                GrossAmount = 125m, VatAmount = 25m, Status = "reviewed", ReviewedAt = june, ReviewedByUserId = admin,
+                PostingJson = "{}", PostingHintsJson = JsonSerializer.Serialize(
+                    new PostingHint("fuel", "5611", null, "card", "test", "receipt", false), json)
+            });
+            await seed.SaveChangesAsync();
+        }
+        async Task<int[]> Kinds(Guid? document, Guid? report)
+        {
+            await using var db = new TaxoraDb(options);
+            return (await db.Database.SqlQuery<int>($"""
+                SELECT "Kind"::int AS "Value" FROM "DocumentVerifications"
+                WHERE "OrganizationId"={org} AND ("DocumentId"={document} OR "ReportId"={report}) ORDER BY "RegistrationNumber"
+                """).ToListAsync()).ToArray();
+        }
+        async Task Lock(DateOnly date)
+        {
+            await using var db = new TaxoraDb(options);
+            Check(await db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE "FiscalPeriods" p SET "Revision"={Guid.NewGuid()},"LockedBy"={admin},"LockedAt"={june}
+                FROM "FiscalYears" y WHERE y."Id"=p."FiscalYearId" AND y."OrganizationId"={org} AND y."Year"={date.Year}
+                  AND p."OrganizationId"={org} AND p."Month"={date.Month} AND p."LockedAt" IS NULL
+                """) == 1, "fixture period locked");
+        }
+        // Commits whatever the outcome, so only the writer itself can keep a half correction out.
+        async Task<DocumentVerificationWriter.Outcome> Apply(DateOnly date, ExpenseDraftLine[] lines, string payment = "1930")
+        {
+            await using var db = new TaxoraDb(options);
+            await using var tx = await db.Database.BeginTransactionAsync();
+            var outcome = await DocumentVerificationWriter.ApplyAsync(db, new(org, doc, "receipt", date, "Fuel AB", "Drivmedel",
+                lines, payment, null, admin, null, "admin_manual"), june, CancellationToken.None);
+            await tx.CommitAsync();
+            return outcome;
+        }
+        ExpenseDraftLine[] fuel = [new("5611", 100m, 0m), new("2641", 25m, 0m), new("1930", 0m, 125m)];
+        ExpenseDraftLine[] noVat = [new("5611", 125m, 0m), new("1930", 0m, 125m)];
+
+        Check((await Apply(march, fuel)).Result == DocumentVerificationWriter.Result.Registered, "March original registered");
+        await Lock(new DateOnly(2026, 2, 1));
+        Check((await Apply(new DateOnly(2026, 2, 10), noVat)).Result == DocumentVerificationWriter.Result.PeriodLocked &&
+            await Kinds(doc, null) is [0], "open reversal period but locked replacement period writes no lone reversal");
+
+        // The agency re-approves a reopened document after March was locked: reversal in June is open, replacement in March is not.
+        await using (var db = new TaxoraDb(options))
+            await db.AccountingDocuments.Where(d => d.Id == doc).ExecuteUpdateAsync(s => s.SetProperty(d => d.PostingJson, (string?)null));
+        await Lock(march);
+        var before = await ReadDocument();
+        async Task<AccountingDocument> ReadDocument()
+        {
+            await using var db = new TaxoraDb(options);
+            return await db.AccountingDocuments.AsNoTracking().SingleAsync(d => d.Id == doc);
+        }
+        ApproveExpenseError approved;
+        await using (var db = new TaxoraDb(options))
+            approved = await new EfExpenseApprovalStore(db).SaveAsync(org, doc, before.Revision,
+                new ExpenseApproval("5611", "1930", 0m, noVat, agencyUser, agency.Id, june), CancellationToken.None);
+        var after = await ReadDocument();
+        Check(approved == ApproveExpenseError.PeriodLocked && after.Revision == before.Revision && after.PostingJson is null &&
+            await Kinds(doc, null) is [0], "a failed cost correction keeps the original verification and the document unapproved");
+        Check((await Apply(march, noVat, "2440")).Result == DocumentVerificationWriter.Result.Reversed &&
+            await Kinds(doc, null) is [0, 1], "an intended reversal without replacement still works");
+
+        var now = DateTimeOffset.UtcNow;
+        var today = DocumentVerificationWriter.Today(now);
+        var lastMonth = new DateOnly(today.Year, today.Month, 1).AddMonths(-1);
+        var report = Guid.NewGuid();
+        var run = Guid.NewGuid();
+        var source = Guid.NewGuid();
+        await using (var seed = new TaxoraDb(options))
+        {
+            seed.MonthlyReports.Add(new MonthlyReport { Id = report, UserId = owner, OrganizationId = org, Period = lastMonth,
+                Source = "akarnet", Status = "verified", SalesPostingJson = "{}", SalesPostingRevision = Guid.NewGuid() });
+            seed.SyncRuns.Add(new SyncRun { Id = run, OrganizationId = org, Period = lastMonth, State = "completed", FinishedAt = now });
+            seed.SourceDocuments.Add(new SourceDocument { Id = source, OrganizationId = org, SyncRunId = run, MonthlyReportId = report,
+                FileName = "Shifts.xls", LocalStorageKey = "fixture/" + source, Sha256 = source.ToString("N").PadRight(64, '0'), ByteLength = 100 });
+            await seed.SaveChangesAsync();
+        }
+        await using (var db = new TaxoraDb(options))
+        {
+            await using var tx = await db.Database.BeginTransactionAsync();
+            var sold = await DocumentVerificationWriter.ApplySalesAsync(db, new(org, report, lastMonth, "Taxiintäkter via Åkarnet",
+                [new("1580", 1060m, 0m), new("3003", 0m, 1000m), new("2631", 0m, 60m)], owner, null), now, CancellationToken.None);
+            await tx.CommitAsync();
+            Check(sold.Result == DocumentVerificationWriter.Result.Registered, "original sales verification");
+        }
+        var reopened = Guid.NewGuid();
+        await using (var db = new TaxoraDb(options))
+            await db.MonthlyReports.Where(r => r.Id == report).ExecuteUpdateAsync(s => s.SetProperty(r => r.SalesPostingJson, (string?)null)
+                .SetProperty(r => r.SalesPostingRevision, (Guid?)reopened));
+        await Lock(lastMonth);
+        SalesPostingLine[] corrected = [new("1580", 2120m, 0m), new("3003", 0m, 2000m), new("2631", 0m, 120m)];
+        DocumentVerificationWriter.Outcome? outcome;
+        await using (var db = new TaxoraDb(options))
+        {
+            var current = await db.MonthlyReports.AsNoTracking().SingleAsync(r => r.Id == report);
+            outcome = await SalesPosting.ApproveAsync(db, db.MonthlyReports.Where(r => r.Id == report && r.OrganizationId == org &&
+                    r.SalesPostingRevision == reopened && r.SalesPostingJson == null), org, current,
+                new(source, Guid.Empty, owner, now, "1580", 2120m, 2000m, 120m, corrected, "akarnet-app-v1"), owner, null, CancellationToken.None);
+        }
+        await using (var db = new TaxoraDb(options))
+        {
+            var current = await db.MonthlyReports.AsNoTracking().SingleAsync(r => r.Id == report);
+            Check(outcome?.Result == DocumentVerificationWriter.Result.PeriodLocked && current.SalesPostingJson is null &&
+                current.SalesPostingRevision == reopened && await Kinds(null, report) is [0],
+                "a failed sales correction keeps the original verification and leaves the report unapproved");
+        }
+        Console.WriteLine("Atomic correction PostgreSQL checks passed.");
     }
 }
