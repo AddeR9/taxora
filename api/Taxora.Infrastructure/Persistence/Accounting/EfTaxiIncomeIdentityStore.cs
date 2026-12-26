@@ -90,10 +90,11 @@ public sealed class EfTaxiIncomeIdentityStore(DbContextOptions<TaxoraDb> options
                 .Select(d => d.Id).FirstOrDefaultAsync(ct);
             return latest == o.SourceRevision;
         }
-        var provider = identity.Key.Provider == TaxiIncomeProvider.Uber ? "Uber" : "Bolt";
+        // Identity admission currently supports Åkarnet reports and platform documents only.
+        if (TaxiIncomeSources.Find(identity.Key.Provider) is not { Role: TaxiIncomeSourceRole.RideHailingPlatform } platform) return false;
         return await db.AccountingDocuments.AnyAsync(d => d.OrganizationId == o.OrganizationId &&
             d.Id == o.ReportId && d.Revision == o.SourceRevision && d.ExcludedAt == null &&
             d.Status != "excluded" && d.AnalysisState == "income_review" &&
-            d.IncomeStatementJson != null && d.Supplier == provider, ct);
+            d.IncomeStatementJson != null && d.Supplier == platform.DisplayName, ct);
     }
 }

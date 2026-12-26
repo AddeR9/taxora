@@ -23,7 +23,7 @@ public sealed class RegisterTaxiJournal(ITaxiJournalRegistrationStore store,Time
         s.OrganizationId!=Guid.Empty && s.ActorId!=Guid.Empty && s.ReservationId!=Guid.Empty &&
         s.Report.Origin.OrganizationId==s.OrganizationId;
     public static bool InPilot(TaxiSettlementPreparationRequest s) =>
-        s.Report.Provider is TaxiIncomeProvider.Uber or TaxiIncomeProvider.Bolt &&
+        TaxiIncomeSources.IsPlatform(s.Report.Provider) &&
         TaxiIncomeReportCoveragePolicy.Consistent(s.Report,s.Collection,s.Fee) &&
         s.Collection.OccurredOn.Year==s.Report.Month.Year && s.Collection.OccurredOn.Month==s.Report.Month.Month &&
         s.Payout.OccurredOn.Year==s.Report.Month.Year && s.Payout.OccurredOn.Month==s.Report.Month.Month &&

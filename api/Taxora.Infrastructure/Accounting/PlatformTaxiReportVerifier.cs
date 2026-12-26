@@ -18,7 +18,7 @@ public static class PlatformTaxiReportVerifier
         DateOnly month, byte[] bytes, long expectedLength, string expectedSha256, string cachedJson)
     {
         if(origin is null || origin.OrganizationId==Guid.Empty || origin.ReportId==Guid.Empty || origin.SourceRevision==Guid.Empty ||
-            provider is not (TaxiIncomeProvider.Uber or TaxiIncomeProvider.Bolt) || month==default || month.Day!=1 ||
+            !TaxiIncomeSources.IsPlatform(provider) || month==default || month.Day!=1 ||
             bytes is null || expectedLength is <=0 or >MaxBytes ||
             expectedSha256 is not {Length:64} || !expectedSha256.All(Uri.IsHexDigit) ||
             string.IsNullOrWhiteSpace(cachedJson))

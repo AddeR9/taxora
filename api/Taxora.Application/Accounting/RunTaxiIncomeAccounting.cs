@@ -38,7 +38,7 @@ public static class TaxiIncomeDecisionPolicy
         TaxiIncomeHistory.LegacyOrConflicting=>TaxiIncomeDecisionState.LegacyReview,
         _ when source.Report is null=>TaxiIncomeDecisionState.SourceReview,
         _ when overlap=>TaxiIncomeDecisionState.OverlapReview,
-        _ when source.Provider is TaxiIncomeProvider.Uber or TaxiIncomeProvider.Bolt=>TaxiIncomeDecisionState.ProviderEvidenceMissing,
+        _ when source.Provider is { } provider && TaxiIncomeSources.IsPlatform(provider)=>TaxiIncomeDecisionState.ProviderEvidenceMissing,
         _=>TaxiIncomeDecisionState.PaymentPending
     };
     public static string OverviewCode(TaxiIncomeSource source,bool overlap) => FromReport(source,overlap) switch

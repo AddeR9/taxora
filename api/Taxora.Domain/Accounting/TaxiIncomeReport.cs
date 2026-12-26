@@ -2,7 +2,8 @@ using Taxora.Api.Accounting;
 
 namespace Taxora.Domain.Accounting;
 
-public enum TaxiIncomeProvider { Akarnet, Uber, Bolt }
+// Persisted as integers: never renumber. Roles and names live in TaxiIncomeSources.
+public enum TaxiIncomeProvider { Akarnet = 0, Uber = 1, Bolt = 2, Cabman = 3 }
 public enum TaxiIncomeReportError { None, InvalidOrigin, UnsupportedProvider, InvalidPeriod, UnsupportedCurrency, InvalidAmounts, MissingParserVersion }
 
 // Report identity and immutable source identity/revision are separate.
@@ -65,12 +66,9 @@ public static class TaxiIncomeReportPolicy
     {
         ArgumentNullException.ThrowIfNull(statement);
         if (!ValidOrigin(origin)) return Fail(TaxiIncomeReportError.InvalidOrigin);
-        TaxiIncomeProvider provider;
-        if (string.Equals(statement.Source, "uber", StringComparison.OrdinalIgnoreCase))
-            provider = TaxiIncomeProvider.Uber;
-        else if (string.Equals(statement.Source, "bolt", StringComparison.OrdinalIgnoreCase))
-            provider = TaxiIncomeProvider.Bolt;
-        else return Fail(TaxiIncomeReportError.UnsupportedProvider);
+        if (TaxiIncomeSources.FindKey(statement.Source) is not { Role: TaxiIncomeSourceRole.RideHailingPlatform } source)
+            return Fail(TaxiIncomeReportError.UnsupportedProvider);
+        var provider = source.Provider;
 
         var month = statement.PeriodStart;
         if (!ValidMonth(month) || statement.PeriodEnd !=

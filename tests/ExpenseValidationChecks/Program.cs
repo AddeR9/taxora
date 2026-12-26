@@ -7,6 +7,7 @@ AutoPostingShadowChecks.Run();
 LearnedPlacementChecks.Run();
 ManualPostingChecks.Run();
 DocumentVerificationChecks.Run();
+TaxiIncomeSourceChecks.Run();
 ExpenseObservationChecks.Run().GetAwaiter().GetResult();
 ExpenseMemoryDatabaseChecks.Run().GetAwaiter().GetResult();
 var today = new DateOnly(2026, 11, 28);

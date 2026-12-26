@@ -88,14 +88,11 @@ public sealed class TaxiIncomeOverviewSource(TaxoraDb db, IWebHostEnvironment en
         long remainingBytes=MaxPlatformReadBytes;
         foreach (var doc in docs)
         {
-            TaxiIncomeProvider? provider = doc.Supplier?.ToLowerInvariant() switch
-            {
-                "uber" => TaxiIncomeProvider.Uber, "bolt" => TaxiIncomeProvider.Bolt, _ => null
-            };
+            TaxiIncomeProvider? provider = TaxiIncomeSources.PlatformBySupplier(doc.Supplier)?.Provider;
             TaxiIncomeReport? normalized = null;
             if (doc.AnalysisState == "manual_akarnet") provider = TaxiIncomeProvider.Akarnet;
             else if (doc.AnalysisState == "income_review" && doc.IncomeStatementJson is { } json &&
-                provider is TaxiIncomeProvider.Uber or TaxiIncomeProvider.Bolt &&
+                provider is { } platform && TaxiIncomeSources.IsPlatform(platform) &&
                 doc.ContentType=="application/pdf" && doc.Currency=="SEK" && store.IsConfigured &&
                 doc.ObjectKey==$"accounting/{org:N}/{doc.Id:N}" &&
                 doc.ByteLength is >0 and <=PlatformTaxiReportVerifier.MaxBytes &&
