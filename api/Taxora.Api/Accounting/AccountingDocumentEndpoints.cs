@@ -117,7 +117,7 @@ public static class AccountingDocumentEndpoints
     }
 
     private static object Dto(AccountingDocument d,bool reviewEnabled=false,LearnedPlacementStore.OpenProposal? placement=null,
-        bool unplaced=false,bool agencyDecides=false)
+        bool unplaced=false,bool agencyDecides=false,object? booking=null)
     {
         var assessment = DocumentAssessment.Evaluate(d);
         var allocation = AllocationView(d);
@@ -142,7 +142,8 @@ public static class AccountingDocumentEndpoints
             costAssessment = portalAssessment.CostAssessment,
             assessment, dates = portalAssessment.Dates, supplierIdentity = portalAssessment.SupplierIdentity, portalAssessment,
             expenseDiscovery = ExpenseMemory.View(d),
-            categoryCorrection = OwnerCategoryOverride.Describe(d)
+            categoryCorrection = OwnerCategoryOverride.Describe(d),
+            booking
         };
     }
 
@@ -173,9 +174,21 @@ public static class AccountingDocumentEndpoints
             var open = placement ? await LearnedPlacementStore.Open(db, owner.Value.Organization, ct) : new();
             var unplaced = placement ? await LearnedPlacementStore.Unplaced(db, ct, owner.Value.Organization) : new();
             var agency = placement && await LearnedPlacementStore.HasAgency(db, owner.Value.Organization, ct);
+            var booked = await PaymentConfirmation.Booked(db, owner.Value.Organization, ct);
             return Results.Ok(docs.Select(d=>Dto(d,BankIntakeEndpoints.Enabled(http),open.GetValueOrDefault(d.Id),
-                unplaced.TryGetValue(d.Id,out var attempt)&&attempt.Revision==d.Revision,agency)));
+                unplaced.TryGetValue(d.Id,out var attempt)&&attempt.Revision==d.Revision,agency,PaymentConfirmation.View(d,booked))));
         });
+
+        api.MapPost("/{id:guid}/confirm-payment", async (Guid id, PaymentConfirmation.Input input, HttpContext http,
+            IAntiforgery antiforgery, TaxoraDb db, CancellationToken ct) =>
+        {
+            var owner = await Owner(http, db, ct);
+            if (owner is null) return Results.Forbid();
+            if (!await antiforgery.IsRequestValidAsync(http)) return Results.BadRequest();
+            var scope = db.AccountingDocuments.Where(d => d.OrganizationId == owner.Value.Organization);
+            return PaymentConfirmation.Response(await PaymentConfirmation.ConfirmAsync(db, scope, id, input,
+                owner.Value.User, null, DateTimeOffset.UtcNow, ct));
+        }).RequireRateLimiting("profile-update");
 
         api.MapGet("/{id:guid}/payment-details", async (Guid id, Guid revision, HttpContext http, TaxoraDb db, IConfiguration config, CancellationToken ct) =>
         {

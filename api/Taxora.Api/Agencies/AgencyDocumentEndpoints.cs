@@ -185,6 +185,7 @@ public static class AgencyDocumentEndpoints
                 .OrderByDescending(d => d.Period).ThenByDescending(d => d.CreatedAt).ThenBy(d => d.Id)
                 .Skip((page ?? 0) * 100).Take(100).ToListAsync(ct);
             var open = config.GetValue<bool>(LearnedPlacementStore.Flag) ? await LearnedPlacementStore.Open(db, org, ct) : new();
+            var booked = await PaymentConfirmation.Booked(db, org, ct);
             object? Placement(AccountingDocument d) => open.GetValueOrDefault(d.Id) is { } p && p.DocumentRevision == d.Revision
                 ? new { id = p.Id, state = p.State, label = p.Label, category = p.Category, deductibleVat = p.DeductibleVat,
                     paymentEvidence = DocumentAssessment.ReadHint(d)?.PaymentEvidence, checkedByTaxora = p.Source == "admin" }
@@ -192,7 +193,7 @@ public static class AgencyDocumentEndpoints
             return Results.Ok(documents.Select(d => new { d.Id, d.FileName, d.Kind, d.Period, d.DocumentDate, d.Supplier,
                 d.GrossAmount, d.VatAmount, d.Currency, d.Status, d.AnalysisState, d.Revision, d.ReviewedAt,
                 d.PostingJson, d.PostingHintsJson, d.PostingHintState, d.PostingHintStartedAt, d.IncomeStatementJson,
-                portalAssessment = DocumentReadModel.Describe(d), placement = Placement(d) }));
+                portalAssessment = DocumentReadModel.Describe(d), placement = Placement(d), booking = PaymentConfirmation.View(d, booked) }));
         });
 
         api.MapGet("/{id:guid}/original", async (Guid org, Guid id, HttpContext http, TaxoraDb db,

@@ -353,3 +353,7 @@
 .taxora-upload-feedback div>span{font-size:13px;overflow-wrap:anywhere;color:#536477}
 .taxora-upload-feedback-received{background:#f0f8f2;border-color:#c4dfca;color:#166534}
 .taxora-upload-feedback-received div>span{color:#315f3c}
+.taxora-booking{margin:6px 0 0;font-size:13px;color:#0c2344}.taxora-booking p{margin:0}
+.taxora-booking.is-booked{display:inline-block;background:#f0f8f2;color:#166534;border-radius:999px;padding:3px 10px;font-weight:650}
+.taxora-booking.is-waiting{border-left:3px solid #f6c844;background:#f5f6f7;padding:8px 12px;border-radius:4px}
+.taxora-booking fieldset{border:0;padding:0;margin:0;display:grid;gap:4px}.taxora-booking legend{font-weight:650;margin-bottom:4px}

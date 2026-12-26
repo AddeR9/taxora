@@ -40,6 +40,16 @@ internal static class DocumentVerificationChecks
 
         Check(DocumentVerificationPolicy.ReversalDate(receipt, today) == today, "reversal dated today in same year");
         Check(DocumentVerificationPolicy.ReversalDate(new DateOnly(2025, 6, 1), today) == new DateOnly(2025, 12, 31), "reversal stays in original year");
+
+        Check(DocumentVerificationPolicy.PaidFromAccount("business") == "1930" && DocumentVerificationPolicy.PaidFromAccount("private") == "2018" &&
+            DocumentVerificationPolicy.PaidFromAccount("cash") == "1910" && DocumentVerificationPolicy.PaidFromAccount("2440") is null, "paid-from choices");
+        ExpenseDraftLine[] unpaid = [new("5616", 357m, 0m), new("2440", 0m, 357m)];
+        Check(DocumentVerificationPolicy.WithPayment(unpaid, "2440", "1930") is [{ Account: "5616", Debit: 357m }, { Account: "1930", Credit: 357m }],
+            "unpaid invoice settled from business account");
+        ExpenseDraftLine[] loan = [new("2350", 3000m, 0m), new("8410", 450m, 0m), new("2440", 0m, 3450m)];
+        Check(DocumentVerificationPolicy.WithPayment(loan, "2440", "2018")?[2] == new ExpenseDraftLine("2018", 0m, 3450m), "loan paid privately keeps the split");
+        Check(DocumentVerificationPolicy.WithPayment(unpaid, "1930", "1930") is null, "approved payment account must match a credit line");
+        Check(DocumentVerificationPolicy.WithPayment(unpaid, "2440", "2440") is null, "still unpaid is not a payment");
         Console.WriteLine("Document verification policy checks passed.");
     }
 
@@ -109,6 +119,40 @@ internal static class DocumentVerificationChecks
             catch (Npgsql.PostgresException e) when (e.SqlState == "23514") { rejected = true; }
             Check(rejected, "verifications are append-only");
         }
+
+        var invoice = Guid.NewGuid();
+        var invoiceRevision = Guid.NewGuid();
+        await using (var seed = new TaxoraDb(options))
+        {
+            seed.AccountingDocuments.Add(new AccountingDocument
+            {
+                Id = invoice, OrganizationId = org, UploadedByUserId = owner, FileName = "trangselskatt.pdf", ContentType = "application/pdf",
+                ObjectKey = "fixture/" + invoice, Sha256 = invoice.ToString("N").PadRight(64, '0'), ByteLength = 100,
+                Kind = "invoice", AnalysisState = "sorted", PostingHintState = "done", Revision = invoiceRevision,
+                DocumentDate = date, Period = new DateOnly(date.Year, date.Month, 1), Supplier = "Transportstyrelsen", Currency = "SEK",
+                GrossAmount = 357m, VatAmount = 0m, Status = "reviewed", ReviewedAt = now, ReviewedByUserId = admin,
+                PostingJson = """{"source":"admin_manual","paymentAccount":"2440","lines":[{"account":"5616","debit":357,"credit":0},{"account":"2440","debit":0,"credit":357}]}""",
+                PostingHintsJson = JsonSerializer.Serialize(new PostingHint("congestion_tax", "5616", null, "unpaid_invoice", "test", "invoice", false), json)
+            });
+            await seed.SaveChangesAsync();
+        }
+        async Task<(PaymentConfirmation.Result Result, long? Number)> Confirm(Guid revision, string from = "business")
+        {
+            await using var db = new TaxoraDb(options);
+            return await PaymentConfirmation.ConfirmAsync(db, db.AccountingDocuments.Where(d => d.OrganizationId == org), invoice,
+                new(revision, date, from, true), owner, null, now, CancellationToken.None);
+        }
+        Check((await Confirm(invoiceRevision, "2440")).Result == PaymentConfirmation.Result.Invalid, "unpaid is not a payment source");
+        Check(await Confirm(invoiceRevision) is { Result: PaymentConfirmation.Result.Booked, Number: 6 }, "customer confirmation books the invoice");
+        await using (var db = new TaxoraDb(options))
+        {
+            var current = await db.AccountingDocuments.AsNoTracking().SingleAsync(d => d.Id == invoice);
+            Check(current.PostingJson!.Contains("\"paymentAccount\":\"1930\""), "posting records the confirmed payment");
+            Check((await Confirm(current.Revision)).Result == PaymentConfirmation.Result.AlreadyBooked, "confirmation is not booked twice");
+        }
+        var paidPage = await reader.ReadAsync(new GetAccountingJournalRequest(org, owner, date.Year, null, 5), CancellationToken.None);
+        Check(paidPage.Page!.Entries is [{ RegistrationNumber: 6, AccountingDate: var booked } paidEntry] && booked == date &&
+            paidEntry.Lines.Single(l => l.Account == "1930").Credit == 357m, "invoice booked on the payment date against the bank");
         Console.WriteLine("Document verification PostgreSQL checks passed.");
     }
 }
