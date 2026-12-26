@@ -39,6 +39,19 @@ public static class DocumentVerificationPolicy
 
     public static decimal Total(IEnumerable<VerificationLine> lines) => lines.Where(l => l.Side == 0).Sum(l => l.Amount);
 
+    public static string? PaidFromAccount(string? paidFrom) => paidFrom switch
+    {
+        "business" => "1930", "private" => "2018", "cash" => "1910", _ => null
+    };
+
+    // The confirmed payment replaces the single settling credit line; costs and VAT stay as approved.
+    public static IReadOnlyList<ExpenseDraftLine>? WithPayment(IReadOnlyList<ExpenseDraftLine> lines, string? approvedAccount, string paidAccount)
+    {
+        var settling = lines.Select((l, i) => (l, i)).Where(x => x.l.Account == approvedAccount && x.l.Credit > 0m && x.l.Debit == 0m).ToArray();
+        if (approvedAccount is null || settling.Length != 1 || paidAccount is not ("1930" or "1910" or "2018")) return null;
+        return lines.Select((l, i) => i == settling[0].i ? l with { Account = paidAccount } : l).ToArray();
+    }
+
     public static IReadOnlyList<VerificationLine> Reverse(IReadOnlyList<VerificationLine> lines) =>
         lines.Select(l => l with { Side = 1 - l.Side }).ToArray();
 

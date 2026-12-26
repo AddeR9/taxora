@@ -13,6 +13,7 @@ import { ExpensePreviewCard } from '@/features/documents/ExpensePreviewCard';
 import { CategoryOverrideEditor } from '@/features/documents/CategoryOverrideEditor';
 import { PaymentDetailsPanel } from '@/features/documents/PaymentDetailsPanel';
 import { PlacementReview } from '@/features/documents/PlacementReview';
+import { PaymentConfirmationCard } from '@/features/documents/PaymentConfirmationCard';
 import type { LineAllocation, SavedAllocation, FinancingView, LeaseView } from '@/features/documents/accountingDocumentsApi';
 import { ReportActionsMenu } from '@/shared/ui/ReportActionsMenu';
 import { getUploadFeedback } from '@/features/documents/uploadFeedback';
@@ -199,6 +200,9 @@ export function MonthlyDocuments({ documents, summary, months, onUpdate, onRemov
           onRemove={doc.status === 'needs_review' ? () => onRemove(doc.id) : undefined}
           removalNote={doc.status === 'reviewed' ? 'Granskat underlag – kontakta byrån vid ändring.' : undefined}/>
       </div>
+      {doc.booking&&doc.revision&&<PaymentConfirmationCard key={doc.id+':'+doc.revision} id={doc.id} revision={doc.revision} kind={doc.kind}
+        documentDate={doc.documentDate} booking={doc.booking} endpoint={'/api/accounting-documents/'+encodeURIComponent(doc.id)+'/confirm-payment'}
+        onChanged={()=>onPlacementChanged?.()}/>}
       {canEdit&&doc.expenseDiscovery&&doc.revision&&!doc.hasPosting&&!doc.financing&&!doc.lease&&!doc.invoiceAllocation&&!isPrivateDocument(doc)&&
         <LocalExpenseType key={doc.id+doc.revision} value={doc.expenseDiscovery} busy={busy}
           save={name=>onCorrectCategory(doc.id,doc.revision!,{localName:name})}/>}

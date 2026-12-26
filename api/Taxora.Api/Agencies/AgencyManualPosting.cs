@@ -23,6 +23,16 @@ public static class AgencyManualPosting
             return Results.Ok(new { categories = Categories(), suggestEnabled = config.GetValue<bool>(LearnedPlacementStore.Flag) });
         });
 
+        api.MapPost("/{id:guid}/confirm-payment", async (Guid org, Guid id, PaymentConfirmation.Input input, HttpContext http,
+            IAntiforgery csrf, TaxoraDb db, CancellationToken ct) =>
+        {
+            if (!Guid.TryParse(http.User.FindFirstValue(ClaimTypes.NameIdentifier), out var uid)) return Results.Unauthorized();
+            if (!await csrf.IsRequestValidAsync(http)) return Results.BadRequest();
+            if (await WriterAgency(db, uid, org, ct) is not Guid agency) return Results.Forbid();
+            return PaymentConfirmation.Response(await PaymentConfirmation.ConfirmAsync(db, WriterScope(db, uid, org, agency), id, input,
+                uid, agency, DateTimeOffset.UtcNow, ct));
+        }).RequireRateLimiting("profile-update");
+
         api.MapPost("/{id:guid}/manual-posting", async (Guid org, Guid id, Input input, HttpContext http,
             IAntiforgery csrf, IConfiguration config, TaxoraDb db, ILoggerFactory loggerFactory, CancellationToken ct) =>
         {

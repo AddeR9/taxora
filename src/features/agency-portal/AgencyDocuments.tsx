@@ -8,9 +8,10 @@ import { AgencyOriginalPreview } from '@/features/agency-portal/AgencyOriginalPr
 import type {PortalDocumentAssessment} from '@/features/documents/documentAssessmentView';
 import {categoryNames,currentPortalAssessment,portalAssessmentLabels} from '@/features/documents/documentAssessmentView';
 import { ManualPostingForm, type PostingCategory } from '@/features/documents/ManualPostingForm';
+import { PaymentConfirmationCard, type BookingView } from '@/features/documents/PaymentConfirmationCard';
 
 type Placement = { id: string; state: 'proposed' | 'needs_payment_answer'; label: string; category: string; deductibleVat: number; paymentEvidence?: string | null; checkedByTaxora: boolean };
-type Doc = { id: string; fileName: string; kind: DocumentKind; period: string | null; documentDate: string | null; supplier: string | null; grossAmount: number | null; vatAmount: number | null; currency: string | null; status: string; analysisState: string; revision: string; portalAssessment?: PortalDocumentAssessment | null; reviewedAt: string | null; postingJson: string | null; postingHintsJson: string | null; postingHintState: string | null; postingHintStartedAt: string | null; placement?: Placement | null };
+type Doc = { id: string; fileName: string; kind: DocumentKind; period: string | null; documentDate: string | null; supplier: string | null; grossAmount: number | null; vatAmount: number | null; currency: string | null; status: string; analysisState: string; revision: string; portalAssessment?: PortalDocumentAssessment | null; reviewedAt: string | null; postingJson: string | null; postingHintsJson: string | null; postingHintState: string | null; postingHintStartedAt: string | null; placement?: Placement | null; booking?: BookingView | null };
 const placementPayments=(evidence?:string|null):[string,string][]=>evidence==='cash'?[['business','Företagets kassa (1910)'],['private','Privat (2018)']]:[['business','Företagets konto (1930)'],['private','Privat (2018)']];
 type Review = { kind: DocumentKind; supplier: string; documentDate: string; month: string; currency: string; grossAmount: string; vatAmount: string };
 type Hint = {category:string; expenseAccount:string|null; evidence:string|null; paymentEvidence:string; ruleVersion:string;documentKind?:DocumentKind|null;isTestDocument?:boolean;invoiceLines?:{lines:{description:string|null;amount:number|null;nature:string}[]}|null;allocation?:unknown;leaseConfirmation?:unknown};
@@ -178,6 +179,8 @@ export function PeriodDocuments({ organizationId, month, refreshVersion, onRevie
         <td>{manualReport(d)?(d.period?monthLabel(d.period.slice(0,7))+' (preliminär)':'Period okänd'):(d.documentDate ?? 'Datum saknas')}</td>
         <td>{money(d.grossAmount,d.currency)}</td><td>{money(d.vatAmount,d.currency)}</td><td><span className={'agency-period-status ' + (d.status === 'reviewed' ? 'is-complete' : pending(d) ? '' : 'is-pending')}>{label(d)}</span></td>
         <td className="agency-doc-action-cell"><div className="agency-doc-actions">
+          {d.booking&&<PaymentConfirmationCard key={d.id+':'+d.revision} id={d.id} revision={d.revision} kind={d.kind} documentDate={d.documentDate}
+            booking={d.booking} endpoint={base+'/'+encodeURIComponent(d.id)+'/confirm-payment'} onChanged={message=>{setNotice(message);setPage(0);onReviewed();}}/>}
           {d.placement&&canReview(d)&&<div className="agency-placement-actions">
             {d.placement.state==='needs_payment_answer'&&<label>Betalt från<select value={placementPayment[d.id]??''} disabled={busy} onChange={e=>setPlacementPayment(p=>({...p,[d.id]:e.target.value}))}><option value="">Välj</option>{placementPayments(d.placement.paymentEvidence).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>}
             <button type="button" className="agency-primary agency-small" disabled={busy||(d.placement.state==='needs_payment_answer'&&!placementPayment[d.id])}
